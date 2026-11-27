@@ -13,8 +13,14 @@ import java.util.concurrent.CompletableFuture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** A module that stops takes its bodies with it, and only its own. */
-class ModuleHostWithdrawsBodiesTest {
+/**
+ * A world session that ends stops its modules and leaves their bodies to the save.
+ *
+ * <p>The other rule — a module that goes away while the world keeps running takes its bodies with it — belongs to
+ * {@link EntitySpawnPort#withdrawAll(String)} and has no caller yet; withdrawing on session teardown deleted the
+ * bodies from the save, which is what the save/reload acceptance run caught.</p>
+ */
+class ModuleHostKeepsBodiesForTheSaveTest {
 
     private final RecordingPort port = new RecordingPort();
 
@@ -24,7 +30,7 @@ class ModuleHostWithdrawsBodiesTest {
     }
 
     @Test
-    void stoppingAModuleWithdrawsItsBodies() {
+    void stoppingTheSessionStopsItsModulesWithoutWithdrawingTheirBodies() {
         TianshuRuntimePorts.register(EntitySpawnPort.class, port);
         TianshuModuleHost host = new TianshuModuleHost(null);
         RecordingModule module = new RecordingModule("module.a");
@@ -35,23 +41,9 @@ class ModuleHostWithdrawsBodiesTest {
 
         host.stopAll();
 
-        assertEquals(List.of("module.a"), port.withdrawn, "the stopping module's id is the one withdrawn");
-        assertTrue(module.stopped, "the module was stopped as well");
-    }
-
-    @Test
-    void aModuleThatNeverStartedIsNotWithdrawn() {
-        TianshuRuntimePorts.register(EntitySpawnPort.class, port);
-        TianshuModuleHost host = new TianshuModuleHost(null);
-        host.registerOptionalModule(new RecordingModule("module.b"));
-        host.registerAll(null);
-
-        host.stopAll();
-
-        assertEquals(List.of(), port.withdrawn, "nothing was started, so nothing is stopped or withdrawn");
-    }
-
-    private record Withdrawn(String moduleId) {
+        assertTrue(module.stopped, "the module was stopped with the session");
+        assertEquals(List.of(), port.withdrawn,
+                "bodies are world state: a closing world keeps them, and the save brings them back");
     }
 
     private static final class RecordingPort implements EntitySpawnPort {

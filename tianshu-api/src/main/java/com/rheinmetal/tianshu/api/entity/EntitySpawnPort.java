@@ -57,11 +57,12 @@ public interface EntitySpawnPort {
     /**
      * Removes every body this module owns.
      *
-     * <p>The platform calls this when the module stops: a body is the module's logic walking around, and logic that is
-     * gone should not leave anything behind. Adapters run it on their own thread, so a caller never blocks on the world.
-     * Bodies another module owns are left alone — that is the whole point of ownership.</p>
+     * <p>A module that leaves while the world keeps running takes its bodies with it: a body is that module's logic
+     * walking around. A world that closes is not a module leaving it — its bodies are world state, they are written to
+     * the save and come back on reload — so session teardown does not call this. Adapters run it on their own thread,
+     * so a caller never blocks on the world. Bodies another module owns are left alone.</p>
      *
-     * @param moduleId the module that is stopping, and the only owner whose bodies are removed
+     * @param moduleId the module that is going away, and the only owner whose bodies are removed
      */
     void withdrawAll(String moduleId);
 }
