@@ -180,7 +180,7 @@ class ServerToolDispatchTest {
         ToolCaller player = ToolCaller.player("p3", false);
         ServerToolDispatch.respond(player, "coop", COOPERATIVE.toString(), "{}");
 
-        assertTrue(ServerToolDispatch.cancel(player.id(), "coop"));
+        assertTrue(cancelledBy(player, "coop"));
         for (int attempt = 0; attempt < 100 && !CooperativeTool.observed.get(); attempt++) {
             Thread.sleep(10);
         }

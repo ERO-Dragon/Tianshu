@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.api.entity;
 
+import com.rheinmetal.tianshu.api.game.ActorStatusPort;
 import com.rheinmetal.tianshu.api.game.BlockInteractPort;
 import com.rheinmetal.tianshu.api.game.BlockMachinePort;
 import com.rheinmetal.tianshu.api.game.BlockPlacePort;
@@ -19,6 +20,11 @@ import java.util.Optional;
  * compiling.</p>
  */
 public interface EntityActions {
+
+    /** Authoritative state reported by this carrier through entity.status. */
+    default Optional<ActorStatusPort> status() {
+        return Optional.empty();
+    }
 
     /** Moving and turning, behind {@code body.move} and {@code body.look}. */
     default Optional<EntityMotionPort> motion() {

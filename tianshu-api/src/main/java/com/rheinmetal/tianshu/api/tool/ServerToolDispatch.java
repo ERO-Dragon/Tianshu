@@ -118,10 +118,6 @@ public final class ServerToolDispatch {
         return true;
     }
 
-    public static boolean cancel(String playerId, String requestId) {
-        return cancel(new Request(ToolCaller.player(playerId, false).identity(), requestId));
-    }
-
     private static boolean cancel(Request key) {
         Reply reply = Reply.failure(key.id(), ToolError.CANCELLED, "the call was cancelled");
         InFlight call;
