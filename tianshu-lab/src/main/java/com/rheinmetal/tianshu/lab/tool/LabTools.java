@@ -28,11 +28,6 @@ public final class LabTools {
     private LabTools() {
     }
 
-    /** The bench's capabilities in registration order. */
-    public static List<TianshuTool<?, ?>> tools() {
-        return List.of(new SummonBodyTool(), new ReleaseBodyTool());
-    }
-
     /**
      * Publishes them under the bench's module id, and declares what the bench consumes.
      *
@@ -47,20 +42,8 @@ public final class LabTools {
         CapabilitySubscriptions.declare(LabModuleRegistration.MOD_ID,
                 CapabilitySubscription.atomicFrom(CapabilitySharing.BASE_PROVIDER));
         CapabilitySubscriptions.declare(PEER_MODULE, CapabilitySubscription.only(CapabilityId.of("minecraft", "entity.move")));
-        for (TianshuTool<?, ?> tool : tools()) {
+        for (TianshuTool<?, ?> tool : List.of(new SummonBodyTool(), new ReleaseBodyTool())) {
             TianshuTools.register(tool, LabModuleRegistration.MOD_ID, CapabilitySharing.ALL);
         }
-    }
-
-    public static boolean registered() {
-        return REGISTERED.get();
-    }
-
-    /** Drops them again; tests only. */
-    public static void unregisterForTests() {
-        tools().forEach(tool -> TianshuTools.unregister(tool.id()));
-        CapabilitySubscriptions.withdraw(PEER_MODULE);
-        CapabilitySubscriptions.withdraw(LabModuleRegistration.MOD_ID);
-        REGISTERED.set(false);
     }
 }
