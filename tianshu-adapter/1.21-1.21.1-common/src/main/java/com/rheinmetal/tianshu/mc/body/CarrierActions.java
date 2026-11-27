@@ -7,11 +7,14 @@ import com.rheinmetal.tianshu.api.entity.EntityItemPort;
 import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
 import com.rheinmetal.tianshu.api.entity.EntityQueryPort;
+import com.rheinmetal.tianshu.api.game.ActorStatus;
+import com.rheinmetal.tianshu.api.game.ActorStatusPort;
 import com.rheinmetal.tianshu.api.game.BlockInteractPort;
 import com.rheinmetal.tianshu.api.game.BlockMachinePort;
 import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.ContainerTransferPort;
 import com.rheinmetal.tianshu.api.game.CraftPort;
+import com.rheinmetal.tianshu.mc.tool.ActorStatusSource;
 import com.rheinmetal.tianshu.mc.tool.AgentItemSource;
 import com.rheinmetal.tianshu.mc.tool.AgentItemUseSource;
 import com.rheinmetal.tianshu.mc.tool.BlockInteractSource;
@@ -21,6 +24,7 @@ import com.rheinmetal.tianshu.mc.tool.BodyQuerySource;
 import com.rheinmetal.tianshu.mc.tool.ContainerTransferSource;
 import com.rheinmetal.tianshu.mc.tool.CraftSource;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.entity.LivingEntity;
 
 import java.util.Optional;
 
@@ -33,6 +37,7 @@ import java.util.Optional;
  */
 public final class CarrierActions implements EntityActions {
 
+    private final ActorStatusPort status;
     private final EntityMotionPort motion;
     private final EntityActionPort action;
     private final EntityItemPort items;
@@ -47,6 +52,11 @@ public final class CarrierActions implements EntityActions {
 
     public CarrierActions(MinecraftServer server, BodyRegistry bodies, ActionPlayerFactory actionPlayers,
                           com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
+        this.status = actor -> server.submit(() -> bodies.state(actor.id())
+                .map(BodyRegistry.BodyState::entity)
+                .filter(LivingEntity.class::isInstance)
+                .map(entity -> ActorStatusSource.snapshot(actor, (LivingEntity) entity))
+                .orElseGet(() -> ActorStatus.failure("that agent body is no longer in the world")));
         this.motion = new AgentMotionSource(server, bodies);
         this.action = new AgentActionSource(server, bodies, actionPlayers);
         this.items = new AgentItemSource(server, bodies);
@@ -58,6 +68,11 @@ public final class CarrierActions implements EntityActions {
         this.machine = new BlockMachineSource(server);
         this.itemUse = new AgentItemUseSource(server, bodies, actionPlayers);
         this.entityUse = new AgentEntityUseSource(server, bodies, actionPlayers);
+    }
+
+    @Override
+    public Optional<ActorStatusPort> status() {
+        return Optional.of(status);
     }
 
     @Override

@@ -1,9 +1,12 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.EntityActions;
+import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.game.ActorStatus;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
-import net.minecraft.core.registries.BuiltInRegistries;
+import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolException;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -11,12 +14,7 @@ import net.minecraft.world.entity.LivingEntity;
 
 import java.util.concurrent.CompletableFuture;
 
-/**
- * The 1.21.1 actor status read: position, dimension, health, hunger, air, fire, water.
- *
- * <p>Read from the living entity rather than from the body registry's cached position: a carrier that walked since the
- * last tick has a stale cached position, and a status read that reports where the body was is worse than no read.</p>
- */
+/** Reads players on the server thread and delegates body status to the registered provider. */
 public final class ActorStatusSource implements ActorStatusPort {
 
     private final MinecraftServer server;
@@ -27,27 +25,27 @@ public final class ActorStatusSource implements ActorStatusPort {
 
     @Override
     public CompletableFuture<ActorStatus> status(ActorRef actor) {
-        CompletableFuture<ActorStatus> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(statusNow(actor)));
-        return result;
+        return server.submit(() -> {
+            if (actor.kind() == ActorRef.Kind.BODY) {
+                return EntityActors.actions(actor.id())
+                        .flatMap(EntityActions::status)
+                        .map(port -> port.status(actor))
+                        .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
+                                "no status handler for this body")));
+            }
+            return CompletableFuture.completedFuture(ToolActors.resolve(server, actor)
+                    .map(holder -> snapshot(actor, holder.living()))
+                    .orElseGet(() -> ActorStatus.failure("the player is not online")));
+        }).thenCompose(result -> result);
     }
 
-    private ActorStatus statusNow(ActorRef actor) {
-        ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
-        if (holder == null) {
-            return ActorStatus.failure(actor.kind() == ActorRef.Kind.BODY
-                    ? "the agent body is not present"
-                    : "the player is not online");
-        }
-        LivingEntity living = holder.living();
-        if (living == null) {
-            return ActorStatus.failure("that agent body is no longer in the world");
-        }
-        ResourceLocation dimension = holder.level().dimension().location();
+    /** Read a live carrier on the server thread. The owning provider decides which entity to expose. */
+    public static ActorStatus snapshot(ActorRef actor, LivingEntity living) {
+        ResourceLocation dimension = living.level().dimension().location();
         return new ActorStatus(
                 actor.id(),
                 actor.kind().name(),
-                dimension == null ? "" : dimension.toString(),
+                dimension.toString(),
                 living.getX(), living.getY(), living.getZ(),
                 living.getYRot(), living.getXRot(),
                 living.getHealth(), living.getMaxHealth(),
