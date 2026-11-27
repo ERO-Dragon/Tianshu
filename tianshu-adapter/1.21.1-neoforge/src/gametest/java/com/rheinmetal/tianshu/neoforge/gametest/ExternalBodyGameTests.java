@@ -24,18 +24,28 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** A content mod can expose just the state of its own living entity. */
 @GameTestHolder(TianshuGameTests.MOD_ID)
 @PrefixGameTestTemplate(false)
 public final class ExternalBodyGameTests {
-    @GameTest(template = "plaza")
+
+    /**
+     * A provider that owns nothing but a live wolf answers {@code entity.status} with that wolf's state.
+     *
+     * <p>The answer is awaited in the test tick rather than taken from the calling thread: the carrier reads its
+     * entity through the server's task queue, so a synchronous read here would either wait on the thread that owes
+     * the answer or throw into it — the first version of this test did exactly that and the run never settled.</p>
+     */
+    @GameTest(template = "plaza", timeoutTicks = 200)
     public void statusFollowsTheProvidersLiveEntity(GameTestHelper helper) {
         Wolf wolf = helper.spawn(EntityType.WOLF, 1, 2, 1);
-        var owner = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
         wolf.setOwnerUUID(owner);
-        var body = new WolfBody(wolf);
-        var args = new JsonObject();
+        wolf.setHealth(3.0F);
+        WolfBody body = new WolfBody(wolf);
+        JsonObject args = new JsonObject();
         args.addProperty("body", body.id());
         Runnable unregister = EntityActors.register(new EntityProvider() {
             @Override
@@ -48,21 +58,38 @@ public final class ExternalBodyGameTests {
                 return resolve(id).map(ignored -> body);
             }
         });
-        try {
-            wolf.setHealth(3);
-            var caller = ToolCaller.player(owner.toString(), false);
-            var reply = TianshuTools.callJson(BodyStatusTool.ID, args, caller, ToolSide.SERVER).getNow(null);
-            if (reply == null || !reply.get("ok").getAsBoolean()
-                    || reply.getAsJsonObject("result").get("health").getAsFloat() != wolf.getHealth()) {
-                helper.fail("expected the external wolf's live health, got " + reply);
+        AtomicReference<JsonObject> answer = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        TianshuTools.callJson(BodyStatusTool.ID, args, ToolCaller.player(owner.toString(), false), ToolSide.SERVER)
+                .whenComplete((envelope, thrown) -> {
+                    if (thrown != null) {
+                        failure.compareAndSet(null, thrown);
+                    }
+                    answer.set(envelope);
+                });
+        helper.succeedWhen(() -> {
+            if (failure.get() != null) {
+                throw new AssertionError("entity.status failed: " + failure.get());
             }
-        } finally {
+            JsonObject reply = answer.get();
+            if (reply == null) {
+                throw new AssertionError("entity.status has not answered yet");
+            }
+            if (!reply.get("ok").getAsBoolean()) {
+                throw new AssertionError("entity.status refused: " + reply);
+            }
+            float reported = reply.getAsJsonObject("result").get("health").getAsFloat();
+            if (reported != wolf.getHealth()) {
+                throw new AssertionError("expected the wolf's live health " + wolf.getHealth() + ", got " + reported);
+            }
             unregister.run();
-        }
-        if (!wolf.isAlive() || EntityActors.resolve(body.id()).isPresent()) {
-            helper.fail("withdrawing the provider must leave the wolf in its own world");
-        }
-        helper.succeed();
+            if (!wolf.isAlive()) {
+                throw new AssertionError("withdrawing the provider must leave the wolf in its own world");
+            }
+            if (EntityActors.resolve(body.id()).isPresent()) {
+                throw new AssertionError("the withdrawn provider still resolves the body");
+            }
+        });
     }
 
     private record WolfBody(Wolf wolf) implements EntityActor, EntityActions {
