@@ -23,6 +23,8 @@ class ServerToolDispatchTest {
     private static final ToolId BLOCKING = ToolId.of("test", "dispatch.blocking");
     private static final ToolId COOPERATIVE = ToolId.of("test", "dispatch.cooperative");
 
+    private final BlockingTool blocking = new BlockingTool();
+
     @BeforeEach
     void setUp() {
         ServerToolDispatch.clear();
@@ -30,7 +32,7 @@ class ServerToolDispatchTest {
         EchoTool.CALLS.set(0);
         TianshuTools.register(new EchoTool());
         TianshuTools.register(new WriteTool());
-        TianshuTools.register(new BlockingTool());
+        TianshuTools.register(blocking);
         TianshuTools.register(new CooperativeTool());
         TianshuTools.setEnabled(WRITE, true);
     }
@@ -65,6 +67,62 @@ class ServerToolDispatchTest {
 
         assertEquals(first.valueJson(), second.valueJson());
         assertEquals(1, EchoTool.CALLS.get(), "a retried request must not run the world change again");
+    }
+
+    @Test
+    void twoPlayersUsingOneModuleHaveIndependentReplayWindows() {
+        ToolCaller first = ToolCaller.agentFor("test", "p1", false, ToolAutonomy.CONSERVATIVE);
+        ToolCaller second = first.actingFor("p2");
+        var one = ServerToolDispatch.respond(first, "same", ECHO.toString(), "{\"text\":\"one\"}").join();
+        var two = ServerToolDispatch.respond(second, "same", ECHO.toString(), "{\"text\":\"two\"}").join();
+
+        assertTrue(one.ok() && two.ok());
+        assertNotEquals(one.valueJson(), two.valueJson());
+        assertEquals(one, ServerToolDispatch.respond(first, "same", ECHO.toString(), "{}").join());
+        assertEquals(2, EchoTool.CALLS.get());
+    }
+
+    @Test
+    void proxyQuotaAndCancellationBelongToTheConnectedPlayer() {
+        ToolCaller first = ToolCaller.agentFor("test", "p1", false, ToolAutonomy.CONSERVATIVE);
+        ToolCaller second = first.actingFor("p2");
+        var running = ServerToolDispatch.respond(first, "same", BLOCKING.toString(), "{}");
+        for (int i = 1; i < ToolConcurrency.MAX_IN_FLIGHT_PER_CALLER; i++) {
+            ServerToolDispatch.respond(first, "block-" + i, BLOCKING.toString(), "{}");
+        }
+        assertEquals(ToolError.BUSY.name(),
+                ServerToolDispatch.respond(first, "extra", BLOCKING.toString(), "{}").join().errorCode());
+        assertFalse(cancelledBy(second, "same"));
+        var other = ServerToolDispatch.respond(second, "same", BLOCKING.toString(), "{}");
+        assertFalse(other.isDone());
+        assertTrue(cancelledBy(first, "same"));
+        assertEquals(ToolError.CANCELLED.name(), running.join().errorCode());
+        assertFalse(other.isDone());
+        assertEquals(running.join(), ServerToolDispatch.respond(first, "same", BLOCKING.toString(), "{}").join());
+        assertTrue(cancelledBy(second, "same"));
+    }
+
+    private static boolean cancelledBy(ToolCaller caller, String target) {
+        JsonObject args = new JsonObject();
+        args.addProperty("requestId", target);
+        var reply = ServerToolDispatch.respond(caller, "cancel", ServerToolDispatch.CANCEL_TOOL_ID, args.toString()).join();
+        return com.google.gson.JsonParser.parseString(reply.valueJson()).getAsJsonObject().get("cancelled").getAsBoolean();
+    }
+
+    @Test
+    void completionFromAClosedWorldCannotReplaceANewWorldsReply() {
+        var caller = ToolCaller.player("p1", false);
+        var abandoned = ServerToolDispatch.respond(caller, "same", BLOCKING.toString(), "{}");
+        var oldWork = blocking.lastInvocation;
+        ServerToolDispatch.clear();
+
+        var current = ServerToolDispatch.respond(caller, "same", BLOCKING.toString(), "{}");
+        oldWork.complete(new Reply());
+        var retry = ServerToolDispatch.respond(caller, "same", BLOCKING.toString(), "{}");
+        assertTrue(abandoned.isCancelled());
+        assertFalse(retry.isDone());
+        blocking.lastInvocation.complete(new Reply());
+        assertEquals(current.join(), retry.join());
     }
 
     @Test
@@ -259,6 +317,8 @@ class ServerToolDispatchTest {
     }
 
     private static final class BlockingTool implements TianshuTool<Args, Reply> {
+        private CompletableFuture<Reply> lastInvocation;
+
         @Override
         public ToolId id() {
             return BLOCKING;
@@ -286,7 +346,8 @@ class ServerToolDispatchTest {
 
         @Override
         public CompletableFuture<Reply> invoke(ToolContext context, Args args) {
-            return new CompletableFuture<>();
+            lastInvocation = new CompletableFuture<>();
+            return lastInvocation;
         }
     }
 

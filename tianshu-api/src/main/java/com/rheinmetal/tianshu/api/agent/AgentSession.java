@@ -144,7 +144,7 @@ public final class AgentSession {
 
     /** Best effort, as documented on {@link ToolCallHandle#cancel}. */
     public boolean cancel(String requestId) {
-        return TianshuTools.cancel(requestId);
+        return side == ToolSide.CLIENT && TianshuTools.cancel(requestId, caller);
     }
 
     /** {@code attributes.enabled} when a tool published one; anything else means "not switched off". */

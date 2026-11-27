@@ -4,7 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
-import com.rheinmetal.tianshu.api.tool.ServerToolChannel;
+import com.rheinmetal.tianshu.api.agent.AgentSession;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCallHandle;
@@ -41,6 +41,8 @@ class ConnectionToolChannelTest {
     private final AtomicReference<JsonElement> lastArgs = new AtomicReference<>();
     private final AtomicReference<ToolId> lastToolId = new AtomicReference<>();
 
+    private final AtomicReference<ToolCaller> lastCaller = new AtomicReference<>();
+
     @BeforeEach
     void setUp() {
         TianshuTools.registerBuiltin(new RemoteTool(REMOTE, ToolCategory.SERVER_READ,
@@ -49,6 +51,7 @@ class ConnectionToolChannelTest {
                 ToolPolicy.forCategory(ToolCategory.SERVER_READ)));
         TianshuRuntimePorts.register(ToolTransport.class, (requestId, id, args, caller, timeoutMillis) -> {
             lastRequestId.set(requestId);
+            lastCaller.set(caller);
             lastToolId.set(id);
             lastArgs.set(args);
         });
@@ -66,13 +69,13 @@ class ConnectionToolChannelTest {
     }
 
     @Test
-    void aCallerChosenRequestIdTravelsToTheServerAndComesBackInTheEnvelope() throws Exception {
+    void aCallerChosenRequestIdIsStableOnRetryAndComesBackInTheEnvelope() throws Exception {
         // The server executes one (caller, requestId) pair once and replays the reply for a short window. That only
         // helps a retrying caller if it can present the same id and learn it — every attempt used to mint a fresh
         // uuid, so a timed-out write was genuinely performed twice when the model tried again.
         ToolCallHandle handle = TianshuTools.callHandled(REMOTE, JsonParser.parseString("{\"text\":\"hi\"}"),
                 ToolCaller.agent(false), ToolSide.CLIENT, "retry-me-1");
-        assertEquals("retry-me-1", lastRequestId.get(), "the id the caller chose must be the one sent");
+        String wireId = lastRequestId.get();
 
         ConnectionToolChannel.complete(lastRequestId.get(), JsonParser.parseString("{\"reply\":\"world\"}"));
 
@@ -80,6 +83,11 @@ class ConnectionToolChannelTest {
         assertTrue(result.get("ok").getAsBoolean(), result.toString());
         assertEquals("retry-me-1", result.get("requestId").getAsString(),
                 "the envelope carries the id so a caller that never saw an answer can retry with it");
+        ToolCallHandle retry = TianshuTools.callHandled(REMOTE, new JsonObject(), ToolCaller.agent(false),
+                ToolSide.CLIENT, handle.requestId());
+        assertEquals(wireId, lastRequestId.get());
+        assertFalse(handle.cancel());
+        assertTrue(retry.cancel());
     }
 
     @Test
@@ -89,7 +97,7 @@ class ConnectionToolChannelTest {
 
         assertTrue(lastRequestId.get().startsWith("tool-"), lastRequestId.get());
         ConnectionToolChannel.complete(lastRequestId.get(), JsonParser.parseString("{\"reply\":\"ok\"}"));
-        assertEquals(lastRequestId.get(), handle.result().get(2, TimeUnit.SECONDS).get("requestId").getAsString());
+        assertEquals(handle.requestId(), handle.result().get(2, TimeUnit.SECONDS).get("requestId").getAsString());
     }
 
     @Test
@@ -158,6 +166,25 @@ class ConnectionToolChannelTest {
         assertEquals("CANCELLED", envelope.get("code").getAsString());
         assertEquals(ToolId.of("minecraft", "tool.cancel"), lastToolId.get(),
                 "the server must be told about the cancel");
+    }
+
+    @Test
+    void sameIdFromTwoCallersRoutesEachReplyAndCancellationToItsOwner() {
+        ToolCaller first = ToolCaller.player("one", false);
+        ToolCaller second = ToolCaller.player("two", false);
+        var args = new JsonObject();
+        var one = TianshuTools.callHandled(REMOTE, args, first, ToolSide.CLIENT, "same");
+        String firstWire = lastRequestId.get();
+        assertFalse(AgentSession.client(second).cancel("same"));
+        var two = TianshuTools.callHandled(REMOTE, args, second, ToolSide.CLIENT, "same");
+        String secondWire = lastRequestId.get();
+        assertTrue(one.cancel());
+        assertEquals(first, lastCaller.get());
+        assertEquals(firstWire, lastArgs.get().getAsJsonObject().get("requestId").getAsString());
+        ConnectionToolChannel.complete(firstWire, new JsonObject());
+        assertFalse(two.result().isDone());
+        ConnectionToolChannel.complete(secondWire, args);
+        assertTrue(two.result().join().get("ok").getAsBoolean());
     }
 
     @Test

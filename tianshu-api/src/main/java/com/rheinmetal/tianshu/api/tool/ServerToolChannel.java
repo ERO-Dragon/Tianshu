@@ -32,14 +32,14 @@ public interface ServerToolChannel {
      */
     CompletableFuture<JsonElement> call(ToolId id, JsonElement args, ToolCaller caller, long timeoutMillis);
 
-    /** Same call with a caller-chosen id, so it can be cancelled later. */
+    /** Same call with a caller-chosen retry id. Cancelling the returned future requests cancellation of that call. */
     default CompletableFuture<JsonElement> call(String requestId, ToolId id, JsonElement args, ToolCaller caller,
                                                 long timeoutMillis) {
         return call(id, args, caller, timeoutMillis);
     }
 
     /** Best effort; true when a pending call was found and failed with {@link ToolError#CANCELLED}. */
-    default boolean cancel(String requestId) {
+    default boolean cancel(String requestId, ToolCaller caller) {
         return false;
     }
 }

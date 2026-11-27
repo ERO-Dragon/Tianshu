@@ -52,6 +52,14 @@ public record ToolCaller(Kind kind, String id, boolean operator, ToolAutonomy au
         }
     }
 
+    /** Stable request ownership across permission or autonomy changes. */
+    public record Identity(Kind kind, String id, String actingFor) {
+    }
+
+    public Identity identity() {
+        return new Identity(kind, id, actingFor);
+    }
+
     /** Whether this call is being made on a player's behalf rather than by the player itself. */
     public boolean actsForAPlayer() {
         return actingFor != null;

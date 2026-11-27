@@ -14,6 +14,7 @@ import com.google.gson.JsonParseException;
 import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.nio.charset.StandardCharsets;
@@ -238,9 +239,7 @@ public final class TianshuTools {
      * The same call, with the request id chosen by the caller.
      *
      * <p>The server executes a {@code (caller, requestId)} pair once and replays the stored reply for a short window
-     * ({@link ServerToolDispatch}). That window was useless to a retrying caller, because every attempt minted a fresh
-     * uuid: a {@code block.place} that timed out was genuinely performed twice when the model tried again. A caller
-     * that may retry now passes the id it used before and gets the original answer instead of a second world write.</p>
+     * ({@link ServerToolDispatch}). Reuse the original handle id to retry the same operation.</p>
      *
      * <p>{@code requestId} is echoed into the envelope, including on failure, so a caller that never saw an answer —
      * a timeout is the case that matters — can still learn which id to present.</p>
@@ -268,12 +267,11 @@ public final class TianshuTools {
                 String effectiveRequestId = requestId == null || requestId.isBlank()
                         ? "tool-" + UUID.randomUUID()
                         : requestId.trim();
-                CompletableFuture<JsonObject> result = channel.call(effectiveRequestId, id, safeArgs, caller,
-                                tool.policy().timeoutMillis())
-                        .handle((value, failure) -> withRequestId(withMetadata(failure == null
+                var pending = channel.call(effectiveRequestId, id, safeArgs, caller, tool.policy().timeoutMillis());
+                var result = pending.handle((value, failure) -> withRequestId(withMetadata(failure == null
                                 ? successEnvelope(value)
                                 : failureEnvelope(translate(failure, id)), started), effectiveRequestId));
-                return new CallResult(effectiveRequestId, result);
+                return new CallResult(effectiveRequestId, result, pending);
             }
             return new CallResult("", executeJson(tool, safeArgs, caller, side, CancellationSignal.NEVER)
                     .thenApply(envelope -> withMetadata(envelope, started)));
@@ -283,15 +281,20 @@ public final class TianshuTools {
     }
 
     /** Cancels an in-flight server call by its id. Best effort, as documented on {@link ToolCallHandle#cancel}. */
-    public static boolean cancel(String requestId) {
+    public static boolean cancel(String requestId, ToolCaller caller) {
         ServerToolChannel channel = serverChannel;
-        return requestId != null && channel != null && channel.cancel(requestId);
+        return requestId != null && channel != null && channel.cancel(requestId, caller);
     }
 
-    private record CallResult(String requestId, CompletableFuture<JsonObject> result) implements ToolCallHandle {
+    private record CallResult(String requestId, CompletableFuture<JsonObject> result,
+                              CompletableFuture<JsonElement> pending) implements ToolCallHandle {
+        private CallResult(String requestId, CompletableFuture<JsonObject> result) {
+            this(requestId, result, null);
+        }
+
         @Override
         public boolean cancel() {
-            return TianshuTools.cancel(requestId);
+            return pending != null && !pending.isDone() && pending.cancel(false);
         }
     }
 
@@ -471,6 +474,9 @@ public final class TianshuTools {
                 ? failure.getCause() : failure;
         if (cause instanceof ToolException toolFailure) {
             return toolFailure;
+        }
+        if (cause instanceof CancellationException) {
+            return new ToolException(ToolError.CANCELLED, "the call was cancelled", cause);
         }
         if (cause instanceof TimeoutException) {
             return new ToolException(ToolError.TIMEOUT, "tool " + id + " did not answer in time", cause);

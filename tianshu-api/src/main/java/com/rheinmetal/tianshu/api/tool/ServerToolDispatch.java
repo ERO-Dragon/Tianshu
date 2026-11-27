@@ -6,9 +6,11 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The server half of the tool channel, independent of the loader and the packet shape.
@@ -17,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * back; parsing, permission, throttling, execution, the envelope and idempotency live here once instead of in 40
  * near-identical handlers.</p>
  *
- * <p>A {@code (player, requestId)} pair is executed once: a retried request returns the same reply for a short
+ * <p>A {@code (caller identity, requestId)} pair is executed once: a retried request returns the same reply for a short
  * window, so a lost answer cannot run a world change twice.</p>
  */
 public final class ServerToolDispatch {
@@ -47,75 +49,92 @@ public final class ServerToolDispatch {
     private record Cached(Reply reply, long nanos) {
     }
 
-    private static final Map<String, Cached> COMPLETED = new ConcurrentHashMap<>();
-    private static final Map<String, CompletableFuture<Reply>> IN_FLIGHT = new ConcurrentHashMap<>();
-    private static final Map<String, CancellationToken> IN_FLIGHT_TOKENS = new ConcurrentHashMap<>();
+    private record Request(ToolCaller.Identity owner, String id) {
+    }
+
+    private static final class InFlight {
+        final CancellationToken token = new CancellationToken();
+        final CompletableFuture<Reply> result = new CompletableFuture<>();
+    }
+
+    private static final LinkedHashMap<Request, Cached> COMPLETED = new LinkedHashMap<>();
+    private static final Map<ToolCaller.Identity, Map<String, InFlight>> IN_FLIGHT = new HashMap<>();
 
     private ServerToolDispatch() {
     }
 
-    public static synchronized CompletableFuture<Reply> respond(ToolCaller caller, String requestId, String toolId,
-                                                               String argsJson) {
+    public static CompletableFuture<Reply> respond(ToolCaller caller, String requestId, String toolId,
+                                                   String argsJson) {
         if (CANCEL_TOOL_ID.equals(toolId)) {
             return CompletableFuture.completedFuture(cancelReply(caller, requestId, argsJson));
         }
         if (CATALOG_TOOL_ID.equals(toolId)) {
             return CompletableFuture.completedFuture(catalogReply(caller, requestId));
         }
-        String key = caller.id() + "|" + (requestId == null ? "" : requestId);
-        Reply replay = completed(key);
-        if (replay != null) {
-            return CompletableFuture.completedFuture(replay);
-        }
-        CompletableFuture<Reply> running = IN_FLIGHT.get(key);
-        if (running != null) {
-            return running;
-        }
-        if (IN_FLIGHT.keySet().stream().filter(existing -> existing.startsWith(caller.id() + "|")).count()
-                >= MAX_IN_FLIGHT_PER_CALLER) {
-            return CompletableFuture.completedFuture(
-                    Reply.failure(requestId, ToolError.BUSY, "too many calls in flight"));
-        }
-        CancellationToken token = new CancellationToken();
-        IN_FLIGHT_TOKENS.put(key, token);
-        CompletableFuture<Reply> future = execute(caller, requestId, toolId, argsJson, token);
-        CompletableFuture<Reply> previous = IN_FLIGHT.putIfAbsent(key, future);
-        if (previous != null) {
-            IN_FLIGHT_TOKENS.remove(key, token);
-            token.cancel();
-            future.cancel(true);
-            return previous;
-        }
-        future.whenComplete((reply, failure) -> {
-            // One critical section: from the retry's point of view a request is either still in flight or already
-            // answered. Removing the in-flight entry first and recording the reply after left a window in which a
-            // retry found neither, and ran the tool a second time.
-            synchronized (ServerToolDispatch.class) {
-                IN_FLIGHT_TOKENS.remove(key, token);
-                if (reply != null) {
-                    remember(key, reply);
-                }
-                IN_FLIGHT.remove(key, future);
+        Request key = new Request(caller.identity(), requestId);
+        InFlight call;
+        synchronized (IN_FLIGHT) {
+            Reply replay = completed(key);
+            if (replay != null) {
+                return CompletableFuture.completedFuture(replay);
             }
+            var calls = IN_FLIGHT.computeIfAbsent(key.owner(), ignored -> new HashMap<>());
+            InFlight running = calls.get(requestId);
+            if (running != null) {
+                return running.result;
+            }
+            if (calls.size() >= MAX_IN_FLIGHT_PER_CALLER) {
+                return CompletableFuture.completedFuture(
+                        Reply.failure(requestId, ToolError.BUSY, "too many calls in flight"));
+            }
+            call = new InFlight();
+            calls.put(requestId, call);
+        }
+        execute(caller, requestId, toolId, argsJson, call.token).whenComplete((reply, failure) -> {
+            Reply answer = failure == null ? reply : Reply.failure(requestId, ToolError.FAILED, describe(failure));
+            synchronized (IN_FLIGHT) {
+                if (!finish(key, call, answer)) {
+                    return;
+                }
+            }
+            call.result.complete(answer);
         });
-        return future;
+        return call.result;
     }
 
-    /**
-     * Best effort: removes the in-flight future and cancels it. A tool already executing on the server thread will
-     * finish before it can observe the cancellation; the client still gets {@link ToolError#CANCELLED} for its wait.
-     */
-    public static synchronized boolean cancel(String playerId, String requestId) {
-        String key = playerId + "|" + (requestId == null ? "" : requestId);
-        CompletableFuture<Reply> running = IN_FLIGHT.remove(key);
-        if (running == null) {
+    /** Under the request lock, publish one terminal answer and release its quota together. */
+    private static boolean finish(Request key, InFlight call, Reply reply) {
+        var calls = IN_FLIGHT.get(key.owner());
+        if (calls == null || !calls.remove(key.id(), call)) {
             return false;
         }
-        CancellationToken token = IN_FLIGHT_TOKENS.remove(key);
-        if (token != null) {
-            token.cancel();
+        if (calls.isEmpty()) {
+            IN_FLIGHT.remove(key.owner());
         }
-        running.cancel(true);
+        COMPLETED.put(key, new Cached(reply, System.nanoTime()));
+        if (COMPLETED.size() > MAX_CACHED_REPLIES) {
+            COMPLETED.remove(COMPLETED.keySet().iterator().next());
+        }
+        return true;
+    }
+
+    public static boolean cancel(String playerId, String requestId) {
+        return cancel(new Request(ToolCaller.player(playerId, false).identity(), requestId));
+    }
+
+    private static boolean cancel(Request key) {
+        Reply reply = Reply.failure(key.id(), ToolError.CANCELLED, "the call was cancelled");
+        InFlight call;
+        synchronized (IN_FLIGHT) {
+            var calls = IN_FLIGHT.get(key.owner());
+            call = calls == null ? null : calls.get(key.id());
+            if (call == null) {
+                return false;
+            }
+            call.token.cancel();
+            finish(key, call, reply);
+        }
+        call.result.complete(reply);
         return true;
     }
 
@@ -140,23 +159,26 @@ public final class ServerToolDispatch {
         } catch (RuntimeException malformed) {
             return Reply.failure(requestId, ToolError.INVALID_ARGS, "malformed cancel arguments");
         }
-        if (!args.isJsonObject() || !args.getAsJsonObject().has("requestId")) {
+        JsonElement target = args.isJsonObject() ? args.getAsJsonObject().get("requestId") : null;
+        if (target == null || !target.isJsonPrimitive() || !target.getAsJsonPrimitive().isString()) {
             return Reply.failure(requestId, ToolError.INVALID_ARGS, "cancel needs a requestId");
         }
-        boolean cancelled = cancel(caller.id(), args.getAsJsonObject().get("requestId").getAsString());
+        boolean cancelled = cancel(new Request(caller.identity(), target.getAsString()));
         JsonObject result = new JsonObject();
         result.addProperty("cancelled", cancelled);
         return Reply.of(requestId, true, result.toString(), "", "");
     }
 
-    /**
-     * Forgets every cached reply. Tests use this; the replay window is not meant to outlive the process, so nothing in
-     * production calls it — the javadoc used to claim a server restart would, and no restart path does.
-     */
+    /** End this server's requests before another world can use the dispatcher. */
     public static void clear() {
-        COMPLETED.clear();
-        IN_FLIGHT.clear();
-        IN_FLIGHT_TOKENS.clear();
+        var abandoned = new ArrayList<InFlight>();
+        synchronized (IN_FLIGHT) {
+            IN_FLIGHT.values().forEach(calls -> abandoned.addAll(calls.values()));
+            abandoned.forEach(call -> call.token.cancel());
+            IN_FLIGHT.clear();
+            COMPLETED.clear();
+        }
+        abandoned.forEach(call -> call.result.cancel(false));
     }
 
     private static CompletableFuture<Reply> execute(ToolCaller caller, String requestId, String toolId,
@@ -222,7 +244,7 @@ public final class ServerToolDispatch {
         return cause.getClass().getSimpleName() + ": " + ToolWireLimits.clamp(firstLine, 200);
     }
 
-    private static Reply completed(String key) {
+    private static Reply completed(Request key) {
         Cached cached = COMPLETED.get(key);
         if (cached == null) {
             return null;
@@ -232,29 +254,5 @@ public final class ServerToolDispatch {
             return null;
         }
         return cached.reply();
-    }
-
-    private static void remember(String key, Reply reply) {
-        COMPLETED.put(key, new Cached(reply, System.nanoTime()));
-        if (COMPLETED.size() > MAX_CACHED_REPLIES) {
-            long now = System.nanoTime();
-            COMPLETED.entrySet().removeIf(entry -> now - entry.getValue().nanos() > REPLAY_WINDOW_NANOS);
-            // Expiry alone is not a cap: a burst of calls inside one replay window leaves every entry live, and the
-            // map grows past the budget it advertises. Evict the oldest until it actually fits.
-            while (COMPLETED.size() > MAX_CACHED_REPLIES) {
-                String oldestKey = null;
-                long oldestAt = Long.MAX_VALUE;
-                for (Map.Entry<String, Cached> entry : COMPLETED.entrySet()) {
-                    if (entry.getValue().nanos() < oldestAt) {
-                        oldestAt = entry.getValue().nanos();
-                        oldestKey = entry.getKey();
-                    }
-                }
-                if (oldestKey == null) {
-                    break;
-                }
-                COMPLETED.remove(oldestKey);
-            }
-        }
     }
 }
