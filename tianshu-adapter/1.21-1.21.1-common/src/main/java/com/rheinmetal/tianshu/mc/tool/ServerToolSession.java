@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.game.WorldLocatePort;
 import com.rheinmetal.tianshu.client.tool.BuiltinServerTools;
+import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
@@ -138,6 +139,7 @@ public final class ServerToolSession {
         server = null;
         catalogue = null;
         if (registrations != null) {
+            ServerToolDispatch.clear();
             if (locate != null) {
                 locate.close();
                 locate = null;
