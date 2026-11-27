@@ -19,20 +19,21 @@ final class BenchBodies {
     private BenchBodies() {
     }
 
-    /** Releases every live body this module owns; does nothing where there is no authoritative registry. */
-    static void sweep() {
+    /** Cleans up abandoned Lab bodies while preserving the current reload fixture. */
+    static void sweep() throws Exception {
         EntitySpawnPort port = TianshuRuntimePorts.find(EntitySpawnPort.class).orElse(null);
         if (port == null) {
             return;
         }
-        for (EntityActor body : EntityActors.list()) {
-            if (LabModuleRegistration.MOD_ID.equals(body.ownerModule())) {
-                try {
-                    port.release(LabModuleRegistration.MOD_ID, body.id());
-                } catch (RuntimeException alreadyGone) {
-                    // Released by an earlier sweep, or gone with the world; the next one will not see it either.
-                }
-            }
+        if ("persist-check".equalsIgnoreCase(System.getProperty("tianshu.lab.acceptance", "").trim())) {
+            return;
+        }
+        String underTest = PersistedBody.recorded().orElse(null);
+        var abandoned = AcceptanceEnvironment.readServer(() -> EntityActors.list().stream()
+                .filter(body -> LabModuleRegistration.MOD_ID.equals(body.ownerModule()))
+                .map(EntityActor::id).filter(id -> !id.equals(underTest)).toList());
+        for (String id : abandoned) {
+            port.release(LabModuleRegistration.MOD_ID, id).get(5, java.util.concurrent.TimeUnit.SECONDS);
         }
     }
 }

@@ -43,8 +43,13 @@ public final class AcceptanceRunner {
      * gets two runs, which is worse than slow: the probes would collide.</p>
      */
     public AcceptanceReport runAll(java.util.function.Consumer<AcceptanceOutcome> progress) {
-        BenchBodies.sweep();
         List<AcceptanceOutcome> outcomes = new ArrayList<>(cases.size());
+        try {
+            BenchBodies.sweep();
+        } catch (Exception failure) {
+            outcomes.add(AcceptanceOutcome.fail("bench.cleanup", "clean up bodies from previous runs", describe(failure)));
+            return new AcceptanceReport(Instant.now().toString(), List.copyOf(outcomes), false);
+        }
         boolean selfCheckSeen = false;
         boolean selfCheckHeld = false;
         for (AcceptanceCase acceptanceCase : cases) {

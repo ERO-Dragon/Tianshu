@@ -30,6 +30,8 @@ import com.rheinmetal.tianshu.api.tool.ToolSpec;
 
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.game.ActorStatus;
+import com.rheinmetal.tianshu.api.game.ActorStatusPort;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
@@ -1558,13 +1560,13 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.fail(id, title, "the spawn was refused: " + reasonOf(refused));
             }
             try {
-                EntityActions actions = EntityActors.actions(actor.id()).orElse(null);
-                EntityMotionPort motion = actions == null ? null : actions.motion().orElse(null);
+                EntityMotionPort motion = AcceptanceEnvironment.readServer(() ->
+                        EntityActors.actions(actor.id()).flatMap(EntityActions::motion).orElse(null));
                 if (motion == null) {
                     return AcceptanceOutcome.fail(id, title, "the spawned carrier offers no motion port");
                 }
                 ActorRef actorRef = ActorRef.body(actor.id(), false);
-                ActorPosition start = actor.position();
+                ActorPosition start = AcceptanceEnvironment.readServer(actor::position);
                 ActorPosition target = new ActorPosition(start.dimension(),
                         start.x() + 2.0D, start.y(), start.z());
                 MoveResult moved;
@@ -1578,11 +1580,12 @@ public final class LabAcceptanceCases {
                     return AcceptanceOutcome.fail(id, title,
                             "the move ended as " + moved.outcome() + ": " + moved.detail());
                 }
-                EntityActor after = EntityActors.resolve(actor.id()).orElse(null);
+                ActorPosition after = AcceptanceEnvironment.readServer(() ->
+                        EntityActors.resolve(actor.id()).map(EntityActor::position).orElse(null));
                 if (after == null) {
                     return AcceptanceOutcome.fail(id, title, "the body is no longer resolvable after moving");
                 }
-                double travelled = Math.abs(after.position().x() - start.x());
+                double travelled = Math.abs(after.x() - start.x());
                 if (travelled < 1.0D) {
                     return AcceptanceOutcome.fail(id, title,
                             "the port reported " + moved.outcome() + " but the carrier moved " + travelled + " blocks");
@@ -1728,8 +1731,8 @@ public final class LabAcceptanceCases {
             try {
                 // The ownership rule itself, asked directly: a tool call would first have to pass visibility, which is
                 // a different rule, and testing one rule through another is how a case starts asserting the wrong thing.
-                Optional<ToolException> stranger = EntityActors.checkAccess(
-                        ToolCaller.agent("unrelated.module", false, ToolAutonomy.CONSERVATIVE), bodyId);
+                Optional<ToolException> stranger = AcceptanceEnvironment.readServer(() -> EntityActors.checkAccess(
+                        ToolCaller.agent("unrelated.module", false, ToolAutonomy.CONSERVATIVE), bodyId));
                 if (stranger.isEmpty()) {
                     return AcceptanceOutcome.fail(id, title, "an unrelated module was allowed to drive " + bodyId);
                 }
@@ -1737,7 +1740,7 @@ public final class LabAcceptanceCases {
                     return AcceptanceOutcome.fail(id, title, "the refusal named something else: "
                             + stranger.get().getMessage());
                 }
-                Optional<ToolException> own = EntityActors.checkAccess(owner, bodyId);
+                Optional<ToolException> own = AcceptanceEnvironment.readServer(() -> EntityActors.checkAccess(owner, bodyId));
                 if (own.isPresent()) {
                     return AcceptanceOutcome.fail(id, title, "the owner was refused its own body: "
                             + own.get().getMessage());
@@ -1787,7 +1790,7 @@ public final class LabAcceptanceCases {
                     return AcceptanceOutcome.fail(id, title,
                             "the body was attributed to '" + actor.ownerModule() + "' instead of the asking module");
                 }
-                if (EntityActors.resolve(actor.id()).isEmpty()) {
+                if (AcceptanceEnvironment.readServer(() -> EntityActors.resolve(actor.id()).isEmpty())) {
                     return AcceptanceOutcome.fail(id, title,
                             "the spawned body is not resolvable through the provider registry");
                 }
@@ -1799,7 +1802,7 @@ public final class LabAcceptanceCases {
                                     + ": " + foreign);
                 }
                 port.release(LabModuleRegistration.MOD_ID, actor.id()).get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                if (EntityActors.resolve(actor.id()).isPresent()) {
+                if (AcceptanceEnvironment.readServer(() -> EntityActors.resolve(actor.id()).isPresent())) {
                     return AcceptanceOutcome.fail(id, title, "the released body is still resolvable");
                 }
                 return AcceptanceOutcome.pass(id, title,
@@ -2211,13 +2214,10 @@ public final class LabAcceptanceCases {
         });
     }
 
-    /**
-     * A module's body is still there after the world has been saved and loaded again.
-     *
-     * <p>Two runs, because the thing under test is the file on disk: the first one spawns a body and writes its id to
-     * {@code tianshu-lab/persisted-body.txt}, the second one finds that id at session start or fails. A body that only
-     * lives as long as the process would pass every other case and fail this one.</p>
-     */
+    /** How long a reloaded body has to show up before the case calls it missing, and how often it looks. */
+    private static final long RELOAD_WAIT_MILLIS = 15_000L;
+    private static final long RELOAD_POLL_MILLIS = 250L;
+
     /**
      * A module's body is still there after the world has been saved and loaded again.
      *
@@ -2226,6 +2226,11 @@ public final class LabAcceptanceCases {
      * and looks for it. Nothing else runs the procedure, because the record would otherwise be read by an unrelated
      * later run — a body in one world is not evidence about another, and a marker that outlives its run turns that
      * mismatch into a false failure.</p>
+     *
+     * <p>The carrier is a world entity and comes back with its chunk, which can be after this case starts, so the
+     * second run waits for it instead of looking once: not-attached-yet and lost are different answers, and only the
+     * second one is a failure. The marker survives a failure for the same reason — a lost marker turns the next
+     * attempt into a skip.</p>
      */
     private static AcceptanceCase aBodyComesBackAfterTheWorldReloads() {
         final String id = "ACC-BDY-8";
@@ -2233,22 +2238,22 @@ public final class LabAcceptanceCases {
         return AcceptanceCase.of(id, title, () -> {
             String mode = String.valueOf(System.getProperty("tianshu.lab.acceptance", "")).trim().toLowerCase(
                     java.util.Locale.ROOT);
-            java.nio.file.Path marker = java.nio.file.Path.of("tianshu-lab", "persisted-body.txt");
             try {
                 if (mode.equals("persist-check")) {
-                    if (!java.nio.file.Files.isRegularFile(marker)) {
-                        return AcceptanceOutcome.skip(id, title,
-                                "no body was recorded: run with =persist and save the world first");
+                    String bodyId = PersistedBody.recorded().orElseThrow(() -> new IOException(
+                            "Missing body marker: run persist and save the world before persist-check"));
+                    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RELOAD_WAIT_MILLIS);
+                    while (!AcceptanceEnvironment.readServer(() -> EntityActors.resolve(bodyId).isPresent())) {
+                        if (System.nanoTime() >= deadline) {
+                            return AcceptanceOutcome.fail(id, title, "timed out waiting for carrier " + bodyId);
+                        }
+                        Thread.sleep(RELOAD_POLL_MILLIS);
                     }
-                    String bodyId = java.nio.file.Files.readString(marker).trim();
-                    java.nio.file.Files.deleteIfExists(marker);
-                    boolean present = EntityActors.list().stream().anyMatch(body -> body.id().equals(bodyId));
-                    if (!present) {
-                        return AcceptanceOutcome.fail(id, title,
-                                "body " + bodyId + " was written to the save but is gone after the reload");
-                    }
-                    TianshuRuntimePorts.find(EntitySpawnPort.class).ifPresent(port -> releaseQuietly(port, bodyId));
-                    return AcceptanceOutcome.pass(id, title, "body " + bodyId + " came back from the save");
+                    verifyReloadHeading(bodyId);
+                    TianshuRuntimePorts.find(EntitySpawnPort.class).orElseThrow()
+                            .release(LabModuleRegistration.MOD_ID, bodyId).get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    PersistedBody.forget();
+                    return AcceptanceOutcome.pass(id, title, "original carrier " + bodyId + " retained its rotation");
                 }
                 if (!mode.equals("persist")) {
                     return AcceptanceOutcome.skip(id, title,
@@ -2267,14 +2272,36 @@ public final class LabAcceptanceCases {
                 EntityActor actor = port.spawn(LabModuleRegistration.MOD_ID, DECLARED_BODY_TYPE,
                                 new ActorPosition(pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()), false)
                         .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                java.nio.file.Files.createDirectories(marker.getParent());
-                java.nio.file.Files.writeString(marker, actor.id());
+                try {
+                    // Facing east gives this stationary fixture a non-default yaw in vanilla entity NBT.
+                    var motion = AcceptanceEnvironment.readServer(() -> EntityActors.actions(actor.id())
+                            .flatMap(EntityActions::motion).orElseThrow());
+                    var look = motion.look(ActorRef.body(actor.id(), false),
+                            new ActorPosition(pose.dimensionId(), pose.x() + 8, pose.y() + 1, pose.z()))
+                            .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    if (look.outcome() != ActionOutcome.DONE) {
+                        throw new IllegalStateException("unable to set carrier rotation: " + look);
+                    }
+                    verifyReloadHeading(actor.id());
+                    PersistedBody.remember(actor.id());
+                } catch (Exception failure) {
+                    releaseQuietly(port, actor.id());
+                    throw failure;
+                }
                 return AcceptanceOutcome.skip(id, title, "spawned " + actor.id() + " in " + pose.dimensionId()
                         + "; save the world, then run again with =persist-check");
             } catch (Exception failed) {
                 return AcceptanceOutcome.fail(id, title, reasonOf(failed));
             }
         });
+    }
+
+    private static void verifyReloadHeading(String bodyId) throws Exception {
+        ActorStatus status = TianshuRuntimePorts.find(ActorStatusPort.class).orElseThrow()
+                .status(ActorRef.body(bodyId, false)).get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        if (!status.read() || !Float.isFinite(status.yaw()) || Math.abs(Math.IEEEremainder(status.yaw() + 90, 360)) > 1) {
+            throw new IllegalStateException("expected original east-facing carrier " + bodyId + ", got " + status);
+        }
     }
 
     /**

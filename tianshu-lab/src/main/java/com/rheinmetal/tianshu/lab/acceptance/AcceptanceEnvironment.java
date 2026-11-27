@@ -1,11 +1,16 @@
 package com.rheinmetal.tianshu.lab.acceptance;
 
+import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
+import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.client.host.ClientScheduler;
 import com.rheinmetal.tianshu.client.host.game.ClientGameContextPort;
 import com.rheinmetal.tianshu.lab.LabHostTrace;
 import com.rheinmetal.tianshu.protocol.runtime.ModuleRuntimeAccess;
 
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * The live handles a case needs but that only the module runtime can supply.
@@ -61,6 +66,19 @@ public final class AcceptanceEnvironment {
             throw new IllegalStateException("client scheduler is unavailable");
         }
         return clientScheduler.supply(() -> read.apply(context)).join();
+    }
+
+    /** Runs a provider read on the server thread. Call only from the bench worker. */
+    static <T> T readServer(Supplier<T> read) throws Exception {
+        var ticks = TianshuRuntimePorts.find(ServerTickPort.class).orElseThrow();
+        var task = new FutureTask<T>(read::get);
+        Runnable cancel = ticks.onNextTick(task);
+        try {
+            return task.get(5, TimeUnit.SECONDS);
+        } finally {
+            task.cancel(false);
+            cancel.run();
+        }
     }
 
     private record Binding(ModuleRuntimeAccess runtime, ClientGameContextPort gameContext,
