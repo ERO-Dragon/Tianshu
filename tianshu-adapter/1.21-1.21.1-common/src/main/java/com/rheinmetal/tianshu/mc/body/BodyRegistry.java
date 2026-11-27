@@ -308,14 +308,26 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             identity = BodyIdentity.borrowed(actionPlayers);
         }
         entity.moveTo(at.x, at.y, at.z, yaw, pitch);
+        if (entity instanceof net.minecraft.world.entity.Mob mob) {
+            // A body is an NPC the world keeps, not a mob that wandered in: nothing about distance or idleness may
+            // decide it stops existing. This is what a maid-style carrier does, and it is also the only thing that
+            // keeps vanilla's despawn pass from touching a body while it stands still.
+            mob.setPersistenceRequired();
+        }
         if (!level.addFreshEntity(entity)) {
             throw BodyFailure.SPAWN_FAILED.exception();
         }
         Container inventory = kind == BodyKind.MARKER ? null : new SimpleContainer(INVENTORY_SIZE);
-        BodyState state = new BodyState(entity.getUUID(), kind, inventory, playerOwner, ownerModule,
-                operator, entity, identity, level.dimension().location().toString(), entity.position());
+        BodyState state = new BodyState(entity.getUUID(), kind, carrierTokenOf(entity), inventory, playerOwner,
+                ownerModule, operator, entity, identity, level.dimension().location().toString(), entity.position());
         bodies.put(state.id(), state);
         return view(state);
+    }
+
+    /** Registry id shared by the saved record and its live entity. */
+    private static String carrierTokenOf(Entity entity) {
+        ResourceLocation key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+        return key == null ? "" : key.toString();
     }
 
     /** Removes the carrier from the world; returns false when the id is not a live body. */
@@ -421,7 +433,11 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         return matches(state, found) ? found : null;
     }
 
-    static boolean matches(BodyKind kind, boolean playerLike, Entity entity) {
+    static boolean matches(BodyKind kind, String carrierToken, boolean playerLike, Entity entity) {
+        if (entity == null || entity.isRemoved()
+                || (!carrierToken.isEmpty() && !carrierToken.equals(carrierTokenOf(entity)))) {
+            return false;
+        }
         if (playerLike) {
             return entity instanceof ServerPlayer;
         }
@@ -433,7 +449,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     private static boolean matches(BodyState state, Entity found) {
-        return found != null && !found.isRemoved() && matches(state.kind(), state.identity().playerLike(), found);
+        return matches(state.kind(), state.carrierToken(), state.identity().playerLike(), found);
     }
 
     /** Puts a body back after a restart; its entity already exists in the world. */
@@ -678,9 +694,10 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * inventory and a set of permissions. Dropping that record because the entity was not there yet is how a body's
      * belongings disappeared on the next save.</p>
      */
-    public BodyState restored(UUID id, BodyKind kind, Container inventory, UUID owner, String ownerModule, boolean operator, Entity entity,
-                              String dimensionId, Vec3 position, boolean playerLike) {
-        return new BodyState(id, kind, inventory, owner, ownerModule, operator, entity,
+    public BodyState restored(UUID id, BodyKind kind, String carrierToken, Container inventory, UUID owner,
+                              String ownerModule, boolean operator, Entity entity, String dimensionId, Vec3 position,
+                              boolean playerLike) {
+        return new BodyState(id, kind, carrierToken, inventory, owner, ownerModule, operator, entity,
                 playerLike ? BodyIdentity.playerBacked() : BodyIdentity.borrowed(actionPlayers),
                 dimensionId, position);
     }
@@ -696,6 +713,8 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
         private final UUID id;
         private final BodyKind kind;
+        /** Empty for legacy records until Minecraft loads their original carrier. */
+        private String carrierToken;
         private final Container storedInventory;
         private final UUID owner;
         private final String ownerModule;
@@ -705,10 +724,11 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         private volatile String dimensionId;
         private volatile Vec3 lastPosition;
 
-        BodyState(UUID id, BodyKind kind, Container inventory, UUID owner, String ownerModule, boolean operator, Entity entity,
-                  BodyIdentity identity, String dimensionId, Vec3 position) {
+        BodyState(UUID id, BodyKind kind, String carrierToken, Container inventory, UUID owner, String ownerModule,
+                  boolean operator, Entity entity, BodyIdentity identity, String dimensionId, Vec3 position) {
             this.id = id;
             this.kind = kind;
+            this.carrierToken = carrierToken;
             this.storedInventory = inventory;
             this.owner = owner;
             this.ownerModule = ownerModule;
@@ -725,6 +745,10 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
         public BodyKind kind() {
             return kind;
+        }
+
+        public String carrierToken() {
+            return carrierToken;
         }
 
         public Container inventory() {
@@ -788,6 +812,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
             if (identity.playerLike() && storedInventory != null && candidate instanceof ServerPlayer player) {
                 copyMainSlots(storedInventory, player.getInventory());
+            }
+            if (carrierToken.isEmpty()) {
+                carrierToken = carrierTokenOf(candidate);
             }
             this.entity = candidate;
             this.dimensionId = candidate.level().dimension().location().toString();

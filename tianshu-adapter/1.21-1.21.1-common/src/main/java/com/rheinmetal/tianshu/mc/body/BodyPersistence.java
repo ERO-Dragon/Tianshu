@@ -35,7 +35,7 @@ public final class BodyPersistence {
 
     private static final LogSink LOGGER = LogSink.SYSTEM;
     private static final String FILE = "tianshu_bodies.nbt";
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private static final int SAVE_INTERVAL_TICKS = 6000;
     private static final int MAIN_SLOTS = 36;
 
@@ -68,6 +68,7 @@ public final class BodyPersistence {
             CompoundTag tag = new CompoundTag();
             tag.putUUID("id", state.id());
             tag.putString("kind", state.kind().token());
+            tag.putString("carrier", state.carrierToken());
             if (state.owner() != null) {
                 tag.putUUID("owner", state.owner());
             }
@@ -177,7 +178,12 @@ public final class BodyPersistence {
         }
         Entity entity = find(server, id);
         boolean playerLike = tag.getBoolean("playerLike");
-        if (entity != null && !BodyRegistry.matches(kind.get(), playerLike, entity)) {
+        // Early records stored only the shape. Learn their exact type when the original UUID loads.
+        String carrier = tag.getString("carrier");
+        if (BodyKind.parse(carrier).isPresent()) {
+            carrier = "";
+        }
+        if (!BodyRegistry.matches(kind.get(), carrier, playerLike, entity)) {
             entity = null;
         }
         Container inventory = kind.get() == BodyKind.MARKER ? null : new SimpleContainer(MAIN_SLOTS);
@@ -197,7 +203,7 @@ public final class BodyPersistence {
         net.minecraft.world.phys.Vec3 position = tag.contains("x")
                 ? new net.minecraft.world.phys.Vec3(tag.getDouble("x"), tag.getDouble("y"), tag.getDouble("z"))
                 : (entity == null ? net.minecraft.world.phys.Vec3.ZERO : entity.position());
-        bodies.restore(bodies.restored(id, kind.get(), inventory, tag.hasUUID("owner") ? tag.getUUID("owner") : null,
+        bodies.restore(bodies.restored(id, kind.get(), carrier, inventory, tag.hasUUID("owner") ? tag.getUUID("owner") : null,
                 tag.getString("ownerModule"), tag.getBoolean("operator"), entity, dimension, position, playerLike), tag.contains("activeSlot") ? tag.getInt("activeSlot") : -1);
         ListTag equipment = tag.getList("equipment", Tag.TAG_COMPOUND);
         for (int index = 0; index < equipment.size(); index++) {
