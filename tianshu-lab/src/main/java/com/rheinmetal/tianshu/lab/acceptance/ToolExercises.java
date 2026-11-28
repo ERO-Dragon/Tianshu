@@ -505,8 +505,15 @@ final class ToolExercises {
      * <p>Empty today: the bench's reference workflow is exercised like any other entry now that it declares inputs —
      * calling it is what proves the arguments reach its nodes and its declared outputs come back.</p>
      */
+    /**
+     * Tools that exist but have no example here, each with the reason.
+     *
+     * <p>The reference workflow is one: running it would mine the fixture the other examples stand on. Its nodes are
+     * exercised one by one instead, so the workflow entry point is the only part this surface does not call.</p>
+     */
     static Map<ToolId, String> notPartOfTheSurface() {
-        return Map.of();
+        return Map.of(ToolId.of(LabModuleRegistration.MOD_ID, "workflow.gather"),
+                "the bench reference plan mines, which would disturb the fixture; its nodes are exercised one by one");
     }
 
     private static void bodyReads(Map<ToolId, Exercise> examples) {
@@ -1534,6 +1541,9 @@ final class ToolExercises {
         JsonObject target() throws Exception {
             ActorPosition at = bodyPosition(bodyId);
             BlockSpot destination = Math.hypot(at.x() - start.x() - 0.5, at.z() - start.z() - 0.5) <= MoveOptions.DEFAULT.arriveRadius() ? end : start;
+            // Exact world coordinates: the centre of the block the body should stand in. The tool used to declare its
+            // coordinates as ints, which silently turned -1.5 into -1 and walked to a different block than the one the
+            // caller measured against.
             return args("x", destination.x() + 0.5, "y", destination.y(), "z", destination.z() + 0.5, "mode", "walk");
         }
     }
