@@ -102,7 +102,14 @@ public final class AgentMotionSource implements EntityMotionPort {
         double arriveRadius = Math.max(0.5D, options.arriveRadius());
         double arriveSquared = arriveRadius * arriveRadius;
         if (walker.position().distanceToSqr(target.x(), target.y(), target.z()) <= arriveSquared) {
-            result.complete(new MoveResult(ActionOutcome.DONE, here, "walked"));
+            // "Already there" still has to be true when the answer is written: a body that was mid-path when the call
+            // arrived keeps walking and the caller reads it somewhere else. Settle it, then measure again.
+            stopMotion(walker);
+            double settled = Math.sqrt(walker.position().distanceToSqr(target.x(), target.y(), target.z()));
+            result.complete(new MoveResult(settled <= arriveRadius ? ActionOutcome.DONE : ActionOutcome.REJECTED,
+                    new ActorPosition(body.level().dimension().location().toString(),
+                            walker.getX(), walker.getY(), walker.getZ()),
+                    settled <= arriveRadius ? "walked" : "the body moved off the target before the answer"));
             return;
         }
         PathNavigation navigation = walker.getNavigation();
@@ -178,16 +185,35 @@ public final class AgentMotionSource implements EntityMotionPort {
             }
 
             private void finish(ActionOutcome outcome, String detail) {
-                // Report where the walk judged itself to be, not where the registry last saw it: the registered state
-                // refreshes on its own schedule, so a caller comparing the answer with the arrival radius would
-                // otherwise be told about a position the walk never stood at.
-                result.complete(new MoveResult(outcome,
+                // The answer and the world have to agree at the moment of answering. Two things broke that:
+                // the reported position came from the registry (fixed below by measuring the walker), and the body kept
+                // being pushed toward the target after the outcome was decided — `navigation.stop()` only ran when the
+                // action closed, so a caller reading the body right afterwards saw where it had drifted to, not where
+                // the walk stopped. So: stop the motion the walk started, then measure, and refuse to call an arrival an
+                // arrival that cannot be measured now.
+                stopMotion(walker);
+                double distance = Math.sqrt(walker.position().distanceToSqr(target.x(), target.y(), target.z()));
+                ActionOutcome settled = outcome;
+                String why = detail;
+                if (outcome == ActionOutcome.DONE && distance > arriveRadius) {
+                    settled = ActionOutcome.REJECTED;
+                    why = "stopped " + String.format(java.util.Locale.ROOT, "%.2f", distance)
+                            + " blocks short of the target";
+                }
+                result.complete(new MoveResult(settled,
                         new ActorPosition(body.level().dimension().location().toString(),
                                 walker.getX(), walker.getY(), walker.getZ()),
-                        detail));
+                        why));
             }
         };
         result.next(ticks, step);
+    }
+
+    /** Stops whatever is still moving the body, so the answer is measured on a body that has settled. */
+    private static void stopMotion(PathfinderMob walker) {
+        walker.getNavigation().stop();
+        walker.getMoveControl().setWantedPosition(walker.getX(), walker.getY(), walker.getZ(), 0.0D);
+        walker.setDeltaMovement(Vec3.ZERO);
     }
 
     private ActionResult lookNow(ActorRef actor, ActorPosition target) {
