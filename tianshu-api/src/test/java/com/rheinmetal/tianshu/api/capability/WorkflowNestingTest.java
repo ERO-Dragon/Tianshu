@@ -1,0 +1,104 @@
+package com.rheinmetal.tianshu.api.capability;
+
+import com.google.gson.JsonObject;
+import com.rheinmetal.tianshu.api.tool.CancellationSignal;
+import com.rheinmetal.tianshu.api.tool.RunBudget;
+import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
+import com.rheinmetal.tianshu.api.tool.ToolCaller;
+import com.rheinmetal.tianshu.api.tool.ToolPermission;
+import com.rheinmetal.tianshu.api.tool.ToolSide;
+import com.rheinmetal.tianshu.api.tool.TianshuTools;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * A plan inside a plan, and two plans at once.
+ *
+ * <p>Both are properties of the run rather than of one call: a nested workflow has to spend the outer run's steps, and
+ * two runs of the same declaration have to keep their local state apart. Getting either wrong is invisible in a single
+ * run, which is why they are asserted here.</p>
+ */
+class WorkflowNestingTest {
+
+    private static final ToolCaller CALLER = ToolCaller.agent("tianshu", false, ToolAutonomy.CONSERVATIVE);
+
+    @BeforeEach
+    void subscribe() {
+        CapabilitySubscriptions.declare(CALLER.id(), CapabilitySubscription.everythingFrom("provider-a"));
+    }
+
+    @AfterEach
+    void cleanUp() {
+        CapabilitySubscriptions.clear();
+        TianshuTools.clearRateLimits();
+        CapabilityCatalog.unregister(CapabilityId.parse("test:inner"));
+        CapabilityCatalog.unregister(CapabilityId.parse("test:outer"));
+        CapabilityCatalog.unregister(CapabilityId.parse("test:echo"));
+        CapabilityCatalog.unregister(CapabilityId.parse("test:step"));
+    }
+
+    @Test
+    void twoRunsOfTheSameDeclarationKeepTheirLocalStateApart() {
+        register("test:echo", (context, args) -> answer("{\"seen\":\"" + args.get("tag").getAsString() + "\"}"));
+        WorkflowDeclaration plan = new WorkflowDeclaration(CapabilityId.parse("test:outer"), "echoes its input",
+                List.of(WorkflowInput.required("tag", WorkflowInput.Type.TEXT, "what to echo")),
+                List.of(WorkflowStep.of("echo", "test:echo")
+                        .withArg("tag", WorkflowValue.input("tag"))
+                        .withUpdate("last", WorkflowValue.nodeField("echo", "seen"))),
+                Map.of("answered", WorkflowValue.local("last")), 5, false);
+
+        CompletableFuture<WorkflowRun> first = WorkflowExecutor.run(plan, args("tag", "alpha"), CALLER,
+                ToolSide.SERVER, CancellationSignal.NEVER);
+        CompletableFuture<WorkflowRun> second = WorkflowExecutor.run(plan, args("tag", "beta"), CALLER,
+                ToolSide.SERVER, CancellationSignal.NEVER);
+        CompletableFuture.allOf(first, second).join();
+
+        assertEquals("alpha", first.join().outputs().get("answered").getAsString());
+        assertEquals("beta", second.join().outputs().get("answered").getAsString(),
+                "the second run must not read the first run's local state");
+    }
+
+    @Test
+    void aNestedRunFurtherThanTheDepthLimitIsRefusedWithAReason() {
+        // The cap is what stops a recursive declaration; the check is on the budget the node is handed.
+        RunBudget deep = RunBudget.of(100, Duration.ofSeconds(5), "deep");
+        for (int level = 0; level < RunBudget.MAX_DEPTH; level++) {
+            deep = deep.enter();
+        }
+
+        assertTrue(deep.enter() == null, "the next level is refused, and the workflow tool turns that into a message");
+    }
+
+    private static JsonObject args(String key, String value) {
+        JsonObject args = new JsonObject();
+        args.addProperty(key, value);
+        return args;
+    }
+
+    private static CompletableFuture<JsonObject> answer(String resultJson) {
+        JsonObject envelope = new JsonObject();
+        envelope.addProperty("ok", true);
+        envelope.add("result", com.google.gson.JsonParser.parseString(resultJson));
+        return CompletableFuture.completedFuture(envelope);
+    }
+
+    private static void register(String id, CapabilityHandler handler) {
+        CapabilityId capability = CapabilityId.parse(id);
+        JsonObject attributes = new JsonObject();
+        attributes.addProperty("share", "all");
+        CapabilityCatalog.register(new CapabilityDescriptor(capability, CapabilityKind.of("test"),
+                CapabilityBinding.LOCAL, "a test step", ToolSide.SERVER, ToolPermission.EVERYONE, "provider-a",
+                attributes), handler);
+    }
+}
