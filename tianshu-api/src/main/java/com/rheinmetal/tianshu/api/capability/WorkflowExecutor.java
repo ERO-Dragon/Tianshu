@@ -89,11 +89,15 @@ public final class WorkflowExecutor {
         } catch (WorkflowBinder.BindingException refused) {
             return CompletableFuture.completedFuture(WorkflowRun.rejected(plan.id(), total, refused.getMessage()));
         }
-        return course.from(0, 0).thenApply(progress -> progress.outcome() != null
-                ? progress.outcome()
-                : WorkflowRun.finished(plan.id(), progress.executed(), total,
-                        WorkflowBinder.outputs(plan, course.state),
-                        List.copyOf(course.records)));
+        // The trace is released however the run ends: a watch that keeps asking the world questions after the run
+        // answered is a leak, and the caller never sees the object that owns it.
+        return course.from(0, 0)
+                .thenApply(progress -> progress.outcome() != null
+                        ? progress.outcome()
+                        : WorkflowRun.finished(plan.id(), progress.executed(), total,
+                                WorkflowBinder.outputs(plan, course.state),
+                                List.copyOf(course.records)))
+                .whenComplete((outcome, error) -> course.release());
     }
 
     /**
@@ -123,6 +127,7 @@ public final class WorkflowExecutor {
         private final List<WorkflowRun.StepRecord> records;
         private final int total;
         private final Map<String, Integer> indexByName = new HashMap<>();
+        private volatile Runnable pendingTick;
 
         Run(WorkflowDeclaration plan, ToolCaller caller, ToolSide side, CancellationSignal stop, RunBudget budget,
             WorkflowRunState state, List<WorkflowRun.StepRecord> records, int total) {
@@ -229,9 +234,11 @@ public final class WorkflowExecutor {
                         }
                         try {
                             if (leftEarly != null && leftEarly.join()) {
-                                // The node was asked to stop; the run goes where the plan said, and the trace says so.
+                                // The node was asked to stop; the run goes where the plan said. Its own record stays
+                                // as it is — that is what it answered — and this one says what the run decided.
                                 records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), true,
-                                        "watched: left the node early"));
+                                        "watched: asked to stop, the run went where the plan said",
+                                        WorkflowRun.Exit.INTERRUPTED));
                                 return from(node.skipTo().isEmpty() ? -1 : indexByName.get(node.skipTo()),
                                         progress.executed());
                             }
@@ -297,6 +304,20 @@ public final class WorkflowExecutor {
                 }
             };
             heartbeat.onNextTick(tick);
+        }
+
+        /** Keeps the one outstanding tick, so leaving the run can cancel it instead of letting it fire. */
+        private void schedule(ServerTickPort heartbeat, Runnable tick) {
+            pendingTick = heartbeat.onNextTick(tick);
+        }
+
+        /** Stops watching. Called once per run, on every path, including the ones that failed. */
+        void release() {
+            Runnable pending = pendingTick;
+            pendingTick = null;
+            if (pending != null) {
+                pending.run();
+            }
         }
 
         private Progress failed(int index, WorkflowStep node, int executed, String reason) {

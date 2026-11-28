@@ -28,8 +28,26 @@ public record WorkflowRun(
         List<StepRecord> records
 ) {
 
+    /** How a node left the run: the reason the trace is readable without parsing the detail text. */
+    public enum Exit {
+        /** Ran and answered. */
+        RAN,
+        /** Ran and was refused, or could not be dispatched. */
+        FAILED,
+        /** Passed over because its guard did not hold. */
+        SKIPPED,
+        /** Asked to stop by a watch, and the run went where the plan said. */
+        INTERRUPTED
+    }
+
     /** One node of the trace. */
-    public record StepRecord(int index, String node, CapabilityId capability, boolean ok, String detail) {
+    public record StepRecord(int index, String node, CapabilityId capability, boolean ok, String detail,
+                             Exit exit) {
+
+        /** A record whose exit follows from {@code ok}: ran when it worked, failed otherwise. */
+        public StepRecord(int index, String node, CapabilityId capability, boolean ok, String detail) {
+            this(index, node, capability, ok, detail, ok ? Exit.RAN : Exit.FAILED);
+        }
     }
 
     public WorkflowRun {

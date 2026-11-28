@@ -105,6 +105,28 @@ class WorkflowWatchTest {
      *
      * <p>It refuses further ticks once the node is about to settle, which is what a real heartbeat does implicitly: the
      * action stops asking to be watched once it answered.</p>
+    @Test
+    void theWatchIsReleasedWhenTheRunEnds() {
+        register("test:dig", (context, args) -> answer("{\"ore\":0}"));
+        register("test:treat", (context, args) -> answer("{\"rested\":true}"));
+        register("test:health", (context, args) -> answer("{\"fired\":false}"));
+        java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
+        // A heartbeat that never fires its task and hands back a canceller: the run must call it on the way out.
+        TianshuRuntimePorts.register(ServerTickPort.class, task -> () -> released.set(true));
+        WorkflowDeclaration plan = routed(
+                WorkflowStep.of("dig", "test:dig")
+                        .watchedBy(NodeWatch.of("test:health"))
+                        .guardedBy(WorkflowCondition.compare(WorkflowValue.constant(1),
+                                WorkflowCondition.Op.GT, WorkflowValue.constant(0)), "treat")
+                        .thenEnd(),
+                WorkflowStep.of("treat", "test:treat").thenEnd());
+
+        WorkflowRun run = run(plan);
+
+        assertTrue(run.completed(), run.failure());
+        assertTrue(released.get(), "a pending watch tick has to be cancelled when the run answers");
+    }
+
      */
     private static void installHeartbeat(int settleAfter, CompletableFuture<JsonObject> settle) {
         AtomicInteger ticks = new AtomicInteger();

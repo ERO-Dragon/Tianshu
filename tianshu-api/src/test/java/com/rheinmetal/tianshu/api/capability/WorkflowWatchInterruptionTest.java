@@ -93,7 +93,7 @@ class WorkflowWatchInterruptionTest {
         WorkflowRun run = running.join();
         assertTrue(run.completed(), run.failure());
         assertEquals(1, treatments.get(), "the run went where the plan said when the watch fired");
-        assertTrue(run.records().stream().anyMatch(record -> record.detail().contains("watched")),
+        assertTrue(run.records().stream().anyMatch(record -> record.exit() == WorkflowRun.Exit.INTERRUPTED),
                 "the trace says the node was left early: " + run.records());
     }
 
