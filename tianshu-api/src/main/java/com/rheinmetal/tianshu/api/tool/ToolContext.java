@@ -9,16 +9,25 @@ import java.util.Objects;
  * registers, which keeps this type usable from the platform-neutral layer. The context exists so a tool can
  * adapt its result to the caller and the side, not so it can reach around the ports. The cancellation signal
  * is cooperative: a tool that never reads it still finishes normally.</p>
+ *
+ * <p>The budget is present when this call is one node of a larger run — it is how a workflow hands its remaining steps
+ * and its deadline down to a node, including a node that is itself a workflow. A call that is not part of a run carries
+ * {@link RunBudget#unlimited()}, so a tool never has to ask whether it is being budgeted.</p>
  */
-public record ToolContext(ToolCaller caller, ToolSide side, CancellationSignal cancellation) {
+public record ToolContext(ToolCaller caller, ToolSide side, CancellationSignal cancellation, RunBudget budget) {
 
     public ToolContext {
         Objects.requireNonNull(caller, "caller");
         Objects.requireNonNull(side, "side");
         cancellation = cancellation == null ? CancellationSignal.NEVER : cancellation;
+        budget = budget == null ? RunBudget.unlimited() : budget;
+    }
+
+    public ToolContext(ToolCaller caller, ToolSide side, CancellationSignal cancellation) {
+        this(caller, side, cancellation, RunBudget.unlimited());
     }
 
     public ToolContext(ToolCaller caller, ToolSide side) {
-        this(caller, side, CancellationSignal.NEVER);
+        this(caller, side, CancellationSignal.NEVER, RunBudget.unlimited());
     }
 }

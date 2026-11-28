@@ -54,8 +54,22 @@ public final class WorkflowExecutor {
      */
     public static CompletableFuture<WorkflowRun> run(WorkflowDeclaration plan, JsonObject args, ToolCaller caller,
                                                      ToolSide side, CancellationSignal cancellation) {
+        return run(plan, args, caller, side, cancellation, budgetFor(plan));
+    }
+
+    /**
+     * Runs a plan inside a run that already exists.
+     *
+     * <p>{@code budget} belongs to the run, not to this plan: a workflow invoked as a node spends the remaining steps
+     * of its caller. A node that cannot get a deeper level is refused before it starts rather than left to recurse
+     * into a stack.</p>
+     */
+    public static CompletableFuture<WorkflowRun> run(WorkflowDeclaration plan, JsonObject args, ToolCaller caller,
+                                                     ToolSide side, CancellationSignal cancellation,
+                                                     com.rheinmetal.tianshu.api.tool.RunBudget budget) {
         CancellationSignal stop = cancellation == null ? CancellationSignal.NEVER : cancellation;
         int total = plan.stepCount();
+        final com.rheinmetal.tianshu.api.tool.RunBudget run = budget == null ? budgetFor(plan) : budget;
         WorkflowRunState state = new WorkflowRunState();
         try {
             WorkflowBinder.bindInputs(plan, args == null ? new JsonObject() : args, state);
@@ -77,6 +91,12 @@ public final class WorkflowExecutor {
                             WorkflowRun.stoppedAt(plan.id(), progress.executed(), total,
                                     WorkflowBinder.outputs(plan, state), List.copyOf(records))));
                 }
+                if (run.expired() || !run.spendStep()) {
+                    records.add(new WorkflowRun.StepRecord(step, node.name(), node.capability(), false,
+                            run.describeExhaustion()));
+                    return CompletableFuture.completedFuture(fail(plan, caller, progress, total, step, node,
+                            run.describeExhaustion(), state, records));
+                }
                 JsonObject nodeArgs;
                 try {
                     nodeArgs = WorkflowBinder.resolve(node, state);
@@ -86,7 +106,7 @@ public final class WorkflowExecutor {
                     return CompletableFuture.completedFuture(fail(plan, caller, progress, total, step, node,
                             unresolved.getMessage(), state, records));
                 }
-                return CapabilityCatalog.invoke(node.capability(), nodeArgs, caller, side, stop)
+                return CapabilityCatalog.invoke(node.capability(), nodeArgs, caller, side, stop, run)
                         .handle((answer, error) -> {
                             String refusal = refusalOf(answer, error);
                             if (refusal != null) {
@@ -115,6 +135,17 @@ public final class WorkflowExecutor {
                                  String reason, WorkflowRunState state, List<WorkflowRun.StepRecord> records) {
         return new Progress(progress.executed(), WorkflowRun.failedAt(plan.id(), progress.executed(), total, step,
                 describe(step, node, reason, caller), WorkflowBinder.outputs(plan, state), List.copyOf(records)));
+    }
+
+    /**
+     * The account a run gets: one step per node it declares, and a deadline at twice what it said it would cost.
+     *
+     * <p>The step count is the old bound — a linear plan costs exactly one step per node. A plan that jumps backwards
+     * is a different shape and will declare its own budget when routes arrive; until then this is the honest number.</p>
+     */
+    private static com.rheinmetal.tianshu.api.tool.RunBudget budgetFor(WorkflowDeclaration plan) {
+        return com.rheinmetal.tianshu.api.tool.RunBudget.of(plan.stepCount(),
+                java.time.Duration.ofSeconds(Math.max(1L, plan.expectedSeconds() * 2L)), plan.id().toString());
     }
 
     /** Steps that succeeded so far, and the outcome if the run already ended. */

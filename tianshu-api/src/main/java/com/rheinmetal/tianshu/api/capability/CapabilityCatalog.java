@@ -324,6 +324,18 @@ public final class CapabilityCatalog {
 
     static CompletableFuture<JsonObject> invoke(CapabilityId id, JsonObject args, ToolCaller caller,
                                                 ToolSide side, CancellationSignal cancellation) {
+        return invoke(id, args, caller, side, cancellation, null);
+    }
+
+    /**
+     * Invokes one capability as a node of a larger run.
+     *
+     * <p>The budget is handed to the tool layer so a node that is itself a workflow spends the caller's remaining
+     * steps instead of opening a fresh account — the reason a plan of plans cannot multiply its own bound.</p>
+     */
+    static CompletableFuture<JsonObject> invoke(CapabilityId id, JsonObject args, ToolCaller caller,
+                                                ToolSide side, CancellationSignal cancellation,
+                                                com.rheinmetal.tianshu.api.tool.RunBudget budget) {
         Entry entry = TABLE.get().entries.get(id);
         if (entry == null) {
             return CompletableFuture.completedFuture(error("UNKNOWN_CAPABILITY", "no capability named " + id));
@@ -343,7 +355,7 @@ public final class CapabilityCatalog {
                     id + " needs the Tianshu server component"));
         }
         if (entry.tool() != null) {
-            return TianshuTools.callJson(ToolId.parse(id.toString()), args, caller, side, cancellation);
+            return TianshuTools.callJson(ToolId.parse(id.toString()), args, caller, side, cancellation, budget);
         }
         CapabilityHandler handler = entry.handler();
         JsonObject safeArgs = args == null ? new JsonObject() : args;

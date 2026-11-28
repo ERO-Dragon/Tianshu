@@ -155,6 +155,18 @@ public final class TianshuTools {
 
     public static CompletableFuture<JsonObject> callJson(ToolId id, JsonElement args, ToolCaller caller,
                                                          ToolSide side, CancellationSignal cancellation) {
+        return callJson(id, args, caller, side, cancellation, null);
+    }
+
+    /**
+     * The same, as one node of a larger run.
+     *
+     * <p>The budget travels with the call so a node that is itself a workflow keeps spending the run's remaining steps
+     * instead of starting a fresh account. A null budget means "not part of a run".</p>
+     */
+    public static CompletableFuture<JsonObject> callJson(ToolId id, JsonElement args, ToolCaller caller,
+                                                         ToolSide side, CancellationSignal cancellation,
+                                                         RunBudget budget) {
         long started = System.nanoTime();
         try {
             TianshuTool<?, ?> tool = requireUsable(id, caller, side);
@@ -164,7 +176,8 @@ public final class TianshuTools {
                 return CompletableFuture.completedFuture(withMetadata(errorEnvelope(ToolError.INVALID_ARGS,
                         "invalid arguments for " + id + ": " + String.join("; ", schemaErrors)), started));
             }
-            return executeJson(tool, safeArgs, caller, side, cancellation).thenApply(envelope -> withMetadata(envelope, started));
+            return executeJson(tool, safeArgs, caller, side, cancellation, budget)
+                    .thenApply(envelope -> withMetadata(envelope, started));
         } catch (ToolException failure) {
             return CompletableFuture.completedFuture(withMetadata(failureEnvelope(failure), started));
         }
@@ -193,8 +206,8 @@ public final class TianshuTools {
 
     private static CompletableFuture<JsonObject> executeJson(TianshuTool<?, ?> tool, JsonElement args,
                                                              ToolCaller caller, ToolSide side,
-                                                             CancellationSignal cancellation) {
-        ToolContext context = new ToolContext(caller, side, cancellation);
+                                                             CancellationSignal cancellation, RunBudget budget) {
+        ToolContext context = new ToolContext(caller, side, cancellation, budget);
         CompletableFuture<JsonObject> result;
         if (tool.executionSide() == ToolSide.SERVER && side == ToolSide.CLIENT) {
             result = callOverChannel(tool.id(), args, caller, tool.policy().timeoutMillis())
@@ -273,7 +286,7 @@ public final class TianshuTools {
                                 : failureEnvelope(translate(failure, id)), started), effectiveRequestId));
                 return new CallResult(effectiveRequestId, result, pending);
             }
-            return new CallResult("", executeJson(tool, safeArgs, caller, side, CancellationSignal.NEVER)
+            return new CallResult("", executeJson(tool, safeArgs, caller, side, CancellationSignal.NEVER, null)
                     .thenApply(envelope -> withMetadata(envelope, started)));
         } catch (ToolException failure) {
             return new CallResult("", CompletableFuture.completedFuture(withMetadata(failureEnvelope(failure), started)));

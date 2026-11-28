@@ -140,6 +140,27 @@ class WorkflowExecutorTest {
                 () -> new WorkflowDeclaration(id, "a plan", List.of(), 1, false));
     }
 
+    @Test
+    void aRunStopsWhenItsBudgetIsGone() {
+        AtomicInteger calls = new AtomicInteger();
+        register("test:first", "provider-a", (context, args) -> {
+            calls.incrementAndGet();
+            return ok();
+        });
+        register("test:second", "provider-b", (context, args) -> {
+            calls.incrementAndGet();
+            return ok();
+        });
+        WorkflowDeclaration plan = plan(CapabilityId.parse("test:first"), CapabilityId.parse("test:second"));
+
+        WorkflowRun run = WorkflowExecutor.run(plan, new JsonObject(), CALLER, ToolSide.SERVER,
+                CancellationSignal.NEVER, com.rheinmetal.tianshu.api.tool.RunBudget.of(1, null, "test")).join();
+
+        assertFalse(run.completed());
+        assertEquals(1, run.failedStep(), "the second node is where the account ran out");
+        assertEquals(1, calls.get(), "a node with no step left is not dispatched");
+        assertTrue(run.failure().contains("ran out of steps"), run.failure());
+    }
     private static WorkflowDeclaration plan(CapabilityId... steps) {
         return new WorkflowDeclaration(CapabilityId.parse("test:plan"), "a test workflow",
                 java.util.Arrays.stream(steps).map(WorkflowStep::of).toList(), 5, false);

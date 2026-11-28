@@ -9,6 +9,7 @@ import com.rheinmetal.tianshu.api.tool.ToolContext;
 import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolPermission;
 import com.rheinmetal.tianshu.api.tool.ToolPolicy;
+import com.rheinmetal.tianshu.api.tool.RunBudget;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
@@ -94,7 +95,19 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
 
     @Override
     public CompletableFuture<JsonObject> invoke(ToolContext context, JsonObject args) {
-        return WorkflowExecutor.run(plan, args, context.caller(), context.side(), context.cancellation())
+        // A workflow called as a node of another run spends that run's steps; called on its own it opens its own
+        // account. The one thing it cannot do is start a fresh account inside someone else's run.
+        var budget = context.budget();
+        if (budget.isUnlimited()) {
+            return WorkflowExecutor.run(plan, args, context.caller(), context.side(), context.cancellation())
+                    .thenApply(WorkflowTool::resultOf);
+        }
+        var nested = budget.enter();
+        if (nested == null) {
+            return CompletableFuture.failedFuture(new ToolException(ToolError.FAILED,
+                    plan.id() + " cannot nest deeper than " + RunBudget.MAX_DEPTH + " runs"));
+        }
+        return WorkflowExecutor.run(plan, args, context.caller(), context.side(), context.cancellation(), nested)
                 .thenApply(WorkflowTool::resultOf);
     }
 
