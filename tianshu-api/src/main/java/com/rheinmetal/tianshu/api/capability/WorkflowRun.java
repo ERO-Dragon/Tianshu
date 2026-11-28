@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.api.capability;
 
 import com.google.gson.JsonObject;
+import com.rheinmetal.tianshu.api.tool.ToolError;
 
 import java.util.List;
 import java.util.Objects;
@@ -25,7 +26,8 @@ public record WorkflowRun(
         int failedStep,
         String failure,
         JsonObject outputs,
-        List<StepRecord> records
+        List<StepRecord> records,
+        ToolError errorCode
 ) {
 
     /** How a node left the run: the reason the trace is readable without parsing the detail text. */
@@ -50,6 +52,12 @@ public record WorkflowRun(
         }
     }
 
+    public WorkflowRun(CapabilityId workflow, int executedSteps, int totalSteps, boolean completed,
+                       boolean cancelled, int failedStep, String failure, JsonObject outputs, List<StepRecord> records) {
+        this(workflow, executedSteps, totalSteps, completed, cancelled, failedStep, failure, outputs, records,
+                completed || cancelled ? null : ToolError.FAILED);
+    }
+
     public WorkflowRun {
         Objects.requireNonNull(workflow, "workflow");
         failure = failure == null ? "" : failure;
@@ -63,8 +71,8 @@ public record WorkflowRun(
     }
 
     static WorkflowRun failedAt(CapabilityId workflow, int executed, int total, int step, String failure,
-                                JsonObject outputs, List<StepRecord> records) {
-        return new WorkflowRun(workflow, executed, total, false, false, step, failure, outputs, records);
+                                JsonObject outputs, List<StepRecord> records, ToolError code) {
+        return new WorkflowRun(workflow, executed, total, false, false, step, failure, outputs, records, code);
     }
 
     static WorkflowRun stoppedAt(CapabilityId workflow, int executed, int total, JsonObject outputs,
@@ -75,7 +83,7 @@ public record WorkflowRun(
 
     /** The call was refused before any node was dispatched: the world is untouched and the message says why. */
     static WorkflowRun rejected(CapabilityId workflow, int total, String reason) {
-        return new WorkflowRun(workflow, 0, total, false, false, -1, reason, new JsonObject(), List.of());
+        return new WorkflowRun(workflow, 0, total, false, false, -1, reason, new JsonObject(), List.of(), ToolError.INVALID_ARGS);
     }
 
     /** True when the run needs nobody's attention: either finished, or cancelled on purpose. */

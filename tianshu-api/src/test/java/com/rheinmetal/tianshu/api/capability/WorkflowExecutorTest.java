@@ -161,6 +161,30 @@ class WorkflowExecutorTest {
         assertEquals(1, calls.get(), "a node with no step left is not dispatched");
         assertTrue(run.failure().contains("ran out of steps"), run.failure());
     }
+    @Test
+    void theLastNodeMustAnswerWithinTheSharedDeadline() throws Exception {
+        var started = new CompletableFuture<CancellationSignal>();
+        var action = new CompletableFuture<JsonObject>();
+        register("test:first", "provider-a", (context, args) -> {
+            started.complete(context.cancellation());
+            return action;
+        });
+        try {
+            var running = WorkflowExecutor.run(plan(CapabilityId.parse("test:first")), new JsonObject(), CALLER,
+                    ToolSide.SERVER, CancellationSignal.NEVER,
+                    com.rheinmetal.tianshu.api.tool.RunBudget.of(1, java.time.Duration.ofMillis(250), "parent"));
+            var signal = started.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            var run = running.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            assertFalse(run.completed());
+            assertTrue(signal.isCancelled());
+            assertTrue(run.failure().contains("ran out of time"), run.failure());
+            assertEquals(com.rheinmetal.tianshu.api.tool.ToolError.TIMEOUT, run.errorCode());
+            assertEquals(1, run.records().size());
+        } finally {
+            action.complete(ok().join());
+        }
+    }
+
     private static WorkflowDeclaration plan(CapabilityId... steps) {
         return new WorkflowDeclaration(CapabilityId.parse("test:plan"), "a test workflow",
                 java.util.Arrays.stream(steps).map(WorkflowStep::of).toList(), 5, false);

@@ -167,10 +167,26 @@ public final class TianshuTools {
     public static CompletableFuture<JsonObject> callJson(ToolId id, JsonElement args, ToolCaller caller,
                                                          ToolSide side, CancellationSignal cancellation,
                                                          RunBudget budget) {
+        return callJson(id, null, args, caller, side, cancellation, budget);
+    }
+
+    /** Invokes the registration whose metadata the catalogue checked, even if the id is concurrently replaced. */
+    public static CompletableFuture<JsonObject> callRegisteredJson(TianshuTool<?, ?> expected, JsonElement args,
+                                                                   ToolCaller caller, ToolSide side,
+                                                                   CancellationSignal cancellation, RunBudget budget) {
+        return callJson(expected.id(), expected, args, caller, side, cancellation, budget);
+    }
+
+    private static CompletableFuture<JsonObject> callJson(ToolId id, TianshuTool<?, ?> expected, JsonElement args,
+                                                           ToolCaller caller, ToolSide side,
+                                                           CancellationSignal cancellation, RunBudget budget) {
         long started = System.nanoTime();
         try {
             TianshuTool<?, ?> tool = requireUsable(id, caller, side);
-            JsonElement safeArgs = args == null ? new JsonObject() : args;
+            if (expected != null && expected != tool) {
+                throw new ToolException(ToolError.UNAVAILABLE, "tool registration changed: " + id);
+            }
+            JsonElement safeArgs = tool.normalizeArgs(args == null ? new JsonObject() : args);
             List<String> schemaErrors = ToolArgumentValidator.validate(tool.argsSchema(), safeArgs);
             if (!schemaErrors.isEmpty()) {
                 return CompletableFuture.completedFuture(withMetadata(errorEnvelope(ToolError.INVALID_ARGS,
@@ -264,7 +280,7 @@ public final class TianshuTools {
         long started = System.nanoTime();
         try {
             TianshuTool<?, ?> tool = requireUsable(id, caller, side);
-            JsonElement safeArgs = args == null ? new JsonObject() : args;
+            JsonElement safeArgs = tool.normalizeArgs(args == null ? new JsonObject() : args);
             List<String> schemaErrors = ToolArgumentValidator.validate(tool.argsSchema(), safeArgs);
             if (!schemaErrors.isEmpty()) {
                 return new CallResult("", CompletableFuture.completedFuture(withMetadata(

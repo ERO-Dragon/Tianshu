@@ -3,7 +3,10 @@ package com.rheinmetal.tianshu.api.capability;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Turns declarations into the values a node is called with.
@@ -27,7 +30,9 @@ final class WorkflowBinder {
     }
 
     /** Reads the caller's arguments into the run, applying defaults and refusing what does not fit. */
-    static void bindInputs(WorkflowDeclaration plan, JsonObject args, WorkflowRunState state) {
+    static JsonObject bindInputs(WorkflowDeclaration plan, JsonObject args) {
+        JsonObject bound = new JsonObject();
+        Set<String> remaining = new HashSet<>(args.keySet());
         for (WorkflowInput input : plan.inputList()) {
             JsonElement value;
             try {
@@ -35,8 +40,15 @@ final class WorkflowBinder {
             } catch (IllegalArgumentException refused) {
                 throw new BindingException(refused.getMessage());
             }
-            state.putInput(input.name(), value);
+            remaining.remove(input.name());
+            if (value != null) {
+                bound.add(input.name(), value);
+            }
         }
+        if (!remaining.isEmpty()) {
+            throw new BindingException("undeclared workflow arguments " + remaining);
+        }
+        return bound;
     }
 
     /** Resolves one node's argument list, reading inputs, earlier results and local state. */
@@ -56,14 +68,15 @@ final class WorkflowBinder {
     }
 
     /** Builds the public result of a finished run from its declared output fields. */
-    static JsonObject outputs(WorkflowDeclaration plan, WorkflowRunState state) {
+    static JsonObject outputs(WorkflowDeclaration plan, WorkflowRunState state, boolean partial) {
         JsonObject outputs = new JsonObject();
         for (Map.Entry<String, WorkflowValue> entry : plan.outputMap().entrySet()) {
             try {
                 outputs.add(entry.getKey(), valueOf(null, entry.getKey(), entry.getValue(), state));
             } catch (BindingException absent) {
-                // A run that stopped early can legitimately lack an output; the run already says it did not finish,
-                // and inventing a placeholder would be a lie. Absent is absent.
+                if (!partial) {
+                    throw absent;
+                }
             }
         }
         return outputs;
@@ -96,10 +109,13 @@ final class WorkflowBinder {
     }
 
     private static int compare(JsonElement left, JsonElement right, String consumer) {
-        Double leftNumber = numberOf(left);
-        Double rightNumber = numberOf(right);
+        if (left.isJsonObject() || left.isJsonArray() || right.isJsonObject() || right.isJsonArray()) {
+            throw new BindingException(consumer + " requires scalar values");
+        }
+        BigDecimal leftNumber = numberOf(left, consumer);
+        BigDecimal rightNumber = numberOf(right, consumer);
         if (leftNumber != null && rightNumber != null) {
-            return Double.compare(leftNumber, rightNumber);
+            return leftNumber.compareTo(rightNumber);
         }
         if (leftNumber == null ^ rightNumber == null) {
             throw new BindingException(consumer + " compares a number with " + (leftNumber == null ? left : right)
@@ -108,15 +124,19 @@ final class WorkflowBinder {
         return textOf(left).compareTo(textOf(right));
     }
 
-    private static Double numberOf(JsonElement value) {
+    private static BigDecimal numberOf(JsonElement value, String consumer) {
         if (value == null || !value.isJsonPrimitive()) {
             return null;
         }
         if (value.getAsJsonPrimitive().isNumber()) {
-            return value.getAsDouble();
+            try {
+                return value.getAsBigDecimal();
+            } catch (NumberFormatException invalid) {
+                throw new BindingException(consumer + " requires finite numbers");
+            }
         }
         if (value.getAsJsonPrimitive().isBoolean()) {
-            return value.getAsBoolean() ? 1.0 : 0.0;
+            return value.getAsBoolean() ? BigDecimal.ONE : BigDecimal.ZERO;
         }
         return null;
     }
@@ -126,9 +146,9 @@ final class WorkflowBinder {
     }
     private static JsonElement valueOf(WorkflowStep step, String argument, WorkflowValue value,
                                        WorkflowRunState state) {
-        String consumer = step == null ? "output" : "node '" + step.name() + "' argument '" + argument + "'";
+        String consumer = step == null ? "output '" + argument + "'" : "node '" + step.name() + "' argument '" + argument + "'";
         if (value instanceof WorkflowValue.Literal literal) {
-            return literal.value().deepCopy();
+            return literal.value();
         }
         if (value instanceof WorkflowValue.FromInput fromInput) {
             JsonElement found = state.input(fromInput.input());

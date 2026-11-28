@@ -12,7 +12,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -76,7 +75,11 @@ class WorkflowWatchTest {
 
     @Test
     void aWatchWithoutAHeartbeatIsRefusedWithAReason() {
-        register("test:dig", (context, args) -> answer("{\"ore\":0}"));
+        AtomicInteger dispatched = new AtomicInteger();
+        register("test:dig", (context, args) -> {
+            dispatched.incrementAndGet();
+            return answer("{}");
+        });
         register("test:treat", (context, args) -> answer("{\"rested\":true}"));
         register("test:health", (context, args) -> answer("{\"fired\":true}"));
         WorkflowDeclaration plan = routed(
@@ -89,6 +92,7 @@ class WorkflowWatchTest {
 
         WorkflowRun run = run(plan);
 
+        assertEquals(0, dispatched.get());
         assertFalse(run.ok(), "polling the world needs a server heartbeat, and saying so beats polling nothing");
         assertTrue(run.failure().contains("tick heartbeat"), run.failure());
     }
@@ -100,14 +104,26 @@ class WorkflowWatchTest {
         assertTrue(broken.getMessage().contains("nowhere to go"), broken.getMessage());
     }
 
-    /**
-     * A heartbeat that runs each task inline and settles the node after the given tick.
-     *
-     * <p>It refuses further ticks once the node is about to settle, which is what a real heartbeat does implicitly: the
-     * action stops asking to be watched once it answered.</p>
+    @Test
+    void aWriteCannotRunAsAnObservation() {
+        AtomicInteger writes = new AtomicInteger();
+        register("test:dig", (context, args) -> {
+            writes.incrementAndGet();
+            return answer("{}");
+        });
+        TianshuRuntimePorts.register(ServerTickPort.class, task -> () -> {});
+        var node = WorkflowStep.of("dig", "test:dig").watchedBy(NodeWatch.of("test:dig"))
+                .guardedBy(WorkflowCondition.always(), "dig").thenEnd();
+        var run = run(routed(node));
+        assertFalse(run.ok());
+        assertTrue(run.failure().contains("read-only"), run.failure());
+        assertEquals(0, writes.get());
+    }
+
     @Test
     void theWatchIsReleasedWhenTheRunEnds() {
-        register("test:dig", (context, args) -> answer("{\"ore\":0}"));
+        CompletableFuture<JsonObject> digging = new CompletableFuture<>();
+        register("test:dig", (context, args) -> digging);
         register("test:treat", (context, args) -> answer("{\"rested\":true}"));
         register("test:health", (context, args) -> answer("{\"fired\":false}"));
         java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
@@ -121,13 +137,14 @@ class WorkflowWatchTest {
                         .thenEnd(),
                 WorkflowStep.of("treat", "test:treat").thenEnd());
 
-        WorkflowRun run = run(plan);
+        var running = WorkflowExecutor.run(plan, CALLER, ToolSide.SERVER, CancellationSignal.NEVER);
+        digging.complete(answer("{\"ore\":0}").join());
+        WorkflowRun run = running.join();
 
         assertTrue(run.completed(), run.failure());
         assertTrue(released.get(), "a pending watch tick has to be cancelled when the run answers");
     }
 
-     */
     private static void installHeartbeat(int settleAfter, CompletableFuture<JsonObject> settle) {
         AtomicInteger ticks = new AtomicInteger();
         ServerTickPort port = task -> {
@@ -165,6 +182,7 @@ class WorkflowWatchTest {
         CapabilityId capability = CapabilityId.parse(id);
         JsonObject attributes = new JsonObject();
         attributes.addProperty("share", "all");
+        attributes.addProperty("readOnly", id.equals("test:health"));
         CapabilityCatalog.register(new CapabilityDescriptor(capability, CapabilityKind.of("test"),
                 CapabilityBinding.LOCAL, "a test step", ToolSide.SERVER, ToolPermission.EVERYONE, "provider-a",
                 attributes), handler);

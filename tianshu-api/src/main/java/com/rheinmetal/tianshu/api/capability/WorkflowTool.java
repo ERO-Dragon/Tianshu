@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.api.capability;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
@@ -40,6 +41,10 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
         this.side = side;
     }
 
+    WorkflowDeclaration declaration() {
+        return plan;
+    }
+
     @Override
     public ToolId id() {
         return ToolId.of(plan.id().namespace(), plan.id().name());
@@ -62,7 +67,7 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
     public ToolPolicy policy() {
         // The tier decides the switch here too: a plan that stays inside survival is on, one that reaches for FULL
         // is off until an operator opens it. The declarer may still tighten the permission.
-        return TianshuTool.super.policy().withPermission(permission);
+        return TianshuTool.super.policy().withPermission(permission).withTimeout(WorkflowBudget.timeFor(plan).toMillis());
     }
 
     @Override
@@ -80,7 +85,19 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
      */
     @Override
     public JsonObject argsSchema() {
-        return plan.inputList().isEmpty() ? null : plan.argsSchema();
+        return plan.argsSchema();
+    }
+
+    @Override
+    public JsonElement normalizeArgs(JsonElement args) {
+        if (!args.isJsonObject()) {
+            return args;
+        }
+        try {
+            return WorkflowBinder.bindInputs(plan, args.getAsJsonObject());
+        } catch (WorkflowBinder.BindingException invalid) {
+            throw new ToolException(ToolError.INVALID_ARGS, invalid.getMessage());
+        }
     }
 
     @Override
@@ -113,7 +130,7 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
 
     private static JsonObject resultOf(WorkflowRun run) {
         if (!run.ok()) {
-            throw new ToolException(ToolError.FAILED,
+            throw new ToolException(run.errorCode(),
                     run.workflow() + " " + run.failure());
         }
         JsonObject result = new JsonObject();
@@ -130,6 +147,7 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
             node.addProperty("node", record.node());
             node.addProperty("capability", record.capability().toString());
             node.addProperty("ok", record.ok());
+            node.addProperty("exit", record.exit().name());
             if (!record.detail().isBlank()) {
                 node.addProperty("detail", record.detail());
             }

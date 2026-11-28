@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.api.capability;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.util.Objects;
@@ -30,6 +31,10 @@ public record NodeWatch(CapabilityId probe, JsonObject probeArgs) {
         probeArgs = probeArgs == null ? new JsonObject() : probeArgs.deepCopy();
     }
 
+    public JsonObject probeArgs() {
+        return probeArgs.deepCopy();
+    }
+
     /** Watches a probe that needs no arguments. */
     public static NodeWatch of(String probe) {
         return new NodeWatch(CapabilityId.parse(probe), new JsonObject());
@@ -45,11 +50,15 @@ public record NodeWatch(CapabilityId probe, JsonObject probeArgs) {
         if (answer == null) {
             return false;
         }
-        com.google.gson.JsonElement result = answer.has("result") ? answer.get("result") : answer;
+        JsonElement ok = answer.get("ok");
+        if (ok == null || !ok.isJsonPrimitive() || !ok.getAsJsonPrimitive().isBoolean() || !ok.getAsBoolean()) {
+            return false;
+        }
+        JsonElement result = answer.has("result") ? answer.get("result") : answer;
         if (result == null || !result.isJsonObject()) {
             return false;
         }
-        com.google.gson.JsonElement fired = result.getAsJsonObject().get("fired");
+        JsonElement fired = result.getAsJsonObject().get("fired");
         return fired != null && fired.isJsonPrimitive() && fired.getAsJsonPrimitive().isBoolean()
                 && fired.getAsBoolean();
     }

@@ -70,6 +70,27 @@ class WorkflowNestingTest {
     }
 
     @Test
+    void thePublishedEntryBudgetsForItsDeclaredChild() {
+        register("test:step", (context, args) -> answer("{\"n\":1}"));
+        var inner = new WorkflowDeclaration(CapabilityId.parse("test:inner"), "child",
+                List.of(WorkflowStep.of("test:step"), WorkflowStep.of("test:step")), 5, false);
+        var outer = new WorkflowDeclaration(CapabilityId.parse("test:outer"), "parent",
+                List.of(WorkflowStep.of("test:inner")), 10, false);
+        Runnable removeChild = WorkflowInstaller.install(inner, "provider-a", ToolSide.SERVER,
+                ToolPermission.EVERYONE, CapabilitySharing.ALL);
+        Runnable removeParent = WorkflowInstaller.install(outer, "provider-a", ToolSide.SERVER,
+                ToolPermission.EVERYONE, CapabilitySharing.ALL);
+        try {
+            var receipt = CapabilityCatalog.invoke(outer.id(), new JsonObject(), CALLER, ToolSide.SERVER).join();
+            assertTrue(receipt.get("ok").getAsBoolean(), receipt.toString());
+            assertEquals(1, receipt.getAsJsonObject("result").get("executedSteps").getAsInt());
+        } finally {
+            removeParent.run();
+            removeChild.run();
+        }
+    }
+
+    @Test
     void aNestedWorkflowSpendsTheOuterRunsSteps() {
         AtomicInteger innerSteps = new AtomicInteger();
         register("test:step", (context, args) -> {

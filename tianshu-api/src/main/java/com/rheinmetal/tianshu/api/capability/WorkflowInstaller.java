@@ -49,7 +49,12 @@ public final class WorkflowInstaller {
         // The public contract travels with the row for the same reason the step list does: "what can I pass to this"
         // and "what does it return" must be answerable from the catalogue, without running it to find out.
         com.google.gson.JsonArray inputs = new com.google.gson.JsonArray();
-        plan.inputList().forEach(input -> inputs.add(input.schema()));
+        plan.inputList().forEach(input -> {
+            JsonObject parameter = input.schema();
+            parameter.addProperty("name", input.name());
+            parameter.addProperty("required", input.required());
+            inputs.add(parameter);
+        });
         if (!inputs.isEmpty()) {
             attributes.add("inputList", inputs);
         }

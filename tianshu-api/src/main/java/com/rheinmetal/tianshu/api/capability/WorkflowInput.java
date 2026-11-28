@@ -39,9 +39,10 @@ public record WorkflowInput(
         String schemaName() {
             return switch (this) {
                 case TEXT -> "string";
-                case INTEGER, NUMBER -> "number";
+                case INTEGER -> "integer";
+                case NUMBER -> "number";
                 case BOOLEAN -> "boolean";
-                case JSON -> "object";
+                case JSON -> null;
             };
         }
     }
@@ -63,13 +64,18 @@ public record WorkflowInput(
         if (!allowed.isEmpty() && (type == Type.BOOLEAN || type == Type.JSON)) {
             throw new IllegalArgumentException("workflow input '" + name + "' cannot list allowed values for " + type);
         }
+        defaultValue = defaultValue == null ? null : coerce(name, type, defaultValue);
+        allowed = allowed.stream().map(value -> coerce(name, type, new JsonPrimitive(value)).getAsString()).toList();
         if (!allowed.isEmpty() && defaultValue != null
                 && !allowed.contains(defaultValue.getAsString())) {
             throw new IllegalArgumentException("workflow input '" + name + "' has a default that is not one of "
                     + allowed);
         }
-        defaultValue = defaultValue == null ? null : defaultValue.deepCopy();
         description = description == null ? "" : description;
+    }
+
+    public JsonElement defaultValue() {
+        return defaultValue == null ? null : defaultValue.deepCopy();
     }
 
     /** A value the caller has to send. */
@@ -91,7 +97,9 @@ public record WorkflowInput(
     /** The schema fragment a tool advertises for this input. */
     public JsonObject schema() {
         JsonObject schema = new JsonObject();
-        schema.addProperty("type", type.schemaName());
+        if (type.schemaName() != null) {
+            schema.addProperty("type", type.schemaName());
+        }
         if (!description.isBlank()) {
             schema.addProperty("description", description);
         }
@@ -100,13 +108,11 @@ public record WorkflowInput(
         }
         if (!allowed.isEmpty()) {
             JsonArray values = new JsonArray();
-            allowed.forEach(values::add);
+            allowed.forEach(option -> values.add(coerce(name, type, new JsonPrimitive(option))));
             schema.add("enum", values);
         }
         if (defaultValue != null) {
             schema.add("default", defaultValue.deepCopy());
-        } else if (required) {
-            schema.addProperty("required", true);
         }
         return schema;
     }
@@ -127,7 +133,7 @@ public record WorkflowInput(
             }
             return null;
         }
-        JsonElement coerced = coerce(given);
+        JsonElement coerced = coerce(name, type, given);
         if (!allowed.isEmpty() && !allowed.contains(coerced.getAsString())) {
             throw new IllegalArgumentException("workflow input '" + name + "' must be one of " + allowed
                     + ", not '" + coerced.getAsString() + "'");
@@ -135,13 +141,13 @@ public record WorkflowInput(
         return coerced;
     }
 
-    private JsonElement coerce(JsonElement given) {
+    private static JsonElement coerce(String name, Type type, JsonElement given) {
         if (type == Type.JSON) {
             return given.deepCopy();
         }
         if (type == Type.TEXT) {
             if (!given.isJsonPrimitive()) {
-                throw notAText(given);
+                throw new IllegalArgumentException("workflow input '" + name + "' must be text, not " + given);
             }
             return new JsonPrimitive(given.getAsString());
         }
@@ -160,34 +166,16 @@ public record WorkflowInput(
             }
             throw new IllegalArgumentException("workflow input '" + name + "' must be true or false, not " + given);
         }
-        // Numbers: a JSON number, or digits a model wrote as text. Anything else is a mistake worth naming.
-        if (given.isJsonPrimitive() && given.getAsJsonPrimitive().isNumber()) {
-            return integralIfNeeded(given.getAsDouble());
-        }
-        if (given.isJsonPrimitive() && given.getAsJsonPrimitive().isString()) {
+        if (given.isJsonPrimitive()) {
             try {
-                return integralIfNeeded(Double.parseDouble(given.getAsString().trim()));
-            } catch (NumberFormatException notANumber) {
-                throw new IllegalArgumentException("workflow input '" + name + "' must be a "
-                        + (type == Type.INTEGER ? "whole number" : "number") + ", not '" + given.getAsString() + "'");
+                var number = new java.math.BigDecimal(given.getAsString().trim());
+                return type == Type.INTEGER ? new JsonPrimitive(number.longValueExact()) : new JsonPrimitive(number);
+            } catch (NumberFormatException | ArithmeticException invalid) {
+                // Report the same named binding error for numeric strings and JSON numbers.
             }
         }
         throw new IllegalArgumentException("workflow input '" + name + "' must be a "
                 + (type == Type.INTEGER ? "whole number" : "number") + ", not " + given);
-    }
-
-    private JsonElement integralIfNeeded(double value) {
-        if (type != Type.INTEGER) {
-            return new JsonPrimitive(value);
-        }
-        if (value != Math.rint(value)) {
-            throw new IllegalArgumentException("workflow input '" + name + "' must be a whole number, not " + value);
-        }
-        return new JsonPrimitive((long) value);
-    }
-
-    private IllegalArgumentException notAText(JsonElement given) {
-        return new IllegalArgumentException("workflow input '" + name + "' must be text, not " + given);
     }
 
     /** A default written in Java, in the shape its type expects. */

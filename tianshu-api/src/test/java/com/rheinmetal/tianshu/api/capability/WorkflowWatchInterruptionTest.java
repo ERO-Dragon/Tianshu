@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -48,10 +50,36 @@ class WorkflowWatchInterruptionTest {
     }
 
     @Test
-    void aWatchFiresAndTheRunGoesWhereThePlanSaid() {
+    void aSuccessfulActionCanYieldToTheWatch() throws Exception {
+        assertInterruptedReceipt(answer("{}").join(), true);
+    }
+
+    @Test
+    void anAcknowledgedCancellationCanYieldToTheWatch() throws Exception {
+        assertInterruptedReceipt(failure("CANCELLED"), true);
+    }
+
+    @Test
+    void aRealActionFailureWinsOverTheWatch() throws Exception {
+        assertInterruptedReceipt(failure("PATH_BLOCKED"), false);
+    }
+
+    private static JsonObject failure(String code) {
+        JsonObject receipt = new JsonObject();
+        receipt.addProperty("ok", false);
+        receipt.addProperty("code", code);
+        receipt.addProperty("message", "action stopped");
+        return receipt;
+    }
+
+    private void assertInterruptedReceipt(JsonObject receipt, boolean shouldRedirect) throws Exception {
         CompletableFuture<JsonObject> digging = new CompletableFuture<>();
         AtomicInteger treatments = new AtomicInteger();
-        register("test:dig", (context, args) -> digging);
+        var started = new CompletableFuture<CancellationSignal>();
+        register("test:dig", (context, args) -> {
+            started.complete(context.cancellation());
+            return digging;
+        });
         register("test:treat", (context, args) -> {
             treatments.incrementAndGet();
             return answer("{\"rested\":true}");
@@ -70,31 +98,29 @@ class WorkflowWatchInterruptionTest {
                                 .watchedBy(NodeWatch.of("test:health"))
                                 .guardedBy(WorkflowCondition.compare(WorkflowValue.constant(1),
                                         WorkflowCondition.Op.GT, WorkflowValue.constant(0)), "treat")
-                                .thenGoTo("treat"),
+                                .thenEnd(),
                         WorkflowStep.of("treat", "test:treat").thenEnd()),
                 Map.<String, WorkflowValue>of(), 10, true);
 
         CompletableFuture<WorkflowRun> running = WorkflowExecutor.run(plan, new JsonObject(), CALLER, ToolSide.SERVER,
                 CancellationSignal.NEVER);
-        for (int tick = 0; tick < 40 && !running.isDone(); tick++) {
-            Runnable task = pending.getAndSet(null);
-            if (task != null) {
-                task.run();
-            }
-            try {
-                Thread.sleep(5);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            }
+        var signal = started.get(2, TimeUnit.SECONDS);
+        pending.getAndSet(null).run();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (!signal.isCancelled() && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
         }
-        // The action stops after the watch has already asked it to.
-        digging.complete(answer("{\"ore\":0}").join());
-
-        WorkflowRun run = running.join();
-        assertTrue(run.completed(), run.failure());
-        assertEquals(1, treatments.get(), "the run went where the plan said when the watch fired");
-        assertTrue(run.records().stream().anyMatch(record -> record.exit() == WorkflowRun.Exit.INTERRUPTED),
-                "the trace says the node was left early: " + run.records());
+        assertTrue(signal.isCancelled());
+        assertEquals(0, treatments.get(), "the old action still owns the slot");
+        digging.complete(receipt);
+        WorkflowRun run = running.get(2, TimeUnit.SECONDS);
+        assertEquals(shouldRedirect, run.completed(), run.failure());
+        assertEquals(shouldRedirect ? 1 : 0, treatments.get());
+        assertEquals(shouldRedirect ? WorkflowRun.Exit.INTERRUPTED : WorkflowRun.Exit.FAILED, run.records().get(0).exit());
+        assertEquals(shouldRedirect ? 2 : 1, run.records().size());
+        if (receipt.has("code")) {
+            assertTrue(run.records().get(0).detail().contains(receipt.get("code").getAsString()));
+        }
     }
 
     private static CompletableFuture<JsonObject> answer(String resultJson) {
@@ -108,6 +134,7 @@ class WorkflowWatchInterruptionTest {
         CapabilityId capability = CapabilityId.parse(id);
         JsonObject attributes = new JsonObject();
         attributes.addProperty("share", "all");
+        attributes.addProperty("readOnly", id.equals("test:health"));
         CapabilityCatalog.register(new CapabilityDescriptor(capability, CapabilityKind.of("test"),
                 CapabilityBinding.LOCAL, "a test step", ToolSide.SERVER, ToolPermission.EVERYONE, "provider-a",
                 attributes), handler);

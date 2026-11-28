@@ -157,6 +157,51 @@ class WorkflowRoutingTest {
         assertTrue(mixed.getMessage().contains("either linear or routed"), mixed.getMessage());
     }
 
+    @Test
+    void validatesGuardEdgesAndReadsBeforeDispatch() {
+        var condition = WorkflowCondition.compare(WorkflowValue.constant(1), WorkflowCondition.Op.LT,
+                WorkflowValue.constant(0));
+        var scan = WorkflowStep.of("scan", "test:scan");
+        assertThrows(IllegalArgumentException.class, () -> routed(scan.guardedBy(condition, "missing")));
+        var readsLocal = WorkflowCondition.compare(WorkflowValue.local("count"), WorkflowCondition.Op.EQ,
+                WorkflowValue.constant(1));
+        assertThrows(IllegalArgumentException.class, () -> routed(scan.withUpdate("count", WorkflowValue.constant(1))
+                .guardedBy(readsLocal, "")));
+        assertThrows(IllegalArgumentException.class, () -> routed(scan.thenEnd().thenGoTo("scan")));
+
+        var run = run(routed(scan.guardedBy(condition, "").thenGoTo("scan")));
+        assertTrue(run.completed(), run.failure());
+        assertEquals(WorkflowRun.Exit.SKIPPED, run.records().get(0).exit());
+    }
+
+    @Test
+    void aBackEdgeDiscardsNodeResultsFromThePreviousIteration() {
+        AtomicInteger passes = new AtomicInteger();
+        register("test:scan", "provider-a", (context, args) -> answer(result("pass", passes.incrementAndGet())));
+        register("test:walk", "provider-b", (context, args) -> answer(result("arrived", true)));
+        var scan = WorkflowStep.of("scan", "test:scan")
+                .withRoute("", WorkflowCondition.compare(WorkflowValue.nodeField("scan", "pass"),
+                        WorkflowCondition.Op.GT, WorkflowValue.constant(1))).thenGoTo("walk");
+        var plan = new WorkflowDeclaration(CapabilityId.parse("test:routed"), "two rounds",
+                List.of(scan, WorkflowStep.of("walk", "test:walk").thenGoTo("scan")),
+                Map.of("arrival", WorkflowValue.nodeField("walk", "arrived")), 10, false);
+        var run = run(plan);
+        assertFalse(run.completed());
+        assertTrue(run.failure().contains("output 'arrival'"), run.failure());
+        assertFalse(run.outputs().has("arrival"));
+        assertEquals(3, run.records().size());
+    }
+
+    @Test
+    void aStructuredConditionOperandReturnsANamedFailure() {
+        var comparison = WorkflowCondition.compare(WorkflowValue.constant(new JsonObject()),
+                WorkflowCondition.Op.EQ, WorkflowValue.constant("value"));
+        var run = run(routed(WorkflowStep.of("scan", "test:scan").guardedBy(comparison, "")));
+        assertFalse(run.completed());
+        assertTrue(run.failure().contains("scalar"), run.failure());
+        assertEquals(1, run.records().size());
+    }
+
     private static WorkflowRun run(WorkflowDeclaration plan) {
         return WorkflowExecutor.run(plan, new JsonObject(), CALLER, ToolSide.SERVER, CancellationSignal.NEVER).join();
     }

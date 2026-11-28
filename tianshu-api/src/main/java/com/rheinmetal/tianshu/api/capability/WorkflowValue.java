@@ -29,6 +29,10 @@ public sealed interface WorkflowValue {
             Objects.requireNonNull(value, "value");
             value = value.deepCopy();
         }
+
+        public JsonElement value() {
+            return value.deepCopy();
+        }
     }
 
     /** A public input of this workflow, by name. */

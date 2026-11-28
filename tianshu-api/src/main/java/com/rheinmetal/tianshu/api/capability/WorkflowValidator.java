@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.api.capability;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -45,33 +46,7 @@ final class WorkflowValidator {
 
         // Either the plan is a list or it is a graph: mixing the two makes "where does this go next" unanswerable.
         boolean routed = steps.stream().anyMatch(WorkflowStep::routed);
-        if (routed) {
-            for (WorkflowStep step : steps) {
-                if (!step.routed()) {
-                    throw problem(id, "declares routes for some nodes but not '" + step.name()
-                            + "': a plan is either linear or routed, not both");
-                }
-                if (!step.routes().get(step.routes().size() - 1).unconditional()) {
-                    throw problem(id, "ends node '" + step.name() + "' on a conditional route: the last route has to be"
-                            + " the fallback, or a plan can silently fall off its own graph");
-                }
-            }
-            for (WorkflowStep step : steps) {
-                for (WorkflowRoute route : step.routes()) {
-                    if (!route.ends() && !nodeIndex.containsKey(route.to())) {
-                        throw problem(id, "routes node '" + step.name() + "' to '" + route.to()
-                                + "', which does not exist");
-                    }
-                }
-            }
-            for (WorkflowStep step : steps) {
-                if (!step.skipTo().isEmpty() && !nodeIndex.containsKey(step.skipTo())) {
-                    throw problem(id, "guards node '" + step.name() + "' with a jump to '" + step.skipTo()
-                            + "', which does not exist");
-                }
-            }
-            requireAPathToTheEnd(id, steps, nodeIndex);
-        }
+        requireValidPaths(id, steps, nodeIndex, routed);
 
         // What a value name is, and when it can be read, tracked node by node in declaration order.
         Set<String> localsWritten = new LinkedHashSet<>();
@@ -81,6 +56,11 @@ final class WorkflowValidator {
                 checkValue(id, entry.getValue(), "node '" + step.name() + "' argument '" + entry.getKey() + "'",
                         inputNames, nodeIndex, index, localsWritten);
             }
+            for (WorkflowValue value : step.guard().values()) {
+                // A guard is decided before the node runs, so it may only read what exists at that point.
+                checkValue(id, value, "node '" + step.name() + "' guard", inputNames, nodeIndex, index,
+                        localsWritten);
+            }
             for (Map.Entry<String, WorkflowValue> entry : step.update().entrySet()) {
                 // An update runs after its own node answered, so reading that node's result here is the normal case,
                 // not a reference into the future.
@@ -89,15 +69,6 @@ final class WorkflowValidator {
                 localsWritten.add(entry.getKey());
             }
 
-            if (step.watched() && step.skipTo().isEmpty()) {
-                throw problem(id, "watches node '" + step.name() + "' but names nowhere to go when the watch fires");
-            }
-
-            for (WorkflowValue value : step.guard().values()) {
-                // A guard is decided before the node runs, so it may only read what exists at that point.
-                checkValue(id, value, "node '" + step.name() + "' guard", inputNames, nodeIndex, index,
-                        localsWritten);
-            }
             for (WorkflowRoute route : step.routes()) {
                 for (WorkflowValue value : route.values()) {
                     // Same reasoning as an update: the route is decided once the node has finished.
@@ -112,73 +83,74 @@ final class WorkflowValidator {
         }
     }
 
-    /** Walk the graph from the entry: every node that can be reached has to be able to reach an end. */
-    private static void requireAPathToTheEnd(CapabilityId id, List<WorkflowStep> steps,
-                                             Map<String, Integer> nodeIndex) {
-        boolean anyEnd = steps.stream().flatMap(step -> step.routes().stream()).anyMatch(WorkflowRoute::ends);
-        if (!anyEnd) {
-            throw problem(id, "has no route to the end: a plan that cannot finish is a loop, not a workflow");
-        }
-        // Forward reachability from the entry, then backward reachability from the ends: a node in neither set can
-        // never be part of a run that finishes, and a declaration that ships one is a mistake worth naming.
-        Set<Integer> forward = new HashSet<>();
-        ArrayDeque<Integer> pending = new ArrayDeque<>();
-        pending.add(0);
-        while (!pending.isEmpty()) {
-            int at = pending.poll();
-            if (!forward.add(at)) {
-                continue;
-            }
-            for (WorkflowRoute route : steps.get(at).routes()) {
-                if (!route.ends()) {
-                    pending.add(nodeIndex.get(route.to()));
+    /** The extra vertex represents normal termination, including a guard that exits the workflow. */
+    private static void requireValidPaths(CapabilityId id, List<WorkflowStep> steps, Map<String, Integer> indices,
+                                          boolean routed) {
+        int end = steps.size();
+        Map<Integer, List<Integer>> next = new HashMap<>();
+        Map<Integer, List<Integer>> previous = new HashMap<>();
+        for (int at = 0; at < end; at++) {
+            WorkflowStep step = steps.get(at);
+            List<Integer> targets = new ArrayList<>();
+            if (routed) {
+                if (!step.routed()) {
+                    throw problem(id, "a plan is either linear or routed: no routes on '" + step.name() + "'");
                 }
-            }
-            // A guard is a third way into a node: when it does not hold the run jumps to the node it names.
-            String skipTo = steps.get(at).skipTo();
-            if (!skipTo.isEmpty()) {
-                pending.add(nodeIndex.get(skipTo));
-            }
-        }
-        Set<Integer> backward = new HashSet<>();
-        ArrayDeque<Integer> back = new ArrayDeque<>();
-        for (int at = 0; at < steps.size(); at++) {
-            if (steps.get(at).routes().stream().anyMatch(WorkflowRoute::ends)) {
-                back.add(at);
-            }
-        }
-        backward.addAll(back);
-        boolean grew = true;
-        while (grew) {
-            grew = false;
-            for (int at = 0; at < steps.size(); at++) {
-                if (backward.contains(at)) {
-                    continue;
-                }
-                for (WorkflowRoute route : steps.get(at).routes()) {
-                    if (!route.ends() && backward.contains(nodeIndex.get(route.to()))) {
-                        backward.add(at);
-                        grew = true;
-                        break;
+                for (int i = 0; i < step.routes().size(); i++) {
+                    WorkflowRoute route = step.routes().get(i);
+                    if (route.unconditional() != (i == step.routes().size() - 1)) {
+                        throw problem(id, "node '" + step.name() + "' needs exactly one final fallback");
                     }
+                    targets.add(destination(id, step, route.to(), indices));
                 }
-                if (!backward.contains(at) && !steps.get(at).skipTo().isEmpty()
-                        && backward.contains(nodeIndex.get(steps.get(at).skipTo()))) {
-                    backward.add(at);
-                    grew = true;
-                }
+            } else {
+                targets.add(at + 1);
+            }
+            if (step.watched() && step.skipTo().isEmpty()) {
+                throw problem(id, "watches node '" + step.name() + "' but names nowhere to go");
+            }
+            if (step.guarded() || step.watched()) {
+                targets.add(destination(id, step, step.skipTo(), indices));
+            }
+            next.put(at, targets);
+            for (int target : targets) {
+                previous.computeIfAbsent(target, ignored -> new ArrayList<>()).add(at);
             }
         }
-        for (int at = 0; at < steps.size(); at++) {
-            if (forward.contains(at) && !backward.contains(at)) {
-                throw problem(id, "can reach node '" + steps.get(at).name()
-                        + "' but that node can never reach the end");
+        Set<Integer> reachable = reachableFrom(0, next);
+        Set<Integer> canEnd = reachableFrom(end, previous);
+        for (int at = 0; at < end; at++) {
+            if (!reachable.contains(at)) {
+                throw problem(id, "declares unreachable node '" + steps.get(at).name() + "'");
             }
-            if (!forward.contains(at)) {
-                throw problem(id, "declares node '" + steps.get(at).name()
-                        + "', which nothing routes to: a plan that names a node has to reach it");
+            if (!canEnd.contains(at)) {
+                throw problem(id, "node '" + steps.get(at).name() + "' has no route to the end");
             }
         }
+    }
+
+    private static int destination(CapabilityId id, WorkflowStep step, String name, Map<String, Integer> indices) {
+        if (name.isEmpty()) {
+            return indices.size();
+        }
+        Integer index = indices.get(name);
+        if (index == null) {
+            throw problem(id, "routes node '" + step.name() + "' to '" + name + "', which does not exist");
+        }
+        return index;
+    }
+
+    private static Set<Integer> reachableFrom(int start, Map<Integer, List<Integer>> edges) {
+        Set<Integer> seen = new HashSet<>();
+        ArrayDeque<Integer> pending = new ArrayDeque<>();
+        pending.add(start);
+        while (!pending.isEmpty()) {
+            int at = pending.remove();
+            if (seen.add(at)) {
+                pending.addAll(edges.getOrDefault(at, List.of()));
+            }
+        }
+        return seen;
     }
 
     private static void checkValue(CapabilityId id, WorkflowValue value, String consumer, Set<String> inputNames,

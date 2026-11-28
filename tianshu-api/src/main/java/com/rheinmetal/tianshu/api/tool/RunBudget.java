@@ -21,9 +21,6 @@ public final class RunBudget {
     /** How deep one run may nest workflows. Deep enough for a plan of plans, short of a runaway. */
     public static final int MAX_DEPTH = 8;
 
-    /** Below this, a run is reported as out of time rather than allowed to start a node it cannot finish. */
-    private static final long MINIMUM_MILLIS = 50L;
-
     private final AtomicInteger stepsLeft;
     private final long deadlineNanos;
     private final int depth;
@@ -43,8 +40,14 @@ public final class RunBudget {
      * @param time  how long it may take; zero or negative means "no deadline"
      */
     public static RunBudget of(int steps, Duration time, String owner) {
-        long millis = time == null ? 0L : time.toMillis();
-        long deadline = millis <= 0 ? Long.MAX_VALUE : System.nanoTime() + millis * 1_000_000L;
+        long deadline = Long.MAX_VALUE;
+        if (time != null && !time.isNegative() && !time.isZero()) {
+            try {
+                deadline = System.nanoTime() + time.toNanos();
+            } catch (ArithmeticException beyondClockRange) {
+                // Durations beyond the monotonic clock's range impose no measurable deadline.
+            }
+        }
         return new RunBudget(steps, deadline, 0, owner == null || owner.isBlank() ? "run" : owner);
     }
 
@@ -81,8 +84,11 @@ public final class RunBudget {
 
     /** True when the deadline has passed: a run that only has time left to wait is out of time. */
     public boolean expired() {
-        return deadlineNanos != Long.MAX_VALUE
-                && System.nanoTime() + MINIMUM_MILLIS * 1_000_000L > deadlineNanos;
+        return remainingNanos() == 0;
+    }
+
+    public long remainingNanos() {
+        return deadlineNanos == Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, deadlineNanos - System.nanoTime());
     }
 
     /** True for the placeholder a call outside a run carries: it bounds nothing. */

@@ -336,7 +336,39 @@ public final class CapabilityCatalog {
     static CompletableFuture<JsonObject> invoke(CapabilityId id, JsonObject args, ToolCaller caller,
                                                 ToolSide side, CancellationSignal cancellation,
                                                 com.rheinmetal.tianshu.api.tool.RunBudget budget) {
+        return invokeEntry(TABLE.get().entries.get(id), id, args, caller, side, cancellation, budget);
+    }
+
+    /** Binds an observation to a read-only provider. A replaced registration cannot inherit the pending watch. */
+    static CapabilityHandler readProbe(CapabilityId id, ToolCaller caller, ToolSide side,
+                                       com.rheinmetal.tianshu.api.tool.RunBudget budget) {
         Entry entry = TABLE.get().entries.get(id);
+        if (entry == null || !CapabilityAccess.visibleTo(entry.descriptor(), caller)) {
+            throw new IllegalArgumentException("unknown observation capability " + id);
+        }
+        boolean readOnly;
+        if (entry.tool() != null) {
+            readOnly = switch (entry.tool().category()) {
+                case LOCAL, SERVER_READ, BODY_READ -> true;
+                case SERVER_WRITE, BODY_WRITE -> false;
+            };
+        } else {
+            JsonElement declared = entry.descriptor().attributes().get("readOnly");
+            readOnly = declared != null && declared.isJsonPrimitive() && declared.getAsJsonPrimitive().isBoolean()
+                    && declared.getAsBoolean();
+        }
+        if (!readOnly) {
+            throw new IllegalArgumentException("observation requires a read-only capability: " + id);
+        }
+        return (context, args) -> TABLE.get().entries.get(id) == entry
+                ? invokeEntry(entry, id, args, caller, side, context.cancellation(), budget)
+                : CompletableFuture.completedFuture(error("UNAVAILABLE", "observation provider changed: " + id));
+    }
+
+    private static CompletableFuture<JsonObject> invokeEntry(Entry entry, CapabilityId id, JsonObject args,
+                                                             ToolCaller caller, ToolSide side,
+                                                             CancellationSignal cancellation,
+                                                             com.rheinmetal.tianshu.api.tool.RunBudget budget) {
         if (entry == null) {
             return CompletableFuture.completedFuture(error("UNKNOWN_CAPABILITY", "no capability named " + id));
         }
@@ -355,11 +387,11 @@ public final class CapabilityCatalog {
                     id + " needs the Tianshu server component"));
         }
         if (entry.tool() != null) {
-            return TianshuTools.callJson(ToolId.parse(id.toString()), args, caller, side, cancellation, budget);
+            return TianshuTools.callRegisteredJson(entry.tool(), args, caller, side, cancellation, budget);
         }
         CapabilityHandler handler = entry.handler();
         JsonObject safeArgs = args == null ? new JsonObject() : args;
-        CapabilityContext context = new CapabilityContext(caller, side);
+        CapabilityContext context = new CapabilityContext(caller, side, cancellation);
         CompletableFuture<JsonObject> answer = new CompletableFuture<>();
         AtomicReference<CompletableFuture<JsonObject>> pending = new AtomicReference<>();
         FutureTask<Void> invocation = new FutureTask<>(() -> {

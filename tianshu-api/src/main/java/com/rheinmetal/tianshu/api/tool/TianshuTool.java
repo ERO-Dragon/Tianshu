@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.api.tool;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.lang.reflect.Type;
@@ -37,6 +38,11 @@ public interface TianshuTool<A, R> {
     /** Optional JSON Schema of the argument object, for the agent's tool definition. */
     default JsonObject argsSchema() {
         return null;
+    }
+
+    /** Canonical wire arguments before schema validation. Tools accepting alternate spellings can normalize them here. */
+    default JsonElement normalizeArgs(JsonElement args) {
+        return args;
     }
 
     /** Minimum tier on this category's axis. Entity queries have no action tier. */

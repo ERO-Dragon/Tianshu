@@ -138,6 +138,15 @@ class WorkflowBindingTest {
 
         assertTrue(run(plan, args("count", "8")).completed(), "a model that writes 8 as text means 8");
         assertEquals(8, seen.get().get("count").getAsInt());
+        Runnable remove = WorkflowInstaller.install(plan, CALLER.id(), ToolSide.SERVER, ToolPermission.EVERYONE);
+        try {
+            var publicCall = CapabilityCatalog.invoke(plan.id(), args("count", "8"), CALLER, ToolSide.SERVER).join();
+            assertTrue(publicCall.get("ok").getAsBoolean(), publicCall.toString());
+            assertEquals(8, seen.get().get("count").getAsInt());
+        } finally {
+            remove.run();
+        }
+        assertTrue(run(plan, args("count", "9223372036854775808")).rejected());
         assertTrue(run(plan, args("count", 1.5)).rejected(), "half a block is not a count");
     }
 
