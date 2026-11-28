@@ -89,6 +89,10 @@ final class WorkflowValidator {
                 localsWritten.add(entry.getKey());
             }
 
+            if (step.watched() && step.skipTo().isEmpty()) {
+                throw problem(id, "watches node '" + step.name() + "' but names nowhere to go when the watch fires");
+            }
+
             for (WorkflowValue value : step.guard().values()) {
                 // A guard is decided before the node runs, so it may only read what exists at that point.
                 checkValue(id, value, "node '" + step.name() + "' guard", inputNames, nodeIndex, index,

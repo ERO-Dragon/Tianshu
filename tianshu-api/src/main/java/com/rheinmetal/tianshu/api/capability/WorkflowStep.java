@@ -29,7 +29,8 @@ public record WorkflowStep(
         List<WorkflowRoute> routes,
         WorkflowCondition guard,
         String skipTo,
-        int timeoutSeconds) {
+        int timeoutSeconds,
+        NodeWatch watch) {
 
     public WorkflowStep {
         Objects.requireNonNull(capability, "capability");
@@ -46,7 +47,7 @@ public record WorkflowStep(
 
     /** A step with no arguments, for the common "just run it" case. */
     public static WorkflowStep of(CapabilityId capability) {
-        return new WorkflowStep("", capability, Map.of(), Map.of(), List.of(), WorkflowCondition.always(), "", 0);
+        return new WorkflowStep("", capability, Map.of(), Map.of(), List.of(), WorkflowCondition.always(), "", 0, null);
     }
 
     /** A step with no arguments, for the common "just run it" case. */
@@ -56,22 +57,22 @@ public record WorkflowStep(
 
     /** A step with no arguments under a name other steps can refer to. */
     public static WorkflowStep of(String name, String capability) {
-        return new WorkflowStep(name, CapabilityId.parse(capability), Map.of(), Map.of(), List.of(), WorkflowCondition.always(), "", 0);
+        return new WorkflowStep(name, CapabilityId.parse(capability), Map.of(), Map.of(), List.of(), WorkflowCondition.always(), "", 0, null);
     }
 
     /** A step written the short way: a constant argument list. */
     public WorkflowStep(CapabilityId capability, JsonObject args) {
-        this("", capability, constants(args), Map.of(), List.of(), WorkflowCondition.always(), "", 0);
+        this("", capability, constants(args), Map.of(), List.of(), WorkflowCondition.always(), "", 0, null);
     }
 
     public WorkflowStep withName(String nodeName) {
-        return new WorkflowStep(nodeName, capability, args, update, routes, guard, skipTo, timeoutSeconds);
+        return new WorkflowStep(nodeName, capability, args, update, routes, guard, skipTo, timeoutSeconds, watch);
     }
 
     public WorkflowStep withArg(String key, WorkflowValue value) {
         Map<String, WorkflowValue> next = new LinkedHashMap<>(args);
         next.put(key, value);
-        return new WorkflowStep(name, capability, next, update, routes, guard, skipTo, timeoutSeconds);
+        return new WorkflowStep(name, capability, next, update, routes, guard, skipTo, timeoutSeconds, watch);
     }
 
     public WorkflowStep withArg(String key, Object literal) {
@@ -81,14 +82,14 @@ public record WorkflowStep(
     public WorkflowStep withArgs(JsonObject values) {
         Map<String, WorkflowValue> next = new LinkedHashMap<>(args);
         constants(values).forEach(next::put);
-        return new WorkflowStep(name, capability, next, update, routes, guard, skipTo, timeoutSeconds);
+        return new WorkflowStep(name, capability, next, update, routes, guard, skipTo, timeoutSeconds, watch);
     }
 
     /** Adds one route; the order they are added in is the priority they are tried in. */
     public WorkflowStep withRoute(WorkflowRoute route) {
         List<WorkflowRoute> next = new java.util.ArrayList<>(routes);
         next.add(route);
-        return new WorkflowStep(name, capability, args, update, next, guard, skipTo, timeoutSeconds);
+        return new WorkflowStep(name, capability, args, update, next, guard, skipTo, timeoutSeconds, watch);
     }
 
     /** Jumps to {@code to} when {@code condition} holds, before the fallback. */
@@ -113,12 +114,27 @@ public record WorkflowStep(
      * needs no event subscription, and a mining loop that starts with "is the inventory full" is exactly this shape.</p>
      */
     public WorkflowStep guardedBy(WorkflowCondition condition, String skipTo) {
-        return new WorkflowStep(name, capability, args, update, routes, condition, skipTo, timeoutSeconds);
+        return new WorkflowStep(name, capability, args, update, routes, condition, skipTo, timeoutSeconds, watch);
+    }
+
+    /**
+     * Watches the world while this node runs, and leaves for {@code skipTo} when the watch fires.
+     *
+     * <p>The destination is the node's {@code skipTo}, the same one its guard uses: one answer to "where do we go when
+     * we leave this node early", whoever asked for it.</p>
+     */
+    public WorkflowStep watchedBy(NodeWatch watched) {
+        return new WorkflowStep(name, capability, args, update, routes, guard, skipTo, timeoutSeconds, watched);
+    }
+
+    /** True when this node is watched while it runs. */
+    public boolean watched() {
+        return watch != null;
     }
 
     /** The node may take at most this long; zero means "whatever the action itself allows". */
     public WorkflowStep withTimeout(int seconds) {
-        return new WorkflowStep(name, capability, args, update, routes, guard, skipTo, seconds);
+        return new WorkflowStep(name, capability, args, update, routes, guard, skipTo, seconds, watch);
     }
 
     /** True when this node is checked before it runs. */
@@ -134,7 +150,7 @@ public record WorkflowStep(
     public WorkflowStep withUpdate(String local, WorkflowValue value) {
         Map<String, WorkflowValue> next = new LinkedHashMap<>(update);
         next.put(local, value);
-        return new WorkflowStep(name, capability, args, next, routes, guard, skipTo, timeoutSeconds);
+        return new WorkflowStep(name, capability, args, next, routes, guard, skipTo, timeoutSeconds, watch);
     }
 
     /** Every node this step reads a field from. */

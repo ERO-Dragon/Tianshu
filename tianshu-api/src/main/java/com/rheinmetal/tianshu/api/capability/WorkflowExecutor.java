@@ -3,6 +3,10 @@ package com.rheinmetal.tianshu.api.capability;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
+import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
+import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
+import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.tool.RunBudget;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
@@ -13,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Runs a published workflow, one node at a time, as the caller.
@@ -172,8 +177,21 @@ public final class WorkflowExecutor {
                         unresolved.getMessage()));
                 return CompletableFuture.completedFuture(failed(index, node, executed, unresolved.getMessage()));
             }
+            // A watched node runs under a cancellation signal the watch can pull, so "stop that" is the same mechanism
+            // as "the caller is gone" instead of a second way to interrupt a tool.
+            AtomicBoolean watched = node.watched() ? new AtomicBoolean() : null;
+            CancellationSignal signal = watched == null ? stop : () -> stop.isCancelled() || watched.get();
             CompletableFuture<JsonObject> dispatch = CapabilityCatalog.invoke(node.capability(), nodeArgs, caller, side,
-                    stop, budget);
+                    signal, budget);
+            if (watched != null) {
+                var heartbeat = TianshuRuntimePorts.find(ServerTickPort.class);
+                if (heartbeat.isEmpty()) {
+                    String reason = "watches the world but this runtime has no server tick heartbeat to poll on";
+                    records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), false, reason));
+                    return CompletableFuture.completedFuture(failed(index, node, executed, reason));
+                }
+                poll(heartbeat.get(), node.watch(), watched, dispatch);
+            }
             if (node.timeoutSeconds() > 0) {
                 // The action may still be finishing when this fires: the run reports what it could confirm and stops
                 // waiting, which is the only honest thing to do about a node that stopped answering.
@@ -203,6 +221,13 @@ public final class WorkflowExecutor {
                             return CompletableFuture.completedFuture(progress);
                         }
                         try {
+                            if (watched != null && watched.get()) {
+                                // The node was asked to stop; the run goes where the plan said, and the trace says so.
+                                records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), true,
+                                        "watched: left the node early"));
+                                return from(node.skipTo().isEmpty() ? -1 : indexByName.get(node.skipTo()),
+                                        progress.executed());
+                            }
                             return from(next(node, index), progress.executed());
                         } catch (PlainFailure unusableRoute) {
                             // A route that cannot be decided ends the run as this node failure: continuing would
@@ -236,6 +261,35 @@ public final class WorkflowExecutor {
             }
             // The declaration check requires a fallback, so this is only reachable if a plan was built by hand.
             throw new PlainFailure("node '" + node.name() + "' took no route: its declaration has no fallback");
+        }
+
+        /**
+         * Asks the probe once per tick until the node settles or the watch fires.
+         *
+         * <p>Each probe call is an ordinary capability call, so the answer comes back on the same path any other call
+         * does; a probe that fails is simply not a trigger — the node keeps running and the next tick asks again, which
+         * is the behaviour a read-only observer should have.</p>
+         */
+        private void poll(ServerTickPort heartbeat, NodeWatch watch, java.util.concurrent.atomic.AtomicBoolean fired,
+                          CompletableFuture<JsonObject> dispatch) {
+            Runnable tick = new Runnable() {
+                @Override
+                public void run() {
+                    if (dispatch.isDone() || fired.get()) {
+                        return;
+                    }
+                    CapabilityCatalog.invoke(watch.probe(), watch.probeArgs(), caller, side, stop)
+                            .whenComplete((answer, error) -> {
+                                if (error == null && NodeWatch.firedIn(answer)) {
+                                    fired.set(true);
+                                }
+                                if (!dispatch.isDone() && !fired.get()) {
+                                    heartbeat.onNextTick(this);
+                                }
+                            });
+                }
+            };
+            heartbeat.onNextTick(tick);
         }
 
         private Progress failed(int index, WorkflowStep node, int executed, String reason) {
