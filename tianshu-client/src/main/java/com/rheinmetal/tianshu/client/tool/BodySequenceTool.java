@@ -97,9 +97,9 @@ public final class BodySequenceTool implements TianshuTool<BodySequenceTool.Args
         JsonObject kind = BodyToolSchemas.text("Step kind");
         kind.add("enum", kinds);
         properties.add("kind", kind);
-        properties.add("x", BodyToolSchemas.coordinate("Target x (move/look/mine/place/interact/item_use)"));
-        properties.add("y", BodyToolSchemas.coordinate("Target y"));
-        properties.add("z", BodyToolSchemas.coordinate("Target z"));
+        properties.add("x", BodyToolSchemas.position("Target x (move/look/mine/place/interact/item_use)"));
+        properties.add("y", BodyToolSchemas.position("Target y"));
+        properties.add("z", BodyToolSchemas.position("Target z"));
         properties.add("mode", BodyToolSchemas.text("Move mode for move steps: any, walk, fly, teleport"));
         properties.add("item", BodyToolSchemas.text("Item id for a place step"));
         properties.add("face", BodyToolSchemas.text("Block face for place/interact/item_use"));
@@ -447,7 +447,7 @@ public final class BodySequenceTool implements TianshuTool<BodySequenceTool.Args
             return fallback;
         }
         try {
-            return step.get(key).getAsInt();
+            return step.get(key).getAsBigDecimal().intValueExact();
         } catch (RuntimeException malformed) {
             throw new ToolException(ToolError.INVALID_ARGS, "step needs an integer " + key);
         }

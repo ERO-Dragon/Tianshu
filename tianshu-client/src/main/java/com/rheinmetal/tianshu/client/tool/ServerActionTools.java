@@ -37,9 +37,21 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class ServerActionTools {
 
-    /** How one action is described to the model and what it needs. */
-    private record Spec(String path, String name, String description, List<String> required, List<String> numbers,
-                        Map<String, List<String>> enums, ToolAutonomy tier) {
+    /**
+     * One whitelisted action's public shape.
+     *
+     * <p>{@code required} and {@code optional} are the arguments the tool takes; {@code numbers} names the ones that
+     * are numeric, and {@code enums} pins the allowed values of a string argument. An argument nobody declares here is
+     * refused by the schema rather than silently dropped, so an action cannot promise more than it can forward.</p>
+     */
+    private record Spec(String path, String name, String description, List<String> required, List<String> optional,
+                        List<String> numbers, Map<String, List<String>> enums, ToolAutonomy tier) {
+
+        /** The common shape: no optional arguments. */
+        Spec(String path, String name, String description, List<String> required, List<String> numbers,
+             Map<String, List<String>> enums, ToolAutonomy tier) {
+            this(path, name, description, required, List.of(), numbers, enums, tier);
+        }
     }
 
     private static final List<Spec> ACTIONS = List.of(
@@ -73,9 +85,11 @@ public final class ServerActionTools {
                     List.of("value"), List.of(),
                     Map.of("value", List.of("survival", "creative", "adventure", "spectator")), ToolAutonomy.FULL),
             new Spec("server.effect", "effect",
-                    "Gives the player a status effect for a number of seconds, or clears every effect with 'clear'. "
+                    "Gives the player a status effect for a number of seconds (30 by default), or clears every "
+                            + "effect with 'clear'. "
                             + "Cheat-grade: needs the server's effect switch and an operator.",
-                    List.of("effect"), List.of("seconds", "amplifier"), Map.of(), ToolAutonomy.FULL),
+                    List.of("effect"), List.of("seconds", "amplifier"), List.of("seconds", "amplifier"), Map.of(),
+                    ToolAutonomy.FULL),
             new Spec("server.xp", "xp",
                     "Changes the player's experience level by a number of levels (negative removes). "
                             + "Cheat-grade: needs the server's xp switch and an operator.",
@@ -182,7 +196,9 @@ public final class ServerActionTools {
             JsonObject schema = new JsonObject();
             schema.addProperty("type", "object");
             JsonObject properties = new JsonObject();
-            for (String name : spec.required()) {
+            List<String> declared = new ArrayList<>(spec.required());
+            declared.addAll(spec.optional());
+            for (String name : declared) {
                 JsonObject property = new JsonObject();
                 property.addProperty("type", spec.numbers().contains(name) ? "number" : "string");
                 List<String> allowed = spec.enums().get(name);
@@ -210,6 +226,13 @@ public final class ServerActionTools {
                     return failed(ToolError.INVALID_ARGS, "argument " + name + " is missing");
                 }
                 params.put(name, value.getAsString().trim());
+            }
+            // An optional argument travels only when the caller sent it, so the server keeps its own default.
+            for (String name : spec.optional()) {
+                var value = safe.get(name);
+                if (value != null && value.isJsonPrimitive()) {
+                    params.put(name, value.getAsString().trim());
+                }
             }
             ServerActionExecutionPort port = TianshuRuntimePorts.find(ServerActionExecutionPort.class).orElse(null);
             if (port == null) {
