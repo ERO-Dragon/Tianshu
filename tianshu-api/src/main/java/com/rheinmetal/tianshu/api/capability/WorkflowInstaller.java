@@ -46,6 +46,18 @@ public final class WorkflowInstaller {
         com.google.gson.JsonArray steps = new com.google.gson.JsonArray();
         plan.steps().forEach(step -> steps.add(step.capability().toString()));
         attributes.add("stepList", steps);
+        // The public contract travels with the row for the same reason the step list does: "what can I pass to this"
+        // and "what does it return" must be answerable from the catalogue, without running it to find out.
+        com.google.gson.JsonArray inputs = new com.google.gson.JsonArray();
+        plan.inputList().forEach(input -> inputs.add(input.schema()));
+        if (!inputs.isEmpty()) {
+            attributes.add("inputList", inputs);
+        }
+        com.google.gson.JsonArray outputList = new com.google.gson.JsonArray();
+        plan.outputMap().keySet().forEach(outputList::add);
+        if (!outputList.isEmpty()) {
+            attributes.add("outputList", outputList);
+        }
         (sharing == null ? CapabilitySharing.NONE : sharing).into(attributes);
         attributes.addProperty("expectedSeconds", plan.expectedSeconds());
         attributes.addProperty("changesWorld", plan.changesWorld());

@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.api.capability;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
@@ -66,7 +67,19 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
     @Override
     public String description() {
         return plan.description() + " (" + plan.stepCount() + " steps, about " + plan.expectedSeconds() + "s"
+                + (plan.inputList().isEmpty() ? "" : ", takes " + plan.inputList().size() + " input(s)")
                 + (plan.changesWorld() ? ", changes the world" : "") + ")";
+    }
+
+    /**
+     * The arguments the workflow accepts, generated from its own declaration.
+     *
+     * <p>This is the reason an input is written down once: a workflow whose schema is hand-written is a workflow whose
+     * schema and runtime disagree eventually, and the model pays for that in refusals it cannot explain.</p>
+     */
+    @Override
+    public JsonObject argsSchema() {
+        return plan.inputList().isEmpty() ? null : plan.argsSchema();
     }
 
     @Override
@@ -81,7 +94,7 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
 
     @Override
     public CompletableFuture<JsonObject> invoke(ToolContext context, JsonObject args) {
-        return WorkflowExecutor.run(plan, context.caller(), context.side(), context.cancellation())
+        return WorkflowExecutor.run(plan, args, context.caller(), context.side(), context.cancellation())
                 .thenApply(WorkflowTool::resultOf);
     }
 
@@ -97,6 +110,19 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
         if (run.cancelled()) {
             result.addProperty("cancelled", true);
         }
+        result.add("outputs", run.outputs());
+        JsonArray nodes = new JsonArray();
+        for (WorkflowRun.StepRecord record : run.records()) {
+            JsonObject node = new JsonObject();
+            node.addProperty("node", record.node());
+            node.addProperty("capability", record.capability().toString());
+            node.addProperty("ok", record.ok());
+            if (!record.detail().isBlank()) {
+                node.addProperty("detail", record.detail());
+            }
+            nodes.add(node);
+        }
+        result.add("nodes", nodes);
         result.addProperty("text", run.workflow() + (run.cancelled() ? " " + run.failure()
                 : " finished in " + run.executedSteps() + " steps"));
         return result;

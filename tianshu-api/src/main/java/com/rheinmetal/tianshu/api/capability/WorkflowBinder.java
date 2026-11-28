@@ -1,0 +1,139 @@
+package com.rheinmetal.tianshu.api.capability;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+import java.util.Map;
+
+/**
+ * Turns declarations into the values a node is called with.
+ *
+ * <p>Two moments, two kinds of check. <strong>Inputs</strong> are bound once, before the first node is dispatched, so a
+ * call with a missing or mistyped argument is refused while the world is still untouched. <strong>Fields</strong> are
+ * read when the consuming node is about to run: a capability's result shape only exists once it has answered, so the
+ * check there is the honest one — the field is present and it can be turned into the value the node needs. Either way
+ * the message names the source and the consumer, not just "binding failed".</p>
+ */
+final class WorkflowBinder {
+
+    private WorkflowBinder() {
+    }
+
+    /** A binding that cannot be satisfied; the run reports it with the node it belonged to. */
+    static final class BindingException extends RuntimeException {
+        BindingException(String message) {
+            super(message);
+        }
+    }
+
+    /** Reads the caller's arguments into the run, applying defaults and refusing what does not fit. */
+    static void bindInputs(WorkflowDeclaration plan, JsonObject args, WorkflowRunState state) {
+        for (WorkflowInput input : plan.inputList()) {
+            JsonElement value;
+            try {
+                value = input.take(args);
+            } catch (IllegalArgumentException refused) {
+                throw new BindingException(refused.getMessage());
+            }
+            state.putInput(input.name(), value);
+        }
+    }
+
+    /** Resolves one node's argument list, reading inputs, earlier results and local state. */
+    static JsonObject resolve(WorkflowStep step, WorkflowRunState state) {
+        JsonObject args = new JsonObject();
+        for (Map.Entry<String, WorkflowValue> entry : step.args().entrySet()) {
+            args.add(entry.getKey(), valueOf(step, entry.getKey(), entry.getValue(), state));
+        }
+        return args;
+    }
+
+    /** Applies a node's {@code update} clause to local state, after its result is recorded. */
+    static void applyUpdate(WorkflowStep step, WorkflowRunState state) {
+        for (Map.Entry<String, WorkflowValue> entry : step.update().entrySet()) {
+            state.putLocal(entry.getKey(), valueOf(step, entry.getKey(), entry.getValue(), state));
+        }
+    }
+
+    /** Builds the public result of a finished run from its declared output fields. */
+    static JsonObject outputs(WorkflowDeclaration plan, WorkflowRunState state) {
+        JsonObject outputs = new JsonObject();
+        for (Map.Entry<String, WorkflowValue> entry : plan.outputMap().entrySet()) {
+            try {
+                outputs.add(entry.getKey(), valueOf(null, entry.getKey(), entry.getValue(), state));
+            } catch (BindingException absent) {
+                // A run that stopped early can legitimately lack an output; the run already says it did not finish,
+                // and inventing a placeholder would be a lie. Absent is absent.
+            }
+        }
+        return outputs;
+    }
+
+    private static JsonElement valueOf(WorkflowStep step, String argument, WorkflowValue value,
+                                       WorkflowRunState state) {
+        String consumer = step == null ? "output" : "node '" + step.name() + "' argument '" + argument + "'";
+        if (value instanceof WorkflowValue.Literal literal) {
+            return literal.value().deepCopy();
+        }
+        if (value instanceof WorkflowValue.FromInput fromInput) {
+            JsonElement found = state.input(fromInput.input());
+            if (found == null) {
+                throw new BindingException(consumer + " reads input '" + fromInput.input()
+                        + "', which this run did not receive");
+            }
+            return found.deepCopy();
+        }
+        if (value instanceof WorkflowValue.FromLocal fromLocal) {
+            JsonElement found = state.local(fromLocal.local());
+            if (found == null) {
+                throw new BindingException(consumer + " reads local '" + fromLocal.local()
+                        + "', which has no value yet");
+            }
+            return found.deepCopy();
+        }
+        WorkflowValue.FromNode fromNode = (WorkflowValue.FromNode) value;
+        JsonObject result = state.nodeResult(fromNode.node());
+        if (result == null) {
+            throw new BindingException(consumer + " reads node '" + fromNode.node()
+                    + "', which has not finished in this run");
+        }
+        JsonElement found = result;
+        StringBuilder walked = new StringBuilder();
+        for (String segment : fromNode.path()) {
+            if (!walked.isEmpty()) {
+                walked.append('.');
+            }
+            walked.append(segment);
+            if (found.isJsonArray()) {
+                int index;
+                try {
+                    index = Integer.parseInt(segment);
+                } catch (NumberFormatException notAnIndex) {
+                    throw new BindingException(consumer + " reads '" + walked + "' of node '" + fromNode.node()
+                            + "', but that is a list: " + describePath(fromNode));
+                }
+                if (index < 0 || index >= found.getAsJsonArray().size()) {
+                    throw new BindingException(consumer + " reads '" + walked + "' of node '" + fromNode.node()
+                            + "', which has " + found.getAsJsonArray().size() + " entries: " + describePath(fromNode));
+                }
+                found = found.getAsJsonArray().get(index);
+            } else if (found.isJsonObject()) {
+                JsonElement field = found.getAsJsonObject().get(segment);
+                if (field == null) {
+                    throw new BindingException(consumer + " reads '" + walked + "' of node '" + fromNode.node()
+                            + "', which its result does not have (it answered "
+                            + found.getAsJsonObject().keySet() + ")");
+                }
+                found = field;
+            } else {
+                throw new BindingException(consumer + " reads '" + walked + "' of node '" + fromNode.node()
+                        + "', but the value before it is not an object or a list: " + describePath(fromNode));
+            }
+        }
+        return found.deepCopy();
+    }
+
+    private static String describePath(WorkflowValue.FromNode fromNode) {
+        return fromNode.node() + "." + String.join(".", fromNode.path());
+    }
+}
