@@ -69,6 +69,61 @@ final class WorkflowBinder {
         return outputs;
     }
 
+    /**
+     * Evaluates one route condition at the moment its node has finished.
+     *
+     * <p>Both sides are bound exactly like node arguments, so a condition can compare a local counter with a constant
+     * and nothing else. Numbers compare as numbers, everything else as text; a comparison that cannot be made is a
+     * failure that names the node, not a quiet {@code false} that would send the plan down the wrong branch.</p>
+     */
+    static boolean test(WorkflowCondition condition, WorkflowStep step, WorkflowRunState state) {
+        if (condition instanceof WorkflowCondition.Always) {
+            return true;
+        }
+        WorkflowCondition.Compare compare = (WorkflowCondition.Compare) condition;
+        JsonElement left = valueOf(step, "route left", compare.left(), state);
+        JsonElement right = valueOf(step, "route right", compare.right(), state);
+        String consumer = "node '" + step.name() + "' route " + compare.op().wire();
+        int comparison = compare(left, right, consumer);
+        return switch (compare.op()) {
+            case EQ -> comparison == 0;
+            case NE -> comparison != 0;
+            case LT -> comparison < 0;
+            case LE -> comparison <= 0;
+            case GT -> comparison > 0;
+            case GE -> comparison >= 0;
+        };
+    }
+
+    private static int compare(JsonElement left, JsonElement right, String consumer) {
+        Double leftNumber = numberOf(left);
+        Double rightNumber = numberOf(right);
+        if (leftNumber != null && rightNumber != null) {
+            return Double.compare(leftNumber, rightNumber);
+        }
+        if (leftNumber == null ^ rightNumber == null) {
+            throw new BindingException(consumer + " compares a number with " + (leftNumber == null ? left : right)
+                    + "; both sides have to be the same kind");
+        }
+        return textOf(left).compareTo(textOf(right));
+    }
+
+    private static Double numberOf(JsonElement value) {
+        if (value == null || !value.isJsonPrimitive()) {
+            return null;
+        }
+        if (value.getAsJsonPrimitive().isNumber()) {
+            return value.getAsDouble();
+        }
+        if (value.getAsJsonPrimitive().isBoolean()) {
+            return value.getAsBoolean() ? 1.0 : 0.0;
+        }
+        return null;
+    }
+
+    private static String textOf(JsonElement value) {
+        return value == null || value.isJsonNull() ? "" : value.getAsString();
+    }
     private static JsonElement valueOf(WorkflowStep step, String argument, WorkflowValue value,
                                        WorkflowRunState state) {
         String consumer = step == null ? "output" : "node '" + step.name() + "' argument '" + argument + "'";

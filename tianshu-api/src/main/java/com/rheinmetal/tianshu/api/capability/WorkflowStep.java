@@ -25,18 +25,20 @@ public record WorkflowStep(
         String name,
         CapabilityId capability,
         Map<String, WorkflowValue> args,
-        Map<String, WorkflowValue> update) {
+        Map<String, WorkflowValue> update,
+        List<WorkflowRoute> routes) {
 
     public WorkflowStep {
         Objects.requireNonNull(capability, "capability");
         name = name == null ? "" : name.trim();
         args = ordered(args);
         update = ordered(update);
+        routes = routes == null ? List.of() : List.copyOf(routes);
     }
 
     /** A step with no arguments, for the common "just run it" case. */
     public static WorkflowStep of(CapabilityId capability) {
-        return new WorkflowStep("", capability, Map.of(), Map.of());
+        return new WorkflowStep("", capability, Map.of(), Map.of(), List.of());
     }
 
     /** A step with no arguments, for the common "just run it" case. */
@@ -46,22 +48,22 @@ public record WorkflowStep(
 
     /** A step with no arguments under a name other steps can refer to. */
     public static WorkflowStep of(String name, String capability) {
-        return new WorkflowStep(name, CapabilityId.parse(capability), Map.of(), Map.of());
+        return new WorkflowStep(name, CapabilityId.parse(capability), Map.of(), Map.of(), List.of());
     }
 
     /** A step written the short way: a constant argument list. */
     public WorkflowStep(CapabilityId capability, JsonObject args) {
-        this("", capability, constants(args), Map.of());
+        this("", capability, constants(args), Map.of(), List.of());
     }
 
     public WorkflowStep withName(String nodeName) {
-        return new WorkflowStep(nodeName, capability, args, update);
+        return new WorkflowStep(nodeName, capability, args, update, routes);
     }
 
     public WorkflowStep withArg(String key, WorkflowValue value) {
         Map<String, WorkflowValue> next = new LinkedHashMap<>(args);
         next.put(key, value);
-        return new WorkflowStep(name, capability, next, update);
+        return new WorkflowStep(name, capability, next, update, routes);
     }
 
     public WorkflowStep withArg(String key, Object literal) {
@@ -71,13 +73,40 @@ public record WorkflowStep(
     public WorkflowStep withArgs(JsonObject values) {
         Map<String, WorkflowValue> next = new LinkedHashMap<>(args);
         constants(values).forEach(next::put);
-        return new WorkflowStep(name, capability, next, update);
+        return new WorkflowStep(name, capability, next, update, routes);
+    }
+
+    /** Adds one route; the order they are added in is the priority they are tried in. */
+    public WorkflowStep withRoute(WorkflowRoute route) {
+        List<WorkflowRoute> next = new java.util.ArrayList<>(routes);
+        next.add(route);
+        return new WorkflowStep(name, capability, args, update, next);
+    }
+
+    /** Jumps to {@code to} when {@code condition} holds, before the fallback. */
+    public WorkflowStep withRoute(String to, WorkflowCondition condition) {
+        return withRoute(WorkflowRoute.when(to, condition));
+    }
+
+    /** The fallback route: nothing after it needs a condition. */
+    public WorkflowStep thenGoTo(String to) {
+        return withRoute(WorkflowRoute.always(to));
+    }
+
+    /** Ends the run after this node. */
+    public WorkflowStep thenEnd() {
+        return withRoute(WorkflowRoute.end());
+    }
+
+    /** True when this node declares its own successors rather than relying on declaration order. */
+    public boolean routed() {
+        return !routes.isEmpty();
     }
 
     public WorkflowStep withUpdate(String local, WorkflowValue value) {
         Map<String, WorkflowValue> next = new LinkedHashMap<>(update);
         next.put(local, value);
-        return new WorkflowStep(name, capability, args, next);
+        return new WorkflowStep(name, capability, args, next, routes);
     }
 
     /** Every node this step reads a field from. */

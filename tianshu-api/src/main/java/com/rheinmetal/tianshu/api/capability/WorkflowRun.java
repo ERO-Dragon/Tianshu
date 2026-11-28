@@ -39,8 +39,9 @@ public record WorkflowRun(
         records = records == null ? List.of() : List.copyOf(records);
     }
 
-    static WorkflowRun finished(CapabilityId workflow, int total, JsonObject outputs, List<StepRecord> records) {
-        return new WorkflowRun(workflow, total, total, true, false, -1, "", outputs, records);
+    static WorkflowRun finished(CapabilityId workflow, int executed, int total, JsonObject outputs,
+                                List<StepRecord> records) {
+        return new WorkflowRun(workflow, executed, total, true, false, -1, "", outputs, records);
     }
 
     static WorkflowRun failedAt(CapabilityId workflow, int executed, int total, int step, String failure,
