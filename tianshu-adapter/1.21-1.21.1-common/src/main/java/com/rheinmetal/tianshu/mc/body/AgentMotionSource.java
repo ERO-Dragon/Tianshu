@@ -178,7 +178,13 @@ public final class AgentMotionSource implements EntityMotionPort {
             }
 
             private void finish(ActionOutcome outcome, String detail) {
-                result.complete(new MoveResult(outcome, positionOf(body), detail));
+                // Report where the walk judged itself to be, not where the registry last saw it: the registered state
+                // refreshes on its own schedule, so a caller comparing the answer with the arrival radius would
+                // otherwise be told about a position the walk never stood at.
+                result.complete(new MoveResult(outcome,
+                        new ActorPosition(body.level().dimension().location().toString(),
+                                walker.getX(), walker.getY(), walker.getZ()),
+                        detail));
             }
         };
         result.next(ticks, step);
