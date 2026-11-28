@@ -179,18 +179,25 @@ public final class WorkflowExecutor {
             }
             // A watched node runs under a cancellation signal the watch can pull, so "stop that" is the same mechanism
             // as "the caller is gone" instead of a second way to interrupt a tool.
-            AtomicBoolean watched = node.watched() ? new AtomicBoolean() : null;
-            CancellationSignal signal = watched == null ? stop : () -> stop.isCancelled() || watched.get();
+            //
+            // Whether the node was left early is decided by whichever comes first: the watch firing, or the node
+            // settling. A flag would be read by whoever gets there second — and a trigger that arrives in the same
+            // tick as the answer would be silently dropped, which is exactly the case an interrupted action creates.
+            CompletableFuture<Boolean> leftEarly = node.watched() ? new CompletableFuture<>() : null;
+            CancellationSignal signal = leftEarly == null
+                    ? stop
+                    : () -> stop.isCancelled() || leftEarly.isDone() && leftEarly.join();
             CompletableFuture<JsonObject> dispatch = CapabilityCatalog.invoke(node.capability(), nodeArgs, caller, side,
                     signal, budget);
-            if (watched != null) {
+            if (leftEarly != null) {
                 var heartbeat = TianshuRuntimePorts.find(ServerTickPort.class);
                 if (heartbeat.isEmpty()) {
                     String reason = "watches the world but this runtime has no server tick heartbeat to poll on";
                     records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), false, reason));
                     return CompletableFuture.completedFuture(failed(index, node, executed, reason));
                 }
-                poll(heartbeat.get(), node.watch(), watched, dispatch);
+                dispatch.whenComplete((answer, error) -> leftEarly.complete(false));
+                poll(heartbeat.get(), node.watch(), leftEarly, dispatch);
             }
             if (node.timeoutSeconds() > 0) {
                 // The action may still be finishing when this fires: the run reports what it could confirm and stops
@@ -221,7 +228,7 @@ public final class WorkflowExecutor {
                             return CompletableFuture.completedFuture(progress);
                         }
                         try {
-                            if (watched != null && watched.get()) {
+                            if (leftEarly != null && leftEarly.join()) {
                                 // The node was asked to stop; the run goes where the plan said, and the trace says so.
                                 records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), true,
                                         "watched: left the node early"));
@@ -270,20 +277,20 @@ public final class WorkflowExecutor {
          * does; a probe that fails is simply not a trigger — the node keeps running and the next tick asks again, which
          * is the behaviour a read-only observer should have.</p>
          */
-        private void poll(ServerTickPort heartbeat, NodeWatch watch, java.util.concurrent.atomic.AtomicBoolean fired,
+        private void poll(ServerTickPort heartbeat, NodeWatch watch, CompletableFuture<Boolean> leftEarly,
                           CompletableFuture<JsonObject> dispatch) {
             Runnable tick = new Runnable() {
                 @Override
                 public void run() {
-                    if (dispatch.isDone() || fired.get()) {
+                    if (dispatch.isDone() || leftEarly.isDone()) {
                         return;
                     }
                     CapabilityCatalog.invoke(watch.probe(), watch.probeArgs(), caller, side, stop)
                             .whenComplete((answer, error) -> {
                                 if (error == null && NodeWatch.firedIn(answer)) {
-                                    fired.set(true);
+                                    leftEarly.complete(true);
                                 }
-                                if (!dispatch.isDone() && !fired.get()) {
+                                if (!dispatch.isDone() && !leftEarly.isDone()) {
                                     heartbeat.onNextTick(this);
                                 }
                             });
