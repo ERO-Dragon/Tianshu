@@ -26,6 +26,7 @@ import com.rheinmetal.tianshu.api.tool.ToolSpec;
 import com.rheinmetal.tianshu.client.host.game.ClientGameContextPort;
 import com.rheinmetal.tianshu.client.host.game.GamePlayerPose;
 import com.rheinmetal.tianshu.lab.LabModuleRegistration;
+import com.rheinmetal.tianshu.lab.LabWorkflow;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -491,6 +492,11 @@ final class ToolExercises {
         bodyReads(examples);
         bodyActions(examples);
         movementExamples(examples);
+        var oak = LabWorkflow.REPLANT_OAK;
+        examples.put(ToolId.of(oak.namespace(), oak.name()), onServer("collects two logs and replants the oak", false,
+                ToolExercises::harvestOak, (stage, receipt) ->
+                        require(result(receipt).getAsJsonObject("outputs").get("planted").getAsBoolean(),
+                                "the workflow did not confirm planting")));
         playerReads(examples);
         queries(examples);
         looseTools(examples);
@@ -881,6 +887,11 @@ final class ToolExercises {
     }
 
     private static void place(Stage stage, ToolCaller server, BlockSpot spot, String blockId) throws Exception {
+        place(stage, server, spot, blockId, Set.of(blockId));
+    }
+
+    private static void place(Stage stage, ToolCaller server, BlockSpot spot, String blockId,
+                              Set<String> expectedAtCleanup) throws Exception {
         fixtureAccepted(setBlock(server, spot, blockId), "placing " + blockId);
         stage.fixtures.acquired.add(() -> {
             GamePlayerPose pose = AcceptanceEnvironment.readGame(ClientGameContextPort::capturePlayerPose);
@@ -889,7 +900,8 @@ final class ToolExercises {
             }
             String current = bodyBlockAt(stage.bodyId(), spot.x(), spot.y(), spot.z(),
                     ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.FULL));
-            if (!blockId.equals(current)) {
+            if ("minecraft:air".equals(current) && expectedAtCleanup.contains(current)) return;
+            if (!expectedAtCleanup.contains(current)) {
                 throw new IllegalStateException("expected " + blockId + " at " + spot + ", found " + current);
             }
             JsonObject removed = setBlock(server, spot, "minecraft:air");
@@ -984,7 +996,11 @@ final class ToolExercises {
 
     /** How many of {@code itemId} the body is carrying, from the authoritative inventory. */
     private static int bodyCount(Stage stage, String itemId) throws Exception {
-        JsonObject envelope = call(tool("entity.inventory"), args("body", stage.bodyId()),
+        return bodyCount(stage.bodyId(), itemId);
+    }
+
+    private static int bodyCount(String body, String itemId) throws Exception {
+        JsonObject envelope = call(tool("entity.inventory"), args("body", body),
                 ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.FULL), ToolSide.SERVER);
         if (!okOf(envelope)) {
             throw new IllegalStateException("the body's inventory could not be read: " + codeOf(envelope));
@@ -1596,6 +1612,58 @@ final class ToolExercises {
             }
         }
         throw new NotApplicable("no adjacent clear columns for a walking carrier near this bench");
+    }
+
+    private static JsonObject harvestOak(Stage stage, ToolCaller caller, ToolSide side) throws Exception {
+        // Above and to the side of the other fixtures. Every coordinate we modify must start empty.
+        int x = stage.feetX(), y = stage.feetY() + 2, z = stage.feetZ() + 4;
+        String log = "minecraft:oak_log", sapling = "minecraft:oak_sapling", air = "minecraft:air";
+        ToolCaller operator = operatorCaller(stage);
+        for (int dx = -2; dx <= 1; dx++) {
+            for (int dy = -1; dy <= 2; dy++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    if (!air.equals(bodyBlockAt(stage.bodyId(), x + dx, y + dy, z + dz, caller))) {
+                        throw new NotApplicable("the oak plot needs clear space above the bench");
+                    }
+                }
+            }
+        }
+        for (int dx = -2; dx <= 0; dx++) {
+            place(stage, operator, new BlockSpot(x + dx, y - 1, z), "minecraft:dirt");
+        }
+        var walker = stage.fixtures.spawn(TianshuRuntimePorts.find(EntitySpawnPort.class).orElseThrow(), "walker",
+                new ActorPosition(stage.dimension(), x - 1.5, y, z + 0.5));
+        String body = walker.id();
+        settle();
+        // Include the whole search sphere at the eventual approach, plus the walking arrival tolerance.
+        var existing = call(tool("entity.scan"), args("body", body, "blocks", log, "radius", 5, "limit", 1), caller, side);
+        fixtureAccepted(existing, "checking the oak plot");
+        if (!result(existing).getAsJsonArray("blocks").isEmpty()) {
+            throw new NotApplicable("the oak plot must be isolated from existing oak logs");
+        }
+        // The bench stocks the sapling through the body's normal mining and pickup rules.
+        BlockSpot root = new BlockSpot(x, y, z);
+        place(stage, operator, root, sapling, Set.of(sapling, air));
+        fixtureAccepted(callSlow(tool("entity.mine"), args("body", body, "x", x, "y", y, "z", z), caller, side),
+                "stocking an oak sapling");
+        fixtureAccepted(call(tool("entity.pickup"), args("body", body, "radius", 4), caller, side), "collecting the sapling");
+        require(holds(Stage.bodyInventory(body, caller), sapling), "the walker needs one sapling");
+        place(stage, operator, root, log, Set.of(log, sapling, air));
+        place(stage, operator, new BlockSpot(x, y + 1, z), log, Set.of(log, air));
+        for (int[] offset : List.of(new int[]{0, 0}, new int[]{1, 0}, new int[]{-1, 0},
+                new int[]{0, 1}, new int[]{0, -1})) {
+            place(stage, operator, new BlockSpot(x + offset[0], y + 2, z + offset[1]), "minecraft:oak_leaves",
+                    Set.of("minecraft:oak_leaves", air));
+        }
+        int before = bodyCount(body, log);
+        var receipt = callSlow(ToolId.of(LabWorkflow.REPLANT_OAK.namespace(), LabWorkflow.REPLANT_OAK.name()),
+                args("body", body, "approachX", x - 0.5, "feetY", y, "approachZ", z + 0.5, "soilY", y - 1),
+                caller, side);
+        if (okOf(receipt)) {
+            require(bodyCount(body, log) == before + 2, "expected two harvested logs in the walker inventory");
+            require(sapling.equals(bodyBlockAt(body, x, y, z, caller)), "the original trunk has no sapling");
+        }
+        return receipt;
     }
 
     private static WalkCourse spawnWalker(Stage stage, BlockSpot start, BlockSpot end) throws Exception {

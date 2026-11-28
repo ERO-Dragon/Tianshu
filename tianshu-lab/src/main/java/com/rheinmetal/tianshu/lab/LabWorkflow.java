@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.lab;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.capability.CapabilityId;
+import com.rheinmetal.tianshu.api.capability.CapabilitySharing;
 import com.rheinmetal.tianshu.api.capability.WorkflowDeclaration;
 import com.rheinmetal.tianshu.api.capability.WorkflowInstaller;
 import com.rheinmetal.tianshu.api.capability.WorkflowInput;
@@ -27,6 +28,8 @@ public final class LabWorkflow {
 
     /** Namespace of everything this bench publishes. */
     public static final String NAMESPACE = "tianshu_lab";
+
+    public static final CapabilityId REPLANT_OAK = CapabilityId.of(NAMESPACE, "workflow.replant_oak");
 
     /** Tool ids the plan is written in terms of — the base's own capabilities, nothing lab-specific. */
     private static final String SCAN = "minecraft:entity.scan";
@@ -78,11 +81,57 @@ public final class LabWorkflow {
                 40, true, ActorRef.Kind.BODY);
     }
 
-    /** Publishes the reference workflow; the returned action removes it again. */
-    public static Runnable install() {
-        return WorkflowInstaller.install(gather(), LabModuleRegistration.MOD_ID, ToolSide.SERVER,
-                ToolPermission.EVERYONE, com.rheinmetal.tianshu.api.capability.CapabilitySharing.ALL);
+    /** Harvests the two logs of the bench oak, from a clear approach beside its soil block. */
+    public static WorkflowDeclaration replantOak() {
+        var body = WorkflowValue.input("body");
+        var scan = WorkflowStep.of("oak", SCAN).withArg("body", body)
+                .withArg("blocks", "minecraft:oak_log").withArg("radius", 3).withArg("limit", 2);
+        var walk = WorkflowStep.of("approach", MOVE).withArg("body", body)
+                .withArg("mode", "walk").withArg("x", WorkflowValue.input("approachX"))
+                .withArg("y", WorkflowValue.input("feetY")).withArg("z", WorkflowValue.input("approachZ"));
+        var plant = WorkflowStep.of("plant", "minecraft:entity.place").withArg("body", body)
+                .withArg("x", WorkflowValue.nodePath("oak", "blocks", "0", "x"))
+                .withArg("z", WorkflowValue.nodePath("oak", "blocks", "0", "z"))
+                .withArg("y", WorkflowValue.input("soilY")).withArg("face", "up")
+                .withArg("item", "minecraft:oak_sapling");
+        return new WorkflowDeclaration(REPLANT_OAK,
+                "Harvest an isolated two-log oak and replant on its soil. The search radius of three blocks around the approach must contain only that trunk. The body needs an oak sapling.",
+                List.of(WorkflowInput.required("body", WorkflowInput.Type.TEXT, "body holding the sapling"),
+                        WorkflowInput.required("approachX", WorkflowInput.Type.NUMBER, "clear approach world X"),
+                        WorkflowInput.required("feetY", WorkflowInput.Type.INTEGER, "standing height"),
+                        WorkflowInput.required("approachZ", WorkflowInput.Type.NUMBER, "clear approach world Z"),
+                        WorkflowInput.required("soilY", WorkflowInput.Type.INTEGER, "height of the soil below the trunk")),
+                List.of(walk, scan, mineOak("upper", "1"), mineOak("base", "0"),
+                        WorkflowStep.of("collect", PICKUP).withArg("body", body), plant),
+                Map.of("collected", WorkflowValue.nodeField("collect", "items"),
+                        "planted", WorkflowValue.nodeField("plant", "placed")), 40, true, ActorRef.Kind.BODY);
     }
 
+    private static WorkflowStep mineOak(String name, String hit) {
+        var step = WorkflowStep.of(name, MINE).withArg("body", WorkflowValue.input("body"));
+        for (String axis : List.of("x", "y", "z")) {
+            step = step.withArg(axis, WorkflowValue.nodePath("oak", "blocks", hit, axis));
+        }
+        return step;
+    }
 
+    /** Publishes the reference workflow; the returned action removes it again. */
+    public static Runnable install() {
+        Runnable gather = publish(gather());
+        try {
+            Runnable oak = publish(replantOak());
+            return () -> {
+                oak.run();
+                gather.run();
+            };
+        } catch (RuntimeException failure) {
+            gather.run();
+            throw failure;
+        }
+    }
+
+    private static Runnable publish(WorkflowDeclaration plan) {
+        return WorkflowInstaller.install(plan, LabModuleRegistration.MOD_ID, ToolSide.SERVER,
+                ToolPermission.EVERYONE, CapabilitySharing.ALL);
+    }
 }
