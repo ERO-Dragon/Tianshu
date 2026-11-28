@@ -30,4 +30,15 @@ public record ToolContext(ToolCaller caller, ToolSide side, CancellationSignal c
     public ToolContext(ToolCaller caller, ToolSide side) {
         this(caller, side, CancellationSignal.NEVER, RunBudget.unlimited());
     }
+
+    /**
+     * The same call with a different cancellation signal.
+     *
+     * <p>Every other part of the context — who is calling, from which side, under which budget — is the call's own and
+     * must survive the adaptation. Rebuilding the record by hand instead of through here is how the budget was dropped
+     * on the way to a tool and a nested plan quietly got a fresh account.</p>
+     */
+    public ToolContext withCancellation(CancellationSignal replacement) {
+        return new ToolContext(caller, side, replacement, budget);
+    }
 }

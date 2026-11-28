@@ -456,7 +456,7 @@ public final class TianshuTools {
         CompletableFuture<R> future;
         try {
             budget = TimeUnit.MILLISECONDS.toNanos(tool.policy().timeoutMillis());
-            ToolContext bounded = new ToolContext(context.caller(), context.side(),
+            ToolContext bounded = context.withCancellation(
                     () -> context.cancellation().isCancelled() || System.nanoTime() - started >= budget);
             future = typed.invoke(bounded, (A) args);
         } catch (ToolException rejected) {

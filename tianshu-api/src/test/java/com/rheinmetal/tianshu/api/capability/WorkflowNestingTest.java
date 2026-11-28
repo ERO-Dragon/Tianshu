@@ -70,6 +70,32 @@ class WorkflowNestingTest {
     }
 
     @Test
+    void aNestedWorkflowSpendsTheOuterRunsSteps() {
+        AtomicInteger innerSteps = new AtomicInteger();
+        register("test:step", (context, args) -> {
+            innerSteps.incrementAndGet();
+            return answer("{\"n\":" + innerSteps.get() + "}");
+        });
+        WorkflowDeclaration inner = new WorkflowDeclaration(CapabilityId.parse("test:inner"), "two steps",
+                List.of(WorkflowStep.of("one", "test:step"), WorkflowStep.of("two", "test:step")),
+                Map.<String, WorkflowValue>of(), 5, false);
+        Runnable installed = WorkflowInstaller.install(inner, "provider-a", ToolSide.SERVER,
+                ToolPermission.EVERYONE, CapabilitySharing.ALL);
+        try {
+            JsonObject answer = TianshuTools.callJson(com.rheinmetal.tianshu.api.tool.ToolId.parse("test:inner"),
+                    new JsonObject(), CALLER, ToolSide.SERVER, CancellationSignal.NEVER,
+                    RunBudget.of(1, null, "outer")).join();
+
+            org.junit.jupiter.api.Assertions.assertFalse(answer.get("ok").getAsBoolean(),
+                    "one step cannot cover both of the inner plan nodes: " + answer);
+            org.junit.jupiter.api.Assertions.assertEquals(1, innerSteps.get(),
+                    "the inner plan spends the outer run account, it cannot open its own");
+        } finally {
+            installed.run();
+        }
+    }
+
+    @Test
     void aNestedRunFurtherThanTheDepthLimitIsRefusedWithAReason() {
         // The cap is what stops a recursive declaration; the check is on the budget the node is handed.
         RunBudget deep = RunBudget.of(100, Duration.ofSeconds(5), "deep");
