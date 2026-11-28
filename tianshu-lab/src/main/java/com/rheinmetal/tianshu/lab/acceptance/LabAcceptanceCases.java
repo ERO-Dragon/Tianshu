@@ -150,6 +150,7 @@ public final class LabAcceptanceCases {
         cases.add(anActionIsRefusedByTheServerSwitchWhenItsOff());
         cases.add(anActionWithBadArgumentsIsRefusedByTheServerSideValidation());
         cases.add(everyToolAnswersAnEnvelope());
+        cases.add(ToolExercises.everyToolDoesItsJob());
         cases.add(eachActionAnswersToItsOwnSwitch());
         cases.add(aBodyComesBackAfterTheWorldReloads());
         cases.add(aBodyCreatedOnTheServerIsVisibleToTheClient());
@@ -2083,8 +2084,12 @@ public final class LabAcceptanceCases {
                 String code = codeOf(envelope);
                 if (envelope.has("ok") && envelope.get("ok").getAsBoolean()) {
                     executed++;
-                } else if ("DISABLED".equals(code) || "INVALID_ARGS".equals(code)) {
-                    // Its own switch, or its own validator: both are the action answering, not the action missing.
+                } else if ("DISABLED".equals(code) || "INVALID_ARGS".equals(code)
+                        || "NO_PERMISSION".equals(code)) {
+                    // Its own switch, its own validator, or the operator gate in front of all of them: each is the
+                    // action answering for itself. Which one it is depends on the session's posture - a default
+                    // install has the switches off, an operator session has them on and the caller still has to be
+                    // an operator - so the case asks only that the answer comes from the action, not from a gap.
                     refused++;
                 } else {
                     unexpected.add(sample.getKey() + " -> " + code + " " + detail(envelope));
@@ -2348,8 +2353,14 @@ public final class LabAcceptanceCases {
                             + codeOf(status) + " " + detail(status));
                 }
                 int x = (int) Math.floor(pose.x());
-                int y = (int) Math.floor(pose.y()) - 1;
                 int z = (int) Math.floor(pose.z());
+                int[] solid = ToolExercises.solidNear(caller, x, (int) Math.floor(pose.y()), z);
+                if (solid == null) {
+                    return AcceptanceOutcome.skip(id, title, "no solid block is within reach of the player to read");
+                }
+                x = solid[0];
+                int y = solid[1];
+                z = solid[2];
                 JsonObject blockArgs = new JsonObject();
                 blockArgs.addProperty("x", x);
                 blockArgs.addProperty("y", y);
@@ -2688,9 +2699,17 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is no block under the player");
             }
             int x = (int) Math.floor(pose.x());
-            int y = (int) Math.floor(pose.y()) - 1;
             int z = (int) Math.floor(pose.z());
             ToolCaller caller = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.CONSERVATIVE);
+            int[] solid = ToolExercises.solidNear(caller, x, (int) Math.floor(pose.y()), z);
+            if (solid == null) {
+                // The block under the player is not always there: a body that dug here earlier left a hole, and a
+                // case that assumes a floor measures the last run instead of this one.
+                return AcceptanceOutcome.skip(id, title, "no solid block is within reach of the player to read");
+            }
+            x = solid[0];
+            int y = solid[1];
+            z = solid[2];
             JsonObject args = new JsonObject();
             args.addProperty("x", x);
             args.addProperty("y", y);

@@ -58,6 +58,7 @@ public record AcceptanceReport(String startedAt, List<AcceptanceOutcome> outcome
             new Covered("protocol centre", List.of("ACC-PRO-1", "ACC-PRO-2", "ACC-PRO-3")),
             new Covered("server actions (cheat tier)", List.of("ACC-ACT-1", "ACC-ACT-2", "ACC-ACT-3", "ACC-ACT-4")),
             new Covered("container reading, hand-overs and placement lines", List.of("ACC-CNR-1", "ACC-GIV-1", "ACC-PLC-1")),
+            new Covered("live tool examples", List.of("ACC-USE-1")),
             new Covered("model download verification", List.of("ACC-MDL-1", "ACC-MDL-2")),
             new Covered("game context (needs a world)", List.of("ACC-GAME-1", "ACC-GAME-2")),
             new Covered("diagnostics", List.of("ACC-DIAG-1", "ACC-DIAG-2", "ACC-DIAG-3", "ACC-DIAG-4")));

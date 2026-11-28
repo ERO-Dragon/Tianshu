@@ -7,6 +7,8 @@ import com.rheinmetal.tianshu.client.host.game.ClientGameContextPort;
 import com.rheinmetal.tianshu.lab.LabHostTrace;
 import com.rheinmetal.tianshu.protocol.runtime.ModuleRuntimeAccess;
 
+import com.rheinmetal.tianshu.api.tool.ToolSide;
+
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -66,6 +68,14 @@ public final class AcceptanceEnvironment {
             throw new IllegalStateException("client scheduler is unavailable");
         }
         return clientScheduler.supply(() -> read.apply(context)).join();
+    }
+
+    /** Starts local tool dispatch on its owning game thread. The bench worker waits for the returned action. */
+    static <T> T onSide(ToolSide side, Supplier<T> work) throws Exception {
+        if (side == ToolSide.SERVER) {
+            return readServer(work);
+        }
+        return binding.scheduler().supply(work).get(5, TimeUnit.SECONDS);
     }
 
     /** Runs a provider read on the server thread. Call only from the bench worker. */
