@@ -147,6 +147,23 @@ public final class WorkflowExecutor {
                 return CompletableFuture.completedFuture(exhausted(index, executed));
             }
             WorkflowStep node = plan.steps().get(index);
+            if (node.guarded()) {
+                boolean allowed;
+                try {
+                    allowed = WorkflowBinder.test(node.guard(), node, state);
+                } catch (WorkflowBinder.BindingException unresolved) {
+                    records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), false,
+                            unresolved.getMessage()));
+                    return CompletableFuture.completedFuture(failed(index, node, executed, unresolved.getMessage()));
+                }
+                if (!allowed) {
+                    // Skipped, not failed: the plan asked to look first and the world said "not now". The step is spent
+                    // — looking is not free — and the record says the node was passed over.
+                    records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), true,
+                            "skipped: its guard did not hold"));
+                    return from(node.skipTo().isEmpty() ? -1 : indexByName.get(node.skipTo()), executed);
+                }
+            }
             JsonObject nodeArgs;
             try {
                 nodeArgs = WorkflowBinder.resolve(node, state);
@@ -155,9 +172,18 @@ public final class WorkflowExecutor {
                         unresolved.getMessage()));
                 return CompletableFuture.completedFuture(failed(index, node, executed, unresolved.getMessage()));
             }
-            return CapabilityCatalog.invoke(node.capability(), nodeArgs, caller, side, stop, budget)
+            CompletableFuture<JsonObject> dispatch = CapabilityCatalog.invoke(node.capability(), nodeArgs, caller, side,
+                    stop, budget);
+            if (node.timeoutSeconds() > 0) {
+                // The action may still be finishing when this fires: the run reports what it could confirm and stops
+                // waiting, which is the only honest thing to do about a node that stopped answering.
+                dispatch = dispatch.orTimeout(node.timeoutSeconds(), java.util.concurrent.TimeUnit.SECONDS);
+            }
+            return dispatch
                     .handle((answer, error) -> {
-                        String refusal = refusalOf(answer, error);
+                        String refusal = error instanceof java.util.concurrent.TimeoutException
+                                ? "no answer within " + node.timeoutSeconds() + "s"
+                                : refusalOf(answer, error);
                         if (refusal != null) {
                             records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), false,
                                     refusal));

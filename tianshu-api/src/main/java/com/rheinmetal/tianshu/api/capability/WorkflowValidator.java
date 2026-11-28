@@ -64,6 +64,12 @@ final class WorkflowValidator {
                     }
                 }
             }
+            for (WorkflowStep step : steps) {
+                if (!step.skipTo().isEmpty() && !nodeIndex.containsKey(step.skipTo())) {
+                    throw problem(id, "guards node '" + step.name() + "' with a jump to '" + step.skipTo()
+                            + "', which does not exist");
+                }
+            }
             requireAPathToTheEnd(id, steps, nodeIndex);
         }
 
@@ -81,6 +87,12 @@ final class WorkflowValidator {
                 checkValue(id, entry.getValue(), "node '" + step.name() + "' writes '" + entry.getKey() + "'",
                         inputNames, nodeIndex, index + 1, localsWritten);
                 localsWritten.add(entry.getKey());
+            }
+
+            for (WorkflowValue value : step.guard().values()) {
+                // A guard is decided before the node runs, so it may only read what exists at that point.
+                checkValue(id, value, "node '" + step.name() + "' guard", inputNames, nodeIndex, index,
+                        localsWritten);
             }
             for (WorkflowRoute route : step.routes()) {
                 for (WorkflowValue value : route.values()) {
@@ -118,6 +130,11 @@ final class WorkflowValidator {
                     pending.add(nodeIndex.get(route.to()));
                 }
             }
+            // A guard is a third way into a node: when it does not hold the run jumps to the node it names.
+            String skipTo = steps.get(at).skipTo();
+            if (!skipTo.isEmpty()) {
+                pending.add(nodeIndex.get(skipTo));
+            }
         }
         Set<Integer> backward = new HashSet<>();
         ArrayDeque<Integer> back = new ArrayDeque<>();
@@ -140,6 +157,11 @@ final class WorkflowValidator {
                         grew = true;
                         break;
                     }
+                }
+                if (!backward.contains(at) && !steps.get(at).skipTo().isEmpty()
+                        && backward.contains(nodeIndex.get(steps.get(at).skipTo()))) {
+                    backward.add(at);
+                    grew = true;
                 }
             }
         }
