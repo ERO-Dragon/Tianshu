@@ -502,13 +502,11 @@ final class ToolExercises {
     /**
      * Tools this file deliberately does not exercise, with the reason the report prints.
      *
-     * <p>These are not gaps: {@code tianshu_lab:workflow.gather} is the bench's own reference plan, written in terms of
-     * the four tools already exercised one by one above. Calling it would re-run {@code entity.scan} and
-     * {@code entity.mine} to prove the same four tools a second time.</p>
+     * <p>Empty today: the bench's reference workflow is exercised like any other entry now that it declares inputs —
+     * calling it is what proves the arguments reach its nodes and its declared outputs come back.</p>
      */
     static Map<ToolId, String> notPartOfTheSurface() {
-        return Map.of(ToolId.of(LabModuleRegistration.MOD_ID, "workflow.gather"),
-                "the bench's own reference workflow, whose four steps are exercised one by one");
+        return Map.of();
     }
 
     private static void bodyReads(Map<ToolId, Exercise> examples) {
@@ -623,6 +621,8 @@ final class ToolExercises {
         examples.put(tool("entity.pickup"), onServer("collects the drop into the body", false,
                 (stage, caller, side) -> call(tool("entity.pickup"), args("body", stage.bodyId(), "radius", 5), caller, side),
                 (stage, envelope) -> require(result(envelope).size() > 0, "no pickup result")));
+
+
 
         examples.put(tool("entity.place.line"), onServer("places a line of the carried block", false,
                 (stage, caller, side) -> {

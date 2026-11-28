@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import org.junit.jupiter.api.Test;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -45,6 +46,35 @@ class LabWorkflowTest {
         assertEquals(40, gather.expectedSeconds(), "a model decides whether to run this from the cost alone");
         assertTrue(gather.changesWorld(), "it mines blocks: calling it a read would hide that");
         assertFalse(gather.description().isBlank());
+    }
+
+    @Test
+    void itDeclaresTheArgumentsAModelHasToSend() {
+        WorkflowDeclaration gather = LabWorkflow.gather();
+
+        assertEquals(3, gather.inputList().size());
+        assertTrue(gather.inputList().stream().anyMatch(input -> input.name().equals("body") && input.required()));
+        assertTrue(gather.inputList().stream().anyMatch(input -> input.name().equals("block") && input.required()));
+        assertTrue(gather.inputList().stream().anyMatch(input -> input.name().equals("radius") && !input.required()),
+                "the search radius has a default, so a caller may leave it out");
+
+        var schema = gather.argsSchema();
+        assertEquals("string", schema.getAsJsonObject("properties").getAsJsonObject("block")
+                .get("type").getAsString());
+        assertEquals(2, schema.getAsJsonArray("required").size(),
+                "body and block are required; the schema says which is which");
+        assertEquals(8, schema.getAsJsonObject("properties").getAsJsonObject("radius").get("default").getAsInt());
+    }
+
+    @Test
+    void itsNodesReadTheDeclaredInputAndEarlierResults() {
+        WorkflowDeclaration gather = LabWorkflow.gather();
+
+        assertEquals(List.of("body", "block", "radius"), gather.node("scan").readsInputs());
+        assertEquals(List.of("scan"), gather.node("walk").readsNodes(),
+                "the walk reads the first hit of the scan, it does not get coordinates from the caller");
+        assertEquals(java.util.Set.of("block", "hits"), gather.outputMap().keySet(),
+                "the plan answers with what it looked for and the hits it found");
     }
 
     @Test
