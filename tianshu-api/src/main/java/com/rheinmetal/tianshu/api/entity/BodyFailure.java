@@ -15,7 +15,6 @@ public enum BodyFailure {
     KIND_FOREIGN("body.kind.foreign", ToolError.NO_PERMISSION),
     DIMENSION_UNAVAILABLE("body.dimension.unavailable", ToolError.UNAVAILABLE),
     SPAWN_FAILED("body.spawn.failed", ToolError.FAILED),
-    PLAYER_UNAVAILABLE("body.player.unavailable", ToolError.UNAVAILABLE),
     BODY_REQUIRED("body.target.required", ToolError.INVALID_ARGS),
     WRONG_TARGET("body.target.mismatch", ToolError.INVALID_ARGS);
 

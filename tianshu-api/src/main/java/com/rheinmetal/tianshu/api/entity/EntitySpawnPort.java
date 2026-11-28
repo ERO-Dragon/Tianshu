@@ -21,16 +21,15 @@ public interface EntitySpawnPort {
      *
      * @param moduleId   the requesting module, and the namespace that owns any declared type it names
      * @param position   where to put the body, in the dimension the position names
-     * @param playerLike whether the body takes part in player rules and player permissions
      */
-    CompletableFuture<EntityActor> spawn(String moduleId, String kind, ActorPosition position, boolean playerLike);
+    CompletableFuture<EntityActor> spawn(String moduleId, String kind, ActorPosition position);
 
     /** Scoped requests require an adapter that enforces player ownership. */
-    default CompletableFuture<EntityActor> spawn(BodyController controller, String kind, ActorPosition position, boolean playerLike) {
+    default CompletableFuture<EntityActor> spawn(BodyController controller, String kind, ActorPosition position) {
         if (controller.playerId() != null) {
             return CompletableFuture.failedFuture(BodyFailure.PLAYER_DENIED.exception());
         }
-        return spawn(controller.moduleId(), kind, position, playerLike);
+        return spawn(controller.moduleId(), kind, position);
     }
 
     /**

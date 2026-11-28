@@ -28,17 +28,6 @@ public interface EntityActor {
         return null;
     }
 
-    /**
-     * Whether this entity is player-like: it takes part in player rules and inherits the server's player permissions.
-     *
-     * <p>This is an identity, not an appearance. A provider that returns {@code true} expects the adapter to give the
-     * entity a player-capable base (so claims, player-related logic and player permissions apply); {@code false} means
-     * an ordinary entity whose reach is bounded by the module that registered it and by the platform's switches.</p>
-     */
-    default boolean playerLike() {
-        return false;
-    }
-
     ActorPosition position();
 
     Set<EntityCapability> capabilities();

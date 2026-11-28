@@ -9,7 +9,6 @@
   "tianshu.body.kind.foreign": "该实体类型由其他模组声明，只有声明它的模组能生成。",
   "tianshu.body.dimension.unavailable": "目标维度不可用。",
   "tianshu.body.spawn.failed": "未能生成 NPC。",
-  "tianshu.body.player.unavailable": "当前无法创建玩家型 NPC。",
   "tianshu.body.target.required": "请指定要操作的 NPC。",
   "tianshu.body.target.mismatch": "目标 NPC 与执行动作的 NPC 不同。",
   "key.categories.tianshu": "天枢AI",

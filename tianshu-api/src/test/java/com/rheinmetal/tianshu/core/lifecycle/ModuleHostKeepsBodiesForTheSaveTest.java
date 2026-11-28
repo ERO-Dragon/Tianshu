@@ -52,7 +52,7 @@ class ModuleHostKeepsBodiesForTheSaveTest {
 
         @Override
         public CompletableFuture<com.rheinmetal.tianshu.api.entity.EntityActor> spawn(String moduleId, String kind,
-                com.rheinmetal.tianshu.api.entity.ActorPosition position, boolean playerLike) {
+                com.rheinmetal.tianshu.api.entity.ActorPosition position) {
             return CompletableFuture.failedFuture(new UnsupportedOperationException("not needed here"));
         }
 
