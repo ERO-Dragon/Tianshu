@@ -89,7 +89,7 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                 return;
             }
         }
-        ActionContext context = ActionContext.hand(server, actor, bodies, slot).orElse(null);
+        ActionContext context = ActionContext.hand(actor, bodies, slot).orElse(null);
         if (context == null) {
             result.complete(ActionResult.rejected("the agent body is not present"));
             return;

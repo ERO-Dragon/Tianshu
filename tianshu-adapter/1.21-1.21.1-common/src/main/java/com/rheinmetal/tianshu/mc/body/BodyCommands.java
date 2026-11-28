@@ -40,11 +40,7 @@ public final class BodyCommands {
                         .then(Commands.literal("spawn")
                                 .then(Commands.argument("kind", StringArgumentType.word())
                                         .suggests(BodyCommands::suggestKinds)
-                                        .executes(BodyCommands::spawn)
-                                        // The optional flag gives the body a player identity: the server then treats
-                                        // it as a player, so claims and player rules apply to what it does.
-                                        .then(Commands.literal("player")
-                                                .executes(BodyCommands::spawnPlayerBacked))))
+                                        .executes(BodyCommands::spawn)))
                         .then(Commands.literal("despawn")
                                 .then(Commands.argument("id", StringArgumentType.word()).suggests(BodyCommands::suggestBodies)
                                         .executes(BodyCommands::despawn)))
@@ -182,15 +178,6 @@ public final class BodyCommands {
     }
 
     private static int spawn(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
-        return spawn(context, false);
-    }
-
-    private static int spawnPlayerBacked(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
-        return spawn(context, true);
-    }
-
-    private static int spawn(CommandContext<CommandSourceStack> context, boolean playerIdentity)
-            throws CommandSyntaxException {
         CommandSourceStack source = context.getSource();
         String token = StringArgumentType.getString(context, "kind");
         BodyKind kind = BodyKind.parse(token).orElse(null);
@@ -203,14 +190,13 @@ public final class BodyCommands {
         ServerPlayer player = source.getPlayerOrException();
         EntityActor body;
         try {
-            body = BodyRuntime.require().spawn(player, kind, playerIdentity);
+            body = BodyRuntime.require().spawn(player, kind);
         } catch (ToolException failure) {
             source.sendFailure(spawnFailure(failure instanceof BodyToolException bodyFailure
                     ? bodyFailure.reason() : BodyFailure.SPAWN_FAILED));
             return 0;
         }
-        String identity = playerIdentity ? " (player identity)" : "";
-        source.sendSuccess(() -> Component.literal("spawned agent body " + describe(body) + identity), true);
+        source.sendSuccess(() -> Component.literal("spawned agent body " + describe(body)), true);
         return 1;
     }
 
@@ -254,7 +240,7 @@ public final class BodyCommands {
             source.sendSuccess(() -> Component.literal("no agent bodies"), false);
             return 0;
         }
-        // Every body reports where it is and which identity it acts under: "spawned" without a position left the
+        // Every body reports where it is: "spawned" without a position left the
         // operator guessing whether the body even exists.
         for (EntityActor body : bodies) {
             String line = describe(body);
@@ -265,7 +251,6 @@ public final class BodyCommands {
 
     private static String describe(EntityActor body) {
         StringBuilder text = new StringBuilder(body.id());
-        text.append("  identity=").append(body.playerLike() ? "player" : "ordinary");
         text.append("  at=").append(where(body));
         return text.toString();
     }

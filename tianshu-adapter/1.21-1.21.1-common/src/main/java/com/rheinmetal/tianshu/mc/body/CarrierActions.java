@@ -50,7 +50,7 @@ public final class CarrierActions implements EntityActions {
     private final EntityItemUsePort itemUse;
     private final EntityUsePort entityUse;
 
-    public CarrierActions(MinecraftServer server, BodyRegistry bodies, ActionPlayerFactory actionPlayers,
+    public CarrierActions(MinecraftServer server, BodyRegistry bodies,
                           com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
         this.status = actor -> server.submit(() -> bodies.state(actor.id())
                 .map(BodyRegistry.BodyState::entity)
@@ -61,13 +61,13 @@ public final class CarrierActions implements EntityActions {
         this.action = new AgentActionSource(server, bodies);
         this.items = new AgentItemSource(server, bodies);
         this.query = new BodyQuerySource(server);
-        this.placement = new BlockPlaceSource(server, bodies, actionPlayers);
-        this.interaction = new BlockInteractSource(server, bodies, actionPlayers);
+        this.placement = new BlockPlaceSource(server, bodies);
+        this.interaction = new BlockInteractSource(server, bodies);
         this.craft = new CraftSource(server);
         this.transfer = new ContainerTransferSource(server, probe);
         this.machine = new BlockMachineSource(server);
         this.itemUse = new AgentItemUseSource(server, bodies);
-        this.entityUse = new AgentEntityUseSource(server, bodies, actionPlayers);
+        this.entityUse = new AgentEntityUseSource(server, bodies);
     }
 
     @Override

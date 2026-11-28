@@ -5,7 +5,6 @@ import com.rheinmetal.tianshu.api.game.BlockInteractPort;
 import com.rheinmetal.tianshu.api.game.BlockInteractRequest;
 import com.rheinmetal.tianshu.api.game.BlockInteractResult;
 import com.rheinmetal.tianshu.mc.body.ActionContext;
-import com.rheinmetal.tianshu.mc.body.ActionPlayerFactory;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -44,12 +43,10 @@ public final class BlockInteractSource implements BlockInteractPort {
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;
-    private final ActionPlayerFactory actionPlayers;
 
-    public BlockInteractSource(MinecraftServer server, BodyRegistry bodies, ActionPlayerFactory actionPlayers) {
+    public BlockInteractSource(MinecraftServer server, BodyRegistry bodies) {
         this.server = server;
         this.bodies = bodies;
-        this.actionPlayers = actionPlayers;
     }
 
     @Override

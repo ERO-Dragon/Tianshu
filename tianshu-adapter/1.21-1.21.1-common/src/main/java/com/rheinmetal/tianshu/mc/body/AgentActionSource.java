@@ -93,7 +93,7 @@ public final class AgentActionSource implements EntityActionPort {
         ResourceLocation id = BuiltInRegistries.BLOCK.getKey(initial.getBlock());
         String blockId = id == null ? "" : id.toString();
         int activeSlot = bodies.activeSlot(body.id().toString());
-        ActionContext context = ActionContext.hand(server, actor, bodies, activeSlot).orElse(null);
+        ActionContext context = ActionContext.hand(actor, bodies, activeSlot).orElse(null);
         if (context == null) {
             result.complete(ActionResult.rejected("the agent body is not present"));
             return;

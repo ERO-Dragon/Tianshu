@@ -32,7 +32,7 @@ import com.rheinmetal.tianshu.mc.tool.ToolRequestCaller;
 import com.rheinmetal.tianshu.api.server.ServerActionExecutionPort;
 import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
 import com.rheinmetal.tianshu.neoforge.config.ServerActionConfig;
-import com.rheinmetal.tianshu.neoforge.body.NeoForgeActionPlayers;
+import net.neoforged.neoforge.common.util.FakePlayer;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCatalogPacket;
@@ -134,12 +134,11 @@ public final class ServerToolHandler {
     private static void onServerStarting(ServerStartingEvent event) {
         SESSION.start(event.getServer(), new com.rheinmetal.tianshu.neoforge.network.NeoForgeCatalogueChannel(),
                 registrations -> {
-            ActionPlayerFactory actionPlayers = new NeoForgeActionPlayers();
+            ActionPlayerFactory actionPlayers = FakePlayer::new;
             // One probe for the whole session: the block side of inspect and transfer must resolve the same store.
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe =
                     new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
-            BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers,
-                    new com.rheinmetal.tianshu.neoforge.NeoForgePlayerBodies(), blockProbe);
+            BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe);
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
@@ -161,9 +160,9 @@ public final class ServerToolHandler {
             registrations.port(LootQueryPort.class, new LootQuerySource(event.getServer()));
             registrations.port(RecipeQueryPort.class, new ServerRecipeQuerySource(event.getServer()));
             registrations.port(BlockInteractPort.class,
-                    new InteractRouter(new BlockInteractSource(event.getServer(), bodies, actionPlayers)));
+                    new InteractRouter(new BlockInteractSource(event.getServer(), bodies)));
             registrations.port(BlockPlacePort.class,
-                    new PlaceRouter(new BlockPlaceSource(event.getServer(), bodies, actionPlayers)));
+                    new PlaceRouter(new BlockPlaceSource(event.getServer(), bodies)));
             registrations.port(CraftPort.class, new CraftRouter(new CraftSource(event.getServer())));
             registrations.port(ContainerTransferPort.class,
                     new TransferRouter(new ContainerTransferSource(event.getServer(), blockProbe)));

@@ -29,12 +29,10 @@ public final class AgentEntityUseSource implements EntityUsePort {
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;
-    private final ActionPlayerFactory actionPlayers;
 
-    public AgentEntityUseSource(MinecraftServer server, BodyRegistry bodies, ActionPlayerFactory actionPlayers) {
+    public AgentEntityUseSource(MinecraftServer server, BodyRegistry bodies) {
         this.server = server;
         this.bodies = bodies;
-        this.actionPlayers = actionPlayers;
     }
 
     @Override
@@ -62,7 +60,7 @@ public final class AgentEntityUseSource implements EntityUsePort {
             return ActionResult.rejected("the target is out of reach");
         }
         int slot = bodies.activeSlot(body.id().toString());
-        ActionContext context = ActionContext.hand(server, actor, bodies, slot).orElse(null);
+        ActionContext context = ActionContext.hand(actor, bodies, slot).orElse(null);
         if (context == null) {
             return ActionResult.rejected("the agent body is not present");
         }

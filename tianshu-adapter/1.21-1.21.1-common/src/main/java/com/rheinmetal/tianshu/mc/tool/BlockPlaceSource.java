@@ -5,7 +5,6 @@ import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
 import com.rheinmetal.tianshu.api.game.BlockPlaceResult;
 import com.rheinmetal.tianshu.mc.body.ActionContext;
-import com.rheinmetal.tianshu.mc.body.ActionPlayerFactory;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -40,12 +39,10 @@ public final class BlockPlaceSource implements BlockPlacePort {
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;
-    private final ActionPlayerFactory actionPlayers;
 
-    public BlockPlaceSource(MinecraftServer server, BodyRegistry bodies, ActionPlayerFactory actionPlayers) {
+    public BlockPlaceSource(MinecraftServer server, BodyRegistry bodies) {
         this.server = server;
         this.bodies = bodies;
-        this.actionPlayers = actionPlayers;
     }
 
     @Override

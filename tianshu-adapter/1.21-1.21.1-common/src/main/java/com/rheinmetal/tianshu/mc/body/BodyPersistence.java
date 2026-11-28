@@ -35,7 +35,7 @@ public final class BodyPersistence {
 
     private static final LogSink LOGGER = LogSink.SYSTEM;
     private static final String FILE = "tianshu_bodies.nbt";
-    private static final int VERSION = 3;
+    private static final int VERSION = 4;
     private static final int SAVE_INTERVAL_TICKS = 6000;
     private static final int MAIN_SLOTS = 36;
 
@@ -73,7 +73,6 @@ public final class BodyPersistence {
                 tag.putUUID("owner", state.owner());
             }
             tag.putString("ownerModule", state.ownerModule());
-            tag.putBoolean("playerLike", state.identity().playerLike());
             tag.putBoolean("operator", state.operator());
             // Where the body is, not only which entity carries it: an unloaded carrier still has a home.
             tag.putString("dimension", state.dimensionId());
@@ -156,9 +155,10 @@ public final class BodyPersistence {
             // A record whose carrier is not loaded yet is not a restored body: the chunk may simply not be in memory
             // at this point, and saying "restored" for it sent a reader looking for a body that only shows up once its
             // chunk loads. Two numbers, so the line means what it says.
-            long attached = bodies.states().stream().filter(BodyRegistry.BodyState::loaded).count();
+            var restored = bodies.states();
+            long attached = restored.stream().filter(BodyRegistry.BodyState::loaded).count();
             LOGGER.info("body.load.complete attached=" + attached
-                    + " waiting=" + (saved.size() - attached) + " total=" + saved.size());
+                    + " waiting=" + (restored.size() - attached) + " total=" + restored.size());
         } catch (IOException | RuntimeException failure) {
             // Remembered, not just logged: a save on top of an unreadable file would replace whatever the file still
             // held with the partial set this process happened to see.
@@ -168,7 +168,8 @@ public final class BodyPersistence {
     }
 
     private static void restoreOne(MinecraftServer server, BodyRegistry bodies, CompoundTag tag) {
-        if (!tag.contains("id") || !tag.contains("kind")) {
+        // Pre-alpha player carriers have no corresponding NPC entity in the world save.
+        if (!tag.contains("id") || !tag.contains("kind") || tag.getBoolean("playerLike")) {
             return;
         }
         UUID id = tag.getUUID("id");
@@ -177,13 +178,12 @@ public final class BodyPersistence {
             return;
         }
         Entity entity = find(server, id);
-        boolean playerLike = tag.getBoolean("playerLike");
         // Early records stored only the shape. Learn their exact type when the original UUID loads.
         String carrier = tag.getString("carrier");
         if (BodyKind.parse(carrier).isPresent()) {
             carrier = "";
         }
-        if (!BodyRegistry.matches(kind.get(), carrier, playerLike, entity)) {
+        if (!BodyRegistry.matches(kind.get(), carrier, entity)) {
             entity = null;
         }
         Container inventory = kind.get() == BodyKind.MARKER ? null : new SimpleContainer(MAIN_SLOTS);
@@ -203,8 +203,8 @@ public final class BodyPersistence {
         net.minecraft.world.phys.Vec3 position = tag.contains("x")
                 ? new net.minecraft.world.phys.Vec3(tag.getDouble("x"), tag.getDouble("y"), tag.getDouble("z"))
                 : (entity == null ? net.minecraft.world.phys.Vec3.ZERO : entity.position());
-        bodies.restore(bodies.restored(id, kind.get(), carrier, inventory, tag.hasUUID("owner") ? tag.getUUID("owner") : null,
-                tag.getString("ownerModule"), tag.getBoolean("operator"), entity, dimension, position, playerLike), tag.contains("activeSlot") ? tag.getInt("activeSlot") : -1);
+        bodies.restore(new BodyRegistry.BodyState(id, kind.get(), carrier, inventory, tag.hasUUID("owner") ? tag.getUUID("owner") : null,
+                tag.getString("ownerModule"), tag.getBoolean("operator"), entity, dimension, position), tag.contains("activeSlot") ? tag.getInt("activeSlot") : -1);
         ListTag equipment = tag.getList("equipment", Tag.TAG_COMPOUND);
         for (int index = 0; index < equipment.size(); index++) {
             CompoundTag item = equipment.getCompound(index);

@@ -21,21 +21,18 @@ import java.util.UUID;
 public final class ActionContext implements AutoCloseable {
 
     private static final int MAIN_SLOTS = 36;
-    private static final int INVENTORY_SLOTS = 41;
 
     private final Player player;
     private final Container target;
     private final Container working;
-    private final boolean facade;
     private final int handSlot;
     private final boolean handOnly;
 
-    private ActionContext(Player player, Container target, Container working, boolean facade, int handSlot,
+    private ActionContext(Player player, Container target, Container working, int handSlot,
                           boolean handOnly) {
         this.player = player;
         this.target = target;
         this.working = working;
-        this.facade = facade;
         this.handSlot = handSlot;
         this.handOnly = handOnly;
     }
@@ -69,7 +66,7 @@ public final class ActionContext implements AutoCloseable {
 
     @Override
     public void close() {
-        if (facade) {
+        if (target != null) {
             player.discard();
         }
     }
@@ -80,33 +77,25 @@ public final class ActionContext implements AutoCloseable {
             if (player == null) {
                 return Optional.empty();
             }
-            return Optional.of(new ActionContext(player, null, player.getInventory(), false, -1, false));
+            return Optional.of(new ActionContext(player, null, player.getInventory(), -1, false));
         }
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
         if (body == null || body.inventory() == null) {
             return Optional.empty();
         }
-        Player acting = body.identity().player(body);
-        if (!body.identity().borrowed()) {
-            // A player-backed body acts through its own player: its inventory *is* the body's, so nothing is copied.
-            return Optional.of(new ActionContext(acting, null, acting.getInventory(), false, -1, false));
-        }
+        Player acting = bodies.actionPlayer(body);
         Inventory working = acting.getInventory();
-        for (int slot = 0; slot < INVENTORY_SLOTS; slot++) {
-            working.setItem(slot, net.minecraft.world.item.ItemStack.EMPTY);
-        }
         for (int slot = 0; slot < MAIN_SLOTS; slot++) {
             working.setItem(slot, body.inventory().getItem(slot).copy());
         }
-        return Optional.of(new ActionContext(acting, body.inventory(), working, true, -1, false));
+        return Optional.of(new ActionContext(acting, body.inventory(), working, -1, false));
     }
 
     /**
      * A context whose only carried item is the body's active slot, placed in the main hand. Mining reads the hand
      * and wears it down, so copying the whole inventory would let it mine with an item the body never equipped.
      */
-    public static Optional<ActionContext> hand(MinecraftServer server, ActorRef actor, BodyRegistry bodies,
-                                               int EntitySlot) {
+    public static Optional<ActionContext> hand(ActorRef actor, BodyRegistry bodies, int activeSlot) {
         if (actor.kind() != ActorRef.Kind.BODY) {
             return Optional.empty();
         }
@@ -114,21 +103,13 @@ public final class ActionContext implements AutoCloseable {
         if (body == null || body.inventory() == null) {
             return Optional.empty();
         }
-        Player acting = body.identity().player(body);
-        if (!body.identity().borrowed()) {
-            // The body's own player mines with the slot the body has active — that is what a player would do.
-            acting.getInventory().selected = Math.max(0, EntitySlot);
-            return Optional.of(new ActionContext(acting, null, acting.getInventory(), false, EntitySlot, false));
-        }
+        Player acting = bodies.actionPlayer(body);
         Inventory working = acting.getInventory();
-        for (int slot = 0; slot < INVENTORY_SLOTS; slot++) {
-            working.setItem(slot, net.minecraft.world.item.ItemStack.EMPTY);
-        }
-        if (EntitySlot >= 0) {
-            working.setItem(0, body.inventory().getItem(EntitySlot).copy());
+        if (activeSlot >= 0) {
+            working.setItem(0, body.inventory().getItem(activeSlot).copy());
         }
         working.selected = 0;
-        return Optional.of(new ActionContext(acting, body.inventory(), working, true, EntitySlot, true));
+        return Optional.of(new ActionContext(acting, body.inventory(), working, activeSlot, true));
     }
 
     private static ServerPlayer player(MinecraftServer server, String playerId) {

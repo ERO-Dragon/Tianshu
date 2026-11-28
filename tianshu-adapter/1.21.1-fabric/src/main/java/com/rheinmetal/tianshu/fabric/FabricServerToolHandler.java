@@ -107,10 +107,10 @@ public final class FabricServerToolHandler {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> com.rheinmetal.tianshu.api.capability.CapabilityDiagnostics
                 .report(problem -> org.slf4j.LoggerFactory.getLogger("tianshu").warn("tianshu: {}", problem)));
         ServerLifecycleEvents.SERVER_STARTING.register(server -> SESSION.start(server, CATALOGUE, registrations -> {
-            ActionPlayerFactory actionPlayers = new FabricActionPlayers();
+            ActionPlayerFactory actionPlayers = FabricActionPlayer::new;
             // One probe for the whole session: the block side of inspect and transfer must resolve the same store.
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe = new FabricBlockStorageProbe();
-            BodyRegistry bodies = BodyRuntime.start(server, actionPlayers, new FabricPlayerBodies(), blockProbe);
+            BodyRegistry bodies = BodyRuntime.start(server, actionPlayers, blockProbe);
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(server));
@@ -126,9 +126,9 @@ public final class FabricServerToolHandler {
             registrations.port(LootQueryPort.class, new LootQuerySource(server));
             registrations.port(RecipeQueryPort.class, new ServerRecipeQuerySource(server));
             registrations.port(BlockInteractPort.class,
-                    new InteractRouter(new BlockInteractSource(server, bodies, actionPlayers)));
+                    new InteractRouter(new BlockInteractSource(server, bodies)));
             registrations.port(BlockPlacePort.class,
-                    new PlaceRouter(new BlockPlaceSource(server, bodies, actionPlayers)));
+                    new PlaceRouter(new BlockPlaceSource(server, bodies)));
             registrations.port(CraftPort.class, new CraftRouter(new CraftSource(server)));
             registrations.port(ContainerTransferPort.class, new TransferRouter(new ContainerTransferSource(server, blockProbe)));
             registrations.port(BlockMachinePort.class, new MachineRouter(new BlockMachineSource(server)));

@@ -1,11 +1,18 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
+import com.rheinmetal.tianshu.api.entity.ActorPosition;
+import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.MoveMode;
+import com.rheinmetal.tianshu.mc.body.ActionContext;
+import com.rheinmetal.tianshu.mc.body.BodyRuntime;
+import com.rheinmetal.tianshu.mc.body.WalkerBody;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import com.rheinmetal.tianshu.mc.body.BodyCarriers;
 import java.util.Set;
 import com.rheinmetal.tianshu.mc.body.BodyKind;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
-import com.rheinmetal.tianshu.neoforge.body.NeoForgeActionPlayers;
+import net.neoforged.neoforge.common.util.FakePlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.decoration.ArmorStand;
@@ -42,13 +49,47 @@ public final class CarrierRegistrationGameTests {
     }
 
     @GameTest(template = "plaza")
+    public void walkerKeepsItsCarrierDuringPlayerInteractions(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "walker", at).join();
+        var id = UUID.fromString(body.id());
+        var actor = ActorRef.body(body.id(), false);
+        try {
+            var carrier = level.getEntity(id);
+            try (var first = ActionContext.hand(actor, bodies, 0).orElseThrow();
+                 var second = ActionContext.hand(actor, bodies, 0).orElseThrow()) {
+                first.inventory().setItem(0, new ItemStack(Items.APPLE));
+                if (!(carrier instanceof WalkerBody) || !(first.player() instanceof FakePlayer)
+                        || !id.equals(first.player().getUUID()) || !id.equals(second.player().getUUID())
+                        || first.player() == second.player() || !second.inventory().getItem(0).isEmpty()
+                        || level.getServer().getPlayerList().getPlayer(id) != null) {
+                    helper.fail("expected a walking carrier with independent action contexts under its own UUID");
+                    return;
+                }
+                first.commit();
+            }
+            if (level.getEntity(id) != carrier || carrier.isRemoved()
+                    || !bodies.state(body.id()).orElseThrow().inventory().getItem(0).is(Items.APPLE)) {
+                helper.fail("closing an interaction must preserve the carrier and its committed inventory");
+                return;
+            }
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "plaza")
     public void lateCarrierKeepsItsVanillaState(GameTestHelper helper) {
         var level = helper.getLevel();
-        var registry = new BodyRegistry(level.getServer(), new NeoForgeActionPlayers(), null, null);
+        var registry = new BodyRegistry(level.getServer(), FakePlayer::new, null);
         var id = UUID.randomUUID();
         var position = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
-        var state = registry.restored(id, BodyKind.STAND, "minecraft:armor_stand", null, null,
-                TianshuGameTests.MOD_ID, false, null, level.dimension().location().toString(), position, false);
+        var state = new BodyRegistry.BodyState(id, BodyKind.STAND, "minecraft:armor_stand", null, null,
+                TianshuGameTests.MOD_ID, false, null, level.dimension().location().toString(), position);
         registry.restore(state, -1);
         // Exercise more refreshes than the old replacement threshold while the chunk is already loaded.
         for (int tick = 0; tick < 120; tick++) {

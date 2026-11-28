@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.body;
 
+import com.mojang.authlib.GameProfile;
+import net.minecraft.world.entity.player.Player;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.api.entity.BodyController;
 import net.minecraft.core.registries.Registries;
@@ -62,7 +64,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private final MinecraftServer server;
     private final ActionPlayerFactory actionPlayers;
     private final com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe;
-    private final PlayerBodyFactory playerBodies;
     private EntityActions actions;
     private final BodyPersistence persistence = new BodyPersistence();
 
@@ -70,12 +71,11 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         return persistence;
     }
 
-    public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers, PlayerBodyFactory playerBodies,
+    public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
         this.probe = probe == null ? com.rheinmetal.tianshu.mc.tool.BlockStorageProbe.NONE : probe;
         this.server = server;
         this.actionPlayers = actionPlayers;
-        this.playerBodies = playerBodies;
     }
 
     /** The body's active main slot, or -1 when nothing is equipped. */
@@ -184,26 +184,20 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         return Optional.of(BodyFailure.PLAYER_DENIED.exception());
     }
 
-    /**
-     * Spawns a body, optionally player-backed.
-     *
-     * <p>The identity is decided here, once: a player-backed body acts through its own long-lived player, an ordinary
-     * body borrows a facade per call. Nothing downstream branches on it.</p>
-     */
-    public EntityActor spawn(ServerPlayer owner, BodyKind kind, boolean playerIdentity) {
+    public EntityActor spawn(ServerPlayer owner, BodyKind kind) {
         return spawn(ModIdentity.MOD_ID, owner.getUUID(), owner.hasPermissions(2),
-                BodyCarriers.resolve(ModIdentity.MOD_ID, kind.token()), playerIdentity, owner.serverLevel(),
+                BodyCarriers.resolve(ModIdentity.MOD_ID, kind.token()), owner.serverLevel(),
                 owner.position(), owner.getYRot(), owner.getXRot());
     }
 
     @Override
-    public CompletableFuture<EntityActor> spawn(String moduleId, String kind, ActorPosition position, boolean playerLike) {
-        return spawn(new BodyController(moduleId, null), kind, position, playerLike);
+    public CompletableFuture<EntityActor> spawn(String moduleId, String kind, ActorPosition position) {
+        return spawn(new BodyController(moduleId, null), kind, position);
     }
 
     @Override
     public CompletableFuture<EntityActor> spawn(BodyController controller, String kind,
-            ActorPosition position, boolean playerLike) {
+            ActorPosition position) {
         return CompletableFuture.supplyAsync(() -> {
             String moduleId = controller.moduleId();
             IdSegments.require(moduleId, "body", "owner module");
@@ -214,7 +208,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             if (level == null) {
                 throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
             }
-            return spawn(moduleId, controller.playerId(), false, carrier, playerLike, level,
+            return spawn(moduleId, controller.playerId(), false, carrier, level,
                     new Vec3(position.x(), position.y(), position.z()), 0, 0);
         }, server);
     }
@@ -277,36 +271,24 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     private EntityActor spawn(String ownerModule, UUID playerOwner, boolean operator, BodyCarriers.Carrier carrier,
-                              boolean playerIdentity, ServerLevel level, Vec3 at, float yaw, float pitch) {
+                              ServerLevel level, Vec3 at, float yaw, float pitch) {
         BodyKind kind = carrier.kind();
-        Entity entity;
-        BodyIdentity identity;
-        if (playerIdentity) {
-            ServerPlayer player = playerBodies == null ? null : playerBodies.create(level, UUID.randomUUID());
-            if (player == null) {
-                throw BodyFailure.PLAYER_UNAVAILABLE.exception();
+        Entity entity = switch (kind) {
+            case MARKER -> new Marker(EntityType.MARKER, level);
+            case STAND -> {
+                ArmorStand stand = new ArmorStand(EntityType.ARMOR_STAND, level);
+                stand.setNoGravity(true);
+                stand.setSilent(true);
+                yield stand;
             }
-            entity = player;
-            identity = BodyIdentity.playerBacked();
-        } else {
-            entity = switch (kind) {
-                case MARKER -> new Marker(EntityType.MARKER, level);
-                case STAND -> {
-                    ArmorStand stand = new ArmorStand(EntityType.ARMOR_STAND, level);
-                    stand.setNoGravity(true);
-                    stand.setSilent(true);
-                    yield stand;
+            case WALKER -> {
+                WalkerBody walker = carrier.type().create(level);
+                if (walker == null) {
+                    throw BodyFailure.SPAWN_FAILED.exception();
                 }
-                case WALKER -> {
-                    WalkerBody walker = carrier.type().create(level);
-                    if (walker == null) {
-                        throw BodyFailure.SPAWN_FAILED.exception();
-                    }
-                    yield walker;
-                }
-            };
-            identity = BodyIdentity.borrowed(actionPlayers);
-        }
+                yield walker;
+            }
+        };
         entity.moveTo(at.x, at.y, at.z, yaw, pitch);
         if (entity instanceof net.minecraft.world.entity.Mob mob) {
             // A body is an NPC the world keeps, not a mob that wandered in: nothing about distance or idleness may
@@ -319,7 +301,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
         Container inventory = kind == BodyKind.MARKER ? null : new SimpleContainer(INVENTORY_SIZE);
         BodyState state = new BodyState(entity.getUUID(), kind, carrierTokenOf(entity), inventory, playerOwner,
-                ownerModule, operator, entity, identity, level.dimension().location().toString(), entity.position());
+                ownerModule, operator, entity, level.dimension().location().toString(), entity.position());
         bodies.put(state.id(), state);
         return view(state);
     }
@@ -420,26 +402,13 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return null;
         }
         Entity found = level.getEntity(state.id());
-        if (found == null && state.identity().playerLike() && playerBodies != null
-                && level.hasChunkAt(net.minecraft.core.BlockPos.containing(state.position()))) {
-            ServerPlayer player = playerBodies.create(level, state.id());
-            if (player != null) {
-                player.setPos(state.position());
-                if (level.addFreshEntity(player)) {
-                    return player;
-                }
-            }
-        }
         return matches(state, found) ? found : null;
     }
 
-    static boolean matches(BodyKind kind, String carrierToken, boolean playerLike, Entity entity) {
+    static boolean matches(BodyKind kind, String carrierToken, Entity entity) {
         if (entity == null || entity.isRemoved()
                 || (!carrierToken.isEmpty() && !carrierToken.equals(carrierTokenOf(entity)))) {
             return false;
-        }
-        if (playerLike) {
-            return entity instanceof ServerPlayer;
         }
         return switch (kind) {
             case MARKER -> entity instanceof Marker;
@@ -449,7 +418,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     private static boolean matches(BodyState state, Entity found) {
-        return matches(state.kind(), state.carrierToken(), state.identity().playerLike(), found);
+        return matches(state.kind(), state.carrierToken(), found);
     }
 
     /** Puts a body back after a restart; its entity already exists in the world. */
@@ -610,9 +579,18 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return Optional.empty();
         }
         if (actions == null) {
-            actions = new CarrierActions(server, this, actionPlayers, probe);
+            actions = new CarrierActions(server, this, probe);
         }
         return Optional.of(actions);
+    }
+
+    Player actionPlayer(BodyState body) {
+        UUID id = body.id();
+        var profile = new GameProfile(id, "npc_" + id.toString().replace("-", "").substring(0, 12));
+        var player = actionPlayers.create(body.level(), profile);
+        Entity carrier = body.entity();
+        player.moveTo(carrier.getX(), carrier.getY(), carrier.getZ(), carrier.getYRot(), carrier.getXRot());
+        return player;
     }
 
     /** The carrier behind a body id, for the ports that need its level, position or inventory. */
@@ -662,11 +640,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
 
             @Override
-            public boolean playerLike() {
-                return state.identity().playerLike();
-            }
-
-            @Override
             public ActorPosition position() {
                 Vec3 at = state.position();
                 return new ActorPosition(state.level().dimension().location().toString(), at.x, at.y, at.z);
@@ -687,24 +660,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     /**
-     * A body restored from disk.
-     *
-     * <p>Restored bodies come back with the ordinary, borrowed identity: a player-backed identity lives only as long as
-     * its player, and a saved body has none. Persistence therefore stores shapes and inventories, not identities.</p>
-     *
-     * <p>{@code entity} may be null: a body whose carrier is in an unloaded chunk is still a body, with an owner, an
-     * inventory and a set of permissions. Dropping that record because the entity was not there yet is how a body's
-     * belongings disappeared on the next save.</p>
-     */
-    public BodyState restored(UUID id, BodyKind kind, String carrierToken, Container inventory, UUID owner,
-                              String ownerModule, boolean operator, Entity entity, String dimensionId, Vec3 position,
-                              boolean playerLike) {
-        return new BodyState(id, kind, carrierToken, inventory, owner, ownerModule, operator, entity,
-                playerLike ? BodyIdentity.playerBacked() : BodyIdentity.borrowed(actionPlayers),
-                dimensionId, position);
-    }
-
-    /**
      * A body's platform data, plus its carrier while that carrier is loaded.
      *
      * <p>The data outlives the entity on purpose. Minecraft unloads an entity with its chunk and marks it removed on
@@ -717,28 +672,26 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         private final BodyKind kind;
         /** Empty for legacy records until Minecraft loads their original carrier. */
         private String carrierToken;
-        private final Container storedInventory;
+        private final Container inventory;
         private final UUID owner;
         private final String ownerModule;
         private final boolean operator;
-        private final BodyIdentity identity;
         private volatile Entity entity;
         private volatile String dimensionId;
         private volatile Vec3 lastPosition;
 
-        BodyState(UUID id, BodyKind kind, String carrierToken, Container inventory, UUID owner, String ownerModule,
-                  boolean operator, Entity entity, BodyIdentity identity, String dimensionId, Vec3 position) {
+        public BodyState(UUID id, BodyKind kind, String carrierToken, Container inventory, UUID owner, String ownerModule,
+                  boolean operator, Entity entity, String dimensionId, Vec3 position) {
             this.id = id;
             this.kind = kind;
             this.carrierToken = carrierToken;
-            this.storedInventory = inventory;
+            this.inventory = inventory;
             this.owner = owner;
             this.ownerModule = ownerModule;
             this.operator = operator;
-            this.identity = identity;
             this.dimensionId = dimensionId == null ? "" : dimensionId;
             this.lastPosition = position == null ? Vec3.ZERO : position;
-            attachIfPresent(entity);
+            attach(entity);
         }
 
         public UUID id() {
@@ -754,10 +707,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
 
         public Container inventory() {
-            if (storedInventory != null && identity.playerLike() && entity instanceof ServerPlayer player) {
-                return player.getInventory();
-            }
-            return storedInventory;
+            return inventory;
         }
 
         public String ownerModule() {
@@ -770,10 +720,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
         public boolean operator() {
             return operator;
-        }
-
-        public BodyIdentity identity() {
-            return identity;
         }
 
         /** The carrier, or null while it is unloaded. Ports must ask {@link #loaded()} before using it. */
@@ -808,12 +754,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return (ServerLevel) current.level();
         }
 
-        private void attachIfPresent(Entity candidate) {
+        void attach(Entity candidate) {
             if (candidate == null) {
                 return;
-            }
-            if (identity.playerLike() && storedInventory != null && candidate instanceof ServerPlayer player) {
-                copyMainSlots(storedInventory, player.getInventory());
             }
             if (carrierToken.isEmpty()) {
                 carrierToken = carrierTokenOf(candidate);
@@ -823,25 +766,11 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             this.lastPosition = candidate.position();
         }
 
-        private static void copyMainSlots(Container from, Container to) {
-            for (int slot = 0; slot < INVENTORY_SIZE; slot++) {
-                to.setItem(slot, from.getItem(slot).copy());
-            }
-            to.setChanged();
-        }
-
-        void attach(Entity candidate) {
-            attachIfPresent(candidate);
-        }
-
         /** Keeps where the body was, then lets go of the carrier so an unloaded chunk cannot pin it. */
         void detach() {
             Entity current = entity;
             if (current == null) {
                 return;
-            }
-            if (identity.playerLike() && storedInventory != null && current instanceof ServerPlayer player) {
-                copyMainSlots(player.getInventory(), storedInventory);
             }
             lastPosition = current.position();
             dimensionId = current.level().dimension().location().toString();

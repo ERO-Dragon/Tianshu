@@ -20,10 +20,9 @@ public final class BodyRuntime {
     }
 
     public static synchronized BodyRegistry start(MinecraftServer server, ActionPlayerFactory actionPlayers,
-                                                  PlayerBodyFactory playerBodies,
                                                   com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
         stop();
-        registry = new BodyRegistry(server, actionPlayers, playerBodies, probe);
+        registry = new BodyRegistry(server, actionPlayers, probe);
         unregister = EntityActors.register(registry);
         return registry;
     }
