@@ -105,7 +105,7 @@ public final class SummonBodyTool implements TianshuTool<JsonObject, SummonBodyT
                     "dimension, x, y and z are required: " + malformed.getMessage()));
         }
         var controller = BodyController.forRequest(LabModuleRegistration.MOD_ID, context.caller());
-        return port.spawn(controller, kind, at, false)
+        return port.spawn(controller, kind, at)
                 .thenApply(actor -> new Result(actor.id(), at.dimension()))
                 .orTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }

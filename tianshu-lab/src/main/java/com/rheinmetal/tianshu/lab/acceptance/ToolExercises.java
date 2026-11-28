@@ -94,7 +94,7 @@ final class ToolExercises {
 
         EntityActor spawn(EntitySpawnPort port, String kind, ActorPosition at) throws Exception {
             EntityActor body = await(AcceptanceEnvironment.readServer(() ->
-                    port.spawn(LabModuleRegistration.MOD_ID, kind, at, false)), "spawning " + kind);
+                    port.spawn(LabModuleRegistration.MOD_ID, kind, at)), "spawning " + kind);
             ownBody(port, body.id());
             return body;
         }

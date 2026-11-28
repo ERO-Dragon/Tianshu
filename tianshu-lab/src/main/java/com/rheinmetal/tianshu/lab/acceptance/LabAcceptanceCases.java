@@ -1555,7 +1555,7 @@ public final class LabAcceptanceCases {
             EntityActor actor;
             try {
                 actor = port.spawn(LabModuleRegistration.MOD_ID, DECLARED_BODY_TYPE,
-                        new ActorPosition(pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()), false)
+                        new ActorPosition(pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()))
                         .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             } catch (Exception refused) {
                 return AcceptanceOutcome.fail(id, title, "the spawn was refused: " + reasonOf(refused));
@@ -1781,7 +1781,7 @@ public final class LabAcceptanceCases {
             EntityActor actor;
             try {
                 actor = port.spawn(LabModuleRegistration.MOD_ID, DECLARED_BODY_TYPE,
-                        new ActorPosition(pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()), false)
+                        new ActorPosition(pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()))
                         .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             } catch (Exception refused) {
                 return AcceptanceOutcome.fail(id, title, "the spawn was refused: " + reasonOf(refused));
@@ -2275,7 +2275,7 @@ public final class LabAcceptanceCases {
                     return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is nowhere to put a body");
                 }
                 EntityActor actor = port.spawn(LabModuleRegistration.MOD_ID, DECLARED_BODY_TYPE,
-                                new ActorPosition(pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()), false)
+                                new ActorPosition(pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()))
                         .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 try {
                     // Facing east gives this stationary fixture a non-default yaw in vanilla entity NBT.
