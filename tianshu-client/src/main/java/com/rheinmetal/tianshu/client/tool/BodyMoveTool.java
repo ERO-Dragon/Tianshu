@@ -30,7 +30,12 @@ public final class BodyMoveTool implements TianshuTool<BodyMoveTool.Args, MoveRe
 
     public static final ToolId ID = ToolId.of("minecraft", "entity.move");
 
-    public record Args(String body, int x, int y, int z, String mode, String dimension) {
+    /**
+     * The coordinates are exact world coordinates, not block numbers: {@code int} fields silently truncated
+     * {@code -1.5} to {@code -1}, which moved the body to a different block than the caller asked for and made the
+     * answer look wrong for reasons nothing in the reply mentioned.
+     */
+    public record Args(String body, double x, double y, double z, String mode, String dimension) {
     }
 
     @Override
