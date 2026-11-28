@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import com.rheinmetal.tianshu.api.game.WorldEventSession;
+import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.api.game.WorldLocatePort;
 import com.rheinmetal.tianshu.client.tool.BuiltinServerTools;
 import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
@@ -41,6 +43,7 @@ public final class ServerToolSession {
     private ServerRegistrations registrations;
 
     private WorldLocateSource locate;
+    private WorldEventSession worldEvents;
 
     public void start(MinecraftServer server, ServerCatalogueChannel catalogue,
                       Consumer<ServerRegistrations> install) {
@@ -49,6 +52,7 @@ public final class ServerToolSession {
         this.catalogue = Objects.requireNonNull(catalogue, "catalogue");
         registrations = new ServerRegistrations();
         try {
+            worldEvents = WorldEventSession.open(ToolSide.SERVER);
             locate = new WorldLocateSource(server);
             registrations.port(WorldLocatePort.class, locate);
             BuiltinServerTools.forEach(registrations::tool);
@@ -139,6 +143,10 @@ public final class ServerToolSession {
         server = null;
         catalogue = null;
         if (registrations != null) {
+            if (worldEvents != null) {
+                worldEvents.close();
+                worldEvents = null;
+            }
             ServerToolDispatch.clear();
             if (locate != null) {
                 locate.close();

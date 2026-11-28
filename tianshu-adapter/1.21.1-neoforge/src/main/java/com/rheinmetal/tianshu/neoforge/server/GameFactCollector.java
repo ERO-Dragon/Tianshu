@@ -298,6 +298,8 @@ public final class GameFactCollector {
 
     /** The one place that talks to the network; a client without the channel simply gets nothing. */
     private void send(ServerPlayer player, String factId, Map<String, String> values) {
+        if (player == null) return;
+        GameFact.notifyServer(factId, player.getStringUUID(), dimensionId(player.level()), values);
         if (!PlayerChannels.canReceive(player, GameFactBatchPacket.TYPE)) {
             return;
         }

@@ -241,7 +241,9 @@ public final class FabricGameFactCollector {
      * <p>Only send facts once the client has announced its play receiver.</p>
      */
     private void send(ServerPlayer player, String factId, Map<String, String> values) {
-        if (player == null || player.connection == null) {
+        if (player == null) return;
+        GameFact.notifyServer(factId, player.getStringUUID(), dimensionId(player.level()), values);
+        if (player.connection == null) {
             return;
         }
         if (!ServerPlayNetworking.canSend(player, GameFactBatchPacket.TYPE)) {
