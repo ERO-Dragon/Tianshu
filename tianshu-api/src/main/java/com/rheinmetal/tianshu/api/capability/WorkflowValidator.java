@@ -28,7 +28,7 @@ final class WorkflowValidator {
     }
 
     static void validate(CapabilityId id, List<WorkflowInput> inputs, List<WorkflowStep> steps,
-                         Map<String, WorkflowValue> outputs) {
+                         Map<String, WorkflowValue> outputs, List<WorkflowEventRule> events) {
         Set<String> inputNames = new HashSet<>();
         for (WorkflowInput input : inputs) {
             if (!inputNames.add(input.name())) {
@@ -46,7 +46,15 @@ final class WorkflowValidator {
 
         // Either the plan is a list or it is a graph: mixing the two makes "where does this go next" unanswerable.
         boolean routed = steps.stream().anyMatch(WorkflowStep::routed);
-        requireValidPaths(id, steps, nodeIndex, routed);
+        for (var rule : events) {
+            boolean entityInput = inputs.stream().anyMatch(input -> input.name().equals(rule.entityInput())
+                    && input.type() == WorkflowInput.Type.TEXT && (input.required() || input.defaultValue() != null));
+            if (!entityInput || !nodeIndex.containsKey(rule.destination())
+                    || (!rule.node().isEmpty() && !nodeIndex.containsKey(rule.node()))) {
+                throw problem(id, "invalid input, scope or destination in event rule for " + rule.eventType());
+            }
+        }
+        requireValidPaths(id, steps, nodeIndex, routed, events);
 
         // What a value name is, and when it can be read, tracked node by node in declaration order.
         Set<String> localsWritten = new LinkedHashSet<>();
@@ -85,7 +93,7 @@ final class WorkflowValidator {
 
     /** The extra vertex represents normal termination, including a guard that exits the workflow. */
     private static void requireValidPaths(CapabilityId id, List<WorkflowStep> steps, Map<String, Integer> indices,
-                                          boolean routed) {
+                                          boolean routed, List<WorkflowEventRule> events) {
         int end = steps.size();
         Map<Integer, List<Integer>> next = new HashMap<>();
         Map<Integer, List<Integer>> previous = new HashMap<>();
@@ -111,6 +119,11 @@ final class WorkflowValidator {
             }
             if (step.guarded() || step.watched()) {
                 targets.add(destination(id, step, step.skipTo(), indices));
+            }
+            for (var rule : events) {
+                if (rule.node().isEmpty() || rule.node().equals(step.name())) {
+                    targets.add(indices.get(rule.destination()));
+                }
             }
             next.put(at, targets);
             for (int target : targets) {

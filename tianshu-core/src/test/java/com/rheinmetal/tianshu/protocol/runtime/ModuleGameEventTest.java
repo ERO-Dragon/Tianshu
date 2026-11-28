@@ -25,7 +25,7 @@ class ModuleGameEventTest {
             var consumer = new Module("observer", runtime);
             var received = consumer.nextGameEvent();
             var event = new WorldEventPayload("example_maid:stamina_changed", "", "minecraft:overworld",
-                    Map.of("entityId", "maid-1", "stamina", "15"), 123L);
+                    Map.of("entityUuid", "maid-1", "stamina", "15"), 123L);
 
             producer.publishFact(event);
 

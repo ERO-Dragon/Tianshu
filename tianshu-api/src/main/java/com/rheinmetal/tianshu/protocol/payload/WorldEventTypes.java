@@ -71,6 +71,8 @@ public final class WorldEventTypes {
     public static final String VALUE_COUNT = "count";
     /** Combat and entity facts: the registry id and the name the server resolved. */
     public static final String VALUE_ENTITY_ID = "entityId";
+    /** UUID of the individual subject of a module event. Built-in entityId can denote a registry type. */
+    public static final String VALUE_ENTITY_UUID = "entityUuid";
     public static final String VALUE_ENTITY_NAME = "entityName";
     /** The vanilla death message, already localized by the server, and the dimension a fact happened in. */
     public static final String VALUE_DEATH_MESSAGE = "deathMessage";

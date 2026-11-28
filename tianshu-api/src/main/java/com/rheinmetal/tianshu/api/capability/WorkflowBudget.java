@@ -31,7 +31,7 @@ final class WorkflowBudget {
             return cached;
         }
         long count = plan.stepCount();
-        boolean allowsRevisits = false;
+        boolean allowsRevisits = !plan.events().isEmpty();
         for (var step : plan.steps()) {
             allowsRevisits |= step.routed() || !step.skipTo().isEmpty();
             if (depth < RunBudget.MAX_DEPTH) {

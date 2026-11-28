@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.api.capability;
 
 import com.google.gson.JsonElement;
+import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
@@ -88,7 +89,7 @@ public final class WorkflowExecutor {
         } catch (WorkflowBinder.BindingException refused) {
             return CompletableFuture.completedFuture(WorkflowRun.rejected(plan.id(), total, refused.getMessage()));
         }
-        return new Run(plan, caller, side, stop, run, state).from(0, 0);
+        return new Run(plan, caller, side, stop, run, state).start();
     }
 
     /** One run: the cursor, what it has produced, and the trace it carries. */
@@ -103,6 +104,9 @@ public final class WorkflowExecutor {
         private final int total;
         private final Map<String, Integer> indexByName = new HashMap<>();
         private int transitions;
+        private final WorldEventSession session;
+        private final WorkflowEventObservation runEvents;
+        private final Map<String, List<WorkflowEventRule>> rules = new HashMap<>();
 
         Run(WorkflowDeclaration plan, ToolCaller caller, ToolSide side, CancellationSignal stop, RunBudget budget,
             WorkflowRunState state) {
@@ -113,9 +117,25 @@ public final class WorkflowExecutor {
             this.budget = budget;
             this.state = state;
             this.total = plan.stepCount();
+            session = plan.events().isEmpty() ? null : WorldEventSession.current(side);
+            runEvents = new WorkflowEventObservation(session);
+            for (var rule : plan.events()) {
+                rules.computeIfAbsent(rule.node(), ignored -> new ArrayList<>()).add(rule);
+            }
             for (int at = 0; at < plan.steps().size(); at++) {
                 indexByName.put(plan.steps().get(at).name(), at);
             }
+        }
+
+        CompletableFuture<WorkflowRun> start() {
+            if (rules.isEmpty() || stop.isCancelled()) return from(0, 0);
+            if (session == null) {
+                return CompletableFuture.completedFuture(WorkflowRun.rejected(plan.id(), total, "world event session unavailable"));
+            }
+            var running = runEvents.open(rules.getOrDefault("", List.of()), state, caller, side, budget, stop)
+                    .thenCompose(ignored -> from(0, 0));
+            running.whenComplete((result, error) -> runEvents.close());
+            return running;
         }
 
         /** Runs the node at the cursor and follows its transitions to a terminal receipt. */
@@ -123,11 +143,19 @@ public final class WorkflowExecutor {
             if (stop.isCancelled()) {
                 return CompletableFuture.completedFuture(stopped(executed));
             }
+            if (runEvents.failure() != null) {
+                int at = index < 0 ? records.get(records.size() - 1).index() : index;
+                return CompletableFuture.completedFuture(failed(at, plan.steps().get(at), executed, runEvents.failure()));
+            }
             if (index < 0) {
                 return CompletableFuture.completedFuture(finish(executed));
             }
             if (budget.expired() || !budget.spendStep()) {
                 return CompletableFuture.completedFuture(exhausted(index, executed));
+            }
+            String redirected = runEvents.take();
+            if (redirected != null) {
+                return advance(index, target(redirected), executed);
             }
             WorkflowStep node = plan.steps().get(index);
             if (node.guarded()) {
@@ -162,7 +190,31 @@ public final class WorkflowExecutor {
             } catch (IllegalArgumentException unavailable) {
                 return CompletableFuture.completedFuture(failed(index, node, executed, unavailable.getMessage()));
             }
-            var observation = new WorkflowNodeObservation(stop, budget);
+            List<WorkflowEventRule> localRules = rules.get(node.name());
+            if (localRules == null) return dispatch(index, executed, node, nodeArgs, heartbeat, probe, null);
+            var local = new WorkflowEventObservation(session);
+            return local.open(localRules, state, caller, side, budget, stop).thenCompose(ignored ->
+                    dispatch(index, executed, node, nodeArgs, heartbeat, probe, local))
+                    .whenComplete((result, error) -> local.close());
+        }
+
+        private CompletableFuture<WorkflowRun> dispatch(int index, int executed, WorkflowStep node, JsonObject nodeArgs,
+                ServerTickPort heartbeat, CapabilityHandler probe, WorkflowEventObservation local) {
+            String initialFailure = local == null ? null : local.failure();
+            if (initialFailure == null) initialFailure = runEvents.failure();
+            if (initialFailure != null) return CompletableFuture.completedFuture(failed(index, node, executed, initialFailure));
+            if (stop.isCancelled()) return CompletableFuture.completedFuture(stopped(executed));
+            if (budget.expired()) return CompletableFuture.completedFuture(exhausted(index, executed));
+            String initialRoute = runEvents.take();
+            if (initialRoute == null && local != null) initialRoute = local.take();
+            if (initialRoute != null) {
+                if (local != null) local.close();
+                records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), true, "", WorkflowRun.Exit.SKIPPED));
+                return advance(index, target(initialRoute), executed);
+            }
+            CancellationSignal cancellation = session == null ? stop : () -> stop.isCancelled()
+                    || runEvents.triggered() || (local != null && local.triggered());
+            var observation = new WorkflowNodeObservation(cancellation, budget);
             var action = CapabilityCatalog.invoke(node.capability(), nodeArgs, caller, side, observation, budget);
             var reply = action.copy();
             long nodeLimit = node.timeoutSeconds() > 0
@@ -177,6 +229,12 @@ public final class WorkflowExecutor {
             }
             return reply.handle((answer, error) -> {
                 boolean interrupted = observation.finish();
+                if (local != null) local.close();
+                String eventRoute = runEvents.take();
+                if (eventRoute == null && local != null) eventRoute = local.take();
+                String eventFailure = runEvents.failure();
+                if (eventFailure == null && local != null) eventFailure = local.failure();
+                interrupted |= eventRoute != null;
                 if (error instanceof TimeoutException) {
                     String reason = nodeLimit <= remaining ? "no answer within " + node.timeoutSeconds() + "s"
                             : "run '" + budget.owner() + "' ran out of time";
@@ -185,20 +243,21 @@ public final class WorkflowExecutor {
                 String refusal = refusalOf(answer, error);
                 ToolError code = ToolError.fromWire(field(answer, "code", ""), ToolError.FAILED);
                 boolean confirmedStop = code == ToolError.CANCELLED;
-                if (refusal != null && !((interrupted || observation.failure() != null) && confirmedStop)) {
+                if (refusal != null && !((interrupted || eventFailure != null || observation.failure() != null) && confirmedStop)) {
                     if (stop.isCancelled()) {
                         records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), false, refusal));
                         return CompletableFuture.completedFuture(stopped(executed));
                     }
                     return CompletableFuture.completedFuture(failed(index, node, executed, refusal, code));
                 }
+                if (eventFailure != null) return CompletableFuture.completedFuture(failed(index, node, executed, eventFailure));
                 if (observation.failure() != null) {
                     return CompletableFuture.completedFuture(failed(index, node, executed, observation.failure()));
                 }
                 if (interrupted) {
                     records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), true,
                             refusal == null ? "" : refusal, WorkflowRun.Exit.INTERRUPTED));
-                    return advance(index, target(node.skipTo()), executed + 1);
+                    return advance(index, target(eventRoute == null ? node.skipTo() : eventRoute), executed + 1);
                 }
                 state.putNodeResult(node.name(), resultOf(answer));
                 try {

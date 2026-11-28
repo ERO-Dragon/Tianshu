@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.core.runtime;
 
 import com.rheinmetal.tianshu.api.IGameEnvironment;
+import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.rheinmetal.tianshu.core.lifecycle.ModuleLifecycleException;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleHost;
 import com.rheinmetal.tianshu.core.lifecycle.module.ModuleRegistrationContext;
@@ -29,6 +30,7 @@ public final class CoreModuleLifecycleCoordinator {
     private final Object refreshMonitor = new Object();
     private final Object destroyMonitor = new Object();
 
+    private WorldEventSession worldEvents;
     private volatile boolean initialized;
     private volatile CoreLifecyclePhase phase = CoreLifecyclePhase.CREATED;
     private CompletableFuture<CoreRuntimeStatus> refreshFuture;
@@ -192,6 +194,7 @@ public final class CoreModuleLifecycleCoordinator {
             phase = activePhase;
             readinessState.setPhase(activeEnginePhase);
 
+            worldEvents = WorkflowWorldEvents.open(protocolRuntime);
             if (rebuild || !initialized) {
                 moduleBuilder.run();
                 ModuleRegistrationContext registrationContext = new ModuleRegistrationContext(protocolRuntime, moduleServices);
@@ -224,6 +227,10 @@ public final class CoreModuleLifecycleCoordinator {
     }
 
     private boolean shutdownModules(boolean clearCapabilities, String operation) {
+        if (worldEvents != null) {
+            worldEvents.close();
+            worldEvents = null;
+        }
         int stoppedCount = moduleHost.managedModules().size();
         try {
             try {
