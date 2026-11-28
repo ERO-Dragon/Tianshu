@@ -1148,7 +1148,10 @@ final class ToolExercises {
                     JsonObject target = course.target();
                     target.addProperty("body", course.bodyId());
                     JsonObject reply = call(tool("entity.move"), target, caller, side);
-                    if (okOf(reply)) {
+                    // Only a DONE promises an arrival. A REJECTED walk has a reason worth reading, and asserting a
+                    // position for it replaced that reason with "the body is not there" - the symptom of whatever
+                    // the reason says.
+                    if ("DONE".equals(outcome(reply))) {
                         ActorPosition at = bodyPosition(course.bodyId());
                         double dx = at.x() - target.get("x").getAsDouble();
                         double dy = at.y() - target.get("y").getAsDouble();
@@ -1156,6 +1159,8 @@ final class ToolExercises {
                         double radius = MoveOptions.DEFAULT.arriveRadius();
                         require(dx * dx + dy * dy + dz * dz <= radius * radius,
                                 "target " + target + ", body at " + at);
+                    } else if (okOf(reply)) {
+                        require(false, "the walk answered " + outcome(reply) + ": " + reply);
                     }
                     return reply;
                 },
