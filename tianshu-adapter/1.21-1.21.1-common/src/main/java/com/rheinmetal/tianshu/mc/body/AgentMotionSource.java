@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.body;
 
+import com.rheinmetal.tianshu.mc.TickAction;
+
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
@@ -21,7 +23,6 @@ import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The 1.21.1 motion: teleport and turn for every carrier, plus real walking for the {@code WALKER} carrier.
@@ -46,22 +47,15 @@ public final class AgentMotionSource implements EntityMotionPort {
 
     @Override
     public CompletableFuture<MoveResult> move(ActorRef actor, ActorPosition target, MoveOptions options) {
-        CompletableFuture<MoveResult> result = new CompletableFuture<>();
-        server.execute(() -> {
-            if (options.mode() == MoveMode.WALK) {
-                startWalk(actor, target, options, result);
-            } else {
-                result.complete(moveNow(actor, target, options));
-            }
-        });
-        return result;
+        if (options.mode() != MoveMode.WALK) {
+            return CompletableFuture.supplyAsync(() -> moveNow(actor, target, options), server);
+        }
+        return TickAction.start(server, "walk", result -> startWalk(actor, target, options, result));
     }
 
     @Override
     public CompletableFuture<ActionResult> look(ActorRef actor, ActorPosition target) {
-        CompletableFuture<ActionResult> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(lookNow(actor, target)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> lookNow(actor, target), server);
     }
 
     private MoveResult moveNow(ActorRef actor, ActorPosition target, MoveOptions options) {
@@ -83,7 +77,7 @@ public final class AgentMotionSource implements EntityMotionPort {
 
     /** Starts vanilla navigation and completes the move when the body arrives, runs out of path or times out. */
     private void startWalk(ActorRef actor, ActorPosition target, MoveOptions options,
-                           CompletableFuture<MoveResult> result) {
+                           TickAction<MoveResult> result) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
         if (body == null) {
             result.complete(new MoveResult(ActionOutcome.REJECTED, current(actor), "the agent body is not present"));
@@ -105,69 +99,89 @@ public final class AgentMotionSource implements EntityMotionPort {
                     "the server does not offer a tick source"));
             return;
         }
+        double arriveRadius = Math.max(0.5D, options.arriveRadius());
+        double arriveSquared = arriveRadius * arriveRadius;
+        if (walker.position().distanceToSqr(target.x(), target.y(), target.z()) <= arriveSquared) {
+            result.complete(new MoveResult(ActionOutcome.DONE, here, "walked"));
+            return;
+        }
         PathNavigation navigation = walker.getNavigation();
-        if (!navigation.moveTo(target.x(), target.y(), target.z(), 1.0D)) {
+        result.onClose(navigation::stop);
+        // Vanilla's coordinate overload accepts a path ending one block short, including the starting block.
+        var destination = net.minecraft.core.BlockPos.containing(target.x(), target.y(), target.z());
+        var path = navigation.createPath(destination, 0);
+        if (path == null || !navigation.moveTo(path, 1.0D)) {
             result.complete(new MoveResult(ActionOutcome.REJECTED, here, "no path to the target"));
             return;
         }
-        double arriveRadius = Math.max(0.5D, options.arriveRadius());
-        double arriveSquared = arriveRadius * arriveRadius;
-        AtomicInteger elapsed = new AtomicInteger();
-        double[] anchorX = {walker.getX()};
-        double[] anchorY = {walker.getY()};
-        double[] anchorZ = {walker.getZ()};
-        AtomicInteger idle = new AtomicInteger();
         Runnable step = new Runnable() {
+            private int elapsed;
+            private double anchorX = walker.getX();
+            private double anchorY = walker.getY();
+            private double anchorZ = walker.getZ();
+            private int idle;
+
             @Override
             public void run() {
-                if (result.isDone()) {
-                    return;
-                }
-                if (com.rheinmetal.tianshu.client.tool.BodyOperations.cancelled(actor.id())) {
-                    navigation.stop();
-                    result.completeExceptionally(new com.rheinmetal.tianshu.api.tool.ToolException(
-                            com.rheinmetal.tianshu.api.tool.ToolError.CANCELLED, "the call was cancelled"));
-                    return;
+                if (BodyOperations.cancelled(actor.id())) {
+                    throw new ToolException(ToolError.CANCELLED, "the call was cancelled");
                 }
                 if (walker.isRemoved()) {
                     finish(ActionOutcome.REJECTED, "the body disappeared");
                     return;
                 }
-                double movedX = walker.getX() - anchorX[0];
-                double movedY = walker.getY() - anchorY[0];
-                double movedZ = walker.getZ() - anchorZ[0];
+                double movedX = walker.getX() - anchorX;
+                double movedY = walker.getY() - anchorY;
+                double movedZ = walker.getZ() - anchorZ;
                 if (movedX * movedX + movedY * movedY + movedZ * movedZ > 0.0025D) {
-                    anchorX[0] = walker.getX();
-                    anchorY[0] = walker.getY();
-                    anchorZ[0] = walker.getZ();
-                    idle.set(0);
-                } else if (idle.incrementAndGet() >= STALL_TICKS) {
-                    navigation.stop();
+                    anchorX = walker.getX();
+                    anchorY = walker.getY();
+                    anchorZ = walker.getZ();
+                    idle = 0;
+                } else if (++idle >= STALL_TICKS) {
                     finish(ActionOutcome.REJECTED, "the walk stalled");
                     return;
                 }
                 if (walker.position().distanceToSqr(target.x(), target.y(), target.z()) <= arriveSquared) {
-                    navigation.stop();
                     finish(ActionOutcome.DONE, "walked");
                     return;
                 }
                 if (navigation.isDone()) {
-                    finish(ActionOutcome.REJECTED, "no path to the target");
-                    return;
+                    var feet = walker.blockPosition();
+                    boolean overTarget = feet.getX() == destination.getX() && feet.getZ() == destination.getZ();
+                    if (!overTarget) {
+                        // Vanilla's pathfinder stops on the last block it can stand on, which for a diagonal or
+                        // cramped target is a neighbour of the requested one. Rejecting there would report "no walk"
+                        // for a body that is one step away, so the last step is walked directly and the loop above
+                        // decides whether it arrived.
+                        int dx = Math.abs(feet.getX() - destination.getX());
+                        int dz = Math.abs(feet.getZ() - destination.getZ());
+                        int dy = Math.abs(feet.getY() - destination.getY());
+                        if (dx > 1 || dz > 1 || dy > 1) {
+                            finish(ActionOutcome.REJECTED,
+                                    "the path ended at " + walker.blockPosition() + " short of " + destination);
+                            return;
+                        }
+                    } else if (walker.onGround() && feet.getY() != destination.getY()) {
+                        finish(ActionOutcome.REJECTED,
+                                "the path ended at " + walker.blockPosition() + " short of " + destination);
+                        return;
+                    }
+                    // Navigation finishes at a block waypoint. The caller requested a position inside that block.
+                    walker.getMoveControl().setWantedPosition(target.x(), target.y(), target.z(), 1.0D);
                 }
-                if (elapsed.incrementAndGet() >= WALK_TIMEOUT_TICKS) {
-                    navigation.stop();
+                if (++elapsed >= WALK_TIMEOUT_TICKS) {
                     finish(ActionOutcome.REJECTED, "the walk timed out");
                     return;
                 }
-                ticks.onNextTick(this);
+                result.next(ticks, this);
             }
 
             private void finish(ActionOutcome outcome, String detail) {
                 result.complete(new MoveResult(outcome, positionOf(body), detail));
             }
         };
-        ticks.onNextTick(step);
+        result.next(ticks, step);
     }
 
     private ActionResult lookNow(ActorRef actor, ActorPosition target) {

@@ -1,13 +1,9 @@
-package com.rheinmetal.tianshu.fabric;
+package com.rheinmetal.tianshu.mc;
 
 import com.rheinmetal.tianshu.api.server.ServerActionResult;
-
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -15,40 +11,17 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.WeakHashMap;
 
-/**
- * The server half of the action channel: validates a request against the platform whitelist, the operator's
- * switches and the requester's permission, then executes it and answers with a result.
- *
- * <p>Idempotency is by {@code (player, requestId)}: a resent request returns the first answer instead of running the
- * action twice. The result cache is bounded; broadcast has a small fixed cooldown so one client cannot flood the
- * server chat. Every answer travels back on the same channel the request arrived on, and a player whose connection
- * is already gone is simply not answered.</p>
- */
-public final class FabricServerActionHandler {
-
-    private static final int OPERATOR_PERMISSION_LEVEL = 2;
+/** World operations shared by both loaders. Call on the server thread after checking permissions. */
+public final class ServerActions {
     private static final long BROADCAST_COOLDOWN_MILLIS = 2_000L;
     private static final int MAX_BROADCAST_LENGTH = 256;
+    private final Map<ServerPlayer, Long> lastBroadcast = new WeakHashMap<>();
 
-    private static final Map<UUID, Long> LAST_BROADCAST = new ConcurrentHashMap<>();
-
-    private FabricServerActionHandler() {
-    }
-
-    /** Runs one whitelisted action for a player; the action execution port calls this. */
-    public static ServerActionResult execute(ServerPlayer player, String kind, Map<String, String> params) {
-        if (!FabricServerActionConfig.enabled(kind)) {
-            return ServerActionResult.of(ServerActionResult.Status.DISABLED, "action is disabled on this server");
-        }
-        if (!isOperator(player)) {
-            return ServerActionResult.of(ServerActionResult.Status.DENIED, "operator permission is required");
-        }
+    public ServerActionResult execute(ServerPlayer player, String kind, Map<String, String> params) {
         return switch (kind) {
             case "give_item" -> giveItem(player, params);
             case "teleport" -> teleport(player, params);
@@ -68,11 +41,6 @@ public final class FabricServerActionHandler {
         };
     }
 
-    private static boolean isOperator(ServerPlayer player) {
-        MinecraftServer server = player.getServer();
-        return server != null && server.getPlayerList().isOp(player.getGameProfile());
-    }
-
     private static ServerActionResult giveItem(ServerPlayer player, Map<String, String> params) {
         ResourceLocation id = ResourceLocation.tryParse(params.getOrDefault("item", ""));
         if (id == null) {
@@ -82,8 +50,8 @@ public final class FabricServerActionHandler {
         if (item == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown item: " + id);
         }
-        int count = parseCount(params.getOrDefault("count", "1"), 1, 64);
-        if (count < 1) {
+        Integer count = parseCount(params.getOrDefault("count", "1"), 1, 64);
+        if (count == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "count must be 1..64");
         }
         ItemStack stack = new ItemStack(item, count);
@@ -98,7 +66,7 @@ public final class FabricServerActionHandler {
         double x = parseDouble(params.get("x"));
         double y = parseDouble(params.get("y"));
         double z = parseDouble(params.get("z"));
-        if (Double.isNaN(x) || Double.isNaN(y) || Double.isNaN(z)) {
+        if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "invalid coordinates");
         }
         player.teleportTo(x, y, z);
@@ -106,10 +74,9 @@ public final class FabricServerActionHandler {
     }
 
     private static ServerActionResult setTime(ServerPlayer player, Map<String, String> params) {
-        Long ticks = parseTime(params.getOrDefault("value", ""));
+        Long ticks = parseTime(params.getOrDefault("time", ""));
         if (ticks == null) {
-            return ServerActionResult.of(ServerActionResult.Status.INVALID,
-                    "time must be day/noon/night/midnight/ticks:<n>");
+            return ServerActionResult.of(ServerActionResult.Status.INVALID, "time must be day/noon/night/midnight/ticks:<n>");
         }
         ServerLevel level = player.serverLevel();
         level.setDayTime(ticks);
@@ -117,7 +84,7 @@ public final class FabricServerActionHandler {
     }
 
     private static ServerActionResult setWeather(ServerPlayer player, Map<String, String> params) {
-        String weather = params.getOrDefault("value", "");
+        String weather = params.getOrDefault("weather", "");
         ServerLevel level = player.serverLevel();
         switch (weather) {
             case "clear" -> level.setWeatherParameters(12_000, 0, false, false);
@@ -139,8 +106,8 @@ public final class FabricServerActionHandler {
         if (type == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown entity: " + id);
         }
-        int count = parseCount(params.getOrDefault("count", "1"), 1, 16);
-        if (count < 1) {
+        Integer count = parseCount(params.getOrDefault("count", "1"), 1, 16);
+        if (count == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "count must be 1..16");
         }
         ServerLevel level = player.serverLevel();
@@ -150,28 +117,29 @@ public final class FabricServerActionHandler {
                 return ServerActionResult.of(ServerActionResult.Status.FAILED, "entity could not be created");
             }
             entity.moveTo(player.getX(), player.getY(), player.getZ(), player.getYRot(), 0.0F);
-            level.addFreshEntity(entity);
+            if (!level.addFreshEntity(entity)) {
+                return ServerActionResult.of(ServerActionResult.Status.FAILED, "entity spawn refused after " + index);
+            }
         }
         return ServerActionResult.ok("spawned " + count + " " + id);
     }
 
-    private static ServerActionResult broadcast(ServerPlayer player, Map<String, String> params) {
+    private ServerActionResult broadcast(ServerPlayer player, Map<String, String> params) {
         String text = params.getOrDefault("text", "").trim();
         if (text.isEmpty() || text.length() > MAX_BROADCAST_LENGTH) {
-            return ServerActionResult.of(ServerActionResult.Status.INVALID,
-                    "broadcast text must be 1.." + MAX_BROADCAST_LENGTH + " chars");
+            return ServerActionResult.of(
+                    ServerActionResult.Status.INVALID, "broadcast text must be 1.." + MAX_BROADCAST_LENGTH + " chars");
         }
         long now = System.currentTimeMillis();
-        Long last = LAST_BROADCAST.get(player.getUUID());
+        Long last = lastBroadcast.get(player);
         if (last != null && now - last < BROADCAST_COOLDOWN_MILLIS) {
             return ServerActionResult.of(ServerActionResult.Status.FAILED, "broadcast is cooling down");
         }
-        LAST_BROADCAST.put(player.getUUID(), now);
-        MinecraftServer server = player.getServer();
-        if (server == null) {
+        lastBroadcast.put(player, now);
+        if (player.getServer() == null) {
             return ServerActionResult.of(ServerActionResult.Status.FAILED, "server is not available");
         }
-        server.getPlayerList().broadcastSystemMessage(Component.literal(text), false);
+        player.getServer().getPlayerList().broadcastSystemMessage(Component.literal(text), false);
         return ServerActionResult.ok("broadcast sent");
     }
 
@@ -198,43 +166,55 @@ public final class FabricServerActionHandler {
             player.removeAllEffects();
             return ServerActionResult.ok("effects cleared");
         }
-        net.minecraft.resources.ResourceLocation key = net.minecraft.resources.ResourceLocation.tryParse(id);
+        ResourceLocation key = ResourceLocation.tryParse(id);
         if (key == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "malformed effect id: " + id);
         }
         java.util.Optional<net.minecraft.core.Holder.Reference<net.minecraft.world.effect.MobEffect>> holder =
-                net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolder(key);
+                BuiltInRegistries.MOB_EFFECT.getHolder(key);
         if (holder.isEmpty()) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown effect: " + id);
         }
-        int seconds = parseCount(params.getOrDefault("seconds", "30"), 1, 600);
-        int amplifier = parseCount(params.getOrDefault("amplifier", "0"), 0, 9);
+        Integer seconds = parseCount(params.getOrDefault("seconds", "30"), 1, 600);
+        Integer amplifier = parseCount(params.getOrDefault("amplifier", "0"), 0, 9);
+        if (seconds == null || amplifier == null) {
+            return ServerActionResult.of(ServerActionResult.Status.INVALID, "seconds must be 1..600 and amplifier 0..9");
+        }
         player.addEffect(new net.minecraft.world.effect.MobEffectInstance(holder.get(), seconds * 20, amplifier));
         return ServerActionResult.ok("effect " + id + " for " + seconds + "s");
     }
 
     private static ServerActionResult giveExperience(ServerPlayer player, Map<String, String> params) {
-        int levels = parseCount(params.getOrDefault("levels", "0"), -100, 1000);
+        Integer levels = parseCount(params.getOrDefault("levels", "0"), -100, 1000);
+        if (levels == null) {
+            return ServerActionResult.of(ServerActionResult.Status.INVALID, "levels must be -100..1000");
+        }
         player.giveExperienceLevels(levels);
         return ServerActionResult.ok("experience changed by " + levels + " level(s)");
     }
 
     private static ServerActionResult setBlock(ServerPlayer player, Map<String, String> params) {
-        int x = parseCount(params.getOrDefault("x", "0"), -30_000_000, 30_000_000);
-        int y = parseCount(params.getOrDefault("y", "0"), -2_048, 2_048);
-        int z = parseCount(params.getOrDefault("z", "0"), -30_000_000, 30_000_000);
-        net.minecraft.resources.ResourceLocation key =
-                net.minecraft.resources.ResourceLocation.tryParse(params.getOrDefault("block", "").trim());
+        Integer x = parseCount(params.getOrDefault("x", "0"), -30_000_000, 30_000_000);
+        Integer y = parseCount(params.getOrDefault("y", "0"), -2_048, 2_048);
+        Integer z = parseCount(params.getOrDefault("z", "0"), -30_000_000, 30_000_000);
+        if (x == null || y == null || z == null) {
+            return ServerActionResult.of(ServerActionResult.Status.INVALID, "invalid block coordinates");
+        }
+        ResourceLocation key = ResourceLocation.tryParse(params.getOrDefault("block", "").trim());
         var block = key == null ? java.util.Optional.<net.minecraft.world.level.block.Block>empty()
-                : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getOptional(key);
+                : BuiltInRegistries.BLOCK.getOptional(key);
         if (block.isEmpty()) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown block id");
         }
-        net.minecraft.server.level.ServerLevel level = player.serverLevel();
-        if (!level.isLoaded(new net.minecraft.core.BlockPos(x, y, z))) {
+        ServerLevel level = player.serverLevel();
+        var pos = new net.minecraft.core.BlockPos(x, y, z);
+        if (!level.isLoaded(pos)) {
             return ServerActionResult.of(ServerActionResult.Status.FAILED, "that chunk is not loaded");
         }
-        level.setBlock(new net.minecraft.core.BlockPos(x, y, z), block.get().defaultBlockState(), 3);
+        var state = block.get().defaultBlockState();
+        if (!level.setBlock(pos, state, 3) && !level.getBlockState(pos).equals(state)) {
+            return ServerActionResult.of(ServerActionResult.Status.FAILED, "could not place block");
+        }
         return ServerActionResult.ok("placed " + key + " at " + x + " " + y + " " + z);
     }
 
@@ -245,7 +225,7 @@ public final class FabricServerActionHandler {
         } catch (IllegalArgumentException malformed) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "malformed entity id");
         }
-        net.minecraft.world.entity.Entity entity = player.serverLevel().getEntity(id);
+        Entity entity = player.serverLevel().getEntity(id);
         if (entity == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "no such entity in this level");
         }
@@ -257,18 +237,21 @@ public final class FabricServerActionHandler {
     }
 
     private static ServerActionResult enchantMainHand(ServerPlayer player, Map<String, String> params) {
-        net.minecraft.resources.ResourceLocation key =
-                net.minecraft.resources.ResourceLocation.tryParse(params.getOrDefault("enchantment", "").trim());
+        ResourceLocation key = ResourceLocation.tryParse(params.getOrDefault("enchantment", "").trim());
         if (key == null || player.getServer() == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown enchantment");
         }
+        // Enchantments are data-driven since 1.21: they live in the server's registry access, not BuiltInRegistries.
         var holder = player.getServer().registryAccess()
                 .registryOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT).getHolder(key);
         if (holder.isEmpty()) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown enchantment");
         }
-        int level = parseCount(params.getOrDefault("level", "1"), 1, 255);
-        net.minecraft.world.item.ItemStack stack = player.getMainHandItem();
+        Integer level = parseCount(params.getOrDefault("level", "1"), 1, 255);
+        if (level == null) {
+            return ServerActionResult.of(ServerActionResult.Status.INVALID, "level must be 1..255");
+        }
+        ItemStack stack = player.getMainHandItem();
         if (stack.isEmpty()) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "the main hand is empty");
         }
@@ -287,8 +270,7 @@ public final class FabricServerActionHandler {
             default -> null;
         };
         if (difficulty == null || player.getServer() == null) {
-            return ServerActionResult.of(ServerActionResult.Status.INVALID,
-                    "difficulty must be peaceful, easy, normal or hard");
+            return ServerActionResult.of(ServerActionResult.Status.INVALID, "difficulty must be peaceful, easy, normal or hard");
         }
         player.getServer().setDifficulty(difficulty, true);
         return ServerActionResult.ok("difficulty is now " + value);
@@ -296,7 +278,11 @@ public final class FabricServerActionHandler {
 
     private static ServerActionResult setGameRule(ServerPlayer player, Map<String, String> params) {
         String rule = params.getOrDefault("rule", "").trim();
-        boolean value = Boolean.parseBoolean(params.getOrDefault("value", "false"));
+        String setting = params.getOrDefault("value", "");
+        if (!"true".equalsIgnoreCase(setting) && !"false".equalsIgnoreCase(setting)) {
+            return ServerActionResult.of(ServerActionResult.Status.INVALID, "value must be true or false");
+        }
+        boolean value = Boolean.parseBoolean(setting);
         if (player.getServer() == null) {
             return ServerActionResult.of(ServerActionResult.Status.FAILED, "server is not available");
         }
@@ -316,12 +302,12 @@ public final class FabricServerActionHandler {
         return ServerActionResult.ok(rule + " is now " + value);
     }
 
-    private static int parseCount(String raw, int minimum, int maximum) {
+    private static Integer parseCount(String raw, int minimum, int maximum) {
         try {
             int value = Integer.parseInt(raw.trim());
-            return value >= minimum && value <= maximum ? value : -1;
+            return value >= minimum && value <= maximum ? value : null;
         } catch (NumberFormatException invalid) {
-            return -1;
+            return null;
         }
     }
 

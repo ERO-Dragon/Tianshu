@@ -50,9 +50,7 @@ public final class BlockInspectSource implements BlockInspectPort {
 
     @Override
     public CompletableFuture<BlockInspectResult> inspect(ActorRef actor, BlockInspectRequest request) {
-        CompletableFuture<BlockInspectResult> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(inspectNow(actor, request)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> inspectNow(actor, request), server);
     }
 
     private BlockInspectResult inspectNow(ActorRef actor, BlockInspectRequest request) {
@@ -70,10 +68,14 @@ public final class BlockInspectSource implements BlockInspectPort {
             return BlockInspectResult.failure("the block is out of reach");
         }
         BlockState state = holder.level().getBlockState(pos);
-        if (state.isAir()) {
-            return BlockInspectResult.failure("there is no block there");
-        }
         String blockId = idOrEmpty(BuiltInRegistries.BLOCK.getKey(state.getBlock()));
+        if (state.isAir()) {
+            // Air is a fact about a position, not a failure to read it. A caller asking "is this empty?" gets an id
+            // it can compare instead of an error it has to parse, and the position keeps answering the same way as
+            // any other block: id and state, with nothing inside.
+            return new BlockInspectResult(blockId, "", stateOf(state), List.of(), List.of(), EnergyView.EMPTY,
+                    "that position is empty");
+        }
 
         BlockEntity blockEntity = holder.level().getBlockEntity(pos);
         String blockEntityId = blockEntity == null

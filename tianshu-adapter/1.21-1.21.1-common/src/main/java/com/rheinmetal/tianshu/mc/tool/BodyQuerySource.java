@@ -50,28 +50,12 @@ public final class BodyQuerySource implements EntityQueryPort {
 
     @Override
     public CompletableFuture<ScanResult> scan(ActorRef actor, ScanRequest request) {
-        CompletableFuture<ScanResult> result = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(scanNow(actor, request));
-            } catch (ToolException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        return CompletableFuture.supplyAsync(() -> scanNow(actor, request), server);
     }
 
     @Override
     public CompletableFuture<InventorySnapshot> inventory(ActorRef actor) {
-        CompletableFuture<InventorySnapshot> result = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(inventoryNow(actor));
-            } catch (ToolException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        return CompletableFuture.supplyAsync(() -> inventoryNow(actor), server);
     }
 
     private ScanResult scanNow(ActorRef actor, ScanRequest request) {

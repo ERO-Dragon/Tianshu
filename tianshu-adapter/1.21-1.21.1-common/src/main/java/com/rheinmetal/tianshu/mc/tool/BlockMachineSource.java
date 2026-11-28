@@ -50,9 +50,7 @@ public final class BlockMachineSource implements BlockMachinePort {
 
     @Override
     public CompletableFuture<MachineOpResult> operate(ActorRef actor, MachineOpRequest request) {
-        CompletableFuture<MachineOpResult> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(operateNow(actor, request)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> operateNow(actor, request), server);
     }
 
     private MachineOpResult operateNow(ActorRef actor, MachineOpRequest request) {
@@ -80,12 +78,18 @@ public final class BlockMachineSource implements BlockMachinePort {
         if (!(blockEntity instanceof AbstractFurnaceBlockEntity furnace)) {
             return failure(machine, request, "only furnace-family machines are supported");
         }
-        return switch (request.operation()) {
+        MachineOpResult outcome = switch (request.operation()) {
             case "insert_fuel" -> insertFuel(inventory, furnace, machine, request);
             case "insert_input" -> insertInput(inventory, level, furnace, machine, request);
             case "take_output" -> takeOutput(inventory, furnace, machine, request);
             default -> failure(machine, request, "unknown operation");
         };
+        if (outcome.moved() > 0) {
+            // Items moved into or out of the actor's inventory: the player has to be told, or the change stays
+            // invisible on their screen until an inventory screen happens to refresh.
+            InventorySync.inventoryChanged(holder);
+        }
+        return outcome;
     }
 
     private MachineOpResult insertFuel(Container inventory, AbstractFurnaceBlockEntity furnace, String machine,

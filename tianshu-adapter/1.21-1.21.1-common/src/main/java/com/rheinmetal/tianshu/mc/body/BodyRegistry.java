@@ -674,7 +674,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
             @Override
             public Set<MoveMode> nativeMovementModes() {
-                return state.kind() == BodyKind.WALKER ? Set.of(MoveMode.WALK) : Set.of();
+                // The carrier's own declaration. Deciding it here by kind name put the router and the motion
+                // implementation in disagreement: teleport works for every carrier, yet only the walker said so.
+                return state.kind().movementModes();
             }
 
             @Override

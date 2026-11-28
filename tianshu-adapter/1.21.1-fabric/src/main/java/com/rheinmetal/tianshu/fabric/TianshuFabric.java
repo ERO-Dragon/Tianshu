@@ -34,7 +34,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
  * module asks before it touches an optional partner — and registering the one network channel, which has to be
  * known before any world connects.</p>
  *
- * <p>The optional server component is {@link FabricGameFactCollector} plus {@link FabricServerActionHandler}: it
+ * <p>The optional server component is {@link FabricGameFactCollector} plus {@link FabricActionExecution}: it
  * collects this loader's server facts and answers action requests, off by default and operator-only. The action
  * channel is registered on the client too, so a module can request an action and receive the honest
  * {@code FAILED} answer instead of a promise the platform cannot keep.</p>

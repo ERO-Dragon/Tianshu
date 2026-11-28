@@ -35,9 +35,7 @@ public final class EntityInspectSource implements EntityInspectPort {
 
     @Override
     public CompletableFuture<EntityInspectResult> inspect(ActorRef actor, EntityInspectRequest request) {
-        CompletableFuture<EntityInspectResult> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(inspectNow(actor, request)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> inspectNow(actor, request), server);
     }
 
     private EntityInspectResult inspectNow(ActorRef actor, EntityInspectRequest request) {

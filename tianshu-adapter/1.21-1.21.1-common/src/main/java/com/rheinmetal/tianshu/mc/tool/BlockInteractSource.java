@@ -54,9 +54,7 @@ public final class BlockInteractSource implements BlockInteractPort {
 
     @Override
     public CompletableFuture<BlockInteractResult> interact(String playerId, BlockInteractRequest request) {
-        CompletableFuture<BlockInteractResult> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(interactNow(playerId, request)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> interactNow(playerId, request), server);
     }
 
     @Override
@@ -64,9 +62,7 @@ public final class BlockInteractSource implements BlockInteractPort {
         if (actor.kind() == ActorRef.Kind.PLAYER) {
             return interact(actor.id(), request);
         }
-        CompletableFuture<BlockInteractResult> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(interactAsBody(actor, request)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> interactAsBody(actor, request), server);
     }
 
     private BlockInteractResult interactNow(String playerId, BlockInteractRequest request) {

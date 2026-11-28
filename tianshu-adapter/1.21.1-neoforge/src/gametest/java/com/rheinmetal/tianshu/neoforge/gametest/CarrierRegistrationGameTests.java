@@ -1,6 +1,8 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
+import com.rheinmetal.tianshu.api.entity.MoveMode;
 import com.rheinmetal.tianshu.mc.body.BodyCarriers;
+import java.util.Set;
 import com.rheinmetal.tianshu.mc.body.BodyKind;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import com.rheinmetal.tianshu.neoforge.body.NeoForgeActionPlayers;
@@ -28,6 +30,16 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder(TianshuGameTests.MOD_ID)
 @PrefixGameTestTemplate(false)
 public final class CarrierRegistrationGameTests {
+
+    @GameTest(template = "plaza")
+    public void onlyWalkerHasNativeMovement(GameTestHelper helper) {
+        if (!BodyKind.WALKER.movementModes().equals(Set.of(MoveMode.WALK))
+                || !BodyKind.STAND.movementModes().isEmpty() || !BodyKind.MARKER.movementModes().isEmpty()) {
+            helper.fail("only walking is native to the built-in carriers");
+            return;
+        }
+        helper.succeed();
+    }
 
     @GameTest(template = "plaza")
     public void lateCarrierKeepsItsVanillaState(GameTestHelper helper) {

@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import java.util.concurrent.CompletableFuture;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.game.LootQuery;
@@ -37,16 +39,8 @@ public final class LootQuerySource implements LootQueryPort {
     }
 
     @Override
-    public java.util.concurrent.CompletableFuture<LootQueryResult> query(LootQuery query) {
-        java.util.concurrent.CompletableFuture<LootQueryResult> result = new java.util.concurrent.CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(lookup(query));
-            } catch (RuntimeException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+    public CompletableFuture<LootQueryResult> query(LootQuery query) {
+        return CompletableFuture.supplyAsync(() -> lookup(query), server);
     }
 
     private LootQueryResult lookup(LootQuery query) {

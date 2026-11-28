@@ -13,6 +13,9 @@ import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.entity.EntitySpawnPort;
 import com.rheinmetal.tianshu.api.entity.EquipRequest;
 import com.rheinmetal.tianshu.api.entity.ItemUseTarget;
+import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
+import com.rheinmetal.tianshu.api.entity.MoveMode;
+import com.rheinmetal.tianshu.api.entity.MoveOptions;
 import com.rheinmetal.tianshu.api.game.BlockMachinePort;
 import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
@@ -325,6 +328,48 @@ public final class PlayerSupportGameTests {
                     }
                 })
                 .thenSucceed();
+    }
+
+    @GameTest(template = PLAZA, timeoutTicks = 200)
+    public void walkerReachesBothEndsOfAFlatPath(GameTestHelper helper) {
+        for (int x = 0; x <= 2; x++) {
+            for (int z = 0; z <= 2; z++) {
+                helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+                helper.setBlock(new BlockPos(x, 1, z), Blocks.AIR);
+                helper.setBlock(new BlockPos(x, 2, z), Blocks.AIR);
+            }
+        }
+        BlockPos at = helper.absolutePos(new BlockPos(0, 1, 1));
+        String dimension = helper.getLevel().dimension().location().toString();
+        ActorPosition start = new ActorPosition(dimension, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+        ActorPosition end = new ActorPosition(dimension, start.x() + 2, start.y(), start.z());
+        EntitySpawnPort spawn = port(EntitySpawnPort.class, helper);
+        EntityMotionPort motion = port(EntityMotionPort.class, helper);
+        var body = spawn.spawn(TianshuGameTests.MOD_ID, "walker", start, false).join();
+        ActorRef actor = ActorRef.body(body.id(), false);
+        MoveOptions walk = new MoveOptions(MoveMode.WALK, 0.5);
+        helper.runAfterDelay(3, () -> {
+            var roundTrip = motion.move(actor, end, walk).thenCompose(out -> {
+                if (out.outcome() != ActionOutcome.DONE) throw new IllegalStateException(out.detail());
+                return motion.move(actor, start, walk);
+            });
+            helper.startSequence().thenWaitUntil(await(roundTrip::isDone, "round trip")).thenExecute(() -> {
+                try {
+                    if (roundTrip.isCompletedExceptionally()) {
+                        helper.fail(roundTrip.handle((value, failure) -> reasonOf(failure)).join());
+                        return;
+                    }
+                    var arrival = roundTrip.join();
+                    ActorPosition here = body.position();
+                    double dx = here.x() - start.x(), dy = here.y() - start.y(), dz = here.z() - start.z();
+                    if (arrival.outcome() != ActionOutcome.DONE || dx * dx + dy * dy + dz * dz > 0.25) {
+                        helper.fail("walker ended at " + here + ": " + arrival.detail());
+                    }
+                } finally {
+                    spawn.release(TianshuGameTests.MOD_ID, body.id());
+                }
+            }).thenSucceed();
+        });
     }
 
     @GameTest(template = PLAZA, timeoutTicks = 300)

@@ -51,9 +51,7 @@ public final class CommandExecutionSource implements CommandExecutionPort {
         if (server.isSameThread()) {
             return CompletableFuture.completedFuture(runNow(actor, request));
         }
-        CompletableFuture<CommandResult> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(runNow(actor, request)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> runNow(actor, request), server);
     }
 
     private CommandResult runNow(ActorRef actor, CommandRequest request) {

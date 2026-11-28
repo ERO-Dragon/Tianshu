@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import com.rheinmetal.tianshu.api.entity.EntityCapability;
+import com.rheinmetal.tianshu.api.entity.MoveMode;
 
 import java.util.Locale;
 import java.util.Optional;
@@ -16,25 +17,35 @@ import java.util.Set;
  */
 public enum BodyKind {
 
-    /** A vanilla marker: invisible, no health, no collision, no inventory and no hands. */
-    MARKER(Set.of(EntityCapability.MOVE, EntityCapability.LOOK)),
+    /** A vanilla marker: invisible, no health, no collision, no inventory and no hands. It is repositioned. */
+    MARKER(Set.of(EntityCapability.MOVE, EntityCapability.LOOK), Set.of()),
 
     /** A gravity-free armour stand: it carries a 36-slot inventory and can use, place, strike and break. */
     STAND(Set.of(EntityCapability.MOVE, EntityCapability.LOOK, EntityCapability.USE, EntityCapability.PLACE,
-            EntityCapability.MINE, EntityCapability.ATTACK, EntityCapability.INVENTORY)),
+            EntityCapability.MINE, EntityCapability.ATTACK, EntityCapability.INVENTORY), Set.of()),
 
-    /** A pathfinder mob: same inventory and actions as the stand, but it can actually walk once navigation is wired. */
+    /**
+     * A pathfinder mob whose native movement is walking.
+     */
     WALKER(Set.of(EntityCapability.MOVE, EntityCapability.LOOK, EntityCapability.USE, EntityCapability.PLACE,
-            EntityCapability.MINE, EntityCapability.ATTACK, EntityCapability.INVENTORY));
+            EntityCapability.MINE, EntityCapability.ATTACK, EntityCapability.INVENTORY),
+            Set.of(MoveMode.WALK));
 
     private final Set<EntityCapability> capabilities;
+    private final Set<MoveMode> movementModes;
 
-    BodyKind(Set<EntityCapability> capabilities) {
+    BodyKind(Set<EntityCapability> capabilities, Set<MoveMode> movementModes) {
         this.capabilities = capabilities;
+        this.movementModes = movementModes;
     }
 
     public Set<EntityCapability> capabilities() {
         return capabilities;
+    }
+
+    /** Movement permitted at the survival ceiling. Direct repositioning is privileged. */
+    public Set<MoveMode> movementModes() {
+        return movementModes;
     }
 
     public String token() {

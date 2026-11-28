@@ -25,7 +25,7 @@ public final class ActorStatusSource implements ActorStatusPort {
 
     @Override
     public CompletableFuture<ActorStatus> status(ActorRef actor) {
-        return server.submit(() -> {
+        return CompletableFuture.supplyAsync(() -> {
             if (actor.kind() == ActorRef.Kind.BODY) {
                 return EntityActors.actions(actor.id())
                         .flatMap(EntityActions::status)
@@ -36,7 +36,7 @@ public final class ActorStatusSource implements ActorStatusPort {
             return CompletableFuture.completedFuture(ToolActors.resolve(server, actor)
                     .map(holder -> snapshot(actor, holder.living()))
                     .orElseGet(() -> ActorStatus.failure("the player is not online")));
-        }).thenCompose(result -> result);
+        }, server).thenCompose(result -> result);
     }
 
     /** Read a live carrier on the server thread. The owning provider decides which entity to expose. */

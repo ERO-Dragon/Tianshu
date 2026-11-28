@@ -39,9 +39,7 @@ public final class CraftAvailableSource implements RecipeAvailabilityPort {
 
     @Override
     public CompletableFuture<CraftableRecipeList> available(ActorRef actor, int limit) {
-        CompletableFuture<CraftableRecipeList> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(availableNow(actor, limit)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> availableNow(actor, limit), server);
     }
 
     private CraftableRecipeList availableNow(ActorRef actor, int limit) {

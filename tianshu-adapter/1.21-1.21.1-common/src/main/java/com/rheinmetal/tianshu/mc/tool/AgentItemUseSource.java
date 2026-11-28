@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import com.rheinmetal.tianshu.mc.TickAction;
+
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
@@ -10,7 +12,6 @@ import com.rheinmetal.tianshu.api.entity.ItemUseTarget;
 import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.mc.body.ActionContext;
-import com.rheinmetal.tianshu.mc.body.ActionPlayerFactory;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -28,7 +29,6 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Uses the item in the body's active slot through the action player: {@code useOn} for a block face, {@code use}
@@ -47,22 +47,18 @@ public final class AgentItemUseSource implements EntityItemUsePort {
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;
-    private final ActionPlayerFactory actionPlayers;
 
-    public AgentItemUseSource(MinecraftServer server, BodyRegistry bodies, ActionPlayerFactory actionPlayers) {
+    public AgentItemUseSource(MinecraftServer server, BodyRegistry bodies) {
         this.server = server;
         this.bodies = bodies;
-        this.actionPlayers = actionPlayers;
     }
 
     @Override
     public CompletableFuture<ActionResult> use(ActorRef actor, ItemUseTarget target, int holdTicks) {
-        CompletableFuture<ActionResult> result = new CompletableFuture<>();
-        server.execute(() -> start(actor, target, Math.max(0, holdTicks), result));
-        return result;
+        return TickAction.start(server, "item use", result -> start(actor, target, Math.max(0, holdTicks), result));
     }
 
-    private void start(ActorRef actor, ItemUseTarget target, int holdTicks, CompletableFuture<ActionResult> result) {
+    private void start(ActorRef actor, ItemUseTarget target, int holdTicks, TickAction<ActionResult> result) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
         if (body == null) {
             result.complete(ActionResult.rejected("the agent body is not present"));
@@ -98,6 +94,13 @@ public final class AgentItemUseSource implements EntityItemUsePort {
             result.complete(ActionResult.rejected("the agent body is not present"));
             return;
         }
+        result.onClose(() -> {
+            try (context) {
+                if (context.player().isUsingItem()) {
+                    context.player().stopUsingItem();
+                }
+            }
+        });
         Player player = context.player();
         ItemStack hand = player.getMainHandItem();
         String itemId = itemId(hand);
@@ -107,17 +110,15 @@ public final class AgentItemUseSource implements EntityItemUsePort {
             BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos), direction, pos, false);
             InteractionResult outcome = hand.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit));
             context.commit();
-            context.close();
             result.complete(outcome.consumesAction()
                     ? ActionResult.done("used " + itemId)
                     : new ActionResult(ActionOutcome.NO_EFFECT, "nothing happened"));
             return;
         }
         InteractionResultHolder<ItemStack> used = hand.use(level, player, InteractionHand.MAIN_HAND);
-        player.getInventory().setItem(0, used.getObject());
+        player.setItemInHand(InteractionHand.MAIN_HAND, used.getObject());
         if (!player.isUsingItem()) {
             context.commit();
-            context.close();
             result.complete(used.getResult().consumesAction()
                     ? ActionResult.done("used " + itemId)
                     : new ActionResult(ActionOutcome.NO_EFFECT, "nothing happened"));
@@ -127,35 +128,28 @@ public final class AgentItemUseSource implements EntityItemUsePort {
     }
 
     private void startHeldUse(ServerLevel level, Player player, ActionContext context, String itemId,
-                              int holdTicks, CompletableFuture<ActionResult> result, String actorId) {
+                              int holdTicks, TickAction<ActionResult> result, String actorId) {
         ServerTickPort ticks = TianshuRuntimePorts.find(ServerTickPort.class).orElse(null);
         if (ticks == null) {
-            player.stopUsingItem();
-            context.close();
             result.complete(ActionResult.rejected("the server does not offer a tick source"));
             return;
         }
-        ItemStack using = player.getUseItem();
-        int duration = using.getUseDuration(player);
+        ItemStack before = player.getUseItem().copy();
+        int duration = player.getUseItem().getUseDuration(player);
         if (duration <= 0) {
-            player.stopUsingItem();
-            context.close();
             result.complete(ActionResult.rejected("this item has no usable duration"));
             return;
         }
         int hold = holdTicks > 0
                 ? Math.min(holdTicks, duration)
                 : (duration >= BOW_LIKE_DURATION ? DEFAULT_BOW_HOLD_TICKS : duration);
-        AtomicInteger remaining = new AtomicInteger(duration);
-        AtomicInteger elapsed = new AtomicInteger();
         Runnable step = new Runnable() {
+            private int remaining = duration;
+            private int elapsed;
+
             @Override
             public void run() {
-                if (result.isDone()) {
-                    return;
-                }
                 if (com.rheinmetal.tianshu.client.tool.BodyOperations.cancelled(actorId)) {
-                    player.stopUsingItem();
                     finish(ActionOutcome.REJECTED, "the call was cancelled");
                     return;
                 }
@@ -163,38 +157,34 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                     finish(ActionOutcome.NO_EFFECT, "the use ended early");
                     return;
                 }
-                player.getUseItem().onUseTick(level, player, remaining.get());
-                remaining.decrementAndGet();
-                elapsed.incrementAndGet();
-                if (remaining.get() <= 0) {
+                player.getUseItem().onUseTick(level, player, remaining);
+                remaining--;
+                elapsed++;
+                if (remaining <= 0) {
                     ItemStack after = player.getUseItem().finishUsingItem(level, player);
-                    player.getInventory().setItem(0, after);
-                    player.stopUsingItem();
-                    finish(after.isEmpty() || !ItemStack.matches(after, using)
+                    player.setItemInHand(InteractionHand.MAIN_HAND, after);
+                    finish(after.isEmpty() || !ItemStack.matches(after, before)
                             ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT, "finished " + itemId);
                     return;
                 }
-                if (elapsed.get() >= hold) {
-                    player.getUseItem().releaseUsing(level, player, remaining.get());
-                    player.stopUsingItem();
+                if (elapsed >= hold) {
+                    player.getUseItem().releaseUsing(level, player, remaining);
                     finish(ActionOutcome.DONE, "released " + itemId);
                     return;
                 }
-                if (elapsed.get() >= SESSION_TIMEOUT_TICKS) {
-                    player.stopUsingItem();
+                if (elapsed >= SESSION_TIMEOUT_TICKS) {
                     finish(ActionOutcome.REJECTED, "the use timed out");
                     return;
                 }
-                ticks.onNextTick(this);
+                result.next(ticks, this);
             }
 
             private void finish(ActionOutcome outcome, String detail) {
                 context.commit();
-                context.close();
                 result.complete(new ActionResult(outcome, detail));
             }
         };
-        ticks.onNextTick(step);
+        result.next(ticks, step);
     }
 
     private static String itemId(ItemStack stack) {

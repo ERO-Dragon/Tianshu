@@ -39,15 +39,7 @@ public final class AgentEntityUseSource implements EntityUsePort {
 
     @Override
     public CompletableFuture<ActionResult> useOn(ActorRef actor, String entityId) {
-        CompletableFuture<ActionResult> result = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(useNow(actor, entityId));
-            } catch (ToolException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        return CompletableFuture.supplyAsync(() -> useNow(actor, entityId), server);
     }
 
     private ActionResult useNow(ActorRef actor, String entityId) {

@@ -48,15 +48,7 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<EquipResult> equip(ActorRef actor, EquipRequest request) {
-        CompletableFuture<EquipResult> result = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(equipNow(actor, request));
-            } catch (ToolException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        return CompletableFuture.supplyAsync(() -> equipNow(actor, request), server);
     }
 
     private EquipResult equipNow(ActorRef actor, EquipRequest request) {
@@ -121,15 +113,7 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<DropResult> drop(ActorRef actor, int slot, int count) {
-        CompletableFuture<DropResult> result = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(dropNow(actor, slot, count));
-            } catch (ToolException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        return CompletableFuture.supplyAsync(() -> dropNow(actor, slot, count), server);
     }
 
     private DropResult dropNow(ActorRef actor, int slot, int count) {
@@ -156,15 +140,7 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<DropResult> handTo(ActorRef actor, int slot, int count, String target) {
-        CompletableFuture<DropResult> result = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(handToNow(actor, slot, count, target));
-            } catch (ToolException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        return CompletableFuture.supplyAsync(() -> handToNow(actor, slot, count, target), server);
     }
 
     private DropResult handToNow(ActorRef actor, int slot, int count, String target) {
@@ -221,15 +197,7 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<PickupResult> pickup(ActorRef actor, int radius) {
-        CompletableFuture<PickupResult> result = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(pickupNow(actor, radius));
-            } catch (ToolException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        return CompletableFuture.supplyAsync(() -> pickupNow(actor, radius), server);
     }
 
     private PickupResult pickupNow(ActorRef actor, int radius) {

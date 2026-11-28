@@ -117,6 +117,9 @@ public final class CraftSource implements CraftPort {
         for (ItemStack remaining : leftovers) {
             deliver(holder, remaining);
         }
+        // Ingredients left and a product arrived: the player has to be told, or the change stays invisible on their
+        // screen until an inventory screen happens to refresh.
+        InventorySync.inventoryChanged(holder);
     }
 
     private static void deliver(ToolActor holder, ItemStack stack) {

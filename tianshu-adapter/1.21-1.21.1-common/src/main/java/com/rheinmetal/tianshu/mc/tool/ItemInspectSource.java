@@ -37,9 +37,7 @@ public final class ItemInspectSource implements ItemInspectPort {
 
     @Override
     public CompletableFuture<ItemInspectResult> inspect(ActorRef actor, ItemInspectRequest request) {
-        CompletableFuture<ItemInspectResult> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(inspectNow(actor, request)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> inspectNow(actor, request), server);
     }
 
     private ItemInspectResult inspectNow(ActorRef actor, ItemInspectRequest request) {

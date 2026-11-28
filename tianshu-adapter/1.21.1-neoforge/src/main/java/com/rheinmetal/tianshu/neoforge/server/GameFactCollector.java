@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.neoforge.server;
 import com.rheinmetal.tianshu.mc.network.GameFact;
 import com.rheinmetal.tianshu.mc.network.GameFactBatch;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
+import com.rheinmetal.tianshu.neoforge.network.PlayerChannels;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
@@ -297,10 +298,7 @@ public final class GameFactCollector {
 
     /** The one place that talks to the network; a client without the channel simply gets nothing. */
     private void send(ServerPlayer player, String factId, Map<String, String> values) {
-        if (player == null || player.connection == null) {
-            return;
-        }
-        if (!player.connection.hasChannel(GameFactBatchPacket.TYPE)) {
+        if (!PlayerChannels.canReceive(player, GameFactBatchPacket.TYPE)) {
             return;
         }
         pendingByPlayer

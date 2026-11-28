@@ -28,9 +28,7 @@ public final class WorldInfoSource implements WorldInfoPort {
 
     @Override
     public CompletableFuture<WorldInfo> info(ActorRef actor) {
-        CompletableFuture<WorldInfo> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(infoNow(actor)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> infoNow(actor), server);
     }
 
     private WorldInfo infoNow(ActorRef actor) {
@@ -66,9 +64,13 @@ public final class WorldInfoSource implements WorldInfoPort {
     }
 
     private static String weatherOf(ServerLevel level) {
-        if (level.isThundering()) {
+        // The stored weather, not the visible one. The level ramps its rain level over about a second after the
+        // weather changes, and a caller deciding what to do out there needs to be told what the weather is, not how
+        // far the fade-in has come: reporting the ramp said "clear" for a level that was already raining.
+        var data = level.getLevelData();
+        if (data.isThundering()) {
             return "thunder";
         }
-        return level.isRaining() ? "rain" : "clear";
+        return data.isRaining() ? "rain" : "clear";
     }
 }

@@ -19,7 +19,7 @@ public final class NeoForgeCatalogueChannel implements ServerCatalogueChannel {
 
     @Override
     public boolean ready(ServerPlayer player) {
-        return player.connection != null && player.connection.hasChannel(ToolCatalogPacket.TYPE);
+        return PlayerChannels.canReceive(player, ToolCatalogPacket.TYPE);
     }
 
     @Override

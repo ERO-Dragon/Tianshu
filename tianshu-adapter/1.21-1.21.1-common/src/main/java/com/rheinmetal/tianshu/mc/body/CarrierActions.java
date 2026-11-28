@@ -58,7 +58,7 @@ public final class CarrierActions implements EntityActions {
                 .map(entity -> ActorStatusSource.snapshot(actor, (LivingEntity) entity))
                 .orElseGet(() -> ActorStatus.failure("that agent body is no longer in the world")));
         this.motion = new AgentMotionSource(server, bodies);
-        this.action = new AgentActionSource(server, bodies, actionPlayers);
+        this.action = new AgentActionSource(server, bodies);
         this.items = new AgentItemSource(server, bodies);
         this.query = new BodyQuerySource(server);
         this.placement = new BlockPlaceSource(server, bodies, actionPlayers);
@@ -66,7 +66,7 @@ public final class CarrierActions implements EntityActions {
         this.craft = new CraftSource(server);
         this.transfer = new ContainerTransferSource(server, probe);
         this.machine = new BlockMachineSource(server);
-        this.itemUse = new AgentItemUseSource(server, bodies, actionPlayers);
+        this.itemUse = new AgentItemUseSource(server, bodies);
         this.entityUse = new AgentEntityUseSource(server, bodies, actionPlayers);
     }
 

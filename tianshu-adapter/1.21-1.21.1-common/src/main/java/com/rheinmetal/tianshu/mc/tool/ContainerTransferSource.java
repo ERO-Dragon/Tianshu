@@ -45,9 +45,7 @@ public final class ContainerTransferSource implements ContainerTransferPort {
 
     @Override
     public CompletableFuture<ContainerTransferResult> transfer(ActorRef actor, ContainerTransferRequest request) {
-        CompletableFuture<ContainerTransferResult> result = new CompletableFuture<>();
-        server.execute(() -> result.complete(transferNow(actor, request)));
-        return result;
+        return CompletableFuture.supplyAsync(() -> transferNow(actor, request), server);
     }
 
     private ContainerTransferResult transferNow(ActorRef actor, ContainerTransferRequest request) {
