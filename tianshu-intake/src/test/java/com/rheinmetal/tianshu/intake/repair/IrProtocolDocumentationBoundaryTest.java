@@ -20,7 +20,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class IrProtocolDocumentationBoundaryTest {
-    private static final Path PROTOCOL_GUIDE = WorkspacePaths.doc("function/intake/repair/IR_协议中心使用文档.md");
+    private static final Path PROTOCOL_GUIDE = WorkspacePaths.require("tianshu-intake/doc/repair/IR_协议中心使用文档.md");
 
     @Test
     void protocolGuideCoversEveryStableIrProtocolSymbol() throws Exception {

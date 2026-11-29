@@ -21,14 +21,12 @@ public final class IntakeConfig implements IntakeConfiguration, IntakeSettingsAc
 
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_SELECTED_MIC = "selectedMicName";
-    private static final String KEY_GITHUB_PROXY = "githubProxyUrl";
     private static final String KEY_HIGH_PASS = "highPassFilterEnabled";
     private static final String KEY_CUSTOM_MODEL = "customModelName";
     private static final String KEY_MAX_UTTERANCE_SECONDS = "maxUtteranceSeconds";
 
     private static final boolean DEFAULT_ENABLED = true;
     private static final String DEFAULT_SELECTED_MIC = "";
-    private static final String DEFAULT_GITHUB_PROXY = "https://gh-proxy.org/";
     private static final boolean DEFAULT_HIGH_PASS = true;
     /** Unlimited by default: holding the talk key is not supposed to truncate what the player says. */
     private static final int DEFAULT_MAX_UTTERANCE_SECONDS = 0;
@@ -64,16 +62,6 @@ public final class IntakeConfig implements IntakeConfiguration, IntakeSettingsAc
     @Override
     public void setSelectedMicName(String name) {
         store.setString(KEY_SELECTED_MIC, name == null ? "" : name);
-    }
-
-    @Override
-    public String getAsrGithubProxyUrl() {
-        return store.getString(KEY_GITHUB_PROXY, DEFAULT_GITHUB_PROXY);
-    }
-
-    @Override
-    public void setAsrGithubProxyUrl(String url) {
-        store.setString(KEY_GITHUB_PROXY, url == null ? "" : url.trim());
     }
 
     @Override

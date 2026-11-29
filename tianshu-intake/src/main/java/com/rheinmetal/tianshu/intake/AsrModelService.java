@@ -51,7 +51,9 @@ public class AsrModelService {
     }
 
     public interface PreviewCallback {
-        void onReady();
+        default void onReady() {}
+        /** Positive while recording, zero when recognition starts. */
+        default void onRecordingProgress(long remainingSeconds) {}
         void onResult(String text);
         void onError(String message);
         void onFinish();
@@ -165,6 +167,10 @@ public class AsrModelService {
 
     public boolean isDeleting() {
         return deletionRunner.isDeleting();
+    }
+
+    public void downloadModel(AsrModelInfo info, ModelDownloadCallback callback) {
+        downloadModel(info, null, callback);
     }
 
     public void downloadModel(String modelKey, String githubProxyUrl, ModelDownloadCallback callback) {
@@ -403,6 +409,11 @@ public class AsrModelService {
             @Override
             public void onReady() {
                 callback.onReady();
+            }
+
+            @Override
+            public void onRecordingProgress(long remainingSeconds) {
+                callback.onRecordingProgress(remainingSeconds);
             }
 
             @Override

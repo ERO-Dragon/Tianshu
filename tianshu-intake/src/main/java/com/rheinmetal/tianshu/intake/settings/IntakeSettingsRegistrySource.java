@@ -167,14 +167,14 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         }
         panel.toggles("asr.processing", asr("section.processing"), draft.enabled::get, group -> group
                         .toggle("asr.high_pass", asr("option.high_pass"), draft.highPassFilterEnabled, draft.enabled::get))
-                .actions("asr.preview", asr("section.preview"), actions -> actions
+                .compound("asr.preview", asr("section.preview"), null, actions -> actions
                         .button("asr.preview.start", asr("action.preview_start"), () -> draft.startPreview(context), () -> draft.enabled.get() && draft.canPreview())
-                        .button("asr.preview.stop", asr("action.preview_stop"), draft::stopPreview, draft::previewRunning))
+                        .button("asr.preview.stop", asr("action.preview_stop"), draft::stopPreview, draft::previewRunning),
+                        status -> status.row("asr.status.preview.state", asr("row.preview_state"), draft::previewStateStatus)
+                                .row("asr.status.preview.result", asr("row.preview_result"), draft::previewResultStatus))
                 .status("asr.status", asr("section.status"), status -> status
                         .row("asr.status.model", asr("row.model"), draft::selectedModelStatus)
-                        .row("asr.status.download", asr("row.download_status"), draft::downloadStatus)
-                        .row("asr.status.preview.state", asr("row.preview_state"), draft::previewStateStatus)
-                        .row("asr.status.preview.result", asr("row.preview_result"), draft::previewResultStatus))
+                        .row("asr.status.download", asr("row.download_status"), draft::downloadStatus))
                 // Debug-only test bench: hidden unless the kernel's debug switch is on, and the text never
                 // touches the microphone. It is the deterministic way to exercise IR and the arbiter.
                 .compound("asr.debug", asr("section.debug"), draft::debugControlsEnabled, draft::debugSwitchOn,
@@ -186,8 +186,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
     }
 
     private void buildLocalModelResourceColumn(ModuleSettingsPanel panel, ModuleSettingsContext context, AsrSettingsDraft draft) {
-        panel.options("asr.download.advanced", asr("section.download_advanced"), draft::buildDownloadAdvancedOptions)
-                .<AsrModelInfo>catalog("asr.download.catalog", asr("section.download_models"), draft::buildDownloadFilters, list -> list
+        panel.<AsrModelInfo>catalog("asr.download.catalog", asr("section.download_models"), draft::buildDownloadFilters, list -> list
                         .items(draft::filteredModels)
                         .card(draft::modelCard)
                         .itemActions((model, actions) -> draft.buildDownloadItemActions(context, model, actions))
@@ -211,7 +210,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         private final MutableSettingsValue<String> selectedMic;
         private final MutableSettingsValue<String> selectedModelName;
         private final MutableSettingsValue<Boolean> highPassFilterEnabled;
-        private final MutableSettingsValue<String> githubProxyUrl;
         private final MutableSettingsValue<String> languageFilter;
         private final MutableSettingsValue<SortDirection> performanceDirection;
         private final MutableSettingsValue<SortDirection> qualityDirection;
@@ -221,6 +219,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         private final BooleanSupplier debugEnabled;
         private final List<AsrModelInfo> catalog;
         private final AtomicBoolean previewRunning = new AtomicBoolean(false);
+        private boolean previewCancelled;
         private final AtomicBoolean downloadRefreshQueued = new AtomicBoolean(false);
         private final AtomicBoolean microphoneRefreshStarted = new AtomicBoolean(false);
         private volatile UiText previewStateText = asr("status.idle");
@@ -252,7 +251,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             this.selectedMic = new MutableSettingsValue<>(this::currentMicName, ignored -> {}, Objects::nonNull);
             this.selectedModelName = new MutableSettingsValue<>(this::currentModelName, ignored -> {}, Objects::nonNull);
             this.highPassFilterEnabled = new MutableSettingsValue<>(config::isAsrHighPassFilterEnabled, config::setAsrHighPassFilterEnabled);
-            this.githubProxyUrl = new MutableSettingsValue<>(config::getAsrGithubProxyUrl, config::setAsrGithubProxyUrl, Objects::nonNull);
             this.languageFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
             this.performanceDirection = new MutableSettingsValue<>(() -> SortDirection.DESC, ignored -> {}, Objects::nonNull);
             this.qualityDirection = new MutableSettingsValue<>(() -> SortDirection.DESC, ignored -> {}, Objects::nonNull);
@@ -400,10 +398,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             return services == null ? Optional.empty() : services.findService(IaModuleService.class);
         }
 
-        private void buildDownloadAdvancedOptions(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
-            options.text("asr.download.githubProxy", asr("option.github_proxy"), githubProxyUrl);
-        }
-
         private void buildDownloadFilters(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
             options.select("asr.download.lang", asr("option.language"), filterValues(this::languageTags), languageFilter, this::filterOptionLabel)
                     .select("asr.download.performance", asr("option.performance"), List.of(SortDirection.values()), performanceDirection, SortDirection::label)
@@ -430,7 +424,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                     || selectedMic.dirty()
                     || selectedModelName.dirty()
                     || highPassFilterEnabled.dirty()
-                    || githubProxyUrl.dirty()
                     || defaultOwner.dirty();
         }
 
@@ -450,7 +443,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             IntakeSettingsSnapshot before = IntakeSettingsSnapshot.from(config);
             String mic = selectedMic.get();
             new SettingsSaveTransaction(enabled, highPassFilterEnabled,
-                    githubProxyUrl, selectedMic, selectedModelName)
+                    selectedMic, selectedModelName)
                     .write(config::getSelectedMicName, config::setSelectedMicName, DEFAULT_MIC.equals(mic) ? "" : mic)
                     .write(config::getCustomAsrName, config::setCustomAsrName, selectedModelName.get())
                     .commit(config::save);
@@ -466,7 +459,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             selectedMic.reset();
             selectedModelName.reset();
             highPassFilterEnabled.reset();
-            githubProxyUrl.reset();
             defaultOwner.reset();
         }
 
@@ -612,10 +604,18 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             previewStateText = asr("status.preview_preparing");
             previewResultText = common("dash");
             previewRunning.set(true);
+            previewCancelled = false;
+            refreshSettingsScreen();
             asrModelService().preview(info, new AsrModelService.PreviewCallback() {
                 @Override
-                public void onReady() {
-                    runOnClient(() -> previewStateText = asr("status.recording"));
+                public void onRecordingProgress(long remainingSeconds) {
+                    runOnClient(() -> {
+                        if (previewCancelled) return;
+                        previewStateText = remainingSeconds > 0
+                                ? asr("status.recording", remainingSeconds)
+                                : asr("status.preview_recognizing");
+                        refreshSettingsScreen();
+                    });
                 }
 
                 @Override
@@ -641,23 +641,26 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
 
                 @Override
                 public void onFinish() {
-                    runOnClient(() -> previewRunning.set(false));
+                    runOnClient(() -> {
+                        previewRunning.set(false);
+                        refreshSettingsScreen();
+                    });
                 }
             });
         }
 
         private void stopPreview() {
+            previewCancelled = true;
             asrModelService().stopPreview();
-            previewRunning.set(false);
             previewStateText = asr("status.stopped");
+            refreshSettingsScreen();
         }
 
         private void startDownload(ModuleSettingsContext context, AsrModelInfo info) {
             if (info == null || !cardState(info).canStartDownload()) {
                 return;
             }
-            String modelKey = info.localKey();
-            asrModelService().downloadModel(modelKey, githubProxyUrl.get(), new ModelDownloadCallback() {
+            asrModelService().downloadModel(info, new ModelDownloadCallback() {
                 @Override
                 public void onProgress(ModelDownloadProgress progress) {
                     queueDownloadRefresh();

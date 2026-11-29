@@ -15,7 +15,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AsrProtocolDocumentationBoundaryTest {
-    private static final Path PROTOCOL_GUIDE = WorkspacePaths.doc("function/intake/ASR_协议中心使用文档.md");
+    private static final Path PROTOCOL_GUIDE = WorkspacePaths.require("tianshu-intake/doc/ASR_协议中心使用文档.md");
 
     @Test
     void protocolGuideCoversEveryStableAsrProtocolSymbol() throws Exception {

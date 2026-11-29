@@ -110,16 +110,30 @@ final class AsrPreviewCoordinator implements AutoCloseable {
             completeWithoutCapture(session, failure(FailureCode.CAPTURE_START_FAILED, failure));
             return;
         }
+        long deadline = System.nanoTime() + recordingWindow.toNanos();
         notifyReady(session.listener);
+        updateCountdown(session, deadline);
+    }
 
+    private void updateCountdown(Session session, long deadline) {
         if (session.cancelRequested.get()) {
+            return;
+        }
+        long remaining = deadline - System.nanoTime();
+        if (remaining <= 0) {
             requestFinish(session, null);
             return;
         }
+        long second = Duration.ofSeconds(1).toNanos();
+        long seconds = 1 + (remaining - 1) / second;
+        notifyProgress(session.listener, seconds);
+        // Schedule against the next displayed second, keeping the original recording deadline.
+        long untilNext = deadline - (seconds - 1) * second - System.nanoTime();
+        long delayMillis = untilNext <= 0 ? 0 : 1 + (untilNext - 1) / 1_000_000L;
         ProtocolTaskHandle timer = executors.schedule(
                 scheduledTaskSpec(session.id),
-                () -> requestFinish(session, null),
-                recordingWindow
+                () -> updateCountdown(session, deadline),
+                Duration.ofMillis(delayMillis)
         );
         session.timer.set(timer);
         if (timer.state() == ProtocolTaskState.REJECTED) {
@@ -167,6 +181,7 @@ final class AsrPreviewCoordinator implements AutoCloseable {
                 } else {
                     String result = null;
                     try {
+                        notifyProgress(session.listener, 0);
                         result = session.operation.recognize(audio);
                     } catch (Exception | LinkageError recognitionFailure) {
                         failure = failure(FailureCode.RECOGNITION_FAILED, recognitionFailure);
@@ -246,6 +261,14 @@ final class AsrPreviewCoordinator implements AutoCloseable {
         }
     }
 
+    private void notifyProgress(Listener listener, long remainingSeconds) {
+        try {
+            listener.onRecordingProgress(remainingSeconds);
+        } catch (RuntimeException callbackFailure) {
+            environment.error("ASR preview progress callback failed", callbackFailure);
+        }
+    }
+
     private void notifyResult(Listener listener, String result) {
         try {
             listener.onResult(result);
@@ -315,6 +338,8 @@ final class AsrPreviewCoordinator implements AutoCloseable {
 
     interface Listener {
         void onReady();
+
+        void onRecordingProgress(long remainingSeconds);
 
         void onResult(String text);
 

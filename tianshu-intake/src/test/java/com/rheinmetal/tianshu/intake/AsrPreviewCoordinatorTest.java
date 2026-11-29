@@ -76,6 +76,16 @@ class AsrPreviewCoordinatorTest {
     }
 
     @Test
+    void countdownRunsFromRecordingStartToRecognition() throws Exception {
+        coordinator = coordinator(Duration.ofSeconds(2));
+        RecordingListener listener = new RecordingListener();
+        assertTrue(coordinator.start(new RecordingOperation("recognized"), listener));
+        assertTrue(listener.finished.await(5, TimeUnit.SECONDS));
+        assertEquals(List.of(2L, 1L, 0L), listener.progress);
+        assertEquals(List.of("recognized"), listener.results);
+    }
+
+    @Test
     void completedWindowStopsAudioAndRecognizesOnce() throws Exception {
         coordinator = coordinator(Duration.ZERO);
         RecordingOperation operation = new RecordingOperation("recognized text");
@@ -172,12 +182,18 @@ class AsrPreviewCoordinatorTest {
         private final CountDownLatch ready = new CountDownLatch(1);
         private final CountDownLatch finished = new CountDownLatch(1);
         private final List<String> results = new CopyOnWriteArrayList<>();
+        private final List<Long> progress = new CopyOnWriteArrayList<>();
         private final List<AsrPreviewCoordinator.Failure> failures = new CopyOnWriteArrayList<>();
         private final AtomicInteger finishCalls = new AtomicInteger();
 
         @Override
         public void onReady() {
             ready.countDown();
+        }
+
+        @Override
+        public void onRecordingProgress(long remainingSeconds) {
+            progress.add(remainingSeconds);
         }
 
         @Override

@@ -1,6 +1,18 @@
 // This worktree is the build root for tianshu-intake/. It has no code of its own: the module lives in tianshu-intake/,
 // beside the ferry kernel and the sibling feature modules, which this build reads from their own worktrees.
-// gradle build covers the whole workspace, gradle : is this worktree's module alone.
+// All modules in this slice are platform-neutral and ship on Java 17, including their loader entrypoints.
+subprojects {
+    plugins.withId('java') {
+        sourceSets.configureEach { sourceSet ->
+            if (sourceSet.name != 'test' && !sourceSet.name.endsWith('Test')) {
+                tasks.named(sourceSet.compileJavaTaskName) {
+                    options.release = 17
+                }
+            }
+        }
+    }
+}
+
 //
 // The test-side path resolver reads these system properties; the adapter's root build sets the same ones, and
 // the values agree because both builds read the projects from the same worktrees.
