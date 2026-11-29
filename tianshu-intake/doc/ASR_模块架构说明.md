@@ -37,19 +37,19 @@ ASR 模块不直接承担 UI 逻辑，也不直接依赖旧式 EventBus 控制�
 
 ASR 模块当前主要由以下部分组成：
 
-- [AsrModule](../src/main/java/com/rheinmetal/tianshu/function/asr/AsrModule.java)
-- [AsrModuleInstaller](../src/main/java/com/rheinmetal/tianshu/function/asr/AsrModuleInstaller.java)
-- [AsrRuntimeCapabilities](../src/main/java/com/rheinmetal/tianshu/function/asr/AsrRuntimeCapabilities.java)
-- [AsrEngineBootstrap](../src/main/java/com/rheinmetal/tianshu/function/asr/engine/AsrEngineBootstrap.java)
-- [AsrController](../src/main/java/com/rheinmetal/tianshu/function/asr/control/AsrController.java)
-- [AsrRecognitionService](../src/main/java/com/rheinmetal/tianshu/function/asr/recognition/AsrRecognitionService.java)
-- [AsrSessionManager](../src/main/java/com/rheinmetal/tianshu/function/asr/session/AsrSessionManager.java)
-- [AudioCaptureService](../src/main/java/com/rheinmetal/tianshu/function/asr/audio/AudioCaptureService.java)
-- [AsrInputService](../src/main/java/com/rheinmetal/tianshu/function/asr/input/AsrInputService.java)
-- [AsrInputGateway](../src/main/java/com/rheinmetal/tianshu/function/asr/input/AsrInputGateway.java)
-- [AsrProtocolAdapter](../src/main/java/com/rheinmetal/tianshu/function/asr/AsrProtocolAdapter.java)
-- [AsrModelService](../src/main/java/com/rheinmetal/tianshu/function/asr/AsrModelService.java)
-- [AsrPreviewCoordinator](../src/main/java/com/rheinmetal/tianshu/function/asr/AsrPreviewCoordinator.java)
+- [AsrModule](../src/main/java/com/rheinmetal/tianshu/intake/AsrModule.java)
+- [AsrModuleInstaller](../src/main/java/com/rheinmetal/tianshu/intake/AsrModuleInstaller.java)
+- [AsrRuntimeCapabilities](../src/main/java/com/rheinmetal/tianshu/intake/AsrRuntimeCapabilities.java)
+- [AsrEngineBootstrap](../src/main/java/com/rheinmetal/tianshu/intake/engine/AsrEngineBootstrap.java)
+- [AsrController](../src/main/java/com/rheinmetal/tianshu/intake/control/AsrController.java)
+- [AsrRecognitionService](../src/main/java/com/rheinmetal/tianshu/intake/recognition/AsrRecognitionService.java)
+- [AsrSessionManager](../src/main/java/com/rheinmetal/tianshu/intake/session/AsrSessionManager.java)
+- [AudioCaptureService](../src/main/java/com/rheinmetal/tianshu/intake/audio/AudioCaptureService.java)
+- [AsrInputService](../src/main/java/com/rheinmetal/tianshu/intake/input/AsrInputService.java)
+- [AsrInputGateway](../src/main/java/com/rheinmetal/tianshu/intake/input/AsrInputGateway.java)
+- [AsrProtocolAdapter](../src/main/java/com/rheinmetal/tianshu/intake/AsrProtocolAdapter.java)
+- [AsrModelService](../src/main/java/com/rheinmetal/tianshu/intake/AsrModelService.java)
+- [AsrPreviewCoordinator](../src/main/java/com/rheinmetal/tianshu/intake/AsrPreviewCoordinator.java)
 
 跨模块调用方应以 [ASR 协议中心使用文档](ASR_协议中心使用文档.md) 为稳定对外契约；本架构说明用于解释内部职责，不替代协议接入文档。
 
