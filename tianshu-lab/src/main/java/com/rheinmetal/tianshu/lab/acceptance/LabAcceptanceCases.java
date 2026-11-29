@@ -37,6 +37,7 @@ import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
 import com.rheinmetal.tianshu.api.entity.MoveOptions;
 import com.rheinmetal.tianshu.api.entity.MoveResult;
+import com.rheinmetal.tianshu.api.entity.BodyController;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.api.entity.EntityActor;
 import java.util.Optional;
@@ -2255,10 +2256,12 @@ public final class LabAcceptanceCases {
                         Thread.sleep(RELOAD_POLL_MILLIS);
                     }
                     verifyReloadHeading(bodyId);
+                    BodyController owner = reloadController();
+                    verifyReloadController(bodyId, owner);
                     TianshuRuntimePorts.find(EntitySpawnPort.class).orElseThrow()
-                            .release(LabModuleRegistration.MOD_ID, bodyId).get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                            .release(owner, bodyId).get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                     PersistedBody.forget();
-                    return AcceptanceOutcome.pass(id, title, "original carrier " + bodyId + " retained its rotation");
+                    return AcceptanceOutcome.pass(id, title, "original carrier " + bodyId + " retained its rotation and requesting module/player");
                 }
                 if (!mode.equals("persist")) {
                     return AcceptanceOutcome.skip(id, title,
@@ -2274,10 +2277,12 @@ public final class LabAcceptanceCases {
                 if (pose == null || pose.dimensionId().isBlank()) {
                     return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is nowhere to put a body");
                 }
-                EntityActor actor = port.spawn(LabModuleRegistration.MOD_ID, DECLARED_BODY_TYPE,
+                BodyController owner = reloadController();
+                EntityActor actor = port.spawn(owner, DECLARED_BODY_TYPE,
                                 new ActorPosition(pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()))
                         .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 try {
+                    verifyReloadController(actor.id(), owner);
                     // Facing east gives this stationary fixture a non-default yaw in vanilla entity NBT.
                     var motion = AcceptanceEnvironment.readServer(() -> EntityActors.actions(actor.id())
                             .flatMap(EntityActions::motion).orElseThrow());
@@ -2290,7 +2295,11 @@ public final class LabAcceptanceCases {
                     verifyReloadHeading(actor.id());
                     PersistedBody.remember(actor.id());
                 } catch (Exception failure) {
-                    releaseQuietly(port, actor.id());
+                    try {
+                        port.release(owner, actor.id()).get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    } catch (Exception cleanup) {
+                        failure.addSuppressed(cleanup);
+                    }
                     throw failure;
                 }
                 return AcceptanceOutcome.skip(id, title, "spawned " + actor.id() + " in " + pose.dimensionId()
@@ -2298,6 +2307,30 @@ public final class LabAcceptanceCases {
             } catch (Exception failed) {
                 return AcceptanceOutcome.fail(id, title, reasonOf(failed));
             }
+        });
+    }
+
+    private static BodyController reloadController() {
+        String player = AcceptanceEnvironment.readGame(ClientGameContextPort::playerId);
+        return new BodyController(LabModuleRegistration.MOD_ID, java.util.UUID.fromString(player));
+    }
+
+    private static void verifyReloadController(String bodyId, BodyController expected) throws Exception {
+        AcceptanceEnvironment.readServer(() -> {
+            EntityActor actor = EntityActors.resolve(bodyId).orElseThrow();
+            if (!bodyId.equals(actor.id()) || !expected.moduleId().equals(actor.ownerModule())
+                    || !expected.playerId().equals(actor.ownerPlayer())) {
+                throw new IllegalStateException("carrier controller or UUID differs after attachment");
+            }
+            String player = expected.playerId().toString();
+            var owner = ToolCaller.agentFor(expected.moduleId(), player, false, ToolAutonomy.CONSERVATIVE);
+            var other = ToolCaller.agentFor(expected.moduleId() + ".intruder", player, false, ToolAutonomy.CONSERVATIVE);
+            var refusal = EntityActors.checkAccess(other, bodyId).orElseThrow();
+            if (EntityActors.checkAccess(owner, bodyId).isPresent()
+                    || !BodyFailure.CONTROLLER_MISMATCH.id().equals(refusal.wireMessage())) {
+                throw new IllegalStateException("carrier access differs from its recorded controller");
+            }
+            return actor.id();
         });
     }
 

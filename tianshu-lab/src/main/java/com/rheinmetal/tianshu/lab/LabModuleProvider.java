@@ -29,6 +29,8 @@ public final class LabModuleProvider implements TianshuModuleProvider {
             registrar.addSettings(new LabSettingsSource(module,
                     context.env() == null ? com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink.NOOP
                             : context.env().diagnostics()));
+            registrar.addSettings(new LabControlsSettingsSource(
+                    ports.configStores().forModule(LabModule.MODULE_ID), ports.settingsLayers()));
         }
     }
 }

@@ -180,6 +180,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
     private final MutableSettingsValue<String> cloudProvider;
     private final MutableSettingsValue<String> cloudEndpoint;
     private final MutableSettingsValue<String> cloudVoice;
+        private final List<MutableSettingsValue<?>> savedValues;
         private final MutableSettingsValue<String> performanceFilter;
         private final MutableSettingsValue<String> qualityFilter;
         private final MutableSettingsValue<String> recommendedFilter;
@@ -224,6 +225,8 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             this.cloudProvider = new MutableSettingsValue<>(config::getCloudProviderId, config::setCloudProviderId, Objects::nonNull);
             this.cloudEndpoint = new MutableSettingsValue<>(config::getCloudEndpoint, config::setCloudEndpoint, value -> validCloudEndpoint(value));
             this.cloudVoice = new MutableSettingsValue<>(config::getCloudVoice, config::setCloudVoice, Objects::nonNull);
+            this.savedValues = List.of(enabled, selectedModelName, previewText, speed, speakerId,
+                    selectedVoiceSample, githubProxyUrl, backendMode, cloudProvider, cloudEndpoint, cloudVoice);
             this.performanceFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
             this.qualityFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
             this.recommendedFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
@@ -284,17 +287,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
 
         @Override
         public boolean dirty() {
-            return enabled.dirty()
-                    || selectedModelName.dirty()
-                    || previewText.dirty()
-                    || speed.dirty()
-                    || speakerId.dirty()
-                    || selectedVoiceSample.dirty()
-                    || githubProxyUrl.dirty()
-                    || backendMode.dirty()
-                    || cloudProvider.dirty()
-                    || cloudEndpoint.dirty()
-                    || cloudVoice.dirty();
+            return savedValues.stream().anyMatch(MutableSettingsValue::dirty);
         }
 
         @Override
@@ -308,7 +301,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                 if (enabled.get() && !previewText.valid()) {
                     return SettingsValidationResult.failure(tts("validation.preview_empty"));
                 }
-                if (enabled.get() && cloudProviderEntry().isPresent() && !cloudVoices().contains(cloudVoice.get())) {
+                if (enabled.get() && cloudProviderEntry().filter(provider -> !provider.acceptsVoiceOverride(cloudVoice.get())).isPresent()) {
                     return SettingsValidationResult.failure(tts("validation.cloud_settings"));
                 }
                 return SettingsValidationResult.successful();
@@ -335,13 +328,8 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         @Override
         public SettingsSaveResult save() {
             TtsSettingsSnapshot before = TtsSettingsSnapshot.from(config);
-            var transaction = new SettingsSaveTransaction(enabled, previewText, githubProxyUrl,
-                    selectedModelName, speed, speakerId, selectedVoiceSample)
-                    .write(config::getCustomTtsName, config::setCustomTtsName, selectedModelName.get())
-                    .write(config::getTtsBackendMode, config::setTtsBackendMode, backendMode.get())
-                    .write(config::getCloudProviderId, config::setCloudProviderId, cloudProvider.get())
-                    .write(config::getCloudEndpoint, config::setCloudEndpoint, cloudEndpoint.get())
-                    .write(config::getCloudVoice, config::setCloudVoice, cloudVoice.get());
+            var transaction = new SettingsSaveTransaction(savedValues.toArray(MutableSettingsValue<?>[]::new))
+                    .write(config::getCustomTtsName, config::setCustomTtsName, selectedModelName.get());
             TtsModelInfo info = resolveModel(selectedModelName.get());
             if (info != null) {
                 TtsModelSettings settings = new TtsModelSettings();
@@ -358,17 +346,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
 
         @Override
         public void reset() {
-            enabled.reset();
-            selectedModelName.reset();
-            previewText.reset();
-            speed.reset();
-            speakerId.reset();
-            selectedVoiceSample.reset();
-            githubProxyUrl.reset();
-            backendMode.reset();
-            cloudProvider.reset();
-            cloudEndpoint.reset();
-            cloudVoice.reset();
+            savedValues.forEach(MutableSettingsValue::reset);
         }
 
         private List<String> modelNames() {
@@ -449,8 +427,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
     }
 
     private boolean canPreviewCloud() {
-        return cloudProviderEntry().isPresent()
-                && !cloudVoice.get().isBlank()
+        return cloudProviderEntry().filter(provider -> provider.acceptsVoiceOverride(cloudVoice.get())).isPresent()
                 && validCloudEndpoint(cloudEndpoint.get())
                 && previewText.valid()
                 && !previewRunning.get();
@@ -461,7 +438,9 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
     }
 
     private UiText cloudVoiceStatus() {
-        return cloudVoice.get().isBlank() ? tts("status.idle") : voiceLabel(cloudVoice.get());
+        return cloudVoice.get().isBlank()
+                ? cloudProviderEntry().map(provider -> voiceLabel(provider.defaultVoice())).orElse(tts("status.idle"))
+                : voiceLabel(cloudVoice.get());
     }
 
     private UiText cloudEndpointStatus() {

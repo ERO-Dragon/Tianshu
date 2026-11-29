@@ -50,6 +50,11 @@ public final class TtsCloudProviders {
     public record Provider(String id, String labelKey, String defaultEndpoint, String defaultVoice,
                            List<Voice> voices) {
 
+        /** An empty override selects this provider's default voice. */
+        public boolean acceptsVoiceOverride(String voiceId) {
+            return voiceId.isBlank() || voice(voiceId).isPresent();
+        }
+
         public Optional<Voice> voice(String voiceId) {
             return voices.stream().filter(voice -> voice.id().equals(voiceId)).findFirst();
         }

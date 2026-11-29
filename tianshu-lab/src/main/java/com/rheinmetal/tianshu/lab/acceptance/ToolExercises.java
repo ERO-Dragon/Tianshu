@@ -90,7 +90,7 @@ final class ToolExercises {
     }
 
     /** Releases each acquired fixture, including after partial preparation. */
-    private static final class Fixtures implements AutoCloseable {
+    static final class Fixtures implements AutoCloseable {
         private final List<AutoCloseable> acquired = new ArrayList<>();
 
         EntityActor spawn(EntitySpawnPort port, String kind, ActorPosition at) throws Exception {
@@ -100,8 +100,12 @@ final class ToolExercises {
             return body;
         }
 
+        void own(AutoCloseable fixture) {
+            acquired.add(fixture);
+        }
+
         void ownBody(EntitySpawnPort port, String id) {
-            acquired.add(() -> {
+            own(() -> {
                 try {
                     await(AcceptanceEnvironment.readServer(() -> port.release(LabModuleRegistration.MOD_ID, id)),
                             "releasing body " + id);
@@ -117,10 +121,10 @@ final class ToolExercises {
         @Override
         public void close() throws Exception {
             Exception failure = null;
-            for (AutoCloseable fixture : acquired.reversed()) {
+            while (!acquired.isEmpty()) {
                 try {
-                    fixture.close();
-                } catch (Exception problem) {
+                    acquired.removeLast().close();
+                } catch (Exception | AssertionError problem) {
                     if (failure == null) {
                         failure = new IllegalStateException("fixture cleanup failed: " + problem, problem);
                     } else {
@@ -893,7 +897,7 @@ final class ToolExercises {
     private static void place(Stage stage, ToolCaller server, BlockSpot spot, String blockId,
                               Set<String> expectedAtCleanup) throws Exception {
         fixtureAccepted(setBlock(server, spot, blockId), "placing " + blockId);
-        stage.fixtures.acquired.add(() -> {
+        stage.fixtures.own(() -> {
             GamePlayerPose pose = AcceptanceEnvironment.readGame(ClientGameContextPort::capturePlayerPose);
             if (pose == null || !stage.dimension().equals(pose.dimensionId())) {
                 throw new IllegalStateException("cannot clear " + spot + " outside the fixture dimension");

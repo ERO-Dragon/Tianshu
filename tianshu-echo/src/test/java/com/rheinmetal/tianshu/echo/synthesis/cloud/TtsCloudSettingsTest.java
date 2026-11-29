@@ -23,6 +23,9 @@ class TtsCloudSettingsTest {
         TtsCloudProfile profile = settings.toProfile();
         TtsCloudProviders.Provider provider = TtsCloudProviders.defaultProvider();
 
+        assertTrue(provider.acceptsVoiceOverride(profile.voiceId()));
+        assertTrue(provider.acceptsVoiceOverride(provider.defaultVoice()));
+        assertFalse(provider.acceptsVoiceOverride("unknown-voice"));
         assertEquals(provider.id(), profile.providerId());
         assertTrue(profile.endpoint().isEmpty(), "the endpoint override stays empty; the transport uses the catalog");
         assertTrue(profile.voiceId().isEmpty(), "the voice override stays empty; the transport uses the catalog");
