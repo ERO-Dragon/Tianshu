@@ -3,26 +3,30 @@ package com.rheinmetal.tianshu.intake.repair.core;
 import com.rheinmetal.tianshu.api.game.GameObjectId;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import com.rheinmetal.tianshu.ia.contract.IrObjectMatch;
 import java.util.List;
 
 /** Applies conservative named-object repairs to user text from already-ranked candidates. */
 final class CommandTextRepairer {
     private final CommandParserPolicy policy;
     private final IRIndex irIndex;
+    private final WrittenAliasIndex writtenAliases;
 
     CommandTextRepairer(IRIndex index, CommandParserPolicy policy) {
         this.irIndex = index == null ? IRIndex.EMPTY : index;
         this.policy = policy;
+        this.writtenAliases = new WrittenAliasIndex(this.irIndex.aliases);
     }
 
     RepairResult repair(String rawText, CommandCandidateRanker.ScoredCandidate[] ranked) {
-        if (ranked.length == 0) {
-            return new RepairResult(rawText, List.of(), List.of());
-        }
         List<RepairProposal> proposals = collectRepairProposals(rawText, ranked);
+        for (WrittenAliasIndex.Match match : writtenAliases.find(rawText)) {
+            String spoken = rawText.substring(match.start(), match.end());
+            proposals.add(new RepairProposal(match.id(), match.start(), match.end(), spoken, 1.0D, 0.0D, true));
+        }
         if (proposals.isEmpty()) {
-            return new RepairResult(rawText, List.of(), List.of());
+            return new RepairResult(rawText, List.of());
         }
 
         proposals.sort(REPAIR_PRIORITY);
@@ -35,25 +39,29 @@ final class CommandTextRepairer {
             }
         }
         if (selected.isEmpty()) {
-            return new RepairResult(rawText, List.of(), List.of());
+            return new RepairResult(rawText, List.of());
         }
         selected.sort(Comparator.comparingInt(proposal -> proposal.start));
 
         StringBuilder repaired = new StringBuilder(rawText.length());
-        LinkedHashSet<String> matchedIds = new LinkedHashSet<>();
+        var matches = new LinkedHashMap<String, IrObjectMatch>();
         int cursor = 0;
         for (RepairProposal proposal : selected) {
             if (proposal.start > cursor) {
                 repaired.append(rawText, cursor, proposal.start);
             }
             repaired.append(proposal.target);
-            matchedIds.add(irIndex.realId(proposal.internalId));
+            String id = irIndex.realId(proposal.internalId);
+            String registryId = GameObjectId.raw(id);
+            matches.putIfAbsent(id, GameObjectId.isEntity(id)
+                    ? IrObjectMatch.entity(proposal.target, registryId)
+                    : IrObjectMatch.item(proposal.target, registryId));
             cursor = proposal.end;
         }
         if (cursor < rawText.length()) {
             repaired.append(rawText, cursor, rawText.length());
         }
-        return RepairResult.from(repaired.toString(), matchedIds);
+        return new RepairResult(repaired.toString(), List.copyOf(matches.values()));
     }
 
     CommandCandidateRanker.ScoredCandidate selectCandidateByRepairEvidence(
@@ -126,7 +134,7 @@ final class CommandTextRepairer {
             }
         }
         return bestOverlap > policy.healPinyinOverlapThreshold() && bestStart >= 0
-                ? new RepairProposal(internalId, bestStart, bestEnd, target, bestOverlap, candidateScore)
+                ? new RepairProposal(internalId, bestStart, bestEnd, target, bestOverlap, candidateScore, false)
                 : null;
     }
 
@@ -151,37 +159,15 @@ final class CommandTextRepairer {
         }
     }
 
-    static final class RepairResult {
-        final String text;
-        final List<String> matchedItemRealIds;
-        final List<String> matchedEntityTypeIds;
-
-        RepairResult(String text, List<String> matchedItemRealIds, List<String> matchedEntityTypeIds) {
-            this.text = text;
-            this.matchedItemRealIds = matchedItemRealIds;
-            this.matchedEntityTypeIds = matchedEntityTypeIds;
-        }
-
-        static RepairResult from(String text, LinkedHashSet<String> objectIds) {
-            LinkedHashSet<String> itemIds = new LinkedHashSet<>();
-            LinkedHashSet<String> entityTypeIds = new LinkedHashSet<>();
-            for (String objectId : objectIds) {
-                if (GameObjectId.isEntity(objectId)) {
-                    entityTypeIds.add(GameObjectId.raw(objectId));
-                } else {
-                    itemIds.add(GameObjectId.raw(objectId));
-                }
-            }
-            return new RepairResult(text, List.copyOf(itemIds), List.copyOf(entityTypeIds));
-        }
-    }
+    record RepairResult(String text, List<IrObjectMatch> matches) {}
 
     private static final Comparator<RepairProposal> REPAIR_PRIORITY = Comparator
-            .comparingDouble((RepairProposal proposal) -> proposal.overlap).reversed()
+            .comparing(RepairProposal::exact).reversed()
+            .thenComparing(Comparator.comparingDouble(RepairProposal::overlap).reversed())
             .thenComparing(Comparator.comparingInt((RepairProposal proposal) -> proposal.target.length()).reversed())
             .thenComparing(Comparator.comparingDouble((RepairProposal proposal) -> proposal.candidateScore).reversed())
             .thenComparingInt(proposal -> proposal.start);
 
-    private record RepairProposal(int internalId, int start, int end, String target, double overlap, double candidateScore) {
+    private record RepairProposal(int internalId, int start, int end, String target, double overlap, double candidateScore, boolean exact) {
     }
 }

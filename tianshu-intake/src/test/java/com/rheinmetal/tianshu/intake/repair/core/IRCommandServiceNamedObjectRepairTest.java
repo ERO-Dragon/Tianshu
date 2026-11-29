@@ -126,6 +126,45 @@ class IRCommandServiceNamedObjectRepairTest {
         assertEquals("\u77ff\u8f66\u5b9e\u4f53", service.resolveEntityDisplayName("minecraft:minecart"));
     }
 
+    @Test
+    void matchesAllWrittenNamesInOriginalOrderAndKeepsTheUtterance() {
+        service.rebuild(acceptanceDictionary());
+        assertMentions("打开箱子", "minecraft:chest");
+        assertMentions("我看到了箱子", "minecraft:chest");
+        assertMentions("把钻石放进箱子", "minecraft:diamond", "minecraft:chest");
+        assertMentions("put the DIAMOND sword in the chest", "minecraft:diamond_sword", "minecraft:chest");
+        assertEquals("DIAMOND sword", service.parse("DIAMOND sword", null, true)
+                .getObjectMatches().get(0).spokenWord());
+        assertMentions("chestnut and diamonds");
+        assertMentions("伽马，打开箱子", "minecraft:chest");
+        assertMentions("马", "minecraft:horse");
+    }
+
+    @Test
+    void restoredIndexKeepsWordBoundariesAndAllDictionaryAliases() {
+        service.rebuild(acceptanceDictionary());
+        var snapshot = service.snapshot("written aliases");
+        service.clear();
+        assertTrue(service.restore(snapshot));
+        assertMentions("diamond", "minecraft:diamond");
+        assertMentions("open the chest", "minecraft:chest");
+        assertMentions("open the storage box", "minecraft:chest");
+    }
+
+    private Map<String, List<String>> acceptanceDictionary() {
+        return Map.of(GameObjectId.entity("minecraft:horse"), List.of("马", "horse"),
+                "minecraft:diamond", List.of("钻石", "diamond"),
+                "minecraft:diamond_sword", List.of("钻石剑", "diamond_sword"),
+                "minecraft:chest", List.of("箱子", "chest", "storage box"));
+    }
+
+    private void assertMentions(String utterance, String... expectedIds) {
+        var result = service.parse(utterance, null, true);
+        assertEquals(utterance, result.getHealedRawText());
+        assertEquals(List.of(expectedIds), result.getObjectMatches().stream()
+                .map(match -> match.registryId()).toList());
+    }
+
     private void assertRepaired(String asrText, String repairedText, String expectedItemId) {
         IRParseResult result = service.parse(asrText, () -> Set.of(), true);
 

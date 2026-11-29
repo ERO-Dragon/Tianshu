@@ -2,7 +2,7 @@ package com.rheinmetal.tianshu.intake.repair.core;
 
 import com.rheinmetal.tianshu.api.game.GameObjectId;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import com.rheinmetal.tianshu.ia.contract.IrObjectMatch;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,9 +45,6 @@ public final class CommandParser {
         }
 
         List<SubQuery> subQueries = splitToSubQueries(rawText);
-        if (subQueries.isEmpty()) {
-            return new IRParseResult(true, rawText, rawText, List.of());
-        }
 
         List<ParseUnit> results = new ArrayList<>(subQueries.size());
         CommandCandidateRanker.LcsWorkspace sharedLcsWorkspace = new CommandCandidateRanker.LcsWorkspace();
@@ -58,97 +55,42 @@ public final class CommandParser {
             }
         }
 
-        String healedRawText = rawText;
-        List<String> matchedItemRealIds = List.of();
-        List<String> matchedEntityTypeIds = List.of();
+        CommandTextRepairer.RepairResult repair = new CommandTextRepairer.RepairResult(rawText, List.of());
         ReviewHint reviewHint = ReviewHint.EMPTY;
-        if (results.isEmpty()) {
-            if (isFastIR) {
-                FastIRFallbackResult fallback = processFastIRFallback(rawText, contextInternalIds, sharedLcsWorkspace);
-                healedRawText = fallback.healedText;
-                matchedItemRealIds = fallback.matchedItemRealIds;
-                matchedEntityTypeIds = fallback.matchedEntityTypeIds;
-                reviewHint = fallback.reviewHint;
-                if (fallback.interceptedUnit != null) {
-                    results.add(fallback.interceptedUnit);
-                }
-            } else {
-                CommandCandidateRanker.ScoredCandidate best = findBestCandidateForIntercept(rawText, contextInternalIds, sharedLcsWorkspace);
-                if (isItemCandidate(best) && best.score >= policy.finalIrFixedThreshold()) {
-                    results.add(new ParseUnit(Intent.UNKNOWN, GameObjectId.raw(irIndex.realId(best.internalId)), false));
-                }
-            }
-        } else if (isFastIR) {
-            CommandTextRepairer.RepairResult repairResult = textRepairer.repair(
-                    rawText,
-                    executeRankQuery(rawText, contextInternalIds, sharedLcsWorkspace)
-            );
-            healedRawText = repairResult.text;
-            matchedItemRealIds = repairResult.matchedItemRealIds;
-            matchedEntityTypeIds = repairResult.matchedEntityTypeIds;
-        }
-
-        if (!results.isEmpty()) {
-            LinkedHashSet<String> mergedIds = new LinkedHashSet<>(matchedItemRealIds);
-            for (ParseUnit unit : results) {
-                if (unit != null && unit.targetRealItemId != null && !unit.targetRealItemId.isBlank()) {
-                    mergedIds.add(unit.targetRealItemId);
+        if (isFastIR) {
+            var ranked = executeRankQuery(rawText, contextInternalIds, sharedLcsWorkspace);
+            repair = textRepairer.repair(rawText, ranked);
+            if (results.isEmpty() && ranked.length > 0) {
+                var best = ranked[0];
+                String id = GameObjectId.raw(irIndex.realId(best.internalId));
+                double threshold = computeInterceptThreshold(rawText, best);
+                reviewHint = new ReviewHint(irIndex.displayName(best.internalId), id, best.score,
+                        computeEntityRatio(rawText, best), threshold, Intent.UNKNOWN.name());
+                if (isItemCandidate(best) && best.score >= threshold
+                        && !isGenericContainedQuery(IRBaseUtils.tokenize(rawText), ranked)
+                        && repair.matches().stream()
+                        .anyMatch(match -> IrObjectMatch.KIND_ITEM.equals(match.registryKind()) && id.equals(match.registryId()))) {
+                    results.add(new ParseUnit(Intent.UNKNOWN, id, false));
                 }
             }
-            matchedItemRealIds = List.copyOf(mergedIds);
+        } else if (results.isEmpty()) {
+            var best = findBestCandidateForIntercept(rawText, contextInternalIds, sharedLcsWorkspace);
+            if (isItemCandidate(best) && best.score >= policy.finalIrFixedThreshold()) {
+                results.add(new ParseUnit(Intent.UNKNOWN, GameObjectId.raw(irIndex.realId(best.internalId)), false));
+            }
         }
 
         return new IRParseResult(
                 true,
                 rawText,
-                healedRawText,
+                repair,
                 results,
-                matchedItemRealIds,
-                matchedEntityTypeIds,
                 reviewHint.bestCandidateText,
                 GameObjectId.raw(reviewHint.bestCandidateRealItemId),
                 reviewHint.bestScore,
                 reviewHint.entityRatio,
                 reviewHint.interceptThreshold,
                 reviewHint.candidateIntentType
-        );
-    }
-
-    private FastIRFallbackResult processFastIRFallback(
-            String rawText,
-            Set<Integer> contextInternalIds,
-            CommandCandidateRanker.LcsWorkspace lcsWorkspace
-    ) {
-        CommandCandidateRanker.ScoredCandidate[] ranked = executeRankQuery(rawText, contextInternalIds, lcsWorkspace);
-        CommandTextRepairer.RepairResult repairResult = textRepairer.repair(rawText, ranked);
-        ParseUnit interceptedUnit = null;
-        ReviewHint reviewHint = ReviewHint.EMPTY;
-        if (ranked.length > 0) {
-            CommandCandidateRanker.ScoredCandidate best = ranked[0];
-            String targetText = irIndex.displayName(best.internalId);
-            String targetObjectId = irIndex.realId(best.internalId);
-            double threshold = computeInterceptThreshold(rawText, best);
-            double entityRatio = computeEntityRatio(rawText, best);
-            reviewHint = new ReviewHint(targetText, targetObjectId, best.score, entityRatio, threshold, Intent.UNKNOWN.name());
-            // An item candidate is only a match when the text contains evidence for it: a shared written
-            // character, or a repair proposal (which itself requires that evidence). Without this, any
-            // sentence that merely sounds like an item name becomes one.
-            boolean hasEvidence = IRBaseUtils.sharedHanCharacter(rawText, targetText)
-                    || repairResult.matchedItemRealIds.contains(GameObjectId.raw(targetObjectId));
-            if (isItemCandidate(best)
-                    && best.score >= threshold
-                    && hasEvidence
-                    && !isGenericContainedQuery(IRBaseUtils.tokenize(rawText), ranked)) {
-                interceptedUnit = new ParseUnit(Intent.UNKNOWN, GameObjectId.raw(targetObjectId), false);
-            }
-        }
-
-        return new FastIRFallbackResult(
-                interceptedUnit,
-                repairResult.text,
-                repairResult.matchedItemRealIds,
-                repairResult.matchedEntityTypeIds,
-                reviewHint
         );
     }
 
@@ -350,28 +292,6 @@ public final class CommandParser {
             }
         }
         return false;
-    }
-
-    private static final class FastIRFallbackResult {
-        final ParseUnit interceptedUnit;
-        final String healedText;
-        final List<String> matchedItemRealIds;
-        final List<String> matchedEntityTypeIds;
-        final ReviewHint reviewHint;
-
-        FastIRFallbackResult(
-                ParseUnit interceptedUnit,
-                String healedText,
-                List<String> matchedItemRealIds,
-                List<String> matchedEntityTypeIds,
-                ReviewHint reviewHint
-        ) {
-            this.interceptedUnit = interceptedUnit;
-            this.healedText = healedText;
-            this.matchedItemRealIds = matchedItemRealIds == null ? List.of() : matchedItemRealIds;
-            this.matchedEntityTypeIds = matchedEntityTypeIds == null ? List.of() : matchedEntityTypeIds;
-            this.reviewHint = reviewHint;
-        }
     }
 
     private static final class ReviewHint {

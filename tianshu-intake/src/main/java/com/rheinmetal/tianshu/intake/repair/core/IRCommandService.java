@@ -179,7 +179,7 @@ public final class IRCommandService {
             return new IRSnapshot(
                     fingerprint,
                     current.reverseLookupArray.clone(),
-                    current.localizedNameArray.clone(),
+                    cloneNested(current.aliases),
                     cloneNested(current.primaryAliasTokensArray),
                     cloneNested(current.fallbackAliasTokensArray),
                     current.indexPool.clone(),

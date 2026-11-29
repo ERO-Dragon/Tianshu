@@ -27,7 +27,7 @@ final class IndexBuilder {
         }
         int itemCount = rawDict.size();
         String[] reverseLookup = new String[itemCount];
-        String[] localizedNames = new String[itemCount];
+        String[][] names = new String[itemCount][];
         String[][] primaryTokens = new String[itemCount][];
         String[][] fallbackTokens = new String[itemCount][];
         Map<String, Integer> forwardLookup = new LinkedHashMap<>(Math.max(16, itemCount));
@@ -36,12 +36,11 @@ final class IndexBuilder {
             forwardLookup.put(entry.getKey(), internalId);
             reverseLookup[internalId] = entry.getKey();
             List<String> aliases = entry.getValue();
+            names[internalId] = aliases == null ? new String[0] : aliases.toArray(String[]::new);
             if (aliases == null || aliases.isEmpty()) {
-                localizedNames[internalId] = "";
                 primaryTokens[internalId] = new String[0];
                 fallbackTokens[internalId] = new String[0];
             } else {
-                localizedNames[internalId] = aliases.get(0);
                 primaryTokens[internalId] = IRBaseUtils.tokenize(aliases.get(0));
                 fallbackTokens[internalId] = aliases.size() > 1
                         ? IRBaseUtils.tokenize(aliases.get(1))
@@ -72,8 +71,9 @@ final class IndexBuilder {
         Int2ObjectOpenHashMap<IntArrayList> tempBuckets = new Int2ObjectOpenHashMap<>(itemCount * 8);
         // 第二个循环：建倒排表，双轨喂入
         for (int id = 0; id < itemCount; id++) {
-            collectPostingLists(primaryTokens[id], id, stopGramHashes, tempBuckets);
-            collectPostingLists(fallbackTokens[id], id, stopGramHashes, tempBuckets);
+            IntOpenHashSet seen = new IntOpenHashSet(32);
+            collectPostingLists(primaryTokens[id], id, stopGramHashes, tempBuckets, seen);
+            collectPostingLists(fallbackTokens[id], id, stopGramHashes, tempBuckets, seen);
         }
 
         IntArrayList pool = new IntArrayList(Math.max(16, itemCount * 50));
@@ -95,7 +95,7 @@ final class IndexBuilder {
 
         return new IRIndex(
                 reverseLookup,
-                localizedNames,
+                names,
                 forwardLookup,
                 primaryTokens,
                 fallbackTokens,
@@ -129,10 +129,10 @@ final class IndexBuilder {
         String[] tokens,
         int internalId,
         IntOpenHashSet stopGramHashes,
-        Int2ObjectOpenHashMap<IntArrayList> tempBuckets
+        Int2ObjectOpenHashMap<IntArrayList> tempBuckets,
+        IntOpenHashSet localSeen
     ) {
         int tokenCount = tokens.length;
-        IntOpenHashSet localSeen = new IntOpenHashSet(tokenCount * 2 + 4);
         for (int gramSize = 2; gramSize <= 3; gramSize++) {
             if (tokenCount < gramSize) {
                 continue;

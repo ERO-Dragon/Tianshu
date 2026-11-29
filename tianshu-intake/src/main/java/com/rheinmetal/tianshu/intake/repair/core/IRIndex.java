@@ -21,7 +21,7 @@ import java.util.Optional;
 final class IRIndex {
     static final IRIndex EMPTY = new IRIndex(
             new String[0],
-            new String[0],
+            new String[0][],
             Map.of(),
             new String[0][],
             new String[0][],
@@ -30,7 +30,7 @@ final class IRIndex {
     );
 
     final String[] reverseLookupArray;
-    final String[] localizedNameArray;
+    final String[][] aliases;
     final Map<String, Integer> forwardLookupMap;
     final String[][] primaryAliasTokensArray;
     final String[][] fallbackAliasTokensArray;
@@ -39,7 +39,7 @@ final class IRIndex {
 
     IRIndex(
             String[] reverseLookupArray,
-            String[] localizedNameArray,
+            String[][] aliases,
             Map<String, Integer> forwardLookupMap,
             String[][] primaryAliasTokensArray,
             String[][] fallbackAliasTokensArray,
@@ -47,7 +47,7 @@ final class IRIndex {
             Long2LongOpenHashMap indexDirectory
     ) {
         this.reverseLookupArray = reverseLookupArray;
-        this.localizedNameArray = localizedNameArray;
+        this.aliases = aliases;
         this.forwardLookupMap = forwardLookupMap;
         this.primaryAliasTokensArray = primaryAliasTokensArray;
         this.fallbackAliasTokensArray = fallbackAliasTokensArray;
@@ -68,10 +68,11 @@ final class IRIndex {
     }
 
     String displayName(int internalId) {
-        if (internalId < 0 || internalId >= localizedNameArray.length) {
+        if (internalId < 0 || internalId >= aliases.length) {
             return "";
         }
-        String name = localizedNameArray[internalId];
+        String[] names = aliases[internalId];
+        String name = names.length == 0 ? null : names[0];
         return name == null ? "" : name;
     }
 
@@ -106,7 +107,7 @@ final class IRIndex {
             return Optional.empty();
         }
         String[] reverse = snapshot.reverseLookupArray;
-        String[] names = snapshot.localizedNameArray;
+        String[][] names = snapshot.aliases;
         String[][] primary = snapshot.primaryAliasTokensArray;
         String[][] fallback = snapshot.fallbackAliasTokensArray;
         int[] pool = snapshot.indexPool;
@@ -151,7 +152,7 @@ final class IRIndex {
         }
         return Optional.of(new IRIndex(
                 reverse.clone(),
-                names.clone(),
+                cloneNested(names),
                 forwardLookup,
                 cloneNested(primary),
                 cloneNested(fallback),

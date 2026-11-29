@@ -23,11 +23,7 @@ public final class DefaultIrNamedObjectEnhancer implements IrNamedObjectEnhancer
             return IrNamedObjectEnhancementResult.empty(input.voiceText());
         }
         IRParseResult matchParse = commandService.parse(input.filteredText(), null, true);
-        List<IrObjectMatch> matches = IrNamedObjectEnhancementResult.matchesFrom(
-                matchParse,
-                commandService::resolveDisplayName,
-                commandService::resolveEntityDisplayName
-        );
+        List<IrObjectMatch> matches = matchParse.getObjectMatches();
         return new IrNamedObjectEnhancementResult(repairedSentence(input, matchParse), matches);
     }
 

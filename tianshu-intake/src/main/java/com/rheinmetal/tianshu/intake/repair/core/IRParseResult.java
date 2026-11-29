@@ -1,8 +1,10 @@
 package com.rheinmetal.tianshu.intake.repair.core;
 
+import com.rheinmetal.tianshu.ia.contract.IrObjectMatch;
 import java.util.List;
 
 public final class IRParseResult {
+    private final List<IrObjectMatch> objectMatches;
     private final boolean ready;
     private final String rawText;
     private final String healedRawText;
@@ -29,6 +31,32 @@ public final class IRParseResult {
     }
 
     public IRParseResult(boolean ready, String rawText, String healedRawText, List<ParseUnit> units, List<String> matchedItemRealIds, List<String> matchedEntityTypeIds, String bestCandidateText, String bestCandidateRealItemId, double bestScore, double entityRatio, double interceptThreshold, String candidateIntentType) {
+        this(ready, rawText, healedRawText, units, matchedItemRealIds, matchedEntityTypeIds, bestCandidateText,
+                bestCandidateRealItemId, bestScore, entityRatio, interceptThreshold, candidateIntentType, List.of());
+    }
+
+    IRParseResult(boolean ready, String rawText, CommandTextRepairer.RepairResult repair, List<ParseUnit> units,
+                  String bestCandidateText, String bestCandidateRealItemId, double bestScore, double entityRatio,
+                  double interceptThreshold, String candidateIntentType) {
+        this(ready, rawText, repair.text(), units,
+                java.util.stream.Stream.concat(repair.matches().stream()
+                                .filter(match -> IrObjectMatch.KIND_ITEM.equals(match.registryKind())).map(IrObjectMatch::registryId),
+                        units.stream().map(unit -> unit.targetRealItemId)).distinct().toList(),
+                repair.matches().stream().filter(match -> IrObjectMatch.KIND_ENTITY.equals(match.registryKind()))
+                        .map(IrObjectMatch::registryId).toList(),
+                bestCandidateText, bestCandidateRealItemId, bestScore, entityRatio, interceptThreshold, candidateIntentType,
+                repair.matches());
+    }
+
+    public List<IrObjectMatch> getObjectMatches() {
+        return objectMatches;
+    }
+
+    private IRParseResult(boolean ready, String rawText, String healedRawText, List<ParseUnit> units,
+                          List<String> matchedItemRealIds, List<String> matchedEntityTypeIds, String bestCandidateText,
+                          String bestCandidateRealItemId, double bestScore, double entityRatio, double interceptThreshold,
+                          String candidateIntentType, List<IrObjectMatch> objectMatches) {
+        this.objectMatches = List.copyOf(objectMatches);
         this.ready = ready;
         this.rawText = rawText;
         this.healedRawText = healedRawText;

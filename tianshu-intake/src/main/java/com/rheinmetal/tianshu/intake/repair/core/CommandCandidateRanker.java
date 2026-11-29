@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.intake.repair.core;
 
 import com.rheinmetal.tianshu.intake.repair.core.collection.Int2ObjectOpenHashMap;
 
+import com.rheinmetal.tianshu.intake.repair.core.collection.IntOpenHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -82,14 +83,15 @@ final class CommandCandidateRanker {
     }
 
     private int collectVotes(QueryVariant variant, Int2ObjectOpenHashMap<MutableVote> votes) {
-        int queryTotalGramCount = collectVotesForTokens(variant.baseTokens, votes);
+        IntOpenHashSet seen = new IntOpenHashSet(32);
+        int queryTotalGramCount = collectVotesForTokens(variant.baseTokens, votes, seen);
         if (!Arrays.equals(variant.baseTokens, variant.accentTokens)) {
-            queryTotalGramCount += collectVotesForTokens(variant.accentTokens, votes);
+            queryTotalGramCount += collectVotesForTokens(variant.accentTokens, votes, seen);
         }
         return queryTotalGramCount;
     }
 
-    private int collectVotesForTokens(String[] tokens, Int2ObjectOpenHashMap<MutableVote> votes) {
+    private int collectVotesForTokens(String[] tokens, Int2ObjectOpenHashMap<MutableVote> votes, IntOpenHashSet seen) {
         int gramCount = 0;
         for (int gramSize = MIN_GRAM_SIZE; gramSize <= MAX_GRAM_SIZE; gramSize++) {
             if (tokens.length < gramSize) {
@@ -97,6 +99,7 @@ final class CommandCandidateRanker {
             }
             for (int index = 0; index <= tokens.length - gramSize; index++) {
                 int hash = IRBaseUtils.fnv1a32(IRBaseUtils.buildGram(tokens, index, gramSize));
+                if (!seen.add(hash)) continue;
                 gramCount++;
                 long packed = irIndex.indexDirectory.get(hash & 0xffffffffL);
                 if (packed == 0L) {
@@ -118,12 +121,14 @@ final class CommandCandidateRanker {
         Int2ObjectOpenHashMap.EntryIterator<MutableVote> iterator = votes.entryIterator();
         while (iterator.next()) {
             int voteCount = iterator.value().count;
-            if (queryTotalGramCount >= MAX_GRAM_SIZE && voteCount < MIN_VOTES_FOR_MULTI_GRAM_QUERY) {
+            if (queryTotalGramCount >= MAX_GRAM_SIZE && voteCount < MIN_VOTES_FOR_MULTI_GRAM_QUERY
+                    && irIndex.primaryTokens(iterator.key()).length > MIN_GRAM_SIZE) {
                 continue;
             }
             candidates.add(new Candidate(iterator.key(), voteCount));
         }
-        candidates.sort(Comparator.comparingInt((Candidate candidate) -> candidate.voteCount).reversed());
+        candidates.sort(Comparator.comparingInt((Candidate candidate) -> candidate.voteCount).reversed()
+                .thenComparingInt(candidate -> candidate.internalId));
         int limit = Math.min(MAX_CANDIDATES, candidates.size());
         return candidates.subList(0, limit).toArray(new Candidate[0]);
     }

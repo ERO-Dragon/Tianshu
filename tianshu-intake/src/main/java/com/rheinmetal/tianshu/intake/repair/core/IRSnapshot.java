@@ -3,7 +3,6 @@ package com.rheinmetal.tianshu.intake.repair.core;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,11 +10,11 @@ import java.util.Map;
 /** The serialized form of one {@link IRIndex}, plus the fingerprint it was built for. */
 public final class IRSnapshot {
     private static final int MAGIC = 0x54495231;
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
 
     public final String fingerprint;
     public final String[] reverseLookupArray;
-    public final String[] localizedNameArray;
+    public final String[][] aliases;
     public final String[][] primaryAliasTokensArray;
     public final String[][] fallbackAliasTokensArray;
     public final int[] indexPool;
@@ -25,7 +24,7 @@ public final class IRSnapshot {
     public IRSnapshot(
         String fingerprint,
         String[] reverseLookupArray,
-        String[] localizedNameArray,
+        String[][] aliases,
         String[][] primaryAliasTokensArray,
         String[][] fallbackAliasTokensArray,
         int[] indexPool,
@@ -34,7 +33,7 @@ public final class IRSnapshot {
     ) {
         this.fingerprint = fingerprint;
         this.reverseLookupArray = reverseLookupArray;
-        this.localizedNameArray = localizedNameArray;
+        this.aliases = aliases;
         this.primaryAliasTokensArray = primaryAliasTokensArray;
         this.fallbackAliasTokensArray = fallbackAliasTokensArray;
         this.indexPool = indexPool;
@@ -47,7 +46,7 @@ public final class IRSnapshot {
         output.writeInt(VERSION);
         output.writeUTF(fingerprint);
         writeStringArray(output, reverseLookupArray);
-        writeStringArray(output, localizedNameArray);
+        writeNestedStringArray(output, aliases);
         writeNestedStringArray(output, primaryAliasTokensArray);
         writeNestedStringArray(output, fallbackAliasTokensArray);
         writeIntArray(output, indexPool);
@@ -78,7 +77,7 @@ public final class IRSnapshot {
         return new IRSnapshot(
                 input.readUTF(),
                 readStringArray(input, maxBytes),
-                readStringArray(input, maxBytes),
+                readNestedStringArray(input, maxBytes),
                 readNestedStringArray(input, maxBytes),
                 readNestedStringArray(input, maxBytes),
                 readIntArray(input, maxBytes),
@@ -90,12 +89,7 @@ public final class IRSnapshot {
     public Map<String, List<String>> rebuildRawDictionary() {
         LinkedHashMap<String, List<String>> rawDict = new LinkedHashMap<>(reverseLookupArray.length);
         for (int i = 0; i < reverseLookupArray.length; i++) {
-            List<String> aliases = new ArrayList<>();
-            aliases.add(localizedNameArray[i]); // 主语言（中文原文）
-            if (fallbackAliasTokensArray[i] != null && fallbackAliasTokensArray[i].length > 0) {
-                aliases.add(IRBaseUtils.joinTokens(fallbackAliasTokensArray[i])); // 英文兜底拼接回去
-            }
-            rawDict.put(reverseLookupArray[i], aliases);
+            rawDict.put(reverseLookupArray[i], List.of(aliases[i]));
         }
         return rawDict;
     }

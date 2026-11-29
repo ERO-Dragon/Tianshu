@@ -34,7 +34,7 @@ final class IRCacheStore {
     /**
      * Version of the index-construction algorithm. Not the file format — that is {@code IRSnapshot.VERSION}.
      */
-    private static final int INDEX_SCHEMA_VERSION = 1;
+    private static final int INDEX_SCHEMA_VERSION = 2;
 
     private final Path cacheDirectory;
     private final Supplier<String> languageCodeSupplier;

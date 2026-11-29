@@ -34,11 +34,7 @@ public final class ClientIrNamedObjectEnhancer implements IrNamedObjectEnhancer 
             return IrNamedObjectEnhancementResult.empty(input == null ? "" : input.voiceText());
         }
         IRParseResult matchParse = indexManager.parsePlayerCommand(input.filteredText(), true, contextHint);
-        List<IrObjectMatch> matches = IrNamedObjectEnhancementResult.matchesFrom(
-                matchParse,
-                indexManager::resolveDisplayName,
-                indexManager::resolveEntityDisplayName
-        );
+        List<IrObjectMatch> matches = matchParse.getObjectMatches();
         return new IrNamedObjectEnhancementResult(repairedSentence(input, matchParse, contextHint), matches);
     }
 
