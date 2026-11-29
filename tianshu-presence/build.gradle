@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
 }
 
-version = mod_version
+version = presence_version
 group = mod_group_id
 
 java.toolchain.languageVersion = JavaLanguageVersion.of((findProperty('java_version') ?: '21') as int)
@@ -37,7 +37,7 @@ tasks.register('exportHudPreviewAssets', JavaExec) {
 // ---------------------------------------------------------------- mod packaging
 // Presence ships as its own client-only mod. It keeps no platform code: the HUD is composed through the api's
 // `HudSurface`, and the shader programs stay with the platform that draws them.
-def tianshuModVersion = providers.gradleProperty('mod_version').get()
+def tianshuModVersion = project.version.toString()
 def tianshuMcRange = providers.gradleProperty('minecraft_version_range').get()
 def tianshuLibsRange = providers.gradleProperty('tianshu_foundry_version_range').get()
 def tianshuHostRange = providers.gradleProperty('tianshu_ferry_version_range').get()
