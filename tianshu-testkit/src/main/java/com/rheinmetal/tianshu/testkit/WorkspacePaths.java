@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.testkit;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -65,12 +66,26 @@ public final class WorkspacePaths {
         return Collections.unmodifiableMap(roots);
     }
 
+    /**
+     * The distinct trees to search, widest first.
+     *
+     * <p>A root that sits inside an earlier one is dropped: a feature worktree opened on its own has the slice
+     * root as {@code workspaceRoot} and its module directory as a feature root, and searching both would find
+     * every file twice — which the language tests report as a duplicate key in the same shard.</p>
+     */
     public static List<Path> roots() {
         LinkedHashSet<Path> roots = new LinkedHashSet<>();
         roots.add(workspaceRoot());
         addIfSet(roots, "tianshu.ferryRoot");
         roots.addAll(featureRoots().values());
-        return List.copyOf(roots);
+        List<Path> distinct = new ArrayList<>();
+        for (Path root : roots) {
+            Path normalized = root.toAbsolutePath().normalize();
+            if (distinct.stream().noneMatch(existing -> normalized.startsWith(existing))) {
+                distinct.add(normalized);
+            }
+        }
+        return List.copyOf(distinct);
     }
 
     /**
