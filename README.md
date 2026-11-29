@@ -1,123 +1,54 @@
-# 🎮 天枢 (Tianshu) - Minecraft AI 助手
+# Intake · 听澜
 
-> 语音在本机识别与合成，对话交给你自己配置的云端大模型；装好模组，按键说话就行。
+Intake is Tianshu's voice input and dialogue arbitration module. It recognizes speech locally, repairs Minecraft-specific mishearings, and lets Intent hand each turn to the right participant.
 
----
-
-## ✨ 为什么选择天枢？
-
-### 🎤 语音走本机
-
-听澜负责语音识别，回响负责语音合成，两者都跑在玩家自己的电脑上：
-
-- 🎙️ **麦克风音频不上传** — 识别在本机完成
-- 🔊 **回答在本机合成** — 合成语音不经过云端
-- 📦 **模型游戏内下载** — 不用装 Ollama、配 Docker、敲命令行
-
-### 🧠 大脑可替换
-
-对话推理由织言接入任意 OpenAI 兼容端点（默认 DeepSeek）：
-
-- 🔑 **用自己的 Key** — 在设置页填端点、Key、模型名即可
-- 🔄 **换模型不重装** — 换服务商或换模型只改设置
-- 💳 **只为用量付费** — 费用按所选服务商结算，天枢本身不收费
-
-### 🧩 装谁是谁
-
-- **舟楫**（基座）负责界面、按键、设置、世界状态和模组装载
-- 对话智能体 **天枢** 与四个能力模组（听澜 / 回响 / 织言 / 映迹）可按需安装
-- 删掉任一能力模组，天枢照常启动
-- 语音、打字两条输入通道
-
-### 💪 对性能负责
-
-- 语音模型在本机运行，占用取决于所选模型
-- 对话推理在云端，不占本地显存
-- 设置里可以换更小或更大的语音模型
+**Game versions**: unrestricted. Intake is distributed as a single universal jar with both NeoForge and Fabric entrypoints; per-version compatibility is handled by Tianshu.
+**Loaders**: NeoForge / Fabric
+**Runs with**: the Tianshu client, together with Ferry, Foundry and Presence.
+**Third-party integration**: external mods can register dialogue participants; see the [external integration guide](EXTERNAL_INTEGRATION_GUIDE.md).
 
 ---
 
-## 🎯 功能一览
+## Why Intake
 
-### 🎙️ 语音输入
+- **Hears Minecraft** — hold-to-talk full-utterance recognition on the local machine; a pinyin index repairs item, entity and command names, so Chinese Minecraft terms land on the right object.
+- **Open to other mods** — a `DialogueParticipant` can claim by wake word, crosshair target, held item or interaction state and join the same arbitration.
+- **Fallback owner** — when nothing claims and no lease is active, the turn goes to the player-selected default participant; it can be set to "none".
+- **Local-first** — speech recognition runs on the local machine; models download on demand and then run offline.
 
-- 按住语音键说话，松开提交识别
-- 支持多种语言
-- 自动修复游戏内物品、实体名称
+## Intent: the right owner, visibly
 
-### 💬 智能对话
+On each turn, Intent combines the structured result of transcript repair (IR) with the interaction context frozen at speech start. With a hard claim, context conditions such as crosshair, held item and sneaking come before wake words; participant priority and stable order then decide the owner. Without a hard claim, a previous owner keeps the turn while its lease is valid; otherwise the turn falls back to the default participant.
 
-- 接入自己的大模型端点
-- 了解游戏内上下文（维度、血量、手持、准星等）
-- 多轮对话记忆与长期记忆
-- RAG：按当前游戏状态检索相关信息
+The pre-winner, owner and lease ring are drawn on the Presence HUD, so the handoff is visible before speaking. The HUD and the arbitration read the same result — one decision, not two parallel systems.
 
-### 🔊 语音输出
+## Models
 
-- 回复直接在本机合成语音
-- 支持多种声音风格
-- 高端模型支持音色克隆
+| Model | Languages | Size | Notes |
+|---|---|---|---|
+| **SenseVoice ZH/EN/JA/KO/YUE Int8** | Chinese, English, Japanese, Korean, Cantonese | 226 MB | Default recommendation; offline full-utterance, best for push-to-talk |
+| **Zipformer Multilingual Int8** | Arabic, English, Indonesian, Japanese, Russian, Thai, Vietnamese, Chinese | 324 MB | The only streaming model in the catalogue, built for continuous input |
+| **Whisper Turbo Multilingual** | Chinese, English, Japanese, Korean, French, German, Russian, Spanish | 1.25 GB | Widest language coverage; highest size and CPU demand |
 
-### ⌨️ 双输入
+Models download on demand and then run offline; they can be switched in the settings without reinstalling.
 
-- 不方便说话时，也可以打字对话
+## Third-party participants
 
----
+Other mods can register a `DialogueParticipant` and declare claims such as wake words, crosshair targets, held items, equipment or interaction state. Intake collects the claims, picks the owner, creates the turn session and delivers it only to the winner. See the [external integration guide](EXTERNAL_INTEGRATION_GUIDE.md) and the [IA participant guide](../Tianshu/doc/function/intake/ia/IA_外部模组仲裁接入说明.md).
 
-## 💡 我们的方式
+## License and credits
 
-| | 天枢 |
-|---|---|
-| 语音 | 本机识别 + 本机合成 |
-| 对话 | 云端大模型，OpenAI 兼容端点 |
-| 模型获取 | 语音模型游戏内下载；对话模型填端点与 Key |
-| 交互 | 语音为主，可打字 |
-| 费用 | 模组免费；对话按服务商计费 |
-| 隐私 | 音频不出本机；对话文本与必要上下文发送到所配置的端点 |
+This mod is open source under the GNU Lesser General Public License v3.0 (© 2026 Ero-Dragon).
 
-> 天枢没有账号体系，也不上传诊断日志；发往模型端点的内容受该服务商的隐私政策约束。
+The speech runtime and models come from public projects and remain the property of their respective authors:
 
----
+- sherpa-onnx — k2-fsa
+- SenseVoice — FunAudioLLM
+- Zipformer / Icefall — k2-fsa
+- Whisper — OpenAI
+- ONNX Runtime — Microsoft
+- pinyin4j — pinyin index
 
-## 🛠️ 产品架构
+Models download on demand from the model catalogue on first use.
 
-```
-玩家语音 / 打字
-      │
-      ▼
-听澜：语音识别 ─► 识意：文本修复 ─► 思衡：决定谁回答
-      │
-      ▼
-天枢：记忆 + 上下文 + 回答组织
-      │
-      ▼
-织言：云端大模型（OpenAI 兼容，流式）
-      │
-      ▼
-回响：本机语音合成 ─► 玩家听到
-```
-
-- **舟楫**：负责界面、按键、设置、世界状态与功能模组装载
-- **映迹**：独立功能模组，把世界状态整理成模块可用的事实，并画出游戏内 HUD
-- **本地运行时**：本地语音与向量模型随功能模组一起安装
-
-当前平台：**NeoForge 1.20.1–26.3、Fabric 1.20–26.3**，每个 Minecraft 版本一个包；功能模组是通用 jar。
-
----
-
-## 📚 文档
-
-- 文档（架构、协议、各功能模块、历史与计划）统一在入口仓的 `doc/` 维护，本分支不保留副本
-- [外部接入指南](EXTERNAL_INTEGRATION_GUIDE.md) — 第三方模组如何依赖天枢与调用接入 API
-
----
-
-## 📄 许可证
-
-代码以 **GNU 宽通用公共许可证第 3 版（LGPL-3.0）** 发布：许可全文见 [LICENSE](LICENSE)，其中援引的 GPL-3.0 全文见 [COPYING](COPYING)。
-
-`libs/` 下的第三方模型与工具保留各自许可，不因本仓库的 LGPL 声明而改变（MOSS-TTS-Nano、pocket-tts-zh-4l-onnx 为 Apache-2.0；llama.cpp、BGE-M3 为 MIT），以各自上游为准。
-
----
-
-*让每个人都能在 Minecraft 里拥有自己的 AI 伙伴*
+More: [ASR architecture](../Tianshu/doc/function/intake/ASR_模块架构说明.md) · [IR architecture](../Tianshu/doc/function/intake/repair/IR_模块架构说明.md) · [IA technical guide](../Tianshu/doc/function/intake/ia/IA_模块开发技术说明.md) · [In-game test guide](../Tianshu/doc/function/intake/听澜游戏内测试说明.md)
