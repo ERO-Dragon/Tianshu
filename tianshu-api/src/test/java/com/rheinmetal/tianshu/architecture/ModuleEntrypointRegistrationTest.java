@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.architecture;
 
 import com.rheinmetal.tianshu.testkit.AdapterSources;
+import com.rheinmetal.tianshu.testkit.WorkspacePaths;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -9,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -36,10 +38,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ModuleEntrypointRegistrationTest {
 
     private static final Path REPOSITORY_ROOT = Path.of(System.getProperty("tianshu.workspaceRoot", "../.."));
-    private static final Path CORE_ROOT = Path.of(System.getProperty("tianshu.featuresRoot", REPOSITORY_ROOT.resolve("core").toString()));
     private static final String MODULE_PACKAGE = "com/rheinmetal/tianshu";
     /**
-     * Directories under the repository root that look like modules but are not shipped features.
+     * Feature worktrees that carry a module but are not shipped features.
      *
      * <p>{@code tianshu-lab} is a development-only bench: it ships one loader shell for the development
      * run, no adapter packages it, and the universal-jar contract below does not apply to it. It is listed
@@ -82,7 +83,7 @@ class ModuleEntrypointRegistrationTest {
         for (Path module : featureModules()) {
             String announcement = read(announcementOf(module));
             if (!announcement.contains("TianshuModuleProviderRegistry.register(")) {
-                offenders.add(module.getFileName() + " registers no module provider");
+                offenders.add(gradleNameOf(module) + " registers no module provider");
             }
         }
 
@@ -120,7 +121,7 @@ class ModuleEntrypointRegistrationTest {
                     () -> fabricManifestOf(module) + " names an entrypoint that is not the shipped shell");
             assertEquals(firstMatch(NEOFORGE_MOD_ID, read(neoForgeManifestOf(module))),
                     firstMatch(FABRIC_MOD_ID, manifest),
-                    () -> module.getFileName() + " uses one mod id per loader; both loaders see one jar");
+                    () -> gradleNameOf(module) + " uses one mod id per loader; both loaders see one jar");
         }
     }
 
@@ -131,14 +132,14 @@ class ModuleEntrypointRegistrationTest {
             if (loadersOf(module).contains("neoforge")) {
                 Matcher kernel = NEOFORGE_KERNEL_DEPENDENCY.matcher(read(neoForgeManifestOf(module)));
                 if (!kernel.find()) {
-                    offenders.add(module.getFileName() + " does not declare the Tianshu - Ferry kernel for NeoForge");
+                    offenders.add(gradleNameOf(module) + " does not declare the Tianshu - Ferry kernel for NeoForge");
                 } else if (!"required".equals(kernel.group(1))) {
-                    offenders.add(module.getFileName() + " declares the NeoForge kernel as " + kernel.group(1));
+                    offenders.add(gradleNameOf(module) + " declares the NeoForge kernel as " + kernel.group(1));
                 }
             }
             if (loadersOf(module).contains("fabric")
                     && !FABRIC_KERNEL_DEPENDENCY.matcher(read(fabricManifestOf(module))).find()) {
-                offenders.add(module.getFileName() + " does not declare the Tianshu - Ferry kernel for Fabric");
+                offenders.add(gradleNameOf(module) + " does not declare the Tianshu - Ferry kernel for Fabric");
             }
         }
 
@@ -166,13 +167,13 @@ class ModuleEntrypointRegistrationTest {
         for (Path module : featureModules()) {
             Path shell = loaderShellOf(module, "legacy");
             Path manifest = module.resolve("src/main/resources/META-INF/mods.toml");
-            assertTrue(Files.isRegularFile(manifest), () -> module.getFileName() + " ships no legacy mods.toml");
+            assertTrue(Files.isRegularFile(manifest), () -> gradleNameOf(module) + " ships no legacy mods.toml");
 
             assertEquals(firstMatch(NEOFORGE_MOD_ID, read(manifest)), firstMatch(MOD_ANNOTATION, read(shell)),
                     () -> shell + " declares a different mod id than " + manifest);
             assertEquals(firstMatch(NEOFORGE_MOD_ID, read(neoForgeManifestOf(module))),
                     firstMatch(NEOFORGE_MOD_ID, read(manifest)),
-                    () -> module.getFileName() + " uses one mod id per loader; both NeoForge manifests ship together");
+                    () -> gradleNameOf(module) + " uses one mod id per loader; both NeoForge manifests ship together");
         }
     }
 
@@ -191,9 +192,9 @@ class ModuleEntrypointRegistrationTest {
             if (!Files.isDirectory(module.resolve("src/neoforgeEntry"))) {
                 continue;
             }
-            String expected = "project(':" + module.getFileName() + "').sourceSets.neoforgeEntry";
+            String expected = "project(':" + gradleNameOf(module) + "').sourceSets.neoforgeEntry";
             if (!adapterBuild.contains(expected)) {
-                offenders.add(module.getFileName() + " is declared for development without " + expected);
+                offenders.add(gradleNameOf(module) + " is declared for development without " + expected);
             }
         }
 
@@ -209,16 +210,13 @@ class ModuleEntrypointRegistrationTest {
      * Discovered rather than listed: a module added tomorrow is covered the moment it ships a loader shell,
      * and this test does not need editing. Dev-only benches are the one documented exception.
      */
-    private static List<Path> featureModules() throws IOException {
-        try (Stream<Path> children = Files.list(CORE_ROOT)) {
-            return children
-                    .filter(Files::isDirectory)
-                    .filter(module -> module.getFileName().toString().startsWith("tianshu-"))
-                    .filter(module -> !DEV_ONLY_MODULES.contains(module.getFileName().toString()))
-                    .filter(ModuleEntrypointRegistrationTest::shipsALoaderShell)
-                    .sorted()
-                    .toList();
-        }
+    private static List<Path> featureModules() {
+        return WorkspacePaths.featureRoots().entrySet().stream()
+                .filter(root -> !DEV_ONLY_MODULES.contains(root.getKey()))
+                .map(Map.Entry::getValue)
+                .filter(ModuleEntrypointRegistrationTest::shipsALoaderShell)
+                .sorted()
+                .toList();
     }
 
     /**
@@ -231,7 +229,7 @@ class ModuleEntrypointRegistrationTest {
         assertFalse(gradleModules.isEmpty(), "the feature list could not be read from build.gradle");
 
         java.util.Set<String> scanned = featureModules().stream()
-                .map(module -> module.getFileName().toString())
+                .map(module -> gradleNameOf(module))
                 .collect(java.util.stream.Collectors.toSet());
         assertEquals(gradleModules, scanned,
                 "featureModules in build.gradle and the directory scan disagree; a shipped module without a shell "
@@ -283,7 +281,7 @@ class ModuleEntrypointRegistrationTest {
             return files
                     .filter(path -> path.getFileName().toString().endsWith(suffix))
                     .findFirst()
-                    .orElseThrow(() -> new AssertionError(module.getFileName() + " ships a " + loader
+                    .orElseThrow(() -> new AssertionError(gradleNameOf(module) + " ships a " + loader
                             + " source set but no *" + suffix.replace(".java", "") + " inside it"));
         }
     }
@@ -294,9 +292,20 @@ class ModuleEntrypointRegistrationTest {
                 + announcementClassNameOf(module) + ".java");
     }
 
-    /** {@code tianshu-echo} → {@code echo}; the module directory names the feature package it owns. */
+    /** {@code tianshu-echo} → {@code echo}; the module's Gradle name names the feature package it owns. */
     private static String featureNameOf(Path module) {
-        return module.getFileName().toString().substring("tianshu-".length());
+        return gradleNameOf(module).substring("tianshu-".length());
+    }
+
+    /** The Gradle module name of a feature module's worktree, which its directory name does not spell out. */
+    private static String gradleNameOf(Path module) {
+        Path absolute = module.toAbsolutePath().normalize();
+        for (Map.Entry<String, Path> root : WorkspacePaths.featureRoots().entrySet()) {
+            if (root.getValue().equals(absolute)) {
+                return root.getKey();
+            }
+        }
+        throw new IllegalStateException("not a feature module worktree: " + module);
     }
 
     private static String announcementClassNameOf(Path module) {

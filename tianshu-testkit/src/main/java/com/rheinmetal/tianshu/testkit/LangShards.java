@@ -83,14 +83,7 @@ public final class LangShards {
      * that ships no text owns no keys.</p>
      */
     public static Set<String> keysIn(String moduleDirectory, String language) {
-        Path file = null;
-        for (Path root : WorkspacePaths.roots()) {
-            Path candidate = root.resolve(moduleDirectory).resolve("src/main/lang").resolve(language + ".json");
-            if (Files.isRegularFile(candidate)) {
-                file = candidate;
-                break;
-            }
-        }
+        Path file = WorkspacePaths.find(moduleDirectory + "/src/main/lang/" + language + ".json").orElse(null);
         if (file == null) {
             return Set.of();
         }

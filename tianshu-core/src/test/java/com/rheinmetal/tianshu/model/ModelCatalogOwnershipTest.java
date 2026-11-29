@@ -130,21 +130,13 @@ class ModelCatalogOwnershipTest {
     }
 
     /**
-     * Repository-relative form of a walked path.
+     * Repository-relative form of a walked path, with a feature module's own worktree named by its module.
      *
-     * <p>The walk starts at {@link #REPO}, so every path it yields begins with the {@code ../} that took
-     * us out of the module directory. Comparing raw strings would then never match the expected list,
-     * which is written in repository-relative terms — the assertion would fail even with a perfect
-     * layout. Relativizing here keeps the expectations readable and the comparison exact.</p>
+     * <p>The walk starts at a slice root or at one feature module's worktree root, and a worktree root alone
+     * relativizes to {@code src/...}, which names nothing outside that module. {@link WorkspacePaths#logical}
+     * prefixes the module name, so the expectation below can stay written in repository-relative terms.</p>
      */
     private static String normalized(Path path) {
-        Path absolute = path.toAbsolutePath().normalize();
-        for (Path root : WorkspacePaths.roots()) {
-            Path normalizedRoot = root.toAbsolutePath().normalize();
-            if (absolute.startsWith(normalizedRoot)) {
-                return normalizedRoot.relativize(absolute).toString().replace('\\', '/');
-            }
-        }
-        return absolute.toString().replace('\\', '/');
+        return WorkspacePaths.logical(path);
     }
 }
