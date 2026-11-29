@@ -51,4 +51,4 @@ The speech runtime and models come from public projects and remain the property 
 
 Models download on demand from the model catalogue on first use.
 
-More: [ASR architecture](tianshu-intake/doc/ASR_模块架构说明.md) · [IR architecture](tianshu-intake/doc/repair/IR_模块架构说明.md) · [IA technical guide](tianshu-intake/doc/ia/IA_模块开发技术说明.md) · [In-game test guide](tianshu-intake/doc/听澜游戏内测试说明.md)
+More: [ASR architecture](tianshu-intake/doc/ASR_模块架构说明.md) · [IR architecture](tianshu-intake/doc/repair/IR_模块架构说明.md) · [IA technical guide](tianshu-intake/doc/ia/IA_模块开发技术说明.md) · [In-game test guide](tianshu-intake/doc/听澜游戏内测试说明.md) · [Acceptance](tianshu-intake/doc/听澜验收.md)
