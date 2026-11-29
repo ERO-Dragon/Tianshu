@@ -165,9 +165,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         if (draft.hasDefaultOwnerCandidates()) {
             panel.options("ia.default_owner", asr("section.default_owner"), draft::buildDefaultOwnerOptions);
         }
-        panel.toggles("asr.processing", asr("section.processing"), draft.enabled::get, group -> group
-                        .toggle("asr.high_pass", asr("option.high_pass"), draft.highPassFilterEnabled, draft.enabled::get))
-                .compound("asr.preview", asr("section.preview"), null, actions -> actions
+        panel.compound("asr.preview", asr("section.preview"), null, actions -> actions
                         .button("asr.preview.start", asr("action.preview_start"), () -> draft.startPreview(context), () -> draft.enabled.get() && draft.canPreview())
                         .button("asr.preview.stop", asr("action.preview_stop"), draft::stopPreview, draft::previewRunning),
                         status -> status.row("asr.status.preview.state", asr("row.preview_state"), draft::previewStateStatus)
@@ -262,10 +260,12 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             }));
         }
 
-    private void buildMainOptions(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
+        private void buildMainOptions(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
             refreshMicrophoneNames();
             options.select("asr.model", asr("option.model"), modelNames(), selectedModelName, this::modelOptionLabel, enabled::get)
                     .select("asr.mic", asr("option.mic"), micNames(), selectedMic, this::micLabel, enabled::get)
+                    .select("asr.high_pass", asr("option.high_pass"), List.of(false, true), highPassFilterEnabled,
+                            value -> common(value ? "on" : "off"), enabled::get)
                     .keyBinding("asr.voice_key", asr("option.voice_switch"), "key.tianshu.activate", enabled::get);
         }
 

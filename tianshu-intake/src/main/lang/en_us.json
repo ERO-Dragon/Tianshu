@@ -6,7 +6,6 @@
   "tianshu.gui.asr.section.default_owner": "Default Owner",
   "tianshu.gui.asr.option.default_owner": "Who answers an unaddressed turn",
   "tianshu.gui.asr.default_owner.none": "Nobody",
-  "tianshu.gui.asr.section.processing": "Audio Processing",
   "tianshu.gui.asr.section.status": "Current Status",
   "tianshu.gui.asr.section.preview": "Preview",
   "tianshu.gui.asr.section.debug": "Debug (Text Injection)",
