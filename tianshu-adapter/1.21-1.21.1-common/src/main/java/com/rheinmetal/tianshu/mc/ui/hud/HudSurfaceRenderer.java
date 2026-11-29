@@ -149,11 +149,13 @@ public final class HudSurfaceRenderer implements HudSurface {
             graphics.pose().translate(centreX, centreY, 0.0F);
             graphics.pose().mulPose(Axis.ZP.rotation(rotationRadians));
             graphics.pose().scale(Math.max(0.01F, scale), Math.max(0.01F, scale), 1.0F);
+            // Keep half-pixels in the pose: blit's integer origin would shift an odd-sized quad off its pivot.
+            graphics.pose().translate(-0.5F * drawWidth, -0.5F * drawHeight, 0.0F);
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, Math.min(1.0F, alpha));
             graphics.blit(
                     location,
-                    -drawWidth / 2,
-                    -drawHeight / 2,
+                    0,
+                    0,
                     0.0F,
                     0.0F,
                     drawWidth,

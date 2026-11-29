@@ -5,9 +5,11 @@ import com.rheinmetal.tianshu.api.network.ExternalAccessPolicy;
 import com.rheinmetal.tianshu.api.network.HostAllowListPolicy;
 
 import java.io.IOException;
-import java.io.Reader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,8 +26,7 @@ import java.util.Properties;
  * allowHttp=false
  * </pre>
  *
- * <p>A missing or unreadable file means <em>nothing</em> is allowed, not everything: the failure mode of a policy must
- * be silence, never an open gate.</p>
+ * <p>Clients without an override use the bundled site list. An explicit file replaces that list in full.</p>
  */
 public final class ExternalAccessConfig {
 
@@ -39,18 +40,19 @@ public final class ExternalAccessConfig {
         TianshuRuntimePorts.register(ExternalAccessPolicy.class, load(gameDirectory));
     }
 
-    /** The policy the file describes; {@link HostAllowListPolicy#denyAll()} when there is nothing to read. */
     public static ExternalAccessPolicy load(Path gameDirectory) {
         if (gameDirectory == null) {
             return HostAllowListPolicy.denyAll();
         }
         Path file = gameDirectory.resolve("config").resolve("Tianshu").resolve(FILE);
-        if (!Files.isReadable(file)) {
-            return HostAllowListPolicy.denyAll();
-        }
         Properties properties = new Properties();
-        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            properties.load(reader);
+        try (InputStream input = Files.notExists(file, LinkOption.NOFOLLOW_LINKS)
+                ? ExternalAccessConfig.class.getResourceAsStream(FILE)
+                : Files.newInputStream(file)) {
+            if (input == null) {
+                return HostAllowListPolicy.denyAll();
+            }
+            properties.load(new InputStreamReader(input, StandardCharsets.UTF_8));
         } catch (IOException | RuntimeException unreadable) {
             // IllegalArgumentException included: Properties.load rejects a truncated unicode escape, which is what a
             // half-written file looks like. Escaping this into the client bootstrap failed the whole assembly — the
