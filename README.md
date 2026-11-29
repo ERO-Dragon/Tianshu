@@ -1,123 +1,41 @@
-# 🎮 天枢 (Tianshu) - Minecraft AI 助手
+# Weaving · 织言
 
-> 语音在本机识别与合成，对话交给你自己配置的云端大模型；装好模组，按键说话就行。
+Weaving is a base capability on Tianshu's AI foundation: it turns "talking to a large model" into a shared capability. It carries a caller's messages to an OpenAI-compatible endpoint and sends the answer back while it is still being generated; alongside that it offers an optional local vector capability — turning text into vectors, keeping them on this machine and searching them. What gets remembered and what is done with a search result belong to the caller; Weaving provides the channel and the data plane.
 
----
+> Weaving is its own capability mod on the foundation and is installed separately. It runs alongside the Tianshu client, and its callers do not have to be Tianshu.
 
-## ✨ 为什么选择天枢？
-
-### 🎤 语音走本机
-
-听澜负责语音识别，回响负责语音合成，两者都跑在玩家自己的电脑上：
-
-- 🎙️ **麦克风音频不上传** — 识别在本机完成
-- 🔊 **回答在本机合成** — 合成语音不经过云端
-- 📦 **模型游戏内下载** — 不用装 Ollama、配 Docker、敲命令行
-
-### 🧠 大脑可替换
-
-对话推理由织言接入任意 OpenAI 兼容端点（默认 DeepSeek）：
-
-- 🔑 **用自己的 Key** — 在设置页填端点、Key、模型名即可
-- 🔄 **换模型不重装** — 换服务商或换模型只改设置
-- 💳 **只为用量付费** — 费用按所选服务商结算，天枢本身不收费
-
-### 🧩 装谁是谁
-
-- **舟楫**（基座）负责界面、按键、设置、世界状态和模组装载
-- 对话智能体 **天枢** 与四个能力模组（听澜 / 回响 / 织言 / 映迹）可按需安装
-- 删掉任一能力模组，天枢照常启动
-- 语音、打字两条输入通道
-
-### 💪 对性能负责
-
-- 语音模型在本机运行，占用取决于所选模型
-- 对话推理在云端，不占本地显存
-- 设置里可以换更小或更大的语音模型
+**Game versions**: unrestricted. Weaving is distributed as a single universal jar with both NeoForge and Fabric entrypoints; per-version compatibility is handled by Tianshu.
+**Loaders**: NeoForge / Fabric
+**Runs with**: the Tianshu client; installed separately as an independent capability mod.
+**Callers**: every mod. Tianshu (AX) is one of them; others can integrate directly.
+**Third-party integration**: see the [external integration guide](EXTERNAL_INTEGRATION_GUIDE.md).
 
 ---
 
-## 🎯 功能一览
+## What it gives you
 
-### 🎙️ 语音输入
+- **Your own model** — enter a key and you are done; switch whenever you like without reinstalling.
+- **Retrieval can stay entirely local** — the vector model is optional: install it and vectors are computed on this machine and search works offline; skip it and chat still works.
+- **Separate by default** — every mod registers its own library, and the registrant decides who can see it.
+- **Built for long conversations** — the budget is published from the selected model's window, with room for plenty of world detail.
+- **Tools over the same channel** — offer a catalogue and the model's answer comes back as structured calls (joined for you when the provider streams them in fragments); the mod that owns a tool still executes it.
+- **Open to developers** — any mod can call it to ask a model, compute vectors, store and search; see the integration guide above.
 
-- 按住语音键说话，松开提交识别
-- 支持多种语言
-- 自动修复游戏内物品、实体名称
+## One capability, three uses
 
-### 💬 智能对话
+- **Ask a model** — send messages, get one answer; ask for streaming and read it as it is generated, and cancel it midway.
+- **Compute vectors, store entries** — write text into a local library as vectors and query back the closest ones; or compute for a single query without storing anything.
+- **Measure** — estimate tokens before sending, turn text into vectors, and look at the current model's runtime state.
 
-- 接入自己的大模型端点
-- 了解游戏内上下文（维度、血量、手持、准星等）
-- 多轮对话记忆与长期记忆
-- RAG：按当前游戏状态检索相关信息
+## What it does not do
 
-### 🔊 语音输出
+Weaving does not manage memory and does not decide content for its callers: prompt assembly, injecting search results, persona, dialogue ownership and tool orchestration all belong to the caller. It carries the tool protocol — the catalogue down, the model's structured calls back, the caller's results up again — and executes none of it. It guarantees that messages go out, fragments come back in order, and vectors and retrieval work locally. When the vector model is not installed or fails to start, the cloud channel keeps working; only retrieval and vector queries report unavailable, and retrieval degrades to lexical matching.
 
-- 回复直接在本机合成语音
-- 支持多种声音风格
-- 高端模型支持音色克隆
+## License and credits
 
-### ⌨️ 双输入
+This mod is open source under the GNU Lesser General Public License v3.0 (© 2026 Ero-Dragon).
 
-- 不方便说话时，也可以打字对话
+- BGE-M3 — BAAI, MIT
+- llama.cpp — MIT
 
----
-
-## 💡 我们的方式
-
-| | 天枢 |
-|---|---|
-| 语音 | 本机识别 + 本机合成 |
-| 对话 | 云端大模型，OpenAI 兼容端点 |
-| 模型获取 | 语音模型游戏内下载；对话模型填端点与 Key |
-| 交互 | 语音为主，可打字 |
-| 费用 | 模组免费；对话按服务商计费 |
-| 隐私 | 音频不出本机；对话文本与必要上下文发送到所配置的端点 |
-
-> 天枢没有账号体系，也不上传诊断日志；发往模型端点的内容受该服务商的隐私政策约束。
-
----
-
-## 🛠️ 产品架构
-
-```
-玩家语音 / 打字
-      │
-      ▼
-听澜：语音识别 ─► 识意：文本修复 ─► 思衡：决定谁回答
-      │
-      ▼
-天枢：记忆 + 上下文 + 回答组织
-      │
-      ▼
-织言：云端大模型（OpenAI 兼容，流式）
-      │
-      ▼
-回响：本机语音合成 ─► 玩家听到
-```
-
-- **舟楫**：负责界面、按键、设置、世界状态与功能模组装载
-- **映迹**：独立功能模组，把世界状态整理成模块可用的事实，并画出游戏内 HUD
-- **本地运行时**：本地语音与向量模型随功能模组一起安装
-
-当前平台：**NeoForge 1.20.1–26.3、Fabric 1.20–26.3**，每个 Minecraft 版本一个包；功能模组是通用 jar。
-
----
-
-## 📚 文档
-
-- 文档（架构、协议、各功能模块、历史与计划）统一在入口仓的 `doc/` 维护，本分支不保留副本
-- [外部接入指南](EXTERNAL_INTEGRATION_GUIDE.md) — 第三方模组如何依赖天枢与调用接入 API
-
----
-
-## 📄 许可证
-
-代码以 **GNU 宽通用公共许可证第 3 版（LGPL-3.0）** 发布：许可全文见 [LICENSE](LICENSE)，其中援引的 GPL-3.0 全文见 [COPYING](COPYING)。
-
-`libs/` 下的第三方模型与工具保留各自许可，不因本仓库的 LGPL 声明而改变（MOSS-TTS-Nano、pocket-tts-zh-4l-onnx 为 Apache-2.0；llama.cpp、BGE-M3 为 MIT），以各自上游为准。
-
----
-
-*让每个人都能在 Minecraft 里拥有自己的 AI 伙伴*
+More: [LLM protocol design](../Tianshu/doc/function/weaving/LLM接口设计.md) · [black-box test record](../Tianshu/doc/function/weaving/黑盒测试.md)
