@@ -116,6 +116,16 @@ public final class SettingsLayerScreen extends Screen {
     }
 
     @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        return renderer.scrollbarDrag.drag(mouseY, button) || super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        return renderer.scrollbarDrag.release(button) || super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
     public void onClose() {
         if (closed) return;
         try {

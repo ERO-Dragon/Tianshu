@@ -4,6 +4,7 @@ import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerElement;
 import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 import com.rheinmetal.tianshu.client.api.text.UiText;
 import com.rheinmetal.tianshu.client.settings.layout.SettingsLayoutMetrics;
+import com.rheinmetal.tianshu.client.settings.layout.ScrollState;
 
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -49,8 +50,7 @@ final class VanillaSettingsLayerRenderer {
     private static final int ROW_SELECTED_COLOR = 0xFFFFD479;
     private static final int STATUS_COLOR = 0xFFB9D5DE;
     private static final int EMPTY_COLOR = 0xFF9A9A9A;
-    private static final int SCROLLBAR_TRACK_COLOR = 0x30FFFFFF;
-    private static final int SCROLLBAR_THUMB_COLOR = 0x90FFFFFF;
+    final SettingsScrollbar.Drag scrollbarDrag = new SettingsScrollbar.Drag();
 
     private final Consumer<AbstractWidget> widgetSink;
     private final Runnable closeRequest;
@@ -156,6 +156,9 @@ final class VanillaSettingsLayerRenderer {
         if (button != 0 || list == null || !insideList(mouseX, mouseY)) {
             return false;
         }
+        SettingsScrollbar bar = scrollbar();
+        if (scrollbarDrag.press(bar, mouseX, mouseY, this::setListOffset)) return true;
+        if (mouseX >= bar.contentRight()) return true;
         int index = (int) ((mouseY - listTop) / ROW_HEIGHT) + listOffset;
         if (index < 0 || index >= rowIds.size()) {
             return false;
@@ -169,13 +172,16 @@ final class VanillaSettingsLayerRenderer {
         if (list == null || !insideList(mouseX, mouseY)) {
             return false;
         }
-        int maxOffset = Math.max(0, rowIds.size() - visibleRows);
-        int next = Math.max(0, Math.min(maxOffset, listOffset - (int) Math.signum(scrollY)));
+        setListOffset(listOffset - (int) Math.signum(scrollY));
+        return true;
+    }
+
+    private void setListOffset(int offset) {
+        int next = Math.clamp(offset, 0, Math.max(0, rowIds.size() - visibleRows));
         if (next != listOffset) {
             listOffset = next;
             rows = rowWidgets();
         }
-        return true;
     }
 
     /** Whether a point is inside the panel; the screen closes on a click outside it. */
@@ -337,6 +343,7 @@ final class VanillaSettingsLayerRenderer {
         }
         String selected = list.currentSelection();
         int visibleCount = Math.min(visibleRows, Math.max(0, rowIds.size() - listOffset));
+        int rowWidth = Math.max(1, scrollbar().contentRight() - contentX);
         List<SettingsListItemWidget> widgets = new ArrayList<>(visibleCount);
         for (int row = 0; row < visibleCount; row++) {
             String value = rowIds.get(listOffset + row);
@@ -345,7 +352,7 @@ final class VanillaSettingsLayerRenderer {
             Component shown = isSelected
                     ? Component.translatable("tianshu.gui.settings.list.selected", label)
                     : label;
-            widgets.add(new SettingsListItemWidget(contentX, listTop + row * ROW_HEIGHT, contentWidth, ROW_HEIGHT,
+            widgets.add(new SettingsListItemWidget(contentX, listTop + row * ROW_HEIGHT, rowWidth, ROW_HEIGHT,
                     shown, isSelected ? ROW_SELECTED_COLOR : ROW_COLOR));
         }
         return List.copyOf(widgets);
@@ -363,19 +370,12 @@ final class VanillaSettingsLayerRenderer {
         } finally {
             graphics.disableScissor();
         }
-        renderScrollbar(graphics);
+        scrollbar().draw(graphics);
     }
 
-    private void renderScrollbar(GuiGraphics graphics) {
-        if (rowIds.size() <= visibleRows) {
-            return;
-        }
-        int trackX = contentX + contentWidth - 2;
-        int thumbHeight = Math.max(12, listHeight * visibleRows / rowIds.size());
-        int maxOffset = rowIds.size() - visibleRows;
-        int thumbTop = listTop + (listHeight - thumbHeight) * listOffset / maxOffset;
-        graphics.fill(trackX, listTop, trackX + 2, listTop + listHeight, SCROLLBAR_TRACK_COLOR);
-        graphics.fill(trackX, thumbTop, trackX + 2, thumbTop + thumbHeight, SCROLLBAR_THUMB_COLOR);
+    private SettingsScrollbar scrollbar() {
+        return new SettingsScrollbar(contentX + contentWidth, listTop, listHeight,
+                new ScrollState(listOffset, rowIds.size(), visibleRows));
     }
 
     private void renderEmptyHint(GuiGraphics graphics, Font font) {

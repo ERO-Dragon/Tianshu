@@ -68,6 +68,8 @@ public final class TianshuSettingsScreen extends Screen {
     private final Map<SettingsScrollRegion, VisibleRegion> visibleRegionCache = new java.util.IdentityHashMap<>();
     private Button saveButton;
     private SelectionPanel<?> selectionPanel;
+    private final SettingsScrollbar.Drag scrollbarDrag = new SettingsScrollbar.Drag();
+    private int navigationOffset;
     private boolean rebuildQueued;
     /** The key row currently waiting for input; the screen routes the next key or click to it. */
     private SettingsKeyBindingButton armedKeyBinding;
@@ -89,6 +91,7 @@ public final class TianshuSettingsScreen extends Screen {
 
     @Override
     protected void init() {
+        scrollbarDrag.release(0);
         rebuildCurrentPage();
     }
 
@@ -135,13 +138,17 @@ public final class TianshuSettingsScreen extends Screen {
             selectedModuleId = category.moduleId();
             rightPanelScroll = rightPanelScroll.withOffset(0);
             rebuildCurrentPage();
-        }, moduleId -> context.settingsCoordinator().dirty(moduleId)));
+        }, moduleId -> context.settingsCoordinator().dirty(moduleId), scrollbarDrag,
+                () -> navigationOffset, offset -> navigationOffset = offset));
 
         ModuleSettingsPanelModel panel = new ModuleSettingsPanelModel();
         buildPanel(selected, panel);
         ModuleSettingsRenderer renderer = rendererProvider.createRenderer(context);
         SettingsViewport viewport = new SettingsViewport(layout.viewportTop(), layout.viewportBottom(), rightPanelScroll.offset());
-        SettingsRenderResult result = renderer.render(this, font, layout.rightX() + 6, layout.viewportTop() + 4, Math.max(1, layout.rightWidth() - 14), viewport, panel.templates());
+        int contentX = layout.rightX() + 6;
+        int contentRight = SettingsScrollbar.contentRightBeforeTrack(chrome.scrollbar(layout, rightPanelScroll).right());
+        SettingsRenderResult result = renderer.render(this, font, contentX, layout.viewportTop() + 4,
+                Math.max(1, contentRight - contentX), viewport, panel.templates());
         rightPanelScroll = rightPanelScroll.withMetrics(result.contentHeight(), viewport.height());
         rightPanelDecorations = result.decorations();
         rightPanelScrollRegions = result.scrollRegions();
@@ -269,11 +276,13 @@ public final class TianshuSettingsScreen extends Screen {
         return state == null ? 0 : state.offset();
     }
 
-    public void registerScrollRegion(String regionId, int contentHeight, int viewportHeight) {
+    public int registerScrollRegion(String regionId, int contentHeight, int viewportHeight) {
         if (regionId == null || regionId.isBlank()) {
-            return;
+            return 0;
         }
-        nestedScrollStates.compute(regionId, (ignored, current) -> (current == null ? new ScrollState(0, contentHeight, viewportHeight) : current).withMetrics(contentHeight, viewportHeight));
+        return nestedScrollStates.compute(regionId, (ignored, current) -> current == null
+                ? new ScrollState(0, contentHeight, viewportHeight)
+                : current.withMetrics(contentHeight, viewportHeight)).offset();
     }
 
     public <T> void openSelectionPanel(UiText title, List<T> values, T selected, Function<T, UiText> labeler, Consumer<T> onSelect) {
@@ -300,14 +309,18 @@ public final class TianshuSettingsScreen extends Screen {
             return true;
         }
         SettingsScreenLayout layout = pageLayout();
+        int delta = -(int) Math.signum(scrollY) * SCROLL_STEP;
         for (SettingsScrollRegion region : rightPanelScrollRegions) {
             if (visibleRegionContains(layout, region, mouseX, mouseY) && region.canScroll()) {
                 ScrollState current = nestedScrollStates.get(region.id());
                 if (current == null) {
                     current = new ScrollState(0, region.contentHeight(), region.viewportHeight());
                 }
-                nestedScrollStates.put(region.id(), current.withMetrics(region.contentHeight(), region.viewportHeight())
-                        .withOffset(current.offset() - (int) Math.signum(scrollY) * SCROLL_STEP));
+                ScrollState next = current.withOffset(current.offset() + delta);
+                if (next.offset() == current.offset()) {
+                    continue;
+                }
+                nestedScrollStates.put(region.id(), next);
                 // Coalesced, not immediate: a high-resolution wheel delivers several events in one frame, and a
                 // full page rebuild per notch was the one place this screen dropped frames.
                 requestRebuildCurrentPage();
@@ -315,8 +328,11 @@ public final class TianshuSettingsScreen extends Screen {
             }
         }
         if (layout.containsRightPanel(mouseX, mouseY) && rightPanelScroll.canScroll()) {
-            rightPanelScroll = rightPanelScroll.withOffset(rightPanelScroll.offset() - (int) Math.signum(scrollY) * SCROLL_STEP);
-            requestRebuildCurrentPage();
+            ScrollState next = rightPanelScroll.withOffset(rightPanelScroll.offset() + delta);
+            if (next.offset() != rightPanelScroll.offset()) {
+                rightPanelScroll = next;
+                requestRebuildCurrentPage();
+            }
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -326,7 +342,7 @@ public final class TianshuSettingsScreen extends Screen {
     public void renderBackground(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         super.renderBackground(guiGraphics, mouseX, mouseY, partialTick);
         SettingsScreenLayout layout = pageLayout();
-        chrome.drawFrame(guiGraphics, layout, rightPanelScroll);
+        chrome.drawFrame(guiGraphics, layout);
         drawRightPanelDecorationBackgrounds(guiGraphics, layout);
     }
 
@@ -369,10 +385,20 @@ public final class TianshuSettingsScreen extends Screen {
             return true;
         }
         SettingsScreenLayout layout = pageLayout();
+        if (button == 0 && scrollbarDrag.press(chrome.scrollbar(layout, rightPanelScroll), mouseX, mouseY, offset -> {
+            rightPanelScroll = rightPanelScroll.withOffset(offset);
+            requestRebuildCurrentPage();
+        })) return true;
         for (SettingsScrollRegion region : rightPanelScrollRegions) {
             if (!visibleRegionContains(layout, region, mouseX, mouseY)) {
                 continue;
             }
+            if (button == 0 && region.canScroll() && scrollbarDrag.press(regionScrollbar(region, visibleRegion(layout, region)),
+                    mouseX, mouseY, offset -> {
+                        nestedScrollStates.computeIfPresent(region.id(), (id, state) -> state.withOffset(offset));
+                        requestRebuildCurrentPage();
+                    })) return true;
+            if (mouseX >= SettingsScrollbar.contentRightBeforeTrack(visibleRegion(layout, region).right())) return true;
             for (AbstractWidget widget : region.widgets()) {
                 if (widget.mouseClicked(mouseX, mouseY, button)) {
                     return true;
@@ -385,6 +411,10 @@ public final class TianshuSettingsScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (scrollbarDrag.release(button)) {
+            setDragging(false);
+            return true;
+        }
         if (selectionPanel != null) {
             return true;
         }
@@ -393,6 +423,7 @@ public final class TianshuSettingsScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (scrollbarDrag.drag(mouseY, button)) return true;
         if (selectionPanel != null) {
             return true;
         }
@@ -441,6 +472,7 @@ public final class TianshuSettingsScreen extends Screen {
     }
 
     private void clearPointerFocus(int mouseX, int mouseY) {
+        if (isDragging()) return;
         for (var child : children()) {
             if (child instanceof AbstractWidget widget && !(widget instanceof EditBox) && widget.isFocused() && !widget.isMouseOver(mouseX, mouseY)) {
                 widget.setFocused(false);
@@ -484,7 +516,8 @@ public final class TianshuSettingsScreen extends Screen {
             if (visible == null) {
                 continue;
             }
-            guiGraphics.enableScissor(visible.left(), visible.top(), visible.right(), visible.bottom());
+            int contentRight = Math.max(visible.left(), SettingsScrollbar.contentRightBeforeTrack(visible.right()));
+            guiGraphics.enableScissor(visible.left(), visible.top(), contentRight, visible.bottom());
             try {
                 for (AbstractWidget widget : region.widgets()) {
                     widget.render(guiGraphics, mouseX, mouseY, partialTick);
@@ -516,27 +549,13 @@ public final class TianshuSettingsScreen extends Screen {
     }
 
     private void drawScrollRegionScrollbar(GuiGraphics guiGraphics, SettingsScrollRegion region) {
-        if (!region.canScroll() || region.viewportHeight() <= 0) {
-            return;
-        }
-        SettingsScreenLayout layout = pageLayout();
-        VisibleRegion visible = visibleRegion(layout, region);
-        if (visible == null) {
-            return;
-        }
+        VisibleRegion visible = visibleRegion(pageLayout(), region);
+        if (visible != null && region.canScroll()) regionScrollbar(region, visible).draw(guiGraphics);
+    }
+
+    private SettingsScrollbar regionScrollbar(SettingsScrollRegion region, VisibleRegion visible) {
         ScrollState scroll = nestedScrollStates.get(region.id());
-        int offset = scroll == null ? 0 : scroll.offset();
-        int contentHeight = Math.max(1, region.contentHeight());
-        int viewportHeight = region.viewportHeight();
-        int maxOffset = Math.max(1, contentHeight - viewportHeight);
-        int scrollbarX = visible.right() - 4;
-        int trackTop = visible.top();
-        int trackBottom = visible.bottom();
-        int trackHeight = Math.max(1, trackBottom - trackTop);
-        int thumbHeight = Math.max(16, trackHeight * viewportHeight / contentHeight);
-        int thumbY = trackTop + (trackHeight - thumbHeight) * offset / maxOffset;
-        guiGraphics.fill(scrollbarX, trackTop, scrollbarX + 2, trackBottom, 0x66000000);
-        guiGraphics.fill(scrollbarX, thumbY, scrollbarX + 2, thumbY + thumbHeight, 0xFFB0B0B0);
+        return new SettingsScrollbar(visible.right(), visible.top(), visible.bottom() - visible.top(), scroll);
     }
 
     private boolean visibleRegionContains(SettingsScreenLayout layout, SettingsScrollRegion region, double mouseX, double mouseY) {
@@ -706,7 +725,8 @@ public final class TianshuSettingsScreen extends Screen {
                 guiGraphics.drawCenteredString(font, UiTexts.toComponent(title), screenWidth / 2, y + PADDING, 0xFFFFFF);
                 int entryY = y + titleHeight;
                 clampScroll();
-                guiGraphics.enableScissor(x + 1, entryY, x + WIDTH - 1, y + height - 1);
+                SettingsScrollbar bar = scrollbar(x, entryY, visibleCount);
+                guiGraphics.enableScissor(x + 1, entryY, bar.contentRight(), y + height - 1);
                 try {
                     for (int i = 0; i < visibleCount; i++) {
                         int idx = i + scrollOffset;
@@ -717,7 +737,7 @@ public final class TianshuSettingsScreen extends Screen {
                         Component label = UiTexts.toComponent(labeler.apply(value));
                         boolean selectedValue = value != null && value.equals(selected);
                         int rowY = entryY + i * ENTRY_HEIGHT;
-                        boolean hovered = mouseX >= x && mouseX < x + WIDTH && mouseY >= rowY && mouseY < rowY + ENTRY_HEIGHT;
+                        boolean hovered = mouseX >= x + 1 && mouseX < bar.contentRight() && mouseY >= rowY && mouseY < rowY + ENTRY_HEIGHT;
                         if (hovered) {
                             guiGraphics.fill(x + 1, rowY, x + WIDTH - 1, rowY + ENTRY_HEIGHT, HOVER_BG);
                         }
@@ -726,6 +746,7 @@ public final class TianshuSettingsScreen extends Screen {
                 } finally {
                     guiGraphics.disableScissor();
                 }
+                bar.draw(guiGraphics);
             } finally {
                 guiGraphics.pose().popPose();
             }
@@ -739,7 +760,9 @@ public final class TianshuSettingsScreen extends Screen {
             int x = (TianshuSettingsScreen.this.width - WIDTH) / 2;
             int y = (TianshuSettingsScreen.this.height - height) / 2;
             int entryY = y + titleHeight;
-            if (mouseX >= x && mouseX < x + WIDTH && mouseY >= entryY && mouseY < entryY + visibleCount * ENTRY_HEIGHT) {
+            SettingsScrollbar bar = scrollbar(x, entryY, visibleCount);
+            if (scrollbarDrag.press(bar, mouseX, mouseY, offset -> scrollOffset = offset)) return;
+            if (mouseX >= x + 1 && mouseX < bar.contentRight() && mouseY >= entryY && mouseY < entryY + visibleCount * ENTRY_HEIGHT) {
                 int idx = (int) ((mouseY - entryY) / ENTRY_HEIGHT) + scrollOffset;
                 if (idx >= 0 && idx < values.size()) {
                     onSelect.accept(values.get(idx));
@@ -754,6 +777,11 @@ public final class TianshuSettingsScreen extends Screen {
         private void mouseScrolled(double scrollY) {
             scrollOffset -= (int) Math.signum(scrollY);
             clampScroll();
+        }
+
+        private SettingsScrollbar scrollbar(int x, int entryY, int visibleCount) {
+            return new SettingsScrollbar(x + WIDTH - 1, entryY, visibleCount * ENTRY_HEIGHT,
+                    new ScrollState(scrollOffset, values.size(), visibleCount));
         }
 
         private void clampScroll() {
