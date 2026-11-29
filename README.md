@@ -1,123 +1,53 @@
-# 🎮 天枢 (Tianshu) - Minecraft AI 助手
+# Presence · 映迹
 
-> 语音在本机识别与合成，对话交给你自己配置的云端大模型；装好模组，按键说话就行。
+Presence is the HUD and context capability on the Ferry base: it turns the world state into facts modules can use, gathers the product activities they publish, and draws them in game.
 
----
-
-## ✨ 为什么选择天枢？
-
-### 🎤 语音走本机
-
-听澜负责语音识别，回响负责语音合成，两者都跑在玩家自己的电脑上：
-
-- 🎙️ **麦克风音频不上传** — 识别在本机完成
-- 🔊 **回答在本机合成** — 合成语音不经过云端
-- 📦 **模型游戏内下载** — 不用装 Ollama、配 Docker、敲命令行
-
-### 🧠 大脑可替换
-
-对话推理由织言接入任意 OpenAI 兼容端点（默认 DeepSeek）：
-
-- 🔑 **用自己的 Key** — 在设置页填端点、Key、模型名即可
-- 🔄 **换模型不重装** — 换服务商或换模型只改设置
-- 💳 **只为用量付费** — 费用按所选服务商结算，天枢本身不收费
-
-### 🧩 装谁是谁
-
-- **舟楫**（基座）负责界面、按键、设置、世界状态和模组装载
-- 对话智能体 **天枢** 与四个能力模组（听澜 / 回响 / 织言 / 映迹）可按需安装
-- 删掉任一能力模组，天枢照常启动
-- 语音、打字两条输入通道
-
-### 💪 对性能负责
-
-- 语音模型在本机运行，占用取决于所选模型
-- 对话推理在云端，不占本地显存
-- 设置里可以换更小或更大的语音模型
+**Game versions**: unrestricted. Presence is distributed as a single universal jar with both NeoForge and Fabric entrypoints; per-version compatibility is handled by Tianshu.
+**Loaders**: NeoForge / Fabric
+**Runs with**: the Ferry base, on the client; servers do not need it.
+**Dependencies**: Ferry and Foundry, both required; drawing, GUI gating and the position editor come from Ferry.
+**Third-party integration**: other mods can publish their state to the HUD, or query the world state Presence maintains; see the [product activity protocol](../Tianshu/doc/function/presence/Presence_产品活动协议使用文档.md).
 
 ---
 
-## 🎯 功能一览
+## Features
 
-### 🎙️ 语音输入
+- **Animated icon** — choose Shifting Forms, Aurora Glass or Singing Strings. The icon changes shape as the conversation progresses.
+- **Partner marker** — the icon and lease ring of the pre-winner or current owner, written by the arbitration module; visible before you speak.
+- **World snapshot** — dimension, health, hunger, inventory, equipment, potion effects, crosshair target and environment, answered per requested field group.
+- **Event window** — game events from one second are aggregated into a single counted record for subscribers.
+- **Interaction context** — a summary is pushed whenever the crosshair, main hand, equipment, sneaking, interaction key or screen kind changes.
+- **Adjustable display** — HUD, status text and animated icon toggle separately; icon sizes from 16 to 96 px; a position editor.
 
-- 按住语音键说话，松开提交识别
-- 支持多种语言
-- 自动修复游戏内物品、实体名称
+## HUD states
 
-### 💬 智能对话
-
-- 接入自己的大模型端点
-- 了解游戏内上下文（维度、血量、手持、准星等）
-- 多轮对话记忆与长期记忆
-- RAG：按当前游戏状态检索相关信息
-
-### 🔊 语音输出
-
-- 回复直接在本机合成语音
-- 支持多种声音风格
-- 高端模型支持音色克隆
-
-### ⌨️ 双输入
-
-- 不方便说话时，也可以打字对话
-
----
-
-## 💡 我们的方式
-
-| | 天枢 |
+| Style | Conversation animation |
 |---|---|
-| 语音 | 本机识别 + 本机合成 |
-| 对话 | 云端大模型，OpenAI 兼容端点 |
-| 模型获取 | 语音模型游戏内下载；对话模型填端点与 Key |
-| 交互 | 语音为主，可打字 |
-| 费用 | 模组免费；对话按服务商计费 |
-| 隐私 | 音频不出本机；对话文本与必要上下文发送到所配置的端点 |
+| Shifting Forms | The silhouette changes with the state. Two rings orbit the core while thinking, and five bars pulse in sequence while responding. |
+| Aurora Glass (default) | Inside a transparent shell, a membrane ripples while listening, an aurora unfolds while thinking, and warm bands travel across the core while responding. |
+| Singing Strings | Three coloured ribbons open while listening, weave together while thinking, and carry travelling crests while responding. |
 
-> 天枢没有账号体系，也不上传诊断日志；发往模型端点的内容受该服务商的隐私政策约束。
+Each style has idle, listening, thinking, responding, error and reconnecting shapes. Transitions between them take 480 ms. Entering or leaving the shared six-dot loading animation takes 900 ms and passes through a single central dot.
 
----
+When several activities overlap, one primary state is chosen by a fixed priority. Background tasks never take the primary slot; they show as a small dot at the lower right of the icon. Activities clear when the world is left.
 
-## 🛠️ 产品架构
+## World state and events
 
-```
-玩家语音 / 打字
-      │
-      ▼
-听澜：语音识别 ─► 识意：文本修复 ─► 思衡：决定谁回答
-      │
-      ▼
-天枢：记忆 + 上下文 + 回答组织
-      │
-      ▼
-织言：云端大模型（OpenAI 兼容，流式）
-      │
-      ▼
-回响：本机语音合成 ─► 玩家听到
-```
+Presence reads the current world and turns it into platform-neutral facts: player status, inventory and equipment, crosshair and target, potion effects, dimension and environment. Game events are aggregated per second into counted groups. The same data answers other modules' queries and reaches subscribers as `PRESENCE.WORLD_EVENT`.
 
-- **舟楫**：负责界面、按键、设置、世界状态与功能模组装载
-- **映迹**：独立功能模组，把世界状态整理成模块可用的事实，并画出游戏内 HUD
-- **本地运行时**：本地语音与向量模型随功能模组一起安装
+## Third-party integration
 
-当前平台：**NeoForge 1.20.1–26.3、Fabric 1.20–26.3**，每个 Minecraft 版本一个包；功能模组是通用 jar。
+- **Product activity** (`PRESENCE.ACTIVITY`) — declare what a module is doing and when it ends; one module may expose several tasks at once, and ending one leaves the others untouched.
+- **Context query** (`PRESENCE.QUERY_CONTEXT`) — request a world snapshot, reading only the field groups you need.
+- **World events** (`GAME.WORLD_EVENT`) — publish one, and Presence aggregates it into a one-second `PRESENCE.WORLD_EVENT` window.
+- **Partner marker** (`PRESENCE.PARTNER`) — written by the arbitration side; Presence only renders the icon and lease ring.
 
----
+## Display settings
 
-## 📚 文档
+The settings page lives under *Tianshu console · Presence* and persists to `config/Tianshu/module/module.presence.properties`. Toggle the HUD, status text and animated icon, switch icon styles, resize the icon, and drag the anchor with the position editor.
 
-- 文档（架构、协议、各功能模块、历史与计划）统一在入口仓的 `doc/` 维护，本分支不保留副本
-- [外部接入指南](EXTERNAL_INTEGRATION_GUIDE.md) — 第三方模组如何依赖天枢与调用接入 API
+## License and credits
 
----
+This mod is open source under the GNU Lesser General Public License v3.0 (© 2026 Ero-Dragon). It bundles no third-party runtime or models.
 
-## 📄 许可证
-
-代码以 **GNU 宽通用公共许可证第 3 版（LGPL-3.0）** 发布：许可全文见 [LICENSE](LICENSE)，其中援引的 GPL-3.0 全文见 [COPYING](COPYING)。
-
-`libs/` 下的第三方模型与工具保留各自许可，不因本仓库的 LGPL 声明而改变（MOSS-TTS-Nano、pocket-tts-zh-4l-onnx 为 Apache-2.0；llama.cpp、BGE-M3 为 MIT），以各自上游为准。
-
----
-
-*让每个人都能在 Minecraft 里拥有自己的 AI 伙伴*
+More: [Presence docs index](../Tianshu/doc/function/presence/Presence_文档索引.md) · [Module design](../Tianshu/doc/function/presence/Presence_游戏内反馈与交互上下文模块设计.md) · [Product activity protocol](../Tianshu/doc/function/presence/Presence_产品活动协议使用文档.md) · [HUD browser preview](tools/hud-preview/README.md) · [Module architecture](../Tianshu/doc/architecture/模块架构.md)
