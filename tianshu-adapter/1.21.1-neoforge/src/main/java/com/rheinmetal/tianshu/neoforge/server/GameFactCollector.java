@@ -299,13 +299,18 @@ public final class GameFactCollector {
     /** The one place that talks to the network; a client without the channel simply gets nothing. */
     private void send(ServerPlayer player, String factId, Map<String, String> values) {
         if (player == null) return;
-        GameFact.notifyServer(factId, player.getStringUUID(), dimensionId(player.level()), values);
+        var fact = new GameFact(factId, dimensionId(player.level()), System.currentTimeMillis(), values);
+        fact.notifyServer(player.getStringUUID());
+        enqueue(player, fact);
+    }
+
+    void enqueue(ServerPlayer player, GameFact fact) {
         if (!PlayerChannels.canReceive(player, GameFactBatchPacket.TYPE)) {
             return;
         }
         pendingByPlayer
                 .computeIfAbsent(player, ignored -> new ArrayList<>())
-                .add(new GameFact(factId, dimensionId(player.level()), System.currentTimeMillis(), values));
+                .add(fact);
     }
 
     /** End of the server tick: every buffered fact goes out in order, split into bounded packets. */

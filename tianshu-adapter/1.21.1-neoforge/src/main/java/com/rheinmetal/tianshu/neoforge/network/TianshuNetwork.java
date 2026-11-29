@@ -39,7 +39,7 @@ public final class TianshuNetwork {
         // One enqueue keeps a batch atomic with respect to other client work: consumers see the facts in the
         // order the server produced them, not interleaved with another packet.
         registrar.playToClient(GameFactBatchPacket.TYPE, GameFactBatchPacket.STREAM_CODEC, (packet, context) -> {
-            var events = packet.toEvents();
+            var events = packet.toEvents(context.player().getStringUUID());
             if (events.isEmpty()) {
                 return;
             }

@@ -561,7 +561,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             double weight = weights.get(i) == null || weights.get(i) <= 0.0D ? 1.0D : weights.get(i);
             int columnWidth = i == count - 1 ? remainingWidth : Math.max(1, (int) Math.round(remainingWidth * (weight / remainingWeight)));
             restoreForColumn(state, columnX, columnWidth, startY);
-            columnBottomTargetY = maxEndY > startY ? Math.max(startY, maxEndY - SettingsLayoutMetrics.GROUP_GAP) : -1;
+            columnBottomTargetY = maxEndY > startY ? Math.max(startY, maxEndY - SettingsLayoutMetrics.SECTION_GAP) : -1;
             for (SettingsTemplateModel template : safeList(columnTemplates.get(i))) {
                 if (template != null) {
                     renderTemplate(template);

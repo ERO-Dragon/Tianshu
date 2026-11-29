@@ -2,12 +2,16 @@ package com.rheinmetal.tianshu.mc.ui.settings;
 
 import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+
+import org.lwjgl.opengl.GL11;
 
 import java.util.Objects;
 
@@ -30,8 +34,7 @@ public final class SettingsLayerScreen extends Screen {
 
     private final Screen parent;
     private final SettingsLayerModel layer;
-    private final VanillaSettingsLayerRenderer renderer =
-            new VanillaSettingsLayerRenderer(this::addLayerWidget, this::onClose);
+    private VanillaSettingsLayerRenderer renderer;
     private final boolean drawParent;
     private boolean closed;
 
@@ -59,7 +62,10 @@ public final class SettingsLayerScreen extends Screen {
 
     @Override
     protected void init() {
-        closed = false;
+        if (drawParent && (parent.width != width || parent.height != height)) {
+            parent.resize(minecraft, width, height);
+        }
+        renderer = new VanillaSettingsLayerRenderer(this::addLayerWidget, this::onClose);
         renderer.build(layer, font, width, height);
         if (renderer.initialFocus() != null) {
             setInitialFocus(renderer.initialFocus());
@@ -71,7 +77,10 @@ public final class SettingsLayerScreen extends Screen {
         renderer.refresh(layer);
         if (drawParent) {
             // No layer stack here: the page this screen replaced is not drawn by anyone else.
-            parent.render(graphics, mouseX, mouseY, partialTick);
+            parent.render(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE, partialTick);
+            graphics.flush();
+            // Keep the page colour but start the modal with its own depth ordering.
+            RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
         }
         // With a layer stack, the page below is already drawn at a lower depth; drawing it again here would
         // put its text above this panel, so this screen starts with the dim and the panel.
@@ -108,12 +117,19 @@ public final class SettingsLayerScreen extends Screen {
 
     @Override
     public void onClose() {
+        if (closed) return;
         try {
             finishLayer();
         } finally {
-            super.onClose();
-            if (parent instanceof TianshuSettingsScreen settingsScreen) {
-                settingsScreen.requestRebuildCurrentPage();
+            if (minecraft.screen == this) {
+                if (drawParent) {
+                    minecraft.setScreen(parent);
+                } else {
+                    super.onClose();
+                    if (parent instanceof TianshuSettingsScreen settingsScreen) {
+                        settingsScreen.requestRebuildCurrentPage();
+                    }
+                }
             }
         }
     }

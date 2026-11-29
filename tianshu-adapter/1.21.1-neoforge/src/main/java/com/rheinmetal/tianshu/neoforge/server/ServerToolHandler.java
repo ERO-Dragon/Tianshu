@@ -108,11 +108,11 @@ public final class ServerToolHandler {
     }
 
     /** Sends the catalog when a player joins, like the action channel does. */
-    public static void register(IEventBus gameBus, IEventBus modBus) {
+    public static void register(IEventBus gameBus, IEventBus modBus, GameFactCollector facts) {
         ServerToolHandler.modBus = modBus;
         gameBus.addListener(ServerToolHandler::onPlayerLogin);
         gameBus.addListener(ServerToolHandler::onPlayerLogout);
-        gameBus.addListener(ServerToolHandler::onServerStarting);
+        gameBus.addListener((ServerStartingEvent event) -> onServerStarting(event, facts));
         NeoForge.EVENT_BUS.addListener(ServerToolHandler::onLivingDeath);
         gameBus.addListener(ServerToolHandler::onServerStopping);
         gameBus.addListener(ServerToolHandler::onServerStarted);
@@ -131,8 +131,8 @@ public final class ServerToolHandler {
         });
     }
 
-    private static void onServerStarting(ServerStartingEvent event) {
-        SESSION.start(event.getServer(), new com.rheinmetal.tianshu.neoforge.network.NeoForgeCatalogueChannel(),
+    private static void onServerStarting(ServerStartingEvent event, GameFactCollector facts) {
+        SESSION.start(event.getServer(), new com.rheinmetal.tianshu.neoforge.network.NeoForgeCatalogueChannel(), facts::enqueue,
                 registrations -> {
             ActionPlayerFactory actionPlayers = FakePlayer::new;
             // One probe for the whole session: the block side of inspect and transfer must resolve the same store.

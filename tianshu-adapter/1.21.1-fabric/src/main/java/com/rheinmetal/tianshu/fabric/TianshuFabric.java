@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.fabric;
 
+import com.rheinmetal.tianshu.api.game.WorldEventSession;
+import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.api.LogSink;
 import com.rheinmetal.tianshu.api.entity.EntityTypeDeclarations;
 import com.rheinmetal.tianshu.api.entity.EntityTypeSpec;
@@ -86,6 +88,10 @@ public final class TianshuFabric implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
+            var session = WorldEventSession.current(ToolSide.SERVER);
+            if (session != null && session.hasSubscribers()) session.entityUnloaded(entity.getStringUUID());
+        });
         registerDeclaredBodyTypes();
         // Modules are platform-free: the only sane answer to "is it there?" has to come from here.
         TianshuRuntimePorts.register(InstalledMods.class,
@@ -113,10 +119,11 @@ public final class TianshuFabric implements ModInitializer {
         }
         // The optional server component: present on every distribution, listens only to server events, and sends
         // only to a client that registered the channel.
-        new FabricGameFactCollector().register();
+        var facts = new FabricGameFactCollector();
+        facts.register();
         // The action channel's server half: off by default, one switch per action, operator-only, idempotent.
         FabricServerActionConfig.load(net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir());
-        FabricServerToolHandler.register();
+        FabricServerToolHandler.register(facts);
     }
 
     /**
@@ -136,8 +143,12 @@ public final class TianshuFabric implements ModInitializer {
 
     /** The client half of the one channel: receiving what the server component (or an integrated server) sends. */
     private static void registerClientReceivers() {
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
+            var session = WorldEventSession.current(ToolSide.CLIENT);
+            if (session != null && session.hasSubscribers()) session.entityUnloaded(entity.getStringUUID());
+        });
         ClientPlayNetworking.registerGlobalReceiver(GameFactBatchPacket.TYPE, (packet, context) -> {
-            var events = packet.toEvents();
+            var events = packet.toEvents(context.player().getStringUUID());
             if (events.isEmpty()) {
                 return;
             }

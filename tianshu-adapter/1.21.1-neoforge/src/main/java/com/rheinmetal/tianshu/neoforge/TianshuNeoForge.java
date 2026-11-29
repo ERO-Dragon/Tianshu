@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.neoforge;
 
+import com.rheinmetal.tianshu.api.game.WorldEventSession;
+import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.api.LogSink;
 import com.rheinmetal.tianshu.api.entity.EntityTypeDeclarations;
 import com.rheinmetal.tianshu.api.entity.EntityTypeSpec;
@@ -147,9 +149,13 @@ public final class TianshuNeoForge {
         // The collector is registered on both distributions: in single player the integrated server lives in this
         // same process, and "single player takes the same packet path" is a stated requirement. Its listeners only
         // act on {@code ServerPlayer}, so on a client connected to a remote server they simply never fire.
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {
+            var session = WorldEventSession.current(event.getLevel().isClientSide() ? ToolSide.CLIENT : ToolSide.SERVER);
+            if (session != null && session.hasSubscribers()) session.entityUnloaded(event.getEntity().getStringUUID());
+        });
         serverCollector = new GameFactCollector();
         serverCollector.register(NeoForge.EVENT_BUS);
-        com.rheinmetal.tianshu.neoforge.server.ServerToolHandler.register(NeoForge.EVENT_BUS, modEventBus);
+        com.rheinmetal.tianshu.neoforge.server.ServerToolHandler.register(NeoForge.EVENT_BUS, modEventBus, serverCollector);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             NeoForge.EVENT_BUS.addListener(
                     (net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) ->

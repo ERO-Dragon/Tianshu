@@ -242,7 +242,12 @@ public final class FabricGameFactCollector {
      */
     private void send(ServerPlayer player, String factId, Map<String, String> values) {
         if (player == null) return;
-        GameFact.notifyServer(factId, player.getStringUUID(), dimensionId(player.level()), values);
+        var fact = new GameFact(factId, dimensionId(player.level()), System.currentTimeMillis(), values);
+        fact.notifyServer(player.getStringUUID());
+        enqueue(player, fact);
+    }
+
+    void enqueue(ServerPlayer player, GameFact fact) {
         if (player.connection == null) {
             return;
         }
@@ -251,7 +256,7 @@ public final class FabricGameFactCollector {
         }
         pendingByPlayer
                 .computeIfAbsent(player, ignored -> new ArrayList<>())
-                .add(new GameFact(factId, dimensionId(player.level()), System.currentTimeMillis(), values));
+                .add(fact);
     }
 
     /** Sends everything buffered so far and clears the buffer; the batch size cap is why a tick can cost two packets. */

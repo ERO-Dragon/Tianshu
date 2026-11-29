@@ -323,16 +323,21 @@ public final class TianshuSettingsScreen extends Screen {
     }
 
     @Override
+    public void renderBackground(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
+        super.renderBackground(guiGraphics, mouseX, mouseY, partialTick);
+        SettingsScreenLayout layout = pageLayout();
+        chrome.drawFrame(guiGraphics, layout, rightPanelScroll);
+        drawRightPanelDecorationBackgrounds(guiGraphics, layout);
+    }
+
+    @Override
     public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         int contentMouseX = selectionPanel == null ? mouseX : Integer.MIN_VALUE;
         int contentMouseY = selectionPanel == null ? mouseY : Integer.MIN_VALUE;
         clearPointerFocus(contentMouseX, contentMouseY);
         updateActionStates();
-        renderMenuBackground(guiGraphics);
-        SettingsScreenLayout layout = pageLayout();
-        chrome.drawFrame(guiGraphics, layout, rightPanelScroll);
-        drawRightPanelDecorationBackgrounds(guiGraphics, layout);
         super.render(guiGraphics, contentMouseX, contentMouseY, partialTick);
+        SettingsScreenLayout layout = pageLayout();
         renderScrollRegionWidgets(guiGraphics, contentMouseX, contentMouseY, partialTick);
         drawRightPanelDecorationBorders(guiGraphics, layout);
         chrome.drawForeground(guiGraphics, font, width, height, TITLE, LEFT_TITLE, selectedCategory(), statusMessage());
@@ -359,7 +364,8 @@ public final class TianshuSettingsScreen extends Screen {
             }
             armedKeyBinding = null;
         }
-        if (selectionPanel != null && selectionPanel.mouseClicked(mouseX, mouseY)) {
+        if (selectionPanel != null) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) selectionPanel.mouseClicked(mouseX, mouseY);
             return true;
         }
         SettingsScreenLayout layout = pageLayout();
@@ -408,7 +414,7 @@ public final class TianshuSettingsScreen extends Screen {
             armedKeyBinding = null;
         }
         if (selectionPanel != null) {
-            if (keyCode == 256) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
                 selectionPanel = null;
             }
             return true;
@@ -725,7 +731,7 @@ public final class TianshuSettingsScreen extends Screen {
             }
         }
 
-        private boolean mouseClicked(double mouseX, double mouseY) {
+        private void mouseClicked(double mouseX, double mouseY) {
             Font font = Minecraft.getInstance().font;
             int visibleCount = Math.min(MAX_VISIBLE, values.size());
             int titleHeight = font.lineHeight + PADDING * 2;
@@ -733,18 +739,16 @@ public final class TianshuSettingsScreen extends Screen {
             int x = (TianshuSettingsScreen.this.width - WIDTH) / 2;
             int y = (TianshuSettingsScreen.this.height - height) / 2;
             int entryY = y + titleHeight;
-            if (mouseX >= x && mouseX < x + WIDTH && mouseY >= entryY && mouseY < y + height) {
+            if (mouseX >= x && mouseX < x + WIDTH && mouseY >= entryY && mouseY < entryY + visibleCount * ENTRY_HEIGHT) {
                 int idx = (int) ((mouseY - entryY) / ENTRY_HEIGHT) + scrollOffset;
                 if (idx >= 0 && idx < values.size()) {
                     onSelect.accept(values.get(idx));
                 }
-                return true;
+                return;
             }
             if (mouseX < x || mouseX >= x + WIDTH || mouseY < y || mouseY >= y + height) {
                 selectionPanel = null;
-                return true;
             }
-            return true;
         }
 
         private void mouseScrolled(double scrollY) {

@@ -1,7 +1,6 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
-import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.api.game.WorldLocatePort;
 import com.rheinmetal.tianshu.client.tool.BuiltinServerTools;
 import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
@@ -9,6 +8,7 @@ import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import com.rheinmetal.tianshu.mc.host.ServerTicks;
+import com.rheinmetal.tianshu.mc.network.GameFact;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -46,13 +47,22 @@ public final class ServerToolSession {
     private WorldEventSession worldEvents;
 
     public void start(MinecraftServer server, ServerCatalogueChannel catalogue,
-                      Consumer<ServerRegistrations> install) {
+                      BiConsumer<ServerPlayer, GameFact> sendFact, Consumer<ServerRegistrations> install) {
         release();
         this.server = Objects.requireNonNull(server, "server");
         this.catalogue = Objects.requireNonNull(catalogue, "catalogue");
         registrations = new ServerRegistrations();
         try {
-            worldEvents = WorldEventSession.open(ToolSide.SERVER);
+            ServerRegistrations current = registrations;
+            worldEvents = WorldEventSession.openServer((recipient, event) -> {
+                GameFact fact = GameFact.fromEvent(event);
+                server.execute(() -> {
+                    if (registrations == current) {
+                        ServerPlayer player = server.getPlayerList().getPlayer(recipient);
+                        if (player != null) sendFact.accept(player, fact);
+                    }
+                });
+            });
             locate = new WorldLocateSource(server);
             registrations.port(WorldLocatePort.class, locate);
             BuiltinServerTools.forEach(registrations::tool);
@@ -85,6 +95,7 @@ public final class ServerToolSession {
         UUID id = player.getUUID();
         awaitingCatalogue.remove(id);
         catalogued.remove(id);
+        ServerToolDispatch.disconnected(id.toString());
         ToolCatalogPushRegistry.unregister(id.toString());
         // The throttle is keyed by (tool, caller); without this every player who ever called a tool keeps a bucket
         // for the life of the process.

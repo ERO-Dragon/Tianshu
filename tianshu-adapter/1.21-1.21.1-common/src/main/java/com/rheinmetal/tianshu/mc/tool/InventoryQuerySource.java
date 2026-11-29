@@ -24,19 +24,11 @@ public final class InventoryQuerySource implements InventoryQueryPort {
 
     @Override
     public CompletableFuture<InventorySnapshot> read() {
-        CompletableFuture<InventorySnapshot> result = new CompletableFuture<>();
-        Minecraft.getInstance().execute(() -> {
-            try {
-                result.complete(lookup());
-            } catch (RuntimeException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        Minecraft client = Minecraft.getInstance();
+        return CompletableFuture.supplyAsync(() -> snapshot(client.player), client);
     }
 
-    private static InventorySnapshot lookup() {
-        LocalPlayer player = Minecraft.getInstance().player;
+    static InventorySnapshot snapshot(LocalPlayer player) {
         if (player == null) {
             throw new ToolException(ToolError.UNAVAILABLE, "no local player is available");
         }

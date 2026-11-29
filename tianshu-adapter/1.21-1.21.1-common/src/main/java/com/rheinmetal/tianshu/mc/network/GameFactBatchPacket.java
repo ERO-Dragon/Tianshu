@@ -86,7 +86,7 @@ public record GameFactBatchPacket(GameFactBatch batch) implements CustomPacketPa
      * <p>Turning a packet into local events is the loader's job: it owns the thread hop, so it owns the moment
      * the batch becomes visible. Handing back a list keeps that decision out of the wire format.</p>
      */
-    public List<WorldEventPayload> toEvents() {
-        return batch.toWorldEvents();
+    public List<WorldEventPayload> toEvents(String playerId) {
+        return batch.toWorldEvents(playerId);
     }
 }
