@@ -17,7 +17,7 @@
     "tianshu_ferry": "${tianshu_host_version_range_fabric}",
     "tianshu_foundry": ">=1.0.0",
     "tianshu_weaving": ">=${mod_version}",
-    "tianshu_presence": ">=${mod_version}"
+    "tianshu_presence": ">=${tianshu_presence_min_version}"
   },
   "suggests": {
     "tianshu_intake": ">=${mod_version}",

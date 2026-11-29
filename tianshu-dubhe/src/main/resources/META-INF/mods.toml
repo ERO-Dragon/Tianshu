@@ -40,7 +40,7 @@ displayTest="IGNORE_SERVER_VERSION"
 [[dependencies.tianshu_dubhe]]
     modId="tianshu_presence"
     mandatory=true
-    versionRange="[${mod_version},)"
+    versionRange="[${tianshu_presence_min_version},)"
     ordering="NONE"
     side="CLIENT"
 
