@@ -56,18 +56,4 @@ if ((Test-Path $libs) -and -not (Test-Path $adapterLibs)) {
     Write-Host "copied adapter jars to $adapterLibs"
 }
 
-# Every feature worktree is a Gradle build root of its own and reads `libs` from its own directory. The jars
-# are the same file seven times over, so the module worktrees link the entry repo's copy.
-foreach ($name in $featureWorktrees.Keys) {
-    $moduleLibs = Join-Path (Join-Path $workspace $name) 'libs'
-    if ((Test-Path $libs) -and -not (Test-Path $moduleLibs)) {
-        try {
-            New-Item -ItemType Junction -Path $moduleLibs -Target $libs | Out-Null
-        } catch {
-            New-Item -ItemType Directory -Path $moduleLibs | Out-Null
-            Copy-Item (Join-Path $libs '*.jar') $moduleLibs
-        }
-        Write-Host "linked $name/libs to $libs"
-    }
-}
 Write-Host 'workspace ready'

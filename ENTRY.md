@@ -21,13 +21,16 @@
 ..\Tianshu-adapter\    当前 adapter 分支（默认 1.21.1）
 ```
 
-并把本机 `libs/*.jar` 复制到 adapter 工作区，给每个模组 worktree 挂一个指向 `Tianshu\libs` 的 `libs` 目录联接
-（一份二进制，七个构建共用）。
+并把本机 `libs/*.jar` 复制到 adapter 工作区。模组 worktree 不需要自己的 `libs`：构建时 `rootProject`
+是 adapter，`libs` 也从那里取。
 
-每个功能模组一个目录、一个分支。worktree 根是一个**独立的 slice 构建**：`settings.gradle`、`build.gradle`、
-`gradle.properties` 在根上，模组工程在 `<模组>/`（`tianshu-echo/` 里才是 `build.gradle` 与 `src/`）。
-这和 adapter 的形态一致（`Tianshu-adapter/tianshu-adapter/`），也是唯一可行的形态：Gradle 不允许工程和构建根
-共用一个目录，而 `tianshu-testkit`、`tianshu-dubhe` 会按工程路径引用各功能模组。
+每个功能模组一个目录、一个分支。worktree 根上**没有构建文件**：`gradle.properties`、`README.md`、`run.cmd`
+在外层，模组工程在 `<模组>/`（`tianshu-echo/` 里才是 `build.gradle` 与 `src/`），和
+`Tianshu-adapter/tianshu-adapter/` 同构。
+
+这样分层是为了让 IDE 不把模组目录当成 Gradle 工程去导入：只要 worktree 根上有 `settings.gradle`，导入结果就会
+把本模组依赖的 `tianshu-core`、`tianshu-api`、`tianshu-testkit` 一起列在它下面（那些工程在对方 worktree 里，
+磁盘上只有一份，但成排出现很吵）。构建根统一留在 adapter。
 
 这些目录在本地新建时只有本机有分支：先把 `feature/*` 推到远端，别的克隆才能 `setup-workspace`。
 
@@ -56,17 +59,26 @@ cd ..\Tianshu-ferry
 
 ## 构建
 
-每个 worktree 自己就是构建根，命令在它自己的目录里跑（wrapper 用 adapter 那份）：
+构建根只有 `Tianshu-adapter`。模组 worktree 的根上没有 `settings.gradle`，所以 IDE 的 Gradle 窗口里只有
+adapter 一个构建（里面是全部工程），模组目录只用来改代码和提交；不要在模组目录里直接敲 `gradle`，
+那会报 `Project with path ':tianshu-core' could not be found` —— 构建根不在这里。
 
 ```powershell
-cd ..\Tianshu-echo
-..\Tianshu-adapter\gradlew.bat build          # 整个工作区
-..\Tianshu-adapter\gradlew.bat :tianshu-echo:build   # 只这个模组
+# 单个模组
+cd ..\Tianshu-intake
+..\Tianshu-adapter\gradlew.bat :tianshu-intake:build
+..\Tianshu-adapter\gradlew.bat :tianshu-intake:test
+
+# 等价入口，顺带自动切好 adapter 工作区
+.\run.cmd -Task build
+
+# 单个模组的开发客户端：自身 + 硬依赖
+.\run.cmd
+
+# 全量
+cd ..\Tianshu-adapter
+.\gradlew.bat build
 ```
-
-slice 构建只会跑本模组的测试：舟楫的边界门禁要读 adapter 工作区，那属于 `Tianshu-adapter` 的全量构建。
-IDE 直接把 `..\Tianshu-echo` 当 Gradle 工程导入即可，不需要再指向 adapter。
-
 ## 共享层
 
 - 改 `ferry`：`cd ..\Tianshu-ferry`
@@ -91,7 +103,7 @@ IDE 直接把 `..\Tianshu-echo` 当 Gradle 工程导入即可，不需要再指�
 
 - 版本分支：`adapter/1.20` … `adapter/26.3`，只保留 adapter/common；
 - `ferry`：平台层；
-- `feature/<模组>`：每个功能模组一个分支（intake / echo / weaving / dubhe / presence / lab），分支根是该模组的 slice 构建根，模组工程在 `<模组>/`；
+- `feature/<模组>`：每个功能模组一个分支（intake / echo / weaving / dubhe / presence / lab），分支根是模组的工作区（不带构建文件），模组工程在 `<模组>/`；
 - `features`：拆分前的功能模组合集，保留作历史，不再有工作区；
 - `master`：入口脚本，不含源码；
 - `archive/*`：历史归档标签。
