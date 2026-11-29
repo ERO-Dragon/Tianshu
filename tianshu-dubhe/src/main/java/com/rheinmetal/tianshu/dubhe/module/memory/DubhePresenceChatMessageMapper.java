@@ -5,6 +5,8 @@ import com.rheinmetal.tianshu.dubhe.module.recentdialogue.DubheRawTurn;
 import com.rheinmetal.tianshu.presence.payload.PresenceWorldEventPayload;
 
 import java.util.Map;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * Maps a chat line — now one kind of presence world event — into the recent-dialogue history.
@@ -15,12 +17,16 @@ import java.util.Map;
  */
 public final class DubhePresenceChatMessageMapper {
 
-    public DubheRawTurn map(DubheScope scope, PresenceWorldEventPayload payload) {
-        if (payload == null) {
-            return DubheRawTurn.worldEvent(scope, "", "", 0L);
-        }
-        Map<String, String> values = payload.values();
-        String senderId = values.getOrDefault(PresenceWorldEventPayload.VALUE_SENDER_ID, "");
+    public Stream<DubheRawTurn> turns(DubheScope scope, PresenceWorldEventPayload payload) {
+        return IntStream.range(0, payload.occurrences().size()).boxed().flatMap(index -> {
+            var occurrence = payload.occurrences().get(index);
+            return IntStream.range(0, occurrence.count()).mapToObj(repeat ->
+                    turn(scope, payload, occurrence.values(), index, repeat));
+        }).limit(PresenceWorldEventPayload.MAX_WINDOW_ENTRIES);
+    }
+
+    private DubheRawTurn turn(DubheScope scope, PresenceWorldEventPayload payload,
+                              Map<String, String> values, int index, int repeat) {
         String senderName = values.getOrDefault(PresenceWorldEventPayload.VALUE_SENDER_NAME, "");
         String text = values.getOrDefault(PresenceWorldEventPayload.VALUE_TEXT, "");
         return DubheRawTurn.worldEvent(
@@ -28,7 +34,7 @@ public final class DubhePresenceChatMessageMapper {
                 senderName,
                 text,
                 payload.occurredAtMillis(),
-                "presence.chat:" + senderId + ":" + Integer.toUnsignedString(text.hashCode())
+                "presence.chat:" + payload.eventId() + ":" + index + ":" + repeat
         );
     }
 }

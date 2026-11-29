@@ -20,10 +20,10 @@ package com.rheinmetal.tianshu.presence.payload;
  * visible immediately.</p>
  */
 public enum PresenceActivityType {
-    /** The assistant is delivering a reply it already has. */
-    RESPONDING("module.dubhe", 60, true, false),
-    /** The assistant accepted the turn and is working on the reply. */
-    THINKING("module.dubhe", 50, true, false),
+    /** The publishing module is delivering its reply. */
+    RESPONDING("", 60, true, false),
+    /** The publishing module has accepted a turn and is preparing its reply. */
+    THINKING("", 50, true, false),
     /** A module failed for good; the player has to act for it to recover. Any module may report it. */
     ERROR("", 40, true, false),
     /** A module is retrying after a failed start; it recovers on its own. Any module may report it. */

@@ -32,7 +32,6 @@
                 <button class="state-button" data-primary="ERROR" type="button">错误<small>ERROR</small></button>
                 <button class="state-button" data-primary="RECONNECTING" type="button">重连<small>RECONNECTING</small></button>
             </div>
-            <p class="hint">正在听与空闲同级；ERROR / RECONNECTING 复用 TASK / LOADING 的视觉，只有状态文字不同。</p>
         </section>
 
         <section class="card">
@@ -42,13 +41,14 @@
         </section>
 
         <section class="card">
-            <h2>视觉</h2>
+            <h2>图标款式</h2>
             <div class="radio-row">
-                <label class="radio"><input type="radio" name="preset" value="PRESET_ONE" checked> 预设一</label>
-                <label class="radio"><input type="radio" name="preset" value="PRESET_TWO"> 预设二</label>
+                <label class="radio"><input type="radio" name="preset" value="PRESET_THREE"> <span></span></label>
+                <label class="radio"><input type="radio" name="preset" value="PRESET_FOUR" checked> <span></span></label>
+                <label class="radio"><input type="radio" name="preset" value="PRESET_FIVE"> <span></span></label>
             </div>
             <label class="check"><input id="shader-enabled" type="checkbox" checked> 着色器层（关闭 = 图标不绘制）</label>
-            <p class="hint">着色器源码与游戏内 <code>.fsh</code> 逐字一致，只由页面补 GLSL ES 头。</p>
+            <p class="hint">三种款式都沿用游戏里的六点加载动画。</p>
         </section>
 
         <section class="card">
@@ -80,9 +80,11 @@
                     <option value="star" selected>星形（占位）</option>
                     <option value="moon">月牙（占位）</option>
                     <option value="note">音符（占位）</option>
+                    <option value="tile">实心方形（占位）</option>
                     <option value="bubble">气泡（占位）</option>
                 </select>
             </label>
+            <label class="check"><input id="partner-pinned" type="checkbox"> 租约结束后保留默认伙伴</label>
             <label class="slider">租约 <output id="lease-value">8.0</output> s
                 <input id="lease" type="range" min="2" max="20" step="0.5" value="8">
             </label>
@@ -182,22 +184,29 @@
     "RECONNECTING",
     "ERROR"
   ],
+  "partnerStates": [
+    "IDLE",
+    "LISTENING",
+    "THINKING",
+    "RESPONDING"
+  ],
   "visualStates": [
     "IDLE",
-    "LOADING",
-    "TASK",
-    "CHAT",
-    "CHAT_THINKING",
-    "LISTENING"
+    "LISTENING",
+    "THINKING",
+    "RESPONDING",
+    "ERROR",
+    "RECONNECTING",
+    "LOADING"
   ],
   "visualStateOf": {
-    "ERROR": "TASK",
+    "ERROR": "ERROR",
     "IDLE": "IDLE",
     "LISTENING": "LISTENING",
     "LOADING": "LOADING",
-    "RECONNECTING": "LOADING",
-    "RESPONDING": "CHAT",
-    "THINKING": "CHAT_THINKING"
+    "RECONNECTING": "RECONNECTING",
+    "RESPONDING": "RESPONDING",
+    "THINKING": "THINKING"
   },
   "visualParameters": {
     "IDLE": {
@@ -207,40 +216,47 @@
       "pulse": 0.0,
       "loadingBlend": 0.0
     },
-    "LOADING": {
-      "intensity": 0.7,
-      "speed": 0.7,
-      "convergence": 0.15,
-      "pulse": 0.0,
-      "loadingBlend": 1.0
-    },
-    "TASK": {
-      "intensity": 0.78,
-      "speed": 0.9,
-      "convergence": 0.35,
-      "pulse": 0.0,
-      "loadingBlend": 0.0
-    },
-    "CHAT": {
-      "intensity": 0.28,
-      "speed": 0.9,
-      "convergence": 0.34,
-      "pulse": 0.0,
-      "loadingBlend": 0.0
-    },
-    "CHAT_THINKING": {
-      "intensity": 0.66,
-      "speed": 0.52,
-      "convergence": 0.34,
-      "pulse": 0.0,
-      "loadingBlend": 0.0
-    },
     "LISTENING": {
       "intensity": 0.28,
       "speed": 0.24,
       "convergence": 0.15,
       "pulse": 1.0,
       "loadingBlend": 0.0
+    },
+    "THINKING": {
+      "intensity": 0.66,
+      "speed": 0.52,
+      "convergence": 0.34,
+      "pulse": 0.0,
+      "loadingBlend": 0.0
+    },
+    "RESPONDING": {
+      "intensity": 0.28,
+      "speed": 0.9,
+      "convergence": 0.34,
+      "pulse": 0.0,
+      "loadingBlend": 0.0
+    },
+    "ERROR": {
+      "intensity": 0.78,
+      "speed": 0.9,
+      "convergence": 0.35,
+      "pulse": 0.0,
+      "loadingBlend": 0.0
+    },
+    "RECONNECTING": {
+      "intensity": 0.7,
+      "speed": 0.7,
+      "convergence": 0.15,
+      "pulse": 0.0,
+      "loadingBlend": 0.0
+    },
+    "LOADING": {
+      "intensity": 0.7,
+      "speed": 0.7,
+      "convergence": 0.15,
+      "pulse": 0.0,
+      "loadingBlend": 1.0
     }
   },
   "texts": {
@@ -251,7 +267,12 @@
       "responding": "正在回复",
       "error": "天枢启动失败：请检查 API Key、服务地址或向量模型文件",
       "reconnecting": "云端 LLM 未就绪，正在重连…",
-      "listening": "正在听你说"
+      "listening": "正在听你说",
+      "styles": {
+        "PRESET_THREE": "千相",
+        "PRESET_FOUR": "琉光",
+        "PRESET_FIVE": "弦歌"
+      }
     },
     "en_us": {
       "idle": "",
@@ -260,7 +281,12 @@
       "responding": "Responding",
       "error": "Tianshu failed to start: check the API key, the service address, or the vector model file",
       "reconnecting": "Cloud LLM is not ready; reconnecting…",
-      "listening": "Listening"
+      "listening": "Listening",
+      "styles": {
+        "PRESET_THREE": "Shifting Forms",
+        "PRESET_FOUR": "Aurora Glass",
+        "PRESET_FIVE": "Singing Strings"
+      }
     }
   },
   "constants": {
@@ -275,14 +301,19 @@
       "EXPERIENCE_LEVEL_GAP": 5.0,
       "EXPERIENCE_LEVEL_TOP_OFFSET": 35.0
     },
-    "PresenceHudShapes": {
-      "RING_SEGMENTS": 64,
-      "RING_SEGMENT_LIMIT": 512
-    },
     "PresenceIconElementController": {
       "ELEMENT_ID": "presence.icon",
-      "LOADING_TRANSITION_MILLIS": 1500,
-      "TRANSITION_MILLIS": 1000
+      "LOADING_TRANSITION_MILLIS": 900,
+      "TRANSITION_MILLIS": 480
+    },
+    "PresenceIconElementRenderer": {
+      "BADGE_SHIFT_X": 0.06,
+      "BADGE_SHIFT_Y": 0.04,
+      "BADGE_SHRINK": 0.12,
+      "BADGE_SIZE": 0.39,
+      "BADGE_X": 0.27,
+      "BADGE_Y": 0.18,
+      "WAVE_BADGE_Y": 0.085
     },
     "PresenceStatusTextElementRenderer": {
       "ACTIVE_ACCENT": -794299393,
@@ -294,6 +325,7 @@
       "TEXT_COLOR": -1378305
     },
     "PresencePartnerIconRenderer": {
+      "BACKING_COLOR": -787409118,
       "CROSSFADE_MILLIS": 260,
       "ENTER_MILLIS": 320,
       "ENTER_MIN_SCALE": 0.55,
@@ -301,16 +333,17 @@
       "EXIT_MILLIS": 320,
       "EXIT_MIN_SCALE": 0.55,
       "EXIT_SPIN_RADIANS": 3.1415927,
-      "ICON_SCALE": 0.55,
+      "ICON_SCALE": 0.78,
       "RING_COLOR": -1378305,
       "RING_GROW_MILLIS": 220,
       "RING_OPACITY": 0.85,
       "RING_RADIUS_SCALE": 0.52,
-      "RING_RENEW_THRESHOLD": 0.02,
       "RING_THICKNESS_SCALE": 0.05,
-      "START_ANGLE": -1.5707964,
       "WOBBLE_AMPLITUDE_RADIANS": 0.26,
       "WOBBLE_PERIOD_MILLIS": 2800.0
+    },
+    "PresencePartnerStore": {
+      "LEASE_GRACE_MILLIS": 1000
     }
   }
 }
@@ -331,28 +364,524 @@ void main() {
     texCoord0 = UV0;
 }
 </script>
-<script type="x-shader/x-fragment" id="shader-presence-preset-one-fsh">
+<script type="x-shader/x-fragment" id="shader-presence-preset-three-fsh">
 #version 150
-
-// Preset one: the fluid bubble from the reference shader. The whole icon - the iridescent shell, the turbulent
-// interior and the bright core - is evaluated per fragment. The HUD uniforms only bias the reference: Speed scales
-// time, Convergence shrinks the bubble, Intensity brightens it, State rotates the palette a little, Pulse adds the
-// listening ripple and Task adds the background-work dot.
 uniform float Time;
 uniform float Intensity;
 uniform float Speed;
 uniform float Convergence;
-uniform float Pulse;
+uniform vec3 ShapeA;
+uniform vec3 ShapeB;
 uniform float Opacity;
 uniform float Morph;
-uniform float State;
 uniform float Task;
 
 in vec2 texCoord0;
 out vec4 fragColor;
 
-const float TAU = 6.28318530718;
 const float HANDOFF_DOT = 0.085;
+vec4 over(vec4 top, vec4 bottom) {
+    float alpha = top.a + bottom.a * (1.0 - top.a);
+    if (alpha <= 0.0001) {
+        return vec4(0.0);
+    }
+    vec3 rgb = (top.rgb * top.a + bottom.rgb * bottom.a * (1.0 - top.a)) / alpha;
+    return vec4(rgb, alpha);
+}
+
+vec4 overlay(vec4 base, vec2 q, float t) {
+    if (Task > 0.5) {
+        float blink = 0.55 + 0.45 * sin(t * 6.0);
+        float aa = fwidth(length(q)) + 0.002;
+        vec2 offset = vec2(0.66, -0.66);
+        float halo = 1.0 - smoothstep(0.115, 0.115 + aa, length(q - offset));
+        float dot = 1.0 - smoothstep(0.085, 0.085 + aa, length(q - offset));
+        base = over(vec4(vec3(0.02, 0.04, 0.06), 0.35 * halo * Opacity), base);
+        base = over(vec4(vec3(1.0), (0.85 + 0.15 * blink) * dot * Opacity), base);
+    }
+    return base;
+}
+
+// ---- loading entrance (owned by the preset, not a second program) ----
+const float LOAD_TAU = 6.28318530718;
+const int LOAD_N = 6;
+const float LOAD_SMOOTH_K = 0.08;
+const float LOAD_INTENSITY = 0.0025;
+const float LOAD_FALLOFF_P = 1.35;
+const float LOAD_FADE_START = 0.02;
+const float LOAD_FADE_END = 0.56;
+const float LOAD_ABERR = 0.005;
+const vec3 LOAD_SPECTRAL = vec3(0.0, 0.5, 1.0) * LOAD_ABERR;
+const float LOAD_HUE_SPEED = 0.06;
+const float LOAD_COLOR_K = 0.5;
+const float LOAD_SAT = 0.01;
+const float LOAD_HUE_SPAN = 0.667;
+const float LOAD_MERGE_PERIOD = 6.0;
+const float LOAD_STAGGER = 0.33;
+const float LOAD_HOLD = 0.0;
+const float LOAD_W = 4.6;
+const float LOAD_L = 3.2;
+const float LOAD_PIERCE = 0.12;
+const float LOAD_RECOIL = 0.035;
+const float LOAD_REC_LAG = 0.11;
+const float LOAD_DOT_RADIUS = 0.035;
+
+float loadHash11(float n) {
+    return fract(sin(n * 127.1 + 311.7) * 43758.5453);
+}
+
+float loadSettleWL(float tau, float w, float l) {
+    if (tau <= 0.0) {
+        return 0.0;
+    }
+    return 1.0 - exp(-l * tau) * cos(w * tau);
+}
+
+float loadSettle(float tau) {
+    return loadSettleWL(tau, LOAD_W, LOAD_L);
+}
+
+float loadSmin(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+vec3 loadHue2rgb(float h) {
+    h = fract(h);
+    float r = clamp(abs(h * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+    float g = clamp(2.0 - abs(h * 6.0 - 2.0), 0.0, 1.0);
+    float b = clamp(2.0 - abs(h * 6.0 - 4.0), 0.0, 1.0);
+    return vec3(r, g, b);
+}
+
+float loadDotR(float fi, float seed, float t) {
+    return 0.036
+            + 0.010 * sin(t * 1.3 + seed * LOAD_TAU)
+            + 0.005 * sin(t * 2.4 + fi * 1.3);
+}
+
+float loadDotSD(vec2 p, vec2 pos, float r, float t, float fi, float shapeDamp) {
+    vec2 d = p - pos;
+    float sq = 0.075 * (0.5 + 0.5 * sin(t * 0.9 + fi * 2.0)) * shapeDamp;
+    float ca = cos(t * 0.35 + fi);
+    float sa = sin(t * 0.35 + fi);
+    d = mat2(ca, -sa, sa, ca) * d;
+    d *= vec2(1.0 + sq, 1.0 - sq);
+    return length(d) - r;
+}
+
+vec3 loadScene(vec2 p, float t, float spread) {
+    float spreadAmount = clamp(spread, 0.0, 1.0);
+    float dotness = 1.0 - spreadAmount;
+    float merge = max(0.001, LOAD_SMOOTH_K * spreadAmount);
+    float k = floor(t / LOAD_MERGE_PERIOD);
+    float u = fract(t / LOAD_MERGE_PERIOD);
+    float te = u * LOAD_MERGE_PERIOD;
+
+    vec3 total3 = vec3(1e5);
+    vec3 cAcc = vec3(0.0);
+    float wAcc = 1e-6;
+
+    for (int i = 0; i < LOAD_N; i++) {
+        float fi = float(i);
+        float seed = loadHash11(fi);
+
+        float ang = fi / float(LOAD_N) * LOAD_TAU + t * 0.35;
+        vec2 dir = vec2(cos(ang), sin(ang));
+
+        float R = 0.17
+                + 0.010 * sin(t * 1.0)
+                + 0.007 * sin(t * 1.3 + seed * LOAD_TAU);
+
+        float pairId = mod(fi, 3.0);
+        float moverLow = mod(k + pairId, 2.0);
+        float isMover = (fi < 2.5) ? step(moverLow, 0.5) : step(0.5, moverLow);
+
+        float goStart = pairId * LOAD_STAGGER;
+        float retStart = 3.0 * LOAD_STAGGER + LOAD_HOLD + pairId * LOAD_STAGGER;
+
+        float m = (loadSettle(te - goStart) - loadSettle(te - retStart)) * isMover;
+        float rec = (loadSettle(te - goStart - LOAD_REC_LAG) - loadSettle(te - retStart - LOAD_REC_LAG))
+                * (1.0 - isMover);
+
+        float rSelf = loadDotR(fi, seed, t);
+        float fj = mod(fi + 3.0, 6.0);
+        float rPart = loadDotR(fj, loadHash11(fj), t);
+
+        float deep = -(R + LOAD_RECOIL) - LOAD_PIERCE * rPart;
+        float radial = mix(R, deep, m) + LOAD_RECOIL * rec;
+        vec2 pos = radial * dir * spreadAmount;
+        rSelf = mix(LOAD_DOT_RADIUS, rSelf, spreadAmount);
+
+        float sdR = loadDotSD(p - LOAD_SPECTRAL.r * dir, pos, rSelf, t, fi, spreadAmount);
+        float sdG = loadDotSD(p - LOAD_SPECTRAL.g * dir, pos, rSelf, t, fi, spreadAmount);
+        float sdB = loadDotSD(p - LOAD_SPECTRAL.b * dir, pos, rSelf, t, fi, spreadAmount);
+        total3 = vec3(
+                loadSmin(total3.r, sdR, merge),
+                loadSmin(total3.g, sdG, merge),
+                loadSmin(total3.b, sdB, merge));
+
+        float hue = fract(fi / float(LOAD_N) + t * LOAD_HUE_SPEED) * LOAD_HUE_SPAN;
+        vec3 dotColor = mix(vec3(1.0), loadHue2rgb(hue), LOAD_SAT);
+        float w = exp(-sdG * LOAD_COLOR_K);
+        cAcc += w * dotColor;
+        wAcc += w;
+    }
+
+    vec3 sd3 = max(total3, vec3(0.0)) + 1e-4;
+    vec3 core3 = clamp(LOAD_INTENSITY / pow(sd3, vec3(LOAD_FALLOFF_P)), 0.0, 1.0);
+    float fadeStart = mix(LOAD_FADE_START, 0.0, dotness);
+    float fadeEnd = mix(LOAD_FADE_END, 0.015, dotness);
+    vec3 edge3 = 1.0 - smoothstep(vec3(fadeStart), vec3(fadeEnd), sd3);
+
+    return core3 * edge3 * (cAcc / wAcc);
+}
+
+vec4 loadingColorAt(vec2 q, float morph) {
+    float loadingT = Time * (0.75 + Speed * 0.4);
+    float loadingSpread = smoothstep(0.5, 1.0, morph);
+    vec2 loadingPoint = q * (0.50 + Convergence * 0.2);
+    loadingPoint /= 1.0 + 0.03 * sin(loadingT);
+    vec3 loadingColor = loadScene(loadingPoint, loadingT, loadingSpread);
+    loadingColor *= 1.0 + 0.05 * sin(loadingT + 1.0);
+    loadingColor = pow(loadingColor, vec3(1.0 / 1.2));
+    loadingColor = min(loadingColor, vec3(1.0));
+    loadingColor *= 0.9 + 0.35 * Intensity;
+    float loadingAlpha = clamp(dot(loadingColor, vec3(0.299, 0.587, 0.114)) * 1.8, 0.0, 1.0) * Opacity;
+    return vec4(loadingColor, loadingAlpha);
+}
+
+vec2 turn(vec2 p, float angle) {
+    float c = cos(angle), s = sin(angle);
+    return mat2(c, s, -s, c) * p;
+}
+
+// Shade the fused contour with a translucent interior and a narrow reflective lip.
+vec4 glass(float edge, vec3 ink, vec2 p, float aa) {
+    float coverage = 1.0 - smoothstep(-aa, aa, edge);
+    float rim = 1.0 - smoothstep(0.0, max(0.095, 2.0 * aa), abs(edge + aa));
+    float light = clamp(0.58 - 0.55 * p.y - 0.35 * p.x, 0.0, 1.0);
+    float reflection = exp(-14.0 * abs(p.y + 0.40 * p.x + 0.18));
+    float bodyAlpha = coverage * clamp(0.36 + 0.52 * rim + 0.20 * reflection, 0.0, 1.0);
+    float halo = (1.0 - coverage) * 0.13 * exp(-23.0 * max(edge, 0.0));
+    vec3 body = mix(ink, vec3(0.96, 0.99, 1.0), 0.13 * light + 0.60 * rim * light + 0.24 * reflection);
+    return vec4(body * bodyAlpha + ink * halo, bodyAlpha + halo);
+}
+
+vec4 quietPearl(vec2 p, float t) {
+    float radius = 0.32 + 0.022 * sin(t * 1.25);
+    return vec4(vec3(0.34, 0.69, 0.80), length(p) - radius);
+}
+
+vec4 listening(vec2 p, float t) {
+    float breath = 0.5 + 0.5 * sin(t * 2.3);
+    // A floating receiver above two cupped wavefronts. The open top reads at HUD scale.
+    vec2 wave = p + vec2(0.0, 0.22);
+    float radius = 0.64 - 0.065 * breath;
+    float r = length(wave);
+    float arcs = min(abs(r - radius) - 0.052, abs(r - radius * 0.56) - 0.045);
+    arcs = max(arcs, 0.27 * abs(wave.x) - wave.y);
+    float core = length(wave) - (0.135 + 0.028 * breath);
+    return vec4(0.10, 0.90, 0.73, min(core, arcs));
+}
+
+// Perspective around each ring's diameter. A bead traces its orbit through the turn.
+float orbit(vec2 p, float radius, float tilt, float phase) {
+    float projection = cos(tilt);
+    vec2 axes = radius * vec2(1.0, max(abs(projection), 0.13));
+    vec2 scaled = p / axes;
+    float radial = length(scaled);
+    float edge = (radial - 1.0) * radial / max(length(scaled / axes), 0.001);
+    if (radial < 0.01) edge = -axes.y;
+    float ribbon = abs(edge) - 0.044;
+    vec2 bead = radius * vec2(cos(phase), sin(phase) * projection);
+    return min(ribbon, length(p - bead) - (0.069 + 0.018 * sin(phase) * sin(tilt)));
+}
+
+vec4 thinking(vec2 p, float t) {
+    vec2 a = turn(p, 0.48 + 0.16 * sin(t * 0.77));
+    vec2 b = turn(p, -0.93 + 0.21 * cos(t * 0.61));
+    float outer = orbit(a, 0.66, 1.22 + 0.68 * sin(t * 1.65), t * 2.35);
+    float inner = orbit(b, 0.48, 1.05 + 0.75 * cos(t * 2.05), -t * 2.85 + 1.4);
+    float core = length(p) - (0.093 + 0.012 * sin(t * 2.1));
+    vec3 ink = mix(vec3(0.57, 0.36, 0.96), vec3(0.35, 0.79, 1.0),
+                   smoothstep(-0.08, 0.08, outer - inner));
+    return vec4(ink, min(core, min(outer, inner)));
+}
+
+vec4 replying(vec2 p, float t) {
+    float distanceToEdge = 2.0;
+    for (int i = -2; i <= 2; ++i) {
+        float lane = float(i);
+        float accent = 0.5 + 0.5 * sin(t * 5.1 - lane * 1.25);
+        float height = (0.19 + 0.32 * accent) * (1.0 - 0.24 * abs(lane));
+        vec2 bar = vec2(p.x - lane * 0.25, max(0.0, abs(p.y) - height));
+        distanceToEdge = min(distanceToEdge, length(bar) - 0.079);
+    }
+    float light = 0.5 + 0.5 * sin(t * 5.1 - p.x * 5.0);
+    vec3 ink = mix(vec3(1.0, 0.47, 0.24), vec3(1.0, 0.83, 0.38), light);
+    return vec4(ink, distanceToEdge);
+}
+
+vec4 fractured(vec2 p, float t) {
+    // The fault stays visible even when the slow aftershock is at rest.
+    float side = p.x - 0.38 * p.y;
+    float gap = 0.082 + 0.025 * pow(0.5 + 0.5 * cos(t * 2.2), 4.0);
+    vec2 offset = vec2(gap, -0.075);
+    vec2 a = abs(p - offset), b = abs(p + offset);
+    float right = max((a.x + a.y - 0.58) * 0.7071, gap - side);
+    float left = max((b.x + b.y - 0.58) * 0.7071, gap + side);
+    return vec4(0.98, 0.16, 0.27, min(left, right));
+}
+
+vec4 reconnecting(vec2 p, float t) {
+    // Open ends repeatedly approach one another. The travelling spark spans the channel.
+    float seek = 0.5 + 0.5 * cos(t * 2.2);
+    float gap = 0.15 + 0.12 * seek;
+    vec2 arc = vec2(abs(p.x) - gap, p.y);
+    float brackets = max(abs(length(arc) - 0.43) - 0.055, 0.12 - arc.x);
+    vec2 spark = p - vec2((gap + 0.10) * sin(t * 2.2), 0.0);
+    return vec4(0.23, 0.57, 1.0, min(brackets, length(spark) - 0.078));
+}
+
+// Each sample carries its pigment in rgb and its signed edge distance in w.
+// The same weight vector survives a retarget, including any partially fused shapes.
+vec4 shapeField(vec2 p) {
+    vec4 field = vec4(0.0);
+    if (ShapeA.x > 0.0) field += ShapeA.x * quietPearl(p, Time);
+    if (ShapeA.y > 0.0) field += ShapeA.y * listening(p, Time);
+    if (ShapeA.z > 0.0) field += ShapeA.z * thinking(p, Time);
+    if (ShapeB.x > 0.0) field += ShapeB.x * replying(p, Time);
+    if (ShapeB.y > 0.0) field += ShapeB.y * fractured(p, Time);
+    if (ShapeB.z > 0.0) field += ShapeB.z * reconnecting(p, Time);
+
+    // Allow thin, separated strokes to join before opening into the destination outline.
+    // Zero at every settled state, continuous when a third state interrupts the morph.
+    float purity = dot(ShapeA, ShapeA) + dot(ShapeB, ShapeB);
+    field.w -= 0.22 * (1.0 - purity);
+    return field;
+}
+
+void main() {
+    vec2 q = texCoord0 * 2.0 - 1.0;
+    float morph = clamp(Morph, 0.0, 1.0);
+    vec4 color;
+    if (morph >= 0.5) {
+        color = loadingColorAt(q, morph);
+    } else {
+        float collapse = smoothstep(0.0, 0.5, morph);
+        float scale = mix(1.0, HANDOFF_DOT / 0.6, collapse);
+        vec2 p = q / scale;
+        vec4 field = shapeField(p);
+        float edge = mix(field.w, length(p) - 0.6, collapse);
+        float aa = max(0.002, fwidth(p.x) * 0.55);
+        vec3 ink = mix(field.rgb, vec3(1.0), collapse);
+        vec4 layer = glass(edge, ink, p, aa);
+        vec2 highlight = p + vec2(0.105, 0.12);
+        float glint = ShapeA.x * (1.0 - collapse) * exp(-64.0 * dot(highlight, highlight));
+        layer.rgb = mix(layer.rgb, layer.aaa, 0.75 * glint);
+        color = vec4(layer.rgb / max(layer.a, 0.0001), layer.a * Opacity);
+
+        // Apply the loading dot's luminous finish to this same contour. At the handoff
+        // the radial remap becomes the identity, including the six-dot shader's soft edge.
+        if (morph > 0.35) {
+            float radius = max(0.0, HANDOFF_DOT + scale * edge);
+            vec2 radial = q / max(length(q), 0.00001);
+            vec4 finish = loadingColorAt(radial * radius, 0.5);
+            color = mix(color, finish, smoothstep(0.35, 0.5, morph));
+        }
+    }
+    fragColor = overlay(color, q, Time * (0.65 + Speed * 0.35));
+}
+</script>
+<script type="x-shader/x-fragment" id="shader-presence-preset-four-fsh">
+#version 150
+uniform float Time;
+uniform float Intensity;
+uniform float Speed;
+uniform float Convergence;
+uniform vec3 ShapeA;
+uniform vec3 ShapeB;
+uniform float Opacity;
+uniform float Morph;
+uniform float Task;
+
+in vec2 texCoord0;
+out vec4 fragColor;
+
+const float HANDOFF_DOT = 0.085;
+vec4 over(vec4 top, vec4 bottom) {
+    float alpha = top.a + bottom.a * (1.0 - top.a);
+    if (alpha <= 0.0001) {
+        return vec4(0.0);
+    }
+    vec3 rgb = (top.rgb * top.a + bottom.rgb * bottom.a * (1.0 - top.a)) / alpha;
+    return vec4(rgb, alpha);
+}
+
+vec4 overlay(vec4 base, vec2 q, float t) {
+    if (Task > 0.5) {
+        float blink = 0.55 + 0.45 * sin(t * 6.0);
+        float aa = fwidth(length(q)) + 0.002;
+        vec2 offset = vec2(0.66, -0.66);
+        float halo = 1.0 - smoothstep(0.115, 0.115 + aa, length(q - offset));
+        float dot = 1.0 - smoothstep(0.085, 0.085 + aa, length(q - offset));
+        base = over(vec4(vec3(0.02, 0.04, 0.06), 0.35 * halo * Opacity), base);
+        base = over(vec4(vec3(1.0), (0.85 + 0.15 * blink) * dot * Opacity), base);
+    }
+    return base;
+}
+
+// ---- loading entrance (owned by the preset, not a second program) ----
+const float LOAD_TAU = 6.28318530718;
+const int LOAD_N = 6;
+const float LOAD_SMOOTH_K = 0.08;
+const float LOAD_INTENSITY = 0.0025;
+const float LOAD_FALLOFF_P = 1.35;
+const float LOAD_FADE_START = 0.02;
+const float LOAD_FADE_END = 0.56;
+const float LOAD_ABERR = 0.005;
+const vec3 LOAD_SPECTRAL = vec3(0.0, 0.5, 1.0) * LOAD_ABERR;
+const float LOAD_HUE_SPEED = 0.06;
+const float LOAD_COLOR_K = 0.5;
+const float LOAD_SAT = 0.01;
+const float LOAD_HUE_SPAN = 0.667;
+const float LOAD_MERGE_PERIOD = 6.0;
+const float LOAD_STAGGER = 0.33;
+const float LOAD_HOLD = 0.0;
+const float LOAD_W = 4.6;
+const float LOAD_L = 3.2;
+const float LOAD_PIERCE = 0.12;
+const float LOAD_RECOIL = 0.035;
+const float LOAD_REC_LAG = 0.11;
+const float LOAD_DOT_RADIUS = 0.035;
+
+float loadHash11(float n) {
+    return fract(sin(n * 127.1 + 311.7) * 43758.5453);
+}
+
+float loadSettleWL(float tau, float w, float l) {
+    if (tau <= 0.0) {
+        return 0.0;
+    }
+    return 1.0 - exp(-l * tau) * cos(w * tau);
+}
+
+float loadSettle(float tau) {
+    return loadSettleWL(tau, LOAD_W, LOAD_L);
+}
+
+float loadSmin(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+vec3 loadHue2rgb(float h) {
+    h = fract(h);
+    float r = clamp(abs(h * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+    float g = clamp(2.0 - abs(h * 6.0 - 2.0), 0.0, 1.0);
+    float b = clamp(2.0 - abs(h * 6.0 - 4.0), 0.0, 1.0);
+    return vec3(r, g, b);
+}
+
+float loadDotR(float fi, float seed, float t) {
+    return 0.036
+            + 0.010 * sin(t * 1.3 + seed * LOAD_TAU)
+            + 0.005 * sin(t * 2.4 + fi * 1.3);
+}
+
+float loadDotSD(vec2 p, vec2 pos, float r, float t, float fi, float shapeDamp) {
+    vec2 d = p - pos;
+    float sq = 0.075 * (0.5 + 0.5 * sin(t * 0.9 + fi * 2.0)) * shapeDamp;
+    float ca = cos(t * 0.35 + fi);
+    float sa = sin(t * 0.35 + fi);
+    d = mat2(ca, -sa, sa, ca) * d;
+    d *= vec2(1.0 + sq, 1.0 - sq);
+    return length(d) - r;
+}
+
+vec3 loadScene(vec2 p, float t, float spread) {
+    float spreadAmount = clamp(spread, 0.0, 1.0);
+    float dotness = 1.0 - spreadAmount;
+    float merge = max(0.001, LOAD_SMOOTH_K * spreadAmount);
+    float k = floor(t / LOAD_MERGE_PERIOD);
+    float u = fract(t / LOAD_MERGE_PERIOD);
+    float te = u * LOAD_MERGE_PERIOD;
+
+    vec3 total3 = vec3(1e5);
+    vec3 cAcc = vec3(0.0);
+    float wAcc = 1e-6;
+
+    for (int i = 0; i < LOAD_N; i++) {
+        float fi = float(i);
+        float seed = loadHash11(fi);
+
+        float ang = fi / float(LOAD_N) * LOAD_TAU + t * 0.35;
+        vec2 dir = vec2(cos(ang), sin(ang));
+
+        float R = 0.17
+                + 0.010 * sin(t * 1.0)
+                + 0.007 * sin(t * 1.3 + seed * LOAD_TAU);
+
+        float pairId = mod(fi, 3.0);
+        float moverLow = mod(k + pairId, 2.0);
+        float isMover = (fi < 2.5) ? step(moverLow, 0.5) : step(0.5, moverLow);
+
+        float goStart = pairId * LOAD_STAGGER;
+        float retStart = 3.0 * LOAD_STAGGER + LOAD_HOLD + pairId * LOAD_STAGGER;
+
+        float m = (loadSettle(te - goStart) - loadSettle(te - retStart)) * isMover;
+        float rec = (loadSettle(te - goStart - LOAD_REC_LAG) - loadSettle(te - retStart - LOAD_REC_LAG))
+                * (1.0 - isMover);
+
+        float rSelf = loadDotR(fi, seed, t);
+        float fj = mod(fi + 3.0, 6.0);
+        float rPart = loadDotR(fj, loadHash11(fj), t);
+
+        float deep = -(R + LOAD_RECOIL) - LOAD_PIERCE * rPart;
+        float radial = mix(R, deep, m) + LOAD_RECOIL * rec;
+        vec2 pos = radial * dir * spreadAmount;
+        rSelf = mix(LOAD_DOT_RADIUS, rSelf, spreadAmount);
+
+        float sdR = loadDotSD(p - LOAD_SPECTRAL.r * dir, pos, rSelf, t, fi, spreadAmount);
+        float sdG = loadDotSD(p - LOAD_SPECTRAL.g * dir, pos, rSelf, t, fi, spreadAmount);
+        float sdB = loadDotSD(p - LOAD_SPECTRAL.b * dir, pos, rSelf, t, fi, spreadAmount);
+        total3 = vec3(
+                loadSmin(total3.r, sdR, merge),
+                loadSmin(total3.g, sdG, merge),
+                loadSmin(total3.b, sdB, merge));
+
+        float hue = fract(fi / float(LOAD_N) + t * LOAD_HUE_SPEED) * LOAD_HUE_SPAN;
+        vec3 dotColor = mix(vec3(1.0), loadHue2rgb(hue), LOAD_SAT);
+        float w = exp(-sdG * LOAD_COLOR_K);
+        cAcc += w * dotColor;
+        wAcc += w;
+    }
+
+    vec3 sd3 = max(total3, vec3(0.0)) + 1e-4;
+    vec3 core3 = clamp(LOAD_INTENSITY / pow(sd3, vec3(LOAD_FALLOFF_P)), 0.0, 1.0);
+    float fadeStart = mix(LOAD_FADE_START, 0.0, dotness);
+    float fadeEnd = mix(LOAD_FADE_END, 0.015, dotness);
+    vec3 edge3 = 1.0 - smoothstep(vec3(fadeStart), vec3(fadeEnd), sd3);
+
+    return core3 * edge3 * (cAcc / wAcc);
+}
+
+vec4 loadingColorAt(vec2 q, float morph) {
+    float loadingT = Time * (0.75 + Speed * 0.4);
+    float loadingSpread = smoothstep(0.5, 1.0, morph);
+    vec2 loadingPoint = q * (0.50 + Convergence * 0.2);
+    loadingPoint /= 1.0 + 0.03 * sin(loadingT);
+    vec3 loadingColor = loadScene(loadingPoint, loadingT, loadingSpread);
+    loadingColor *= 1.0 + 0.05 * sin(loadingT + 1.0);
+    loadingColor = pow(loadingColor, vec3(1.0 / 1.2));
+    loadingColor = min(loadingColor, vec3(1.0));
+    loadingColor *= 0.9 + 0.35 * Intensity;
+    float loadingAlpha = clamp(dot(loadingColor, vec3(0.299, 0.587, 0.114)) * 1.8, 0.0, 1.0) * Opacity;
+    return vec4(loadingColor, loadingAlpha);
+}
+
+const float TAU = 6.28318530718;
 
 float rand(vec2 n) {
     return fract(sin(dot(n, vec2(12.9898, 4.1414))) * 43758.5453);
@@ -393,190 +922,8 @@ float luma(vec3 color) {
     return dot(color, vec3(0.299, 0.587, 0.114));
 }
 
-vec4 over(vec4 top, vec4 bottom) {
-    float alpha = top.a + bottom.a * (1.0 - top.a);
-    if (alpha <= 0.0001) {
-        return vec4(0.0);
-    }
-    vec3 rgb = (top.rgb * top.a + bottom.rgb * bottom.a * (1.0 - top.a)) / alpha;
-    return vec4(rgb, alpha);
-}
-
-vec4 overlay(vec4 base, vec2 q, float t, float morph) {
-    if (Pulse > 0.01) {
-        for (int ringIndex = 0; ringIndex < 2; ringIndex++) {
-            float phase = fract(t * 0.30 + float(ringIndex) * 0.5);
-            float radius = mix(0.86, 0.995, phase);
-            float aa = fwidth(length(q)) + 0.003;
-            float ring = 1.0 - smoothstep(0.022, 0.022 + aa, abs(length(q) - radius));
-            float strength = sqrt(1.0 - phase) * Pulse * 0.9 * (1.0 - morph);
-            base = over(vec4(vec3(0.45, 0.92, 1.0), ring * strength * Opacity), base);
-        }
-    }
-    if (Task > 0.5) {
-        float blink = 0.55 + 0.45 * sin(t * 6.0);
-        float aa = fwidth(length(q)) + 0.002;
-        vec2 offset = vec2(0.66, -0.66);
-        float halo = 1.0 - smoothstep(0.115, 0.115 + aa, length(q - offset));
-        float dot = 1.0 - smoothstep(0.085, 0.085 + aa, length(q - offset));
-        base = over(vec4(vec3(0.02, 0.04, 0.06), 0.35 * halo * Opacity), base);
-        base = over(vec4(vec3(1.0), (0.85 + 0.15 * blink) * dot * Opacity), base);
-    }
-    return base;
-}
-
-// ---- loading entrance (owned by the preset, not a second program) ----
-const float LOAD_TAU = 6.28318530718;
-const int LOAD_N = 6;
-const float LOAD_SMOOTH_K = 0.08;
-const float LOAD_INTENSITY = 0.0025;
-const float LOAD_FALLOFF_P = 1.35;
-const float LOAD_FADE_START = 0.02;
-const float LOAD_FADE_END = 0.56;
-const float LOAD_ABERR = 0.005;
-const vec3 LOAD_SPECTRAL = vec3(0.0, 0.5, 1.0) * LOAD_ABERR;
-const float LOAD_HUE_SPEED = 0.06;
-const float LOAD_COLOR_K = 0.5;
-const float LOAD_SAT = 0.01;
-const float LOAD_HUE_SPAN = 0.667;
-const float LOAD_MERGE_PERIOD = 6.0;
-const float LOAD_STAGGER = 0.33;
-const float LOAD_HOLD = 0.0;
-const float LOAD_W = 4.6;
-const float LOAD_L = 3.2;
-const float LOAD_PIERCE = 0.12;
-const float LOAD_RECOIL = 0.035;
-const float LOAD_REC_LAG = 0.11;
-const float LOAD_DOT_RADIUS = 0.035;
-
-float loadHash11(float n) {
-    return fract(sin(n * 127.1 + 311.7) * 43758.5453);
-}
-
-float loadSettleWL(float tau, float w, float l) {
-    if (tau <= 0.0) {
-        return 0.0;
-    }
-    return 1.0 - exp(-l * tau) * cos(w * tau);
-}
-
-float loadSettle(float tau) {
-    return loadSettleWL(tau, LOAD_W, LOAD_L);
-}
-
-float loadSmin(float a, float b, float k) {
-    float h = max(k - abs(a - b), 0.0) / k;
-    return min(a, b) - h * h * k * 0.25;
-}
-
-vec3 loadHue2rgb(float h) {
-    h = fract(h);
-    float r = clamp(abs(h * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-    float g = clamp(2.0 - abs(h * 6.0 - 2.0), 0.0, 1.0);
-    float b = clamp(2.0 - abs(h * 6.0 - 4.0), 0.0, 1.0);
-    return vec3(r, g, b);
-}
-
-float loadDotR(float fi, float seed, float t) {
-    return 0.036
-            + 0.010 * sin(t * 1.3 + seed * LOAD_TAU)
-            + 0.005 * sin(t * 2.4 + fi * 1.3);
-}
-
-float loadDotSD(vec2 p, vec2 pos, float r, float t, float fi, float shapeDamp) {
-    vec2 d = p - pos;
-    float sq = 0.075 * (0.5 + 0.5 * sin(t * 0.9 + fi * 2.0)) * shapeDamp;
-    float ca = cos(t * 0.35 + fi);
-    float sa = sin(t * 0.35 + fi);
-    d = mat2(ca, -sa, sa, ca) * d;
-    d *= vec2(1.0 + sq, 1.0 - sq);
-    return length(d) - r;
-}
-
-vec3 loadScene(vec2 p, float t, float spread) {
-    float spreadAmount = clamp(spread, 0.0, 1.0);
-    float dotness = 1.0 - spreadAmount;
-    float merge = max(0.001, LOAD_SMOOTH_K * spreadAmount);
-    float k = floor(t / LOAD_MERGE_PERIOD);
-    float u = fract(t / LOAD_MERGE_PERIOD);
-    float te = u * LOAD_MERGE_PERIOD;
-
-    vec3 total3 = vec3(1e5);
-    vec3 cAcc = vec3(0.0);
-    float wAcc = 1e-6;
-
-    for (int i = 0; i < LOAD_N; i++) {
-        float fi = float(i);
-        float seed = loadHash11(fi);
-
-        float ang = fi / float(LOAD_N) * LOAD_TAU + t * 0.35;
-        vec2 dir = vec2(cos(ang), sin(ang));
-
-        float R = 0.17
-                + 0.010 * sin(t * 1.0)
-                + 0.007 * sin(t * 1.3 + seed * LOAD_TAU);
-
-        float pairId = mod(fi, 3.0);
-        float moverLow = mod(k + pairId, 2.0);
-        float isMover = (fi < 2.5) ? step(moverLow, 0.5) : step(0.5, moverLow);
-
-        float goStart = pairId * LOAD_STAGGER;
-        float retStart = 3.0 * LOAD_STAGGER + LOAD_HOLD + pairId * LOAD_STAGGER;
-
-        float m = (loadSettle(te - goStart) - loadSettle(te - retStart)) * isMover;
-        float rec = (loadSettle(te - goStart - LOAD_REC_LAG) - loadSettle(te - retStart - LOAD_REC_LAG))
-                * (1.0 - isMover);
-
-        float rSelf = loadDotR(fi, seed, t);
-        float fj = mod(fi + 3.0, 6.0);
-        float rPart = loadDotR(fj, loadHash11(fj), t);
-
-        float deep = -(R + LOAD_RECOIL) - LOAD_PIERCE * rPart;
-        float radial = mix(R, deep, m) + LOAD_RECOIL * rec;
-        vec2 pos = radial * dir * spreadAmount;
-        rSelf = mix(LOAD_DOT_RADIUS, rSelf, spreadAmount);
-
-        float sdR = loadDotSD(p - LOAD_SPECTRAL.r * dir, pos, rSelf, t, fi, spreadAmount);
-        float sdG = loadDotSD(p - LOAD_SPECTRAL.g * dir, pos, rSelf, t, fi, spreadAmount);
-        float sdB = loadDotSD(p - LOAD_SPECTRAL.b * dir, pos, rSelf, t, fi, spreadAmount);
-        total3 = vec3(
-                loadSmin(total3.r, sdR, merge),
-                loadSmin(total3.g, sdG, merge),
-                loadSmin(total3.b, sdB, merge));
-
-        float hue = fract(fi / float(LOAD_N) + t * LOAD_HUE_SPEED) * LOAD_HUE_SPAN;
-        vec3 dotColor = mix(vec3(1.0), loadHue2rgb(hue), LOAD_SAT);
-        float w = exp(-sdG * LOAD_COLOR_K);
-        cAcc += w * dotColor;
-        wAcc += w;
-    }
-
-    vec3 sd3 = max(total3, vec3(0.0)) + 1e-4;
-    vec3 core3 = clamp(LOAD_INTENSITY / pow(sd3, vec3(LOAD_FALLOFF_P)), 0.0, 1.0);
-    float fadeStart = mix(LOAD_FADE_START, 0.0, dotness);
-    float fadeEnd = mix(LOAD_FADE_END, 0.015, dotness);
-    vec3 edge3 = 1.0 - smoothstep(vec3(fadeStart), vec3(fadeEnd), sd3);
-
-    return core3 * edge3 * (cAcc / wAcc);
-}
-
-void main() {
-    vec2 q = texCoord0 * 2.0 - 1.0;
-    float t = Time * (0.65 + Speed * 0.35);
-    float morph = clamp(Morph, 0.0, 1.0);
-    float orbMorph = clamp(morph * 2.0, 0.0, 1.0);
-    float soap = step(2.5, State) * (1.0 - step(3.5, State));
-    float swayAngle = atan(q.y, q.x);
-    float sway = soap * (0.030 * sin(swayAngle * 4.0 + t * 1.7)
-            + 0.012 * sin(swayAngle * 7.0 - t * 2.3));
-    vec2 uv = q * mix(1.85, 1.05, 1.0 - Convergence) * (1.0 + sway);
-    float l = dot(uv, uv);
-    if (l > 2.5) {
-        fragColor = vec4(0.0);
-        return;
-    }
-
-    float sm = smoothstep(1.02, 0.98, l);
+vec4 shellColor(vec2 q, float t, vec2 uv, float l) {
+    float sm = (1.0 - smoothstep(0.98, 1.02, l));
     float depth = sm * l * l * l * 2.0;
     vec3 normal = normalize(vec3(uv.x, uv.y, 0.7 - depth));
     float nx = fbm(uv * 2.0 + t * 0.4 + 25.69, 4);
@@ -584,7 +931,7 @@ void main() {
     float n = fbm(uv * 3.0 + 2.0 * vec2(nx, ny), 3);
 
     vec3 color = vec3(n * 0.5 + 0.25);
-    float angle = atan(uv.y, uv.x) / TAU + t * 0.1 + State * 0.02;
+    float angle = atan(uv.y, uv.x) / TAU + t * 0.1;
     color *= palette(angle);
     color *= 2.0;
 
@@ -594,7 +941,7 @@ void main() {
             * vec3(max(0.0, pow(dot(normal, vec3(0.0, 0.0, -1.0)), 5.0) * 3.0));
     lit += 1.5 * smoothstep(0.6, 1.0, fbm(normal.xy * 3.0 / (1.0 + normal.z), 2)) * depth;
     color = lit + color * pow(
-            (1.0 - smoothstep(1.0, 0.98, l) - pow(max(0.0, length(uv) - 1.0), 0.2)) * 2.0,
+            (smoothstep(0.98, 1.0, l) - pow(max(0.0, length(uv) - 1.0), 0.2)) * 2.0,
             4.0);
 
     float shell = fbm(normalize(uv) * 2.0 + t, 2) + 0.1;
@@ -609,60 +956,136 @@ void main() {
     color = max(color, vec3(0.0));
 
     float gain = 0.6 + 0.9 * Intensity;
-    float revealRadius = mix(1.20, HANDOFF_DOT, orbMorph);
-    float discRadius = mix(0.80, HANDOFF_DOT, orbMorph);
-    float soft = 0.02 + 0.14 * (1.0 - orbMorph);
-    float reveal = 1.0 - smoothstep(revealRadius - soft, revealRadius + soft, length(q));
+    float reveal = 1.0 - smoothstep(1.04, 1.36, length(q));
     float alpha = clamp(luma(color) * gain * 1.35, 0.0, 1.0)
             * (1.0 - smoothstep(1.35, 1.75, length(uv))) * reveal;
-    vec4 orbLayer = vec4(color * gain * (1.0 + 0.08 * Pulse), alpha * Opacity);
+    return vec4(color * gain * (1.0 + 0.08 * ShapeA.y), alpha * Opacity);
+}
 
-    float discEdge = 0.012 + 0.02 * orbMorph;
-    float discMask = 1.0 - smoothstep(discRadius - discEdge, discRadius + discEdge, length(q));
-    float birth = smoothstep(0.0, 0.35, orbMorph);
-    vec3 birthColor = mix(vec3(0.55, 0.86, 1.0), vec3(1.0), orbMorph);
-    orbLayer = over(vec4(birthColor, discMask * birth * Opacity), orbLayer);
+// All six states deform one aurora boundary. Positive values are outside the inner light.
+float auroraField(vec2 p, float angle, float r, float t) {
+    float ripple = 0.051 * sin(3.0 * angle - 2.2 * t) + 0.030 * sin(5.0 * angle + 1.6 * t);
+    float speech = sin(1.9 * t - 4.8 * p.x);
+    float fault = p.x + 0.32 * p.y + 0.042 * sin(11.0 * p.y);
+    float gap = 0.042 + 0.018 * sin(t * 2.4);
+    float split = max(r - 0.48, gap - abs(fault));
+    float seek = 0.5 + 0.5 * cos(t * 2.2);
+    vec2 lobes = vec2(abs(p.x) - (0.15 + 0.21 * seek), p.y);
+    return ShapeA.x * (r - 0.295)
+         + ShapeA.y * (r - 0.49 - ripple)
+         + ShapeA.z * (r - 0.25)
+         + ShapeB.x * (length(vec2(p.x * 0.79, (p.y - 0.12 * speech) * 1.24)) - 0.46)
+         + ShapeB.y * split
+         + ShapeB.z * (length(lobes) - (0.225 + 0.055 * (1.0 - seek)));
+}
 
-    float loadingT = Time * (0.75 + Speed * 0.4);
-    float loadingSpread = smoothstep(0.5, 1.0, morph);
-    vec2 loadingPoint = q * (0.50 + Convergence * 0.2);
-    loadingPoint /= 1.0 + 0.03 * sin(loadingT);
-    vec3 loadingColor = loadScene(loadingPoint, loadingT, loadingSpread);
-    loadingColor *= 1.0 + 0.05 * sin(loadingT + 1.0);
-    loadingColor = pow(loadingColor, vec3(1.0 / 1.2));
-    loadingColor = min(loadingColor, vec3(1.0));
-    loadingColor *= 0.9 + 0.35 * Intensity;
-    float loadingAlpha = clamp(dot(loadingColor, vec3(0.299, 0.587, 0.114)) * 1.8, 0.0, 1.0) * Opacity;
-    vec4 loadingLayer = vec4(loadingColor, loadingAlpha);
+vec4 auroraOrb(vec2 q, float morph) {
+    float collapse = smoothstep(0.0, 0.5, morph);
+    float shellRadius = mix(0.78, HANDOFF_DOT, collapse);
+    vec2 p = q / shellRadius;
+    float r = length(p);
+    float aa = max(0.002, 0.6 * fwidth(p.x));
+    if (r > 1.0 + aa) return vec4(0.0);
+    float angle = atan(p.y, p.x + 0.00001);
+    float t = Time;
+    float depth = sqrt(max(0.0, 1.0 - r * r));
+    float edge = auroraField(p, angle, r, t);
 
-    float loadingWeight = smoothstep(0.45, 0.55, morph);
-    vec4 combined = mix(orbLayer, loadingLayer, loadingWeight);
-    float overlayMorph = 1.0 - smoothstep(0.0, 0.5, morph);
-    fragColor = overlay(combined, q, t, overlayMorph);
+    // Preset one's fluid shell lives in the outer annulus. A translucent film continues across the core.
+    float fresnel = pow(1.0 - depth, 1.6);
+    float filmPhase = dot(p, vec2(0.28, 0.15)) + 0.30 * depth;
+    vec3 film = 0.64 + 0.30 * cos(TAU * (filmPhase + vec3(0.0, 0.28, 0.53)));
+    vec4 shell = vec4(mix(vec3(0.19, 0.31, 0.43), film, 0.78), 0.045 + 0.55 * fresnel);
+    if (r > 0.64) {
+        vec4 reference = shellColor(q, 0.22 * sin(t * 0.32), p, dot(p, p));
+        reference.a *= 0.15 * smoothstep(0.70, 0.94, r);
+        shell = over(reference, shell);
+    }
+    vec3 tint = ShapeA.x * vec3(0.25, 0.81, 0.91)
+              + ShapeA.y * vec3(0.26, 0.91, 0.79)
+              + ShapeA.z * vec3(0.57, 0.42, 1.00)
+              + ShapeB.x * vec3(1.00, 0.60, 0.34)
+              + ShapeB.y * vec3(1.00, 0.22, 0.28)
+              + ShapeB.z * vec3(0.32, 0.66, 1.00);
+
+    // One wide reflection sweeps across the curved membrane.
+    float latitude = p.y + 0.32 * p.x + 0.23 * depth;
+    latitude += ShapeA.y * 0.11 * sin(t * 1.4 + 2.2 * p.x);
+    float thread = exp(-8.0 * latitude * latitude);
+    float voice = 0.5 + 0.5 * cos(8.0 * p.x + 1.2 * p.y - t * 3.2);
+    thread = mix(thread, voice, ShapeB.x * 0.78);
+    float body = 1.0 - smoothstep(-aa, aa, edge);
+    float rim = exp(-20.0 * abs(edge));
+    vec3 interference = 0.67 + 0.31 * cos(TAU * (latitude * 0.64 + vec3(0.04, 0.58, 0.76)));
+    vec3 aurora = mix(tint * 0.58, tint, thread);
+    aurora = mix(aurora, interference, ShapeA.y * (0.24 + 0.48 * rim));
+    aurora = mix(aurora, vec3(0.96, 1.0, 1.0), 0.55 * rim + 0.20 * thread);
+    vec4 core = vec4(aurora, clamp(body * (0.48 + 0.32 * thread) + 0.35 * rim, 0.0, 1.0));
+    float scatter = 0.12 * exp(-8.0 * max(edge, 0.0));
+    shell = over(vec4(tint, scatter), shell);
+    if (ShapeA.z > 0.0) {
+        // A broad luminous curtain folds behind the seed. Light travels outward along its hem.
+        vec2 sheet = vec2(dot(p, vec2(0.89, -0.46)), dot(p, vec2(0.46, 0.89)));
+        float hem = 0.15 * sin(4.1 * sheet.x - 1.25 * t) + 0.12 * sin(2.0 * sheet.x + 0.81 * t);
+        float height = sheet.y - hem + 0.08;
+        float extent = 1.0 - smoothstep(0.64, 0.95, r);
+        float crest = exp(-110.0 * height * height);
+        float veil = exp(-10.0 * height * height) * smoothstep(-0.23, 0.08, height);
+        float travel = 0.5 + 0.5 * cos(7.5 * abs(sheet.x) - 2.7 * t);
+        vec3 silk = mix(vec3(0.54, 0.34, 0.95), vec3(0.40, 0.95, 0.90),
+                        smoothstep(-0.36, 0.42, sheet.x + 0.18 * sin(t)));
+        float light = extent * (0.47 + 0.41 * travel) * (0.75 * crest + 0.55 * veil);
+        shell = over(vec4(mix(silk, vec3(1.0), 0.27 * crest), light * ShapeA.z), shell);
+    }
+    vec4 color = over(core, shell);
+    // The front and back interfaces catch the light at different radii. Split the highlight
+    // by wavelength only along these arcs so the clear opening still transmits the scene.
+    float facing = -0.68 * p.x - 0.73 * p.y;
+    float arcs = smoothstep(0.40, 0.93, facing) + 0.78 * smoothstep(0.46, 0.95, -facing);
+    vec3 rimOffset = (r - vec3(0.926, 0.949, 0.968)) / max(0.022, aa);
+    vec3 spectrum = exp(-rimOffset * rimOffset);
+    float peak = max(max(spectrum.r, spectrum.g), spectrum.b);
+    color = over(vec4(mix(vec3(1.0), spectrum / max(peak, 0.001), 0.68), 0.90 * arcs * peak), color);
+    float reflection = exp(-70.0 * abs(r - 0.79)) * smoothstep(0.48, 0.74, facing);
+    color = over(vec4(vec3(0.84, 0.95, 1.0), 0.58 * reflection), color);
+    color.rgb = mix(color.rgb, vec3(1.0), collapse * collapse);
+    color.a = mix(color.a, 1.0, collapse * collapse) * (1.0 - smoothstep(1.0 - aa, 1.0 + aa, r));
+    return color;
+}
+
+void main() {
+    vec2 q = texCoord0 * 2.0 - 1.0;
+    float morph = clamp(Morph, 0.0, 1.0);
+    vec4 color;
+    if (morph >= 0.5) {
+        color = loadingColorAt(q, morph);
+    } else {
+        color = auroraOrb(q, morph);
+        // Match the luminous finish of the shared dot as both contours meet.
+        if (morph > 0.36) {
+            float radius = mix(0.78, HANDOFF_DOT, smoothstep(0.0, 0.5, morph));
+            color = mix(color, loadingColorAt(q * HANDOFF_DOT / radius, 0.5), smoothstep(0.36, 0.5, morph));
+        }
+    }
+    fragColor = overlay(color, q, Time * (0.65 + Speed * 0.35));
 }
 </script>
-<script type="x-shader/x-fragment" id="shader-presence-preset-two-fsh">
+<script type="x-shader/x-fragment" id="shader-presence-preset-five-fsh">
 #version 150
-
-// Preset two: the volumetric "Siri" orb from the reference raymarch. The reference's 200-step march is kept, with a
-// far-distance early-out only. Speed scales time, Convergence changes the field of view, Intensity brightens the
-// accumulation, State shifts the colour phase, Pulse adds the listening ripple and Task adds the background-work dot.
 uniform float Time;
 uniform float Intensity;
 uniform float Speed;
 uniform float Convergence;
-uniform float Pulse;
+uniform vec3 ShapeA;
+uniform vec3 ShapeB;
 uniform float Opacity;
 uniform float Morph;
-uniform float State;
 uniform float Task;
 
 in vec2 texCoord0;
 out vec4 fragColor;
 
-const int STEPS = 200;
 const float HANDOFF_DOT = 0.085;
-
 vec4 over(vec4 top, vec4 bottom) {
     float alpha = top.a + bottom.a * (1.0 - top.a);
     if (alpha <= 0.0001) {
@@ -672,17 +1095,7 @@ vec4 over(vec4 top, vec4 bottom) {
     return vec4(rgb, alpha);
 }
 
-vec4 overlay(vec4 base, vec2 q, float t, float morph) {
-    if (Pulse > 0.01) {
-        for (int ringIndex = 0; ringIndex < 2; ringIndex++) {
-            float phase = fract(t * 0.30 + float(ringIndex) * 0.5);
-            float radius = mix(0.86, 0.995, phase);
-            float aa = fwidth(length(q)) + 0.003;
-            float ring = 1.0 - smoothstep(0.022, 0.022 + aa, abs(length(q) - radius));
-            float strength = sqrt(1.0 - phase) * Pulse * 0.9 * (1.0 - morph);
-            base = over(vec4(vec3(0.45, 0.92, 1.0), ring * strength * Opacity), base);
-        }
-    }
+vec4 overlay(vec4 base, vec2 q, float t) {
     if (Task > 0.5) {
         float blink = 0.55 + 0.45 * sin(t * 6.0);
         float aa = fwidth(length(q)) + 0.002;
@@ -830,61 +1243,7 @@ vec3 loadScene(vec2 p, float t, float spread) {
     return core3 * edge3 * (cAcc / wAcc);
 }
 
-void main() {
-    vec2 q = texCoord0 * 2.0 - 1.0;
-    float t = Time * (0.7 + Speed * 0.3) + State * 0.35;
-    float morph = clamp(Morph, 0.0, 1.0);
-    float orbMorph = clamp(morph * 2.0, 0.0, 1.0);
-    float field = mix(0.95, 1.35, Convergence);
-    float soap = step(2.5, State) * (1.0 - step(3.5, State));
-    float swayAngle = atan(q.y, q.x);
-    float sway = soap * (0.045 * sin(swayAngle * 4.0 + t * 1.9)
-            + 0.020 * sin(swayAngle * 7.0 - t * 2.6));
-    vec3 direction = normalize(vec3(q * field * (1.0 + sway), -1.0));
-
-    vec3 point = vec3(0.0);
-    vec3 axis = vec3(0.0);
-    float distance = 0.0;
-    float stepSize = 0.0;
-    float sphere = 0.0;
-    vec3 accumulated = vec3(0.0);
-
-    for (int index = 0; index < STEPS; index++) {
-        point = direction * distance;
-        point.z += 9.0;
-
-        axis = normalize(cos(vec3(0.0, 2.0, 4.0) - t * 0.5 + sphere * 0.3));
-        point = dot(axis, point) * axis - cross(axis, point);
-        sphere = length(point);
-
-        float center = sphere - 5.0;
-        float swirl = abs(dot(point, sin(point).yzx)) * 0.2 + max(center, 0.1);
-        float retreat = abs(center - 1.0) + 0.2;
-        stepSize = min(swirl, retreat) * 0.2;
-        distance += stepSize;
-
-        vec3 glow = max(cos(point.x * 0.6 + vec3(0.0, 2.0, 4.0)), vec3(5.0 / (sphere * sphere)));
-        accumulated += glow / max(stepSize * stepSize, 0.00001);
-        if (distance > 60.0) {
-            break;
-        }
-    }
-
-    vec3 color = tanh(accumulated * (0.55 + 1.2 * Intensity) / 30000.0);
-    float revealRadius = mix(1.45, HANDOFF_DOT, orbMorph);
-    float discRadius = mix(0.92, HANDOFF_DOT, orbMorph);
-    float soft = 0.02 + 0.14 * (1.0 - orbMorph);
-    float reveal = 1.0 - smoothstep(revealRadius - soft, revealRadius + soft, length(q));
-    float alpha = clamp(dot(color, vec3(0.299, 0.587, 0.114)) * 2.2, 0.0, 1.0)
-            * (1.0 - smoothstep(1.15, 1.45, length(q))) * reveal;
-    vec4 orbLayer = vec4(color * (1.0 + 0.08 * Pulse), alpha * Opacity);
-
-    float discEdge = 0.012 + 0.02 * orbMorph;
-    float discMask = 1.0 - smoothstep(discRadius - discEdge, discRadius + discEdge, length(q));
-    float birth = smoothstep(0.0, 0.35, orbMorph);
-    vec3 birthColor = mix(vec3(0.72, 0.62, 1.0), vec3(1.0), orbMorph);
-    orbLayer = over(vec4(birthColor, discMask * birth * Opacity), orbLayer);
-
+vec4 loadingColorAt(vec2 q, float morph) {
     float loadingT = Time * (0.75 + Speed * 0.4);
     float loadingSpread = smoothstep(0.5, 1.0, morph);
     vec2 loadingPoint = q * (0.50 + Convergence * 0.2);
@@ -895,12 +1254,76 @@ void main() {
     loadingColor = min(loadingColor, vec3(1.0));
     loadingColor *= 0.9 + 0.35 * Intensity;
     float loadingAlpha = clamp(dot(loadingColor, vec3(0.299, 0.587, 0.114)) * 1.8, 0.0, 1.0) * Opacity;
-    vec4 loadingLayer = vec4(loadingColor, loadingAlpha);
+    return vec4(loadingColor, loadingAlpha);
+}
 
-    float loadingWeight = smoothstep(0.45, 0.55, morph);
-    vec4 combined = mix(orbLayer, loadingLayer, loadingWeight);
-    float overlayMorph = 1.0 - smoothstep(0.0, 0.5, morph);
-    fragColor = overlay(combined, q, t, overlayMorph);
+vec4 waveLight(vec2 q, float morph) {
+    float idle = ShapeA.x, listen = ShapeA.y, think = ShapeA.z;
+    float reply = ShapeB.x, error = ShapeB.y, reconnect = ShapeB.z;
+    float t = Time;
+    float closing = smoothstep(0.0, 0.5, morph);
+    float scale = mix(1.0, HANDOFF_DOT / 0.40, closing);
+    vec2 p = q / scale;
+    float span = 0.91 - 0.32 * idle - 0.12 * error;
+    float x = clamp(p.x / span, -1.0, 1.0);
+    float taper = max(0.0, 1.0 - x * x);
+    float gap = reconnect * (0.13 + 0.09 * sin(2.4 * t)) + error * 0.073
+              - 0.24 * (1.0 - error - reconnect);
+    float split = smoothstep(-0.09, 0.09, x);
+    float syllable = 0.65 + 0.35 * sin(t * 3.8 - 2.0 * x);
+    // All folds meet at the tips. Interpolate the spine, width and opening before shading.
+    float spine = idle * 0.044 * sin(3.0 * x + 0.65 * t)
+                + listen * 0.15 * cos(2.3 * x + 0.6 * sin(1.9 * t))
+                + think * 0.13 * x
+                + reply * 0.35 * syllable * sin(5.8 * x - 3.6 * t)
+                + error * 0.23 * (split * 2.0 - 1.0)
+                + reconnect * 0.13 * sin(2.8 * x + 1.7 * t);
+    vec3 light = vec3(0.0);
+    float density = 0.0;
+    float aa = max(fwidth(p.y) * 0.68, 0.004);
+    for (int i = 0; i < 3; ++i) {
+        float f = float(i);
+        float phase = 2.0944 * f;
+        float arc = idle * 0.065 * sin(3.4 * x + phase + 0.6 * sin(t))
+                  + listen * (0.19 + 0.08 * sin(1.8 * t)) * sin(3.3 * x + phase + 0.7 * sin(1.4 * t))
+                  + think * 0.42 * sin(3.5 * x) * cos(phase + 1.7 * t)
+                  + reply * 0.17 * cos(4.2 * x + phase - 3.1 * t)
+                  + error * 0.055 * sin(2.0 * x + phase)
+                  + reconnect * 0.12 * cos(3.0 * x + phase + t);
+        float mid = taper * (spine + arc);
+        float width = taper * (0.048 + 0.058 * listen + 0.040 * reply + 0.027 * think)
+                    * (1.0 + 0.39 * sin(3.0 * x + phase)) + 0.014;
+        float side = p.y - mid;
+        float band = length(vec2(max(abs(p.x) - span, 0.0), side)) - width;
+        band = max(band, gap - abs(p.x));
+        float edge = mix(band, length(p) - 0.40, closing);
+        float cover = 1.0 - smoothstep(-aa, aa, edge);
+        float bloom = exp(-26.0 * max(edge, 0.0));
+        float sheen = exp(-abs(side / width + 0.64) * 3.1);
+        vec3 ink = i == 0 ? vec3(0.04, 0.87, 0.82)
+                 : i == 1 ? vec3(0.30, 0.36, 1.0) : vec3(1.0, 0.19, 0.54);
+        ink = mix(ink, mix(vec3(1.0, 0.18, 0.21), vec3(1.0, 0.60, 0.24), 0.5 * f), error);
+        ink = mix(ink, mix(vec3(0.16, 0.54, 0.98), vec3(0.43, 0.99, 0.88), split), reconnect);
+        float emission = cover * (0.65 + 0.60 * sheen) + 0.12 * bloom;
+        light += emission * mix(ink, vec3(1.0), 0.24 * sheen);
+        density += 1.75 * cover + 0.30 * bloom;
+    }
+    float alpha = 1.0 - exp(-density);
+    vec3 rgb = 1.0 - exp(-1.42 * light / max(alpha, 0.001));
+    return vec4(mix(rgb, vec3(1.0), closing), alpha);
+}
+
+void main() {
+    vec2 q = texCoord0 * 2.0 - 1.0;
+    float morph = clamp(Morph, 0.0, 1.0);
+    vec4 color;
+    if (morph >= 0.5) {
+        color = loadingColorAt(q, morph);
+    } else {
+        color = waveLight(q, morph);
+        if (morph > 0.36) color = mix(color, loadingColorAt(q, 0.5), smoothstep(0.36, 0.5, morph));
+    }
+    fragColor = overlay(color, q, Time * (0.7 + Speed * 0.3));
 }
 </script>
 <script src="renderer.js"></script>

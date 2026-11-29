@@ -134,7 +134,7 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
     }
 
     private UiText visualPresetLabel(PresenceHudVisualPreset value) {
-        PresenceHudVisualPreset effective = value == null ? PresenceHudVisualPreset.PRESET_ONE : value;
+        PresenceHudVisualPreset effective = value == null ? PresenceHudVisualPreset.PRESET_FOUR : value;
         return presence("visual_preset." + effective.name().toLowerCase(Locale.ROOT));
     }
 

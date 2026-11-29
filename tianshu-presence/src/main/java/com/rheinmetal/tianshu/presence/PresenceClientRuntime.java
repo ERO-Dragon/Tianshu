@@ -30,9 +30,8 @@ import java.util.Objects;
  *
  * <p>It owns the world-session boundary and everything that lives inside it — the activity aggregator, the query
  * coordinator, the partner store and the tick subscription — and it is the only place that knows the session is
- * active. The session is opened by the provider while the session is assembled and closed by the module when it
- * stops, so the runtime's lifetime and the module's are the same. The HUD reads {@link #currentHudDisplay()} on the
- * render thread; everything else runs on the client thread.</p>
+ * active. Registration opens the session. Stop and registration rollback close it. Protocol callbacks feed
+ * events and activities, the client tick reads the world, and the HUD reads the resulting display.</p>
  */
 public final class PresenceClientRuntime {
     private static final TickSignals.Subscription NO_TICK = () -> {
@@ -48,9 +47,9 @@ public final class PresenceClientRuntime {
     private volatile PresenceHudDisplay cachedHudDisplay = PresenceHudDisplay.HIDDEN;
     private volatile boolean worldSessionActive;
     /** The clock subscription while a world session is running; presence is ticked by the shared clock signal. */
-    private volatile TickSignals.Subscription tickSubscription = NO_TICK;
+    private TickSignals.Subscription tickSubscription = NO_TICK;
     /** Last value handed to {@link RuntimeGates}; the gate is written only on change. */
-    private volatile boolean inputBlocked;
+    private boolean inputBlocked;
 
     public PresenceClientRuntime(ClientGameContextPort platform, PresenceTextProvider textProvider) {
         this(platform, textProvider, LogSink.NOOP);
@@ -68,8 +67,8 @@ public final class PresenceClientRuntime {
         this.eventCollector = new PresenceEventCollector(logSink);
     }
 
-    /** Opens the world session; idempotent because the provider and the module both ensure it is open. */
-    public void startWorldSession() {
+    /** Opens the world session. */
+    public synchronized void startWorldSession() {
         if (worldSessionActive) {
             return;
         }
@@ -80,22 +79,23 @@ public final class PresenceClientRuntime {
         partnerStore.clear();
         eventCollector.startWorldSession();
         publishInputGate();
-        subscribeToClock();
+        tickSubscription = TickSignals.subscribe(TickSignals.TICK, ignored -> tick());
     }
 
-    /** Closes the world session; idempotent for the same reason as {@link #startWorldSession()}. */
-    public void stopWorldSession() {
+    /** Closes the world session. */
+    public synchronized void stopWorldSession() {
         if (!worldSessionActive) {
             return;
         }
         worldSessionActive = false;
-        unsubscribeFromClock();
-        contextQueryCoordinator.stopWorldSession();
+        tickSubscription.close();
+        tickSubscription = NO_TICK;
         interactionContextWatcher.reset();
         partnerStore.clear();
         eventCollector.stopWorldSession();
         activityTracker.stopWorldSession();
         publishInputGate();
+        contextQueryCoordinator.stopWorldSession();
     }
 
     /**
@@ -145,7 +145,7 @@ public final class PresenceClientRuntime {
         eventCollector.recordWorldEvent(event);
     }
 
-    public void tick() {
+    public synchronized void tick() {
         if (worldSessionActive) {
             contextQueryCoordinator.processPending();
             interactionContextWatcher.poll();
@@ -166,19 +166,6 @@ public final class PresenceClientRuntime {
         if (blocked != inputBlocked) {
             inputBlocked = blocked;
             RuntimeGates.setInputBlocked(blocked);
-        }
-    }
-
-    private void subscribeToClock() {
-        unsubscribeFromClock();
-        tickSubscription = TickSignals.subscribe(TickSignals.TICK, ignored -> tick());
-    }
-
-    private void unsubscribeFromClock() {
-        TickSignals.Subscription subscription = tickSubscription;
-        tickSubscription = NO_TICK;
-        if (subscription != null) {
-            subscription.close();
         }
     }
 

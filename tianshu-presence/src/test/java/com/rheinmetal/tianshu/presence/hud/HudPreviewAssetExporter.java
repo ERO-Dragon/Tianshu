@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.presence.hud;
 
 import com.rheinmetal.tianshu.presence.PresenceProtocolAdapter;
 import com.rheinmetal.tianshu.presence.model.PresencePrimaryState;
+import com.rheinmetal.tianshu.presence.partner.PresencePartnerStore;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -13,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
@@ -37,8 +39,6 @@ public final class HudPreviewAssetExporter {
 
     private static final Path TOOL_DIR = Path.of("tools", "hud-preview");
     private static final Path PAGE = TOOL_DIR.resolve("index.html");
-    private static final Path SHADER_DIR =
-            Path.of("src", "main", "resources", "assets", "tianshu_presence", "shaders", "core");
     private static final Path LANG_DIR = Path.of("src", "main", "lang");
 
     private static final String MODEL_BLOCK = "presence-hud-model";
@@ -51,10 +51,11 @@ public final class HudPreviewAssetExporter {
     private static final List<Class<?>> CONSTANT_SOURCES = List.of(
             PresenceHudSettings.class,
             PresenceHudLayout.class,
-            PresenceHudShapes.class,
             PresenceIconElementController.class,
+            PresenceIconElementRenderer.class,
             PresenceStatusTextElementRenderer.class,
-            PresencePartnerIconRenderer.class
+            PresencePartnerIconRenderer.class,
+            PresencePartnerStore.class
     );
 
     private HudPreviewAssetExporter() {
@@ -125,14 +126,17 @@ public final class HudPreviewAssetExporter {
     private static Map<String, String> shaderBlocks() {
         Map<String, String> blocks = new LinkedHashMap<>();
         blocks.put("presence_icon.vsh", "shader-presence-icon-vsh");
-        blocks.put("presence_preset_one.fsh", "shader-presence-preset-one-fsh");
-        blocks.put("presence_preset_two.fsh", "shader-presence-preset-two-fsh");
+        blocks.put("presence_preset_three.fsh", "shader-presence-preset-three-fsh");
+        blocks.put("presence_preset_four.fsh", "shader-presence-preset-four-fsh");
+        blocks.put("presence_preset_five.fsh", "shader-presence-preset-five-fsh");
         return blocks;
     }
 
     private static String shaderSource(String name) {
-        try {
-            return Files.readString(SHADER_DIR.resolve(name), StandardCharsets.UTF_8);
+        try (var source = HudPreviewAssetExporter.class.getResourceAsStream(
+                "/assets/tianshu_presence/shaders/core/" + name)) {
+            if (source == null) throw new IOException("Missing HUD resource: " + name);
+            return new String(source.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException failure) {
             throw new IllegalStateException("cannot read shader " + name, failure);
         }
@@ -146,6 +150,8 @@ public final class HudPreviewAssetExporter {
         model.put("moduleId", PresenceProtocolAdapter.MODULE_ID);
         model.put("textKeyPrefix", "tianshu.presence.status.");
         model.put("primaryStates", names(PresencePrimaryState.values()));
+        model.put("partnerStates", Arrays.stream(PresenceHudVisualState.values())
+                .filter(PresenceHudVisualState::showsPartner).map(Enum::name).toList());
         model.put("visualStates", names(PresenceHudVisualState.values()));
         model.put("visualStateOf", visualStateOf());
         model.put("visualParameters", visualParameters());
@@ -198,7 +204,7 @@ public final class HudPreviewAssetExporter {
             throw new IllegalStateException("cannot read language shard " + file, failure);
         }
         Pattern pattern = Pattern.compile(
-                "\"tianshu\\.presence\\.status\\.([a-z_]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                "\"tianshu\\.(?:presence\\.status|gui\\.presence\\.visual_preset)\\.([a-z_]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
         Matcher matcher = pattern.matcher(text);
         Map<String, String> values = new TreeMap<>();
         while (matcher.find()) {
@@ -211,6 +217,16 @@ public final class HudPreviewAssetExporter {
             }
             ordered.put(suffix, values.get(suffix));
         }
+        Map<String, String> styles = new LinkedHashMap<>();
+        for (PresenceHudVisualPreset preset : PresenceHudVisualPreset.values()) {
+            String suffix = preset.name().toLowerCase(Locale.ROOT);
+            String label = values.get(suffix);
+            if (label == null || label.isBlank()) {
+                throw new IllegalStateException("missing style name " + suffix + " in " + file);
+            }
+            styles.put(preset.name(), label);
+        }
+        ordered.put("styles", styles);
         return ordered;
     }
 

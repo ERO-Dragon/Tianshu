@@ -826,7 +826,7 @@ public final class DubheModule implements TianshuManagedModule {
         if (PresenceWorldEventPayload.EVENT_CHAT_MESSAGE.equals(payload.eventType())) {
             // A chat line is something said, not something remembered: it belongs to the recent dialogue.
             if (scope != null && scope.writable()) {
-                recordThirdPartyUtterance(scope, chatMessageMapper.map(scope, payload));
+                chatMessageMapper.turns(scope, payload).forEachOrdered(turn -> recordThirdPartyUtterance(scope, turn));
             }
             context.complete(envelope.envelopeId());
             return;

@@ -32,7 +32,6 @@ import java.util.Set;
  */
 public final class PresenceContextFactMapper {
     private static final long FACT_TTL_MILLIS = 120_000L;
-    private static final int MAX_NAMED_EFFECTS = 6;
 
     public List<PresenceContextSnapshotPayload.FactPayload> factsFrom(
             PresenceContextSnapshot snapshot,
@@ -175,16 +174,6 @@ public final class PresenceContextFactMapper {
         if (snapshot.activeEffects().isEmpty()) {
             return null;
         }
-        // The emptiness rule is "no effect with anything to say", phrased on the effects themselves rather
-        // than on a rendered sentence, so it does not depend on wording existing.
-        boolean named = snapshot.activeEffects().stream()
-                .filter(effect -> effect != null && readableName(effect))
-                .limit(MAX_NAMED_EFFECTS)
-                .findAny()
-                .isPresent();
-        if (!named) {
-            return null;
-        }
         List<FactField> fields = new ArrayList<>();
         for (PresencePotionEffect effect : snapshot.activeEffects()) {
             if (effect == null || effect.effectId().isBlank()) {
@@ -264,11 +253,6 @@ public final class PresenceContextFactMapper {
         if (value != null && !value.isBlank()) {
             fields.add(new FactField(name, new FactValue.Text(value)));
         }
-    }
-
-    /** Whether an effect has anything a reader could name; the id is the fallback name. */
-    private boolean readableName(PresencePotionEffect effect) {
-        return !effect.displayName().isBlank() || !effect.effectId().isBlank();
     }
 
     private PresenceContextSnapshotPayload.FactPayload fact(

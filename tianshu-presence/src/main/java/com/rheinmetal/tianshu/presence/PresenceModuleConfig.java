@@ -28,17 +28,23 @@ public final class PresenceModuleConfig implements PresenceSettingsAccess, Prese
     private static final String KEY_ICON_POSITION_Y = "hud.icon.y";
 
     private final ModuleConfigStore store;
-    /**
-     * The switch the HUD reads every frame.
-     *
-     * <p>Cached because this is the one setting on the render hot path: reading the store per frame would take a lock
-     * inside the GUI loop just to answer "is the HUD on", which is the question that decides whether there is any work
-     * at all. A hand-edited file takes effect on the next start, which is also when the store is loaded.</p>
-     */
-    private volatile Boolean hudEnabledCache;
+    private volatile boolean hudEnabled;
+    private volatile boolean statusTextEnabled;
+    private volatile boolean iconEnabled;
+    private volatile double iconSize;
+    private volatile double positionX;
+    private volatile double positionY;
+    private volatile PresenceHudVisualPreset preset;
 
     public PresenceModuleConfig(ModuleConfigStore store) {
         this.store = Objects.requireNonNull(store, "store");
+        hudEnabled = store.getBoolean(KEY_HUD_ENABLED, true);
+        statusTextEnabled = store.getBoolean(KEY_STATUS_TEXT_ENABLED, true);
+        iconEnabled = store.getBoolean(KEY_ICON_ENABLED, true);
+        iconSize = validSize(store.getDouble(KEY_ICON_SIZE, DEFAULT_ICON_SIZE_PIXELS));
+        positionX = clamp(store.getDouble(KEY_ICON_POSITION_X, 0.5D), 0.5D, 0.0D, 1.0D);
+        positionY = clamp(store.getDouble(KEY_ICON_POSITION_Y, -1.0D), -1.0D, -1.0D, 1.0D);
+        preset = parsePreset(store.getString(KEY_VISUAL_PRESET, ""));
     }
 
     /** The module's store inside the kernel's layout; the id is this module's, so no other module can collide. */
@@ -49,84 +55,83 @@ public final class PresenceModuleConfig implements PresenceSettingsAccess, Prese
 
     @Override
     public boolean hudEnabled() {
-        Boolean cached = hudEnabledCache;
-        if (cached == null) {
-            cached = store.getBoolean(KEY_HUD_ENABLED, true);
-            hudEnabledCache = cached;
-        }
-        return cached;
+        return hudEnabled;
     }
 
     @Override
     public void setHudEnabled(boolean enabled) {
         store.setBoolean(KEY_HUD_ENABLED, enabled);
-        hudEnabledCache = enabled;
+        hudEnabled = enabled;
     }
 
     @Override
     public boolean statusTextEnabled() {
-        return store.getBoolean(KEY_STATUS_TEXT_ENABLED, true);
+        return statusTextEnabled;
     }
 
     @Override
     public void setStatusTextEnabled(boolean enabled) {
         store.setBoolean(KEY_STATUS_TEXT_ENABLED, enabled);
+        statusTextEnabled = enabled;
     }
 
     @Override
     public boolean iconEnabled() {
-        return store.getBoolean(KEY_ICON_ENABLED, true);
+        return iconEnabled;
     }
 
     @Override
     public void setIconEnabled(boolean enabled) {
         store.setBoolean(KEY_ICON_ENABLED, enabled);
+        iconEnabled = enabled;
     }
 
     @Override
     public double iconSizePixels() {
-        return clamp(
-                store.getDouble(KEY_ICON_SIZE, DEFAULT_ICON_SIZE_PIXELS),
-                DEFAULT_ICON_SIZE_PIXELS,
-                MIN_ICON_SIZE_PIXELS,
-                MAX_ICON_SIZE_PIXELS
-        );
+        return iconSize;
     }
 
     @Override
     public void setIconSizePixels(double size) {
-        store.setDouble(KEY_ICON_SIZE, clamp(size, DEFAULT_ICON_SIZE_PIXELS,
-                MIN_ICON_SIZE_PIXELS, MAX_ICON_SIZE_PIXELS));
+        double value = validSize(size);
+        store.setDouble(KEY_ICON_SIZE, value);
+        iconSize = value;
     }
 
     @Override
     public PresenceHudVisualPreset visualPreset() {
-        return parsePreset(store.getString(KEY_VISUAL_PRESET, ""));
+        return preset;
     }
 
     @Override
     public void setVisualPreset(PresenceHudVisualPreset preset) {
-        store.setString(KEY_VISUAL_PRESET, (preset == null ? PresenceHudVisualPreset.PRESET_ONE : preset).name());
+        PresenceHudVisualPreset value = preset == null ? PresenceHudVisualPreset.PRESET_FOUR : preset;
+        store.setString(KEY_VISUAL_PRESET, value.name());
+        this.preset = value;
     }
 
     @Override
     public double iconPositionX() {
-        return clamp(store.getDouble(KEY_ICON_POSITION_X, 0.5D), 0.5D, 0.0D, 1.0D);
+        return positionX;
     }
 
     @Override
     public void setIconPositionX(double position) {
-        store.setDouble(KEY_ICON_POSITION_X, clamp(position, 0.5D, 0.0D, 1.0D));
+        double value = clamp(position, 0.5D, 0.0D, 1.0D);
+        store.setDouble(KEY_ICON_POSITION_X, value);
+        positionX = value;
     }
 
     @Override
     public double iconPositionY() {
-        return clamp(store.getDouble(KEY_ICON_POSITION_Y, -1.0D), -1.0D, -1.0D, 1.0D);
+        return positionY;
     }
 
     @Override
     public void setIconPositionY(double position) {
-        store.setDouble(KEY_ICON_POSITION_Y, clamp(position, -1.0D, -1.0D, 1.0D));
+        double value = clamp(position, -1.0D, -1.0D, 1.0D);
+        store.setDouble(KEY_ICON_POSITION_Y, value);
+        positionY = value;
     }
 
     @Override
@@ -137,13 +142,18 @@ public final class PresenceModuleConfig implements PresenceSettingsAccess, Prese
     /** An unknown or hand-written preset falls back instead of failing: a bad value must not hide the HUD. */
     private static PresenceHudVisualPreset parsePreset(String raw) {
         if (raw == null || raw.isBlank()) {
-            return PresenceHudVisualPreset.PRESET_ONE;
+            return PresenceHudVisualPreset.PRESET_FOUR;
         }
+        if ("PRESET_TWO".equals(raw.trim())) return PresenceHudVisualPreset.PRESET_FIVE;
         try {
             return PresenceHudVisualPreset.valueOf(raw.trim());
         } catch (IllegalArgumentException unknown) {
-            return PresenceHudVisualPreset.PRESET_ONE;
+            return PresenceHudVisualPreset.PRESET_FOUR;
         }
+    }
+
+    private static double validSize(double size) {
+        return clamp(size, DEFAULT_ICON_SIZE_PIXELS, MIN_ICON_SIZE_PIXELS, MAX_ICON_SIZE_PIXELS);
     }
 
     private static double clamp(double value, double fallback, double min, double max) {

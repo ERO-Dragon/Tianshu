@@ -31,6 +31,9 @@ public record PresenceWorldEventPayload(
         long occurredAtMillis,
         List<Occurrence> occurrences
 ) implements ITianshuPayload {
+    /** Maximum occurrence entries carried by a single player/dimension window. */
+    public static final int MAX_WINDOW_ENTRIES = 32;
+
     public static final String EVENT_ADVANCEMENT_UNLOCKED = WorldEventTypes.EVENT_ADVANCEMENT_UNLOCKED;
     public static final String EVENT_PLAYER_DEATH = WorldEventTypes.EVENT_PLAYER_DEATH;
     public static final String EVENT_ITEM_CRAFTED = WorldEventTypes.EVENT_ITEM_CRAFTED;
@@ -84,7 +87,7 @@ public record PresenceWorldEventPayload(
     public static final String VALUE_BLOCK_NAME = WorldEventTypes.VALUE_BLOCK_NAME;
 
     public PresenceWorldEventPayload {
-        eventId = clean(eventId, UUID.randomUUID().toString());
+        eventId = eventId == null || eventId.isBlank() ? UUID.randomUUID().toString() : eventId.trim();
         eventType = clean(eventType, "presence.world_event");
         playerId = clean(playerId, "");
         dimensionId = clean(dimensionId, "");

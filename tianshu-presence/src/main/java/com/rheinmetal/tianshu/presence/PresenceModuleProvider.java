@@ -17,9 +17,6 @@ import java.util.function.BooleanSupplier;
  * config stores, the HUD host and the debug switch are all api. A headless or dedicated-server assembly has no client
  * ports, and presence then contributes nothing at all — which is the correct behaviour for a client-only feature.</p>
  *
- * <p>The world session is opened here, while providers contribute, because that happens before any module's
- * {@code register()} runs: presence is then already subscribed when the speech modules publish their first loading
- * state. The module closes the session again when it stops.</p>
  */
 public final class PresenceModuleProvider implements TianshuModuleProvider {
     private final TianshuModuleAssemblyContext context;
@@ -46,7 +43,6 @@ public final class PresenceModuleProvider implements TianshuModuleProvider {
         // assembled, so they exist before any module (including this one) publishes its first activity.
         PresenceProtocolAdapter protocol = new PresenceProtocolAdapter(context.moduleRuntime());
         protocol.registerOwnedTopics(context.moduleRuntime());
-        runtime.startWorldSession();
         registrar.addModule(runtime.moduleInstaller(protocol, ports.hud(), config));
         registrar.addSettings(new PresenceSettingsRegistrySource(
                 config,

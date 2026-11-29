@@ -30,7 +30,7 @@ class DubhePresenceChatMessageMapperTest {
     void aChatEventBecomesAWorldEventTurnWithItsSpeaker() {
         PresenceWorldEventPayload event = chat("uuid-1", "村民甲", "有人在家吗");
 
-        DubheRawTurn turn = mapper.map(SCOPE, event);
+        DubheRawTurn turn = mapper.turns(SCOPE, event).findFirst().orElseThrow();
 
         assertEquals("村民甲", turn.speakerName());
         assertEquals("有人在家吗", turn.content());
@@ -39,8 +39,8 @@ class DubhePresenceChatMessageMapperTest {
 
     @Test
     void theSameWordsFromTwoSendersStayTwoLines() {
-        DubheRawTurn first = mapper.map(SCOPE, chat("uuid-1", "甲", "在吗"));
-        DubheRawTurn second = mapper.map(SCOPE, chat("uuid-2", "乙", "在吗"));
+        DubheRawTurn first = mapper.turns(SCOPE, chat("uuid-1", "甲", "在吗")).findFirst().orElseThrow();
+        DubheRawTurn second = mapper.turns(SCOPE, chat("uuid-2", "乙", "在吗")).findFirst().orElseThrow();
 
         assertNotEquals(first.id(), second.id(), "the sender is part of the identity, not only the words");
     }
@@ -50,10 +50,22 @@ class DubhePresenceChatMessageMapperTest {
         // A redelivery carries the event it is a redelivery of, timestamp included: two payloads built a
         // millisecond apart are two events, not one repeated line.
         PresenceWorldEventPayload line = chat("uuid-1", "甲", "在吗");
-        DubheRawTurn first = mapper.map(SCOPE, line);
-        DubheRawTurn second = mapper.map(SCOPE, line);
+        DubheRawTurn first = mapper.turns(SCOPE, line).findFirst().orElseThrow();
+        DubheRawTurn second = mapper.turns(SCOPE, line).findFirst().orElseThrow();
 
         assertEquals(first.id(), second.id(), "a redelivery of one line must not read as two");
+    }
+
+    @Test
+    void projectsEveryGroupAndGivesEachRepeatedLineItsOwnStableId() {
+        var a = chat("player", "Player", "A");
+        var b = chat("player", "Player", "B");
+        var event = new PresenceWorldEventPayload(a.eventId(), a.eventType(), a.playerId(), "", 1L,
+                java.util.List.of(a.occurrences().getFirst(), b.occurrences().getFirst(),
+                        new PresenceWorldEventPayload.Occurrence(2, a.values())));
+        var turns = mapper.turns(SCOPE, event).toList();
+        assertEquals(java.util.List.of("A", "B", "A", "A"), turns.stream().map(DubheRawTurn::content).toList());
+        assertEquals(4, turns.stream().map(DubheRawTurn::id).distinct().count());
     }
 
     private static PresenceWorldEventPayload chat(String senderId, String senderName, String text) {

@@ -13,11 +13,11 @@ final class PresenceHudVisualTransitionTest {
         PresenceHudVisualTransition transition = new PresenceHudVisualTransition(240L);
 
         transition.accept(PresenceHudVisualState.IDLE, 1_000L, layout);
-        transition.accept(PresenceHudVisualState.CHAT, 1_100L, layout);
+        transition.accept(PresenceHudVisualState.RESPONDING, 1_100L, layout);
 
         PresenceHudVisualParameters halfway = transition.sample(1_220L);
 
-        assertEquals(PresenceHudVisualState.CHAT, halfway.state());
+        assertEquals(PresenceHudVisualState.RESPONDING, halfway.state());
         assertTrue(halfway.intensity() > 0.24F);
         assertTrue(halfway.intensity() < 0.32F);
         assertEquals(24.0F, halfway.layout().sizePixels(), 0.001F);
@@ -40,11 +40,11 @@ final class PresenceHudVisualTransitionTest {
     void settledFramesReuseTheSameParametersInsteadOfRebuildingThem() {
         PresenceHudLayout layout = new PresenceHudLayout(100.0F, 80.0F, 24.0F, false, 0.5D, 0.4D);
         PresenceHudVisualTransition transition = new PresenceHudVisualTransition(240L);
-        transition.accept(PresenceHudVisualState.TASK, 1_000L, layout);
+        transition.accept(PresenceHudVisualState.ERROR, 1_000L, layout);
 
         PresenceHudVisualParameters first = transition.sample(1_000L);
         PresenceHudVisualParameters settled = transition.sample(2_000L);
-        transition.accept(PresenceHudVisualState.TASK, 2_000L, layout);
+        transition.accept(PresenceHudVisualState.ERROR, 2_000L, layout);
         PresenceHudVisualParameters afterAnotherFrame = transition.sample(2_016L);
 
         assertSame(first, settled);
@@ -56,9 +56,9 @@ final class PresenceHudVisualTransitionTest {
         PresenceHudLayout before = new PresenceHudLayout(100.0F, 80.0F, 24.0F, false, 0.5D, 0.4D);
         PresenceHudLayout after = new PresenceHudLayout(160.0F, 80.0F, 32.0F, false, 0.6D, 0.4D);
         PresenceHudVisualTransition transition = new PresenceHudVisualTransition(240L);
-        transition.accept(PresenceHudVisualState.TASK, 1_000L, before);
+        transition.accept(PresenceHudVisualState.ERROR, 1_000L, before);
 
-        transition.accept(PresenceHudVisualState.TASK, 1_100L, after);
+        transition.accept(PresenceHudVisualState.ERROR, 1_100L, after);
 
         PresenceHudVisualParameters sample = transition.sample(1_100L);
         assertEquals(160.0F, sample.layout().centerX(), 0.001F);
@@ -98,7 +98,7 @@ final class PresenceHudVisualTransitionTest {
         PresenceHudVisualParameters done = transition.sample(1_800L);
         assertEquals(1.0F, done.loadingBlend(), 0.001F);
 
-        transition.accept(PresenceHudVisualState.CHAT, 2_000L, layout);
+        transition.accept(PresenceHudVisualState.RESPONDING, 2_000L, layout);
         PresenceHudVisualParameters leaving = transition.sample(2_300L);
         assertTrue(leaving.loadingBlend() > 0.0F && leaving.loadingBlend() < 1.0F,
                 "leaving loading uses the same longer duration");

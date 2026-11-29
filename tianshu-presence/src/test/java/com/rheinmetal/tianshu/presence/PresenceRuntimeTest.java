@@ -3,6 +3,13 @@ package com.rheinmetal.tianshu.presence;
 import com.rheinmetal.tianshu.presence.protocol.PresencePayloadTypes;
 
 import com.rheinmetal.tianshu.api.LogSink;
+import com.rheinmetal.tianshu.api.assembly.TickSignals;
+import com.rheinmetal.tianshu.api.client.host.hud.HudAnchorEditor;
+import com.rheinmetal.tianshu.api.client.host.hud.HudHost;
+import com.rheinmetal.tianshu.api.client.host.hud.HudLayer;
+import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleHost;
+import com.rheinmetal.tianshu.core.lifecycle.module.ModuleRegistrationContext;
+import com.rheinmetal.tianshu.protocol.runtime.ProtocolBootstrap;
 import com.rheinmetal.tianshu.presence.capture.PresenceEventCollector;
 import com.rheinmetal.tianshu.presence.context.PresenceContextGroup;
 import com.rheinmetal.tianshu.presence.context.PresenceContextQueryCoordinator;
@@ -40,6 +47,7 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PresenceRuntimeTest {
@@ -107,7 +115,7 @@ class PresenceRuntimeTest {
 
         coordinator.processPending();
 
-        assertEquals(List.of("status", "inventory"), port.captures(),
+        assertEquals(List.of("interaction", "status", "inventory"), port.captures(),
                 "one batch reads each requested group once, and nothing else");
         assertEquals(List.of("request-1", "request-2"), responder.requestIds);
         assertTrue(responder.factsByRequest.get(0).isEmpty(), "an empty capture contributes no fact");
@@ -206,6 +214,60 @@ class PresenceRuntimeTest {
                 com.rheinmetal.tianshu.presence.model.PresencePrimaryState.IDLE,
                 tracker.snapshot().primaryState()
         );
+    }
+
+    @Test
+    void malformedHudConfigIsReadOnceAndSettingsChangesReachTheRenderer(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) {
+        List<String> warnings = new ArrayList<>();
+        LogSink log = new LogSink() {
+            public void info(String message) { }
+            public void warn(String message) { warnings.add(message); }
+            public void error(String message, Throwable cause) { throw new AssertionError(message, cause); }
+        };
+        var store = new com.rheinmetal.tianshu.core.config.PropertyModuleConfigStore(
+                directory.resolve("presence.properties"), log);
+        store.setString("hud.icon.size", "invalid");
+        var config = new PresenceModuleConfig(store);
+        for (int frame = 0; frame < 120; frame++) {
+            assertEquals(PresenceModuleConfig.DEFAULT_ICON_SIZE_PIXELS, config.iconSizePixels());
+        }
+        assertEquals(1, warnings.size());
+        config.setIconSizePixels(48);
+        config.save();
+        assertEquals(48, config.iconSizePixels());
+        assertEquals(48, new PresenceModuleConfig(store).iconSizePixels());
+    }
+
+    @Test
+    void failedRegistrationReleasesBothTheLayerAndTheTickSubscription() {
+        var game = new FakeGameContextPort();
+        var session = new PresenceClientRuntime(game, PresenceTextProvider.NOOP);
+        List<String> layers = new ArrayList<>();
+        HudHost hud = new HudHost() {
+            public void addLayer(HudLayer layer) {
+                layers.add(layer.id());
+                throw new IllegalStateException("injected HUD registration failure");
+            }
+            public void removeLayer(String id) { layers.remove(id); }
+            public HudAnchorEditor anchorEditor() { return null; }
+        };
+        try (var protocol = ProtocolBootstrap.create(Runnable::run)) {
+            var adapter = new PresenceProtocolAdapter(protocol);
+            adapter.registerOwnedTopics(protocol);
+            var host = new TianshuModuleHost(null);
+            session.moduleInstaller(adapter, hud, null).install(host, null);
+            var module = host.managedModules().iterator().next();
+            var context = new ModuleRegistrationContext(protocol, null);
+            assertThrows(IllegalStateException.class, () -> module.register(context));
+            module.destroy();
+            assertTrue(layers.isEmpty());
+            TickSignals.publish(TickSignals.TICK, System.currentTimeMillis());
+            assertTrue(game.captures().isEmpty());
+            assertFalse(session.currentHudDisplay().visible());
+        } finally {
+            session.stopWorldSession();
+        }
     }
 
     private static PresenceEventCollector collectorWithClock(

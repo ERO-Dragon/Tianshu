@@ -71,6 +71,10 @@ public final class PresenceHudVisualTransition {
         }
         from = sample(now);
         target = PresenceHudVisualParameters.forState(state, layout);
+        if (state == PresenceHudVisualState.LOADING) {
+            target = new PresenceHudVisualParameters(state, target.intensity(), target.speed(), target.convergence(),
+                    target.pulse(), target.loadingBlend(), layout, from.weights());
+        }
         boolean touchesLoading = from.state() == PresenceHudVisualState.LOADING
                 || target.state() == PresenceHudVisualState.LOADING;
         activeDurationMillis = touchesLoading ? loadingDurationMillis : durationMillis;
@@ -105,11 +109,11 @@ public final class PresenceHudVisualTransition {
                 parameters.convergence(),
                 parameters.pulse(),
                 parameters.loadingBlend(),
-                layout
+                layout, parameters.weights()
         );
     }
 
-    private static float smootherstep(float value) {
+    static float smootherstep(float value) {
         return value * value * value * (value * (value * 6.0F - 15.0F) + 10.0F);
     }
 }

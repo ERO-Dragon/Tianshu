@@ -36,11 +36,13 @@
     const XP_TOP_OFFSET = constant('PresenceHudLayout', 'EXPERIENCE_LEVEL_TOP_OFFSET');
     const XP_GAP = constant('PresenceHudLayout', 'EXPERIENCE_LEVEL_GAP');
     const TRANSITION_MILLIS = constant('PresenceIconElementController', 'TRANSITION_MILLIS');
-    const LOADING_TRANSITION_MILLIS = constant('PresenceIconElementController', 'LOADING_TRANSITION_MILLIS');
     const ENTER_MILLIS = constant('PresencePartnerIconRenderer', 'ENTER_MILLIS');
     const EXIT_MILLIS = constant('PresencePartnerIconRenderer', 'EXIT_MILLIS');
     const ENTER_MIN_SCALE = constant('PresencePartnerIconRenderer', 'ENTER_MIN_SCALE');
     const ENTER_SPIN = constant('PresencePartnerIconRenderer', 'ENTER_SPIN_RADIANS');
+    const EXIT_MIN_SCALE = constant('PresencePartnerIconRenderer', 'EXIT_MIN_SCALE');
+    const CROSSFADE_MILLIS = constant('PresencePartnerIconRenderer', 'CROSSFADE_MILLIS');
+    const LEASE_GRACE_MILLIS = constant('PresencePartnerStore', 'LEASE_GRACE_MILLIS');
     const EXIT_SPIN = constant('PresencePartnerIconRenderer', 'EXIT_SPIN_RADIANS');
     const RING_GROW_MILLIS = constant('PresencePartnerIconRenderer', 'RING_GROW_MILLIS');
 
@@ -55,15 +57,20 @@
 
     const PRIMARY_CYCLE = ['IDLE', 'LISTENING', 'LOADING', 'THINKING', 'RESPONDING', 'ERROR', 'RECONNECTING'];
 
+    // Order of ShapeWeights in the prototype program. Loading uses the Morph envelope.
+    const SHAPES = ['IDLE', 'LISTENING', 'THINKING', 'RESPONDING', 'ERROR', 'RECONNECTING'];
+    const LOADING_TRANSITION_MILLIS = constant('PresenceIconElementController', 'LOADING_TRANSITION_MILLIS');
+
     const state = {
         primary: 'THINKING',
         backgroundTask: false,
-        preset: 'PRESET_ONE',
+        preset: 'PRESET_FOUR',
         hud: true,
         icon: true,
         text: true,
         shader: true,
         partnerEnabled: false,
+        partnerPinned: false,
         size: DEFAULT_SIZE,
         posX: DEFAULT_X,
         posY: -1,
@@ -86,14 +93,20 @@
 
     const transition = { from: null, target: null, startedAt: 0, duration: TRANSITION_MILLIS };
     const partner = {
-        phase: 'on',
-        phaseStart: 0,
-        leaseUntil: 0,
-        leaseDuration: 8000,
+        shown: null,
+        fading: null,
+        shownSince: 0,
+        fadingSince: 0,
+        entering: false,
+        hiddenSince: null,
         ringGrowFrom: 0,
-        ringGrowAt: -1,
+        ringGrowAt: null,
+        lastLeaseUntil: null,
         ringDrawn: 0
     };
+    let leaseUntil = 0;
+    let partnerSplit = 0;
+    const badge = model.constants.PresenceIconElementRenderer;
 
     let screen = resolveScreen();
 
@@ -103,8 +116,8 @@
             physicalW: preset.physicalW,
             physicalH: preset.physicalH,
             scale: preset.scale,
-            logicalW: Math.floor(preset.physicalW / preset.scale),
-            logicalH: Math.floor(preset.physicalH / preset.scale)
+            logicalW: Math.ceil(preset.physicalW / preset.scale),
+            logicalH: Math.ceil(preset.physicalH / preset.scale)
         };
     }
 
@@ -119,15 +132,16 @@
         return model.visualStateOf[state.primary] || 'IDLE';
     }
 
-    function paramsFor(visual) {
+    function paramsFor(visual, primary = state.primary) {
         const values = model.visualParameters[visual];
         return {
-            state: visual,
+            state: primary,
+            weights: SHAPES.map(shape => Number(shape === (primary === 'LOADING' ? 'IDLE' : primary))),
             intensity: values.intensity,
             speed: values.speed,
             convergence: values.convergence,
             pulse: values.pulse,
-            loadingBlend: values.loadingBlend
+            loadingBlend: Number(primary === 'LOADING')
         };
     }
 
@@ -136,9 +150,8 @@
     }
 
     function transitionMillisFor(from, to) {
-        return from && to && (from.state === 'LOADING' || to.state === 'LOADING')
-            ? LOADING_TRANSITION_MILLIS
-            : TRANSITION_MILLIS;
+        const loading = from.state === 'LOADING' || to.state === 'LOADING';
+        return loading ? LOADING_TRANSITION_MILLIS : TRANSITION_MILLIS;
     }
 
     function sampleParams(now) {
@@ -148,12 +161,13 @@
         const from = transition.from || transition.target;
         const to = transition.target;
         const progress = clamp01((now - transition.startedAt) / (transition.duration || TRANSITION_MILLIS));
-        if (progress >= 1) {
+        if (from === to || progress >= 1) {
             return to;
         }
         const eased = smootherstep(progress);
         return {
             state: to.state,
+            weights: to.weights && to.weights.map((weight, i) => from.weights[i] + (weight - from.weights[i]) * eased),
             intensity: from.intensity + (to.intensity - from.intensity) * eased,
             speed: from.speed + (to.speed - from.speed) * eased,
             convergence: from.convergence + (to.convergence - from.convergence) * eased,
@@ -165,6 +179,7 @@
     function beginTransition(now) {
         const target = currentParams();
         const from = sampleParams(now);
+        if (target.weights && target.state === 'LOADING') target.weights = from.weights;
         transition.from = from;
         transition.target = target;
         transition.duration = transitionMillisFor(from, target);
@@ -208,60 +223,88 @@
         return language[state.primary.toLowerCase()] || '';
     }
 
-    function partnerFrame(now) {
-        let alpha = 0;
-        let scale = 1;
-        let spin = 0;
-        if (state.partnerEnabled && partner.phase !== 'off') {
-            if (partner.phase === 'in') {
-                const progress = clamp01((now - partner.phaseStart) / ENTER_MILLIS);
-                alpha = progress;
-                scale = ENTER_MIN_SCALE + (1 - ENTER_MIN_SCALE) * progress;
-                spin = ENTER_SPIN * (1 - progress);
-                if (progress >= 1) {
-                    partner.phase = 'on';
+    function remainingFor(marker, now) {
+        return marker ? clamp01((marker.leaseUntil - now) / marker.duration) : 0;
+    }
+
+    function startRing(from, renderTime) {
+        partner.ringDrawn = from;
+        partner.ringGrowFrom = from;
+        partner.ringGrowAt = renderTime;
+    }
+
+    function partnerFrame(now, wall) {
+        const markers = [];
+        const remaining = state.partnerEnabled ? clamp01((leaseUntil - wall) / (state.leaseSeconds * 1000)) : 0;
+        let coverage = 0;
+        const visible = state.partnerEnabled && (state.partnerPinned || wall <= leaseUntil + LEASE_GRACE_MILLIS);
+        if (visible) {
+            const next = { iconId: state.partnerIcon, leaseUntil, duration: state.leaseSeconds * 1000 };
+            const changedMarker = !partner.shown || partner.shown.iconId !== next.iconId;
+            if (remaining <= 0) {
+                partner.ringGrowAt = null;
+            } else if (partner.lastLeaseUntil !== next.leaseUntil) {
+                if (wall - (next.leaseUntil - next.duration) < RING_GROW_MILLIS) {
+                    startRing(remainingFor(partner.shown, wall) > 0 ? partner.ringDrawn : 0, now);
+                } else {
+                    partner.ringGrowAt = null;
                 }
-            } else if (partner.phase === 'on') {
-                alpha = 1;
-            } else if (partner.phase === 'out') {
-                const progress = clamp01((now - partner.phaseStart) / EXIT_MILLIS);
-                alpha = 1 - progress;
-                scale = 1 - (1 - ENTER_MIN_SCALE) * progress;
-                spin = EXIT_SPIN * progress;
-                if (progress >= 1) {
-                    partner.phase = 'off';
-                }
+                partner.lastLeaseUntil = next.leaseUntil;
+            } else if (changedMarker) {
+                partner.ringGrowAt = null;
+            }
+            if (!partner.shown) {
+                partner.entering = true;
+                partner.shownSince = now;
+            } else if (changedMarker) {
+                const outgoing = partner.hiddenSince !== null
+                    ? 1 - clamp01((now - partner.hiddenSince) / EXIT_MILLIS)
+                    : partner.entering ? clamp01((now - partner.shownSince) / ENTER_MILLIS) : 1;
+                partner.fading = partner.shown;
+                partner.fadingSince = now - (1 - outgoing) * CROSSFADE_MILLIS;
+                partner.entering = false;
+                partner.shownSince = now;
+            }
+            partner.hiddenSince = null;
+            partner.shown = next;
+            if (remaining <= 0 || (partner.ringGrowAt !== null && now - partner.ringGrowAt >= RING_GROW_MILLIS)) {
+                partner.ringGrowAt = null;
+            }
+            coverage = partner.ringGrowAt === null ? remaining : partner.ringGrowFrom
+                + (remaining - partner.ringGrowFrom) * clamp01((now - partner.ringGrowAt) / RING_GROW_MILLIS);
+            partner.ringDrawn = coverage;
+            const enter = partner.entering ? clamp01((now - partner.shownSince) / ENTER_MILLIS) : 1;
+            markers.push({ iconId: next.iconId, ringCoverage: coverage,
+                alpha: partner.entering ? enter : clamp01((now - partner.shownSince) / CROSSFADE_MILLIS),
+                scale: ENTER_MIN_SCALE + (1 - ENTER_MIN_SCALE) * enter, spin: ENTER_SPIN * (1 - enter) });
+            if (enter >= 1) partner.entering = false;
+        } else if (partner.shown) {
+            partner.hiddenSince ??= now;
+            const leaving = clamp01((now - partner.hiddenSince) / EXIT_MILLIS);
+            if (leaving < 1) {
+                coverage = remainingFor(partner.shown, wall);
+                markers.push({ iconId: partner.shown.iconId, ringCoverage: coverage, alpha: 1 - leaving,
+                    scale: 1 - (1 - EXIT_MIN_SCALE) * leaving, spin: EXIT_SPIN * leaving });
+            } else {
+                partner.shown = null;
+                partner.fading = null;
             }
         }
-
-        let remaining = clamp01((partner.leaseUntil - now) / partner.leaseDuration);
-        if (partner.ringGrowAt >= 0) {
-            const grown = clamp01((now - partner.ringGrowAt) / RING_GROW_MILLIS);
-            partner.ringDrawn = partner.ringGrowFrom + (1 - partner.ringGrowFrom) * grown;
-            if (grown >= 1) {
-                partner.ringGrowAt = -1;
-                partner.ringDrawn = remaining;
+        if (partner.fading) {
+            let alpha = 1 - clamp01((now - partner.fadingSince) / CROSSFADE_MILLIS);
+            if (partner.hiddenSince !== null) alpha = Math.min(alpha, 1 - clamp01((now - partner.hiddenSince) / EXIT_MILLIS));
+            if (alpha > 0.01) {
+                markers.push({ iconId: partner.fading.iconId, ringCoverage: remainingFor(partner.fading, wall),
+                    alpha, scale: 1, spin: 0 });
+            } else {
+                partner.fading = null;
             }
-        } else {
-            partner.ringDrawn = remaining;
         }
-
-        return {
-            present: alpha > 0.01,
-            alpha: alpha,
-            scale: scale,
-            spin: spin,
-            ringCoverage: state.partnerEnabled && alpha > 0.01 ? partner.ringDrawn : 0,
-            iconId: state.partnerIcon,
-            remaining: remaining
-        };
+        return { markers, visible, ringCoverage: coverage, remaining };
     }
 
     function restartLease(now) {
-        partner.ringGrowFrom = partner.ringDrawn;
-        partner.ringGrowAt = now;
-        partner.leaseDuration = Math.max(1, state.leaseSeconds) * 1000;
-        partner.leaseUntil = now + partner.leaseDuration;
+        leaseUntil = now + state.leaseSeconds * 1000;
     }
 
     function setPrimary(primary) {
@@ -280,11 +323,13 @@
         });
     }
 
+    let iconWasVisible = false;
+
     function frame(now) {
         const delta = Math.min(100, lastFrameTime === 0 ? 16 : now - lastFrameTime);
         lastFrameTime = now;
+        const scaled = state.paused ? 0 : delta * state.speed;
         if (!state.paused) {
-            const scaled = delta * state.speed;
             renderMs += scaled;
             wallMs += scaled;
         }
@@ -295,6 +340,13 @@
             setPrimary(PRIMARY_CYCLE[autoCycleIndex]);
         }
 
+        const iconVisible = state.hud && state.icon;
+        if (iconVisible && !iconWasVisible) {
+            transition.target = currentParams();
+            transition.from = transition.target;
+        }
+        const firstVisibleFrame = iconVisible && !iconWasVisible;
+        iconWasVisible = iconVisible;
         const visual = sampleParams(renderMs);
         const layout = resolveLayout();
         const display = {
@@ -302,7 +354,28 @@
             backgroundTask: state.backgroundTask,
             primaryState: state.primary
         };
-        const currentPartner = partnerFrame(wallMs);
+        const partnerAllowed = iconVisible && model.partnerStates.includes(state.primary);
+        if (!partnerAllowed) {
+            partner.shown = null;
+            partner.fading = null;
+            partner.hiddenSince = null;
+            partnerSplit = 0;
+        }
+        const currentPartner = partnerAllowed ? partnerFrame(renderMs, wallMs)
+            : { markers: [], visible: false, ringCoverage: 0, remaining: 0 };
+        if (firstVisibleFrame) partnerSplit = Number(currentPartner.visible);
+        else if (currentPartner.visible) partnerSplit = Math.min(1, partnerSplit + scaled / ENTER_MILLIS);
+        else partnerSplit = Math.max(0, partnerSplit - scaled / EXIT_MILLIS);
+
+        // Pin the identity to the left shoulder. The background-task indicator uses the opposite side.
+        const presence = smootherstep(partnerSplit);
+        const size = layout.sizePixels;
+        const shaderLayout = { ...layout, sizePixels: size * (1 - badge.BADGE_SHRINK * presence),
+            centerX: layout.centerX + size * badge.BADGE_SHIFT_X * presence,
+            centerY: layout.centerY + size * badge.BADGE_SHIFT_Y * presence };
+        const markerLayout = { ...layout, sizePixels: size * badge.BADGE_SIZE,
+            centerX: layout.centerX - size * badge.BADGE_X,
+            centerY: layout.centerY - size * (state.preset === 'PRESET_FIVE' ? badge.WAVE_BADGE_Y : badge.BADGE_Y) };
 
         const frameData = {
             renderSeconds: renderMs / 1000,
@@ -317,24 +390,24 @@
                 shaderEnabled: state.shader,
                 preset: state.preset
             },
-            layout: layout,
+            layout, shaderLayout, markerLayout,
             visual: visual,
             display: display,
             partner: currentPartner
         };
 
         renderer.draw(frameData);
-        updateReadout(frameData);
+        updateReadout(frameData, now);
         requestAnimationFrame(frame);
     }
 
     let lastReadout = -1000;
 
-    function updateReadout(frameData) {
-        if (renderMs - lastReadout < 90) {
+    function updateReadout(frameData, now) {
+        if (now - lastReadout < 90) {
             return;
         }
-        lastReadout = renderMs;
+        lastReadout = now;
         const rows = [
             ['主状态', state.primary],
             ['视觉状态', frameData.visual.state],
@@ -343,6 +416,7 @@
             ['文字', frameData.display.text || '（空 → 面板隐藏）'],
             ['尺寸', frameData.layout.sizePixels.toFixed(1) + ' px'],
             ['中心', frameData.layout.centerX.toFixed(0) + ', ' + frameData.layout.centerY.toFixed(0)],
+            ['着色器尺寸', frameData.shaderLayout.sizePixels.toFixed(1) + ' px'],
             ['锚点', frameData.layout.defaultAnchor ? '经验条上方' : '自定义'],
             ['intensity', frameData.visual.intensity.toFixed(3)],
             ['speed', frameData.visual.speed.toFixed(3)],
@@ -363,14 +437,14 @@
             readout.append(term, definition);
         });
 
-        const status = renderer.shaderStatus();
+        const status = renderer.shaderStatus(model.texts[state.language].styles);
         const statusElement = $('shader-status');
         statusElement.textContent = status.text;
         statusElement.classList.toggle('bad', !status.ok);
     }
 
     function transitionProgress() {
-        if (!transition.target) {
+        if (transition.from === transition.target) {
             return 1;
         }
         return clamp01((renderMs - transition.startedAt) / (transition.duration || TRANSITION_MILLIS));
@@ -390,6 +464,8 @@
         input.addEventListener('change', () => {
             if (input.checked) {
                 state.preset = input.value;
+                transition.target = currentParams();
+                transition.from = transition.target;
             }
         });
     });
@@ -408,15 +484,7 @@
 
     $('partner-enabled').addEventListener('change', (event) => {
         state.partnerEnabled = event.target.checked;
-        const now = wallMs;
-        if (event.target.checked) {
-            partner.phase = partner.phase === 'on' ? 'on' : 'in';
-            partner.phaseStart = now;
-            restartLease(now);
-        } else if (partner.phase !== 'off') {
-            partner.phase = 'out';
-            partner.phaseStart = now;
-        }
+        if (state.partnerEnabled) restartLease(wallMs);
     });
 
     $('size').addEventListener('input', (event) => {
@@ -445,6 +513,8 @@
         applyZoom();
     });
 
+    $('partner-pinned').addEventListener('change', event => { state.partnerPinned = event.target.checked; });
+
     $('partner-icon').addEventListener('change', (event) => {
         state.partnerIcon = event.target.value;
     });
@@ -465,7 +535,7 @@
 
     $('replay-transition').addEventListener('click', () => {
         const now = renderMs;
-        transition.from = paramsFor('IDLE', false);
+        transition.from = paramsFor('IDLE', 'IDLE');
         transition.target = currentParams();
         transition.duration = transitionMillisFor(transition.from, transition.target);
         transition.startedAt = now;
@@ -473,6 +543,7 @@
 
     $('language').addEventListener('change', (event) => {
         state.language = event.target.value;
+        syncStyleNames();
     });
 
     $('screen').addEventListener('change', (event) => {
@@ -515,6 +586,7 @@
                 speed: visual.speed,
                 convergence: visual.convergence,
                 pulse: visual.pulse,
+                ...(visual.weights && { shapeWeights: Object.fromEntries(SHAPES.map((shape, i) => [shape, visual.weights[i]])) }),
                 loadingBlend: visual.loadingBlend
             },
             text: displayText(),
@@ -560,7 +632,8 @@
         if (PRIMARY_CYCLE.includes(text('primary'))) {
             state.primary = text('primary');
         }
-        if (text('preset') === 'PRESET_ONE' || text('preset') === 'PRESET_TWO') {
+        if (text('preset') === 'PRESET_TWO') state.preset = 'PRESET_FIVE';
+        if (Array.from(document.querySelectorAll('input[name="preset"]')).some(input => input.value === text('preset'))) {
             state.preset = text('preset');
         }
         if (flag('listening') && !text('primary')) {
@@ -575,7 +648,7 @@
             screen = resolveScreen();
         }
         state.size = clamp(number('size', state.size), MIN_SIZE, MAX_SIZE);
-        state.posX = flag('customx') ? clamp(number('posx', state.posX), 0, 1) : state.posX;
+        state.posX = clamp(number('posx', state.posX), 0, 1);
         state.defaultAnchor = !text('anchor') || flag('anchor');
         state.posY = state.defaultAnchor ? -1 : clamp(number('posy', 0.5), 0, 1);
         state.hud = !text('hud') || flag('hud');
@@ -583,6 +656,7 @@
         state.text = !text('text') || flag('text');
         state.shader = !text('shader') || flag('shader');
         state.partnerEnabled = flag('partner');
+        state.partnerPinned = flag('pinned');
         state.partnerIcon = text('partnericon') || state.partnerIcon;
         state.leaseSeconds = clamp(number('lease', state.leaseSeconds), 2, 20);
         state.zoom = clamp(number('zoom', 1), 1, 3);
@@ -597,8 +671,16 @@
         }
     }
 
+    function syncStyleNames() {
+        const names = model.texts[state.language].styles;
+        document.querySelectorAll('input[name="preset"]').forEach(input => {
+            input.nextElementSibling.textContent = names[input.value];
+        });
+    }
+
     function syncControls() {
         syncPrimaryButtons();
+        syncStyleNames();
         $('background-task').checked = state.backgroundTask;
         document.querySelectorAll('input[name="preset"]').forEach((input) => {
             input.checked = input.value === state.preset;
@@ -608,6 +690,7 @@
         $('text-enabled').checked = state.text;
         $('shader-enabled').checked = state.shader;
         $('partner-enabled').checked = state.partnerEnabled;
+        $('partner-pinned').checked = state.partnerPinned;
         $('size').value = String(state.size);
         $('size-value').textContent = String(state.size);
         $('pos-x').value = String(state.posX);
@@ -634,13 +717,11 @@
     syncControls();
     applyScreen();
     applyZoom();
-    partner.leaseDuration = state.leaseSeconds * 1000;
-    partner.leaseUntil = wallMs + partner.leaseDuration;
-    partner.phase = state.partnerEnabled ? (state.paused ? 'on' : 'in') : 'off';
-    partner.phaseStart = state.paused ? wallMs - ENTER_MILLIS : wallMs;
-    partner.ringGrowFrom = 0;
-    partner.ringGrowAt = state.paused ? -1 : 0;
-    partner.ringDrawn = state.paused ? 1 : 0;
+    restartLease(wallMs);
+    if (state.partnerEnabled && state.paused) {
+        partner.shown = { iconId: state.partnerIcon, leaseUntil, duration: state.leaseSeconds * 1000 };
+        partner.shownSince = renderMs - CROSSFADE_MILLIS;
+    }
     $('asset-status').textContent = '模型已加载 · ' + model.moduleId;
     transition.target = currentParams();
     transition.from = transition.target;

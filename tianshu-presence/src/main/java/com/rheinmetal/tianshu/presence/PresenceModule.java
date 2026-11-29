@@ -38,7 +38,8 @@ public final class PresenceModule implements TianshuManagedModule {
     private final HudHost hud;
     private final HudLayer layer;
     private final AtomicLong lifecycleGeneration = new AtomicLong();
-    private volatile boolean lifecycleActive;
+    private boolean layerRegistrationAttempted;
+    private boolean lifecycleActive;
 
     public PresenceModule(
             PresenceProtocolAdapter adapter,
@@ -58,7 +59,6 @@ public final class PresenceModule implements TianshuManagedModule {
         this.session = Objects.requireNonNull(session, "session");
         this.hud = Objects.requireNonNull(hud, "hud");
         this.layer = Objects.requireNonNull(layer, "layer");
-        this.contextQueryCoordinator.bindResponder(adapter::respondContextFacts);
     }
 
     @Override
@@ -67,26 +67,45 @@ public final class PresenceModule implements TianshuManagedModule {
     }
 
     @Override
-    public void register(ModuleRegistrationContext context) {
+    public synchronized void register(ModuleRegistrationContext context) {
+        if (lifecycleActive) {
+            return;
+        }
         publishLifecycle(ModuleStatuses.lifecycleStarting(moduleId(), lifecycleGeneration.incrementAndGet()));
-        session.startWorldSession();
-        hud.addLayer(layer);
-        adapter.registerOwnedTopics(context.protocol());
-        adapter.registerQueryContextCapability(this::handleQueryContext);
-        adapter.subscribePresenceActivity(this::handlePresenceActivity);
-        adapter.subscribePartner(this::handlePartner);
-        adapter.subscribeWorldEventInput(this::handleWorldEventInput);
-        lifecycleActive = true;
-        publishLifecycle(ModuleStatuses.lifecycleReady(moduleId(), lifecycleGeneration.get()));
+        try {
+            session.startWorldSession();
+            adapter.registerQueryContextCapability(this::handleQueryContext);
+            adapter.subscribePresenceActivity(this::handlePresenceActivity);
+            adapter.subscribePartner(this::handlePartner);
+            adapter.subscribeWorldEventInput(this::handleWorldEventInput);
+            layerRegistrationAttempted = true;
+            hud.addLayer(layer);
+            publishLifecycle(ModuleStatuses.lifecycleReady(moduleId(), lifecycleGeneration.get()));
+            lifecycleActive = true;
+        } finally {
+            if (!lifecycleActive) {
+                releaseSession();
+            }
+        }
     }
 
     @Override
-    public void stop() {
+    public synchronized void stop() {
         if (lifecycleActive) {
             lifecycleActive = false;
-            hud.removeLayer(layer.id());
-            session.stopWorldSession();
+            releaseSession();
             publishLifecycle(ModuleStatuses.lifecycleStopped(moduleId(), lifecycleGeneration.get()));
+        }
+    }
+
+    private void releaseSession() {
+        try {
+            if (layerRegistrationAttempted) {
+                hud.removeLayer(layer.id());
+            }
+        } finally {
+            layerRegistrationAttempted = false;
+            session.stopWorldSession();
         }
     }
 

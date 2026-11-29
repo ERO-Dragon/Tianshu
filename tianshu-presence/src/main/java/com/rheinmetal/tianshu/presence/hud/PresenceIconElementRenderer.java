@@ -1,6 +1,5 @@
 package com.rheinmetal.tianshu.presence.hud;
 
-import com.rheinmetal.tianshu.api.client.host.hud.HudProgram;
 import com.rheinmetal.tianshu.api.client.host.hud.HudSurface;
 
 /**
@@ -22,7 +21,8 @@ public final class PresenceIconElementRenderer implements PresenceHudElementRend
     private final PresencePartnerIconRenderer partnerRenderer = new PresencePartnerIconRenderer();
     /** One reusable parameter instance: a settled frame hands the same values, so nothing is allocated. */
     private PresenceHudShaderParams cachedShaderParams;
-    private long cachedShaderKey = Long.MIN_VALUE;
+    private long lastRenderMillis = -1L;
+    private float partnerPresence;
 
     public PresenceIconElementRenderer(PresenceHudSettings settings) {
         this.settings = settings == null ? PresenceHudSettings.ENABLED : settings;
@@ -33,84 +33,58 @@ public final class PresenceIconElementRenderer implements PresenceHudElementRend
         return PresenceHudElementType.ICON;
     }
 
+    void reset() {
+        partnerPresence = 0;
+        lastRenderMillis = -1;
+        partnerRenderer.reset();
+    }
+
     @Override
     public void render(HudSurface surface, PresenceHudElementFrame frame) {
-        if (surface == null || frame == null || frame.state() != PresenceHudElementState.ACTIVE) {
-            return;
+        if (surface == null || frame == null || frame.state() != PresenceHudElementState.ACTIVE) return;
+        var visual = frame.visualParameters();
+        if (visual == null) return;
+        var layout = visual.layout();
+        long now = frame.timing().updatedAtMillis();
+        boolean allowed = frame.display().visualState().showsPartner();
+        boolean visible = allowed && frame.partner().showIcon();
+        if (!allowed) {
+            partnerPresence = 0;
+            partnerRenderer.reset();
+        } else if (lastRenderMillis < 0) {
+            partnerPresence = visible ? 1 : 0;
+        } else {
+            float delta = Math.max(0L, now - lastRenderMillis);
+            partnerPresence = visible ? Math.min(1, partnerPresence + delta / PresencePartnerIconRenderer.ENTER_MILLIS)
+                    : Math.max(0, partnerPresence - delta / PresencePartnerIconRenderer.EXIT_MILLIS);
         }
-        PresenceHudVisualParameters parameters = frame.visualParameters();
-        if (parameters == null || parameters.layout() == null) {
-            return;
+        lastRenderMillis = now;
+        float presence = PresenceHudVisualTransition.smootherstep(partnerPresence);
+        float size = layout.sizePixels();
+        float cx = layout.centerX() + size * BADGE_SHIFT_X * presence;
+        float cy = layout.centerY() + size * BADGE_SHIFT_Y * presence;
+        float half = size * (1 - BADGE_SHRINK * presence) / 2;
+        var preset = settings.visualPreset();
+        if (cachedShaderParams == null || cachedShaderParams.visual() != visual
+                || cachedShaderParams.backgroundTask() != frame.display().backgroundTask()) {
+            cachedShaderParams = new PresenceHudShaderParams(visual, frame.display().backgroundTask());
         }
-        surface.shaderRect(
-                programFor(settings.visualPreset()),
-                quadLeft(parameters.layout()),
-                quadTop(parameters.layout()),
-                quadRight(parameters.layout()),
-                quadBottom(parameters.layout()),
-                shaderParams(parameters, parameters.loadingBlend(), frame.display().backgroundTask())
-        );
-        // The partner marker is a texture and stays a 2D element; it is drawn after the quad, so it sits on top.
-        partnerRenderer.render(surface, parameters.layout(), frame.partner(),
-                frame.timing().updatedAtMillis(), frame.timing().wallAtMillis());
-    }
-
-    private PresenceHudShaderParams shaderParams(
-            PresenceHudVisualParameters parameters,
-            float morph,
-            boolean backgroundTask
-    ) {
-        PresenceHudVisualState state = parameters.state();
-        int shaderState = state == PresenceHudVisualState.LISTENING
-                ? PresenceHudShaderParams.STATE_IDLE
-                : state.ordinal();
-        int intensityKey = Math.round(parameters.intensity() * 100.0F);
-        int speedKey = Math.round(parameters.speed() * 100.0F);
-        int convergenceKey = Math.round(parameters.convergence() * 100.0F);
-        int pulseKey = Math.round(parameters.pulse() * 100.0F);
-        int morphKey = Math.round(morph * 1_000.0F);
-        long key = shaderState;
-        key = key * 1_001L + intensityKey;
-        key = key * 1_001L + speedKey;
-        key = key * 1_001L + convergenceKey;
-        key = key * 1_001L + pulseKey;
-        key = key * 1_001L + morphKey;
-        key = key * 2L + (backgroundTask ? 1L : 0L);
-        if (cachedShaderParams == null || key != cachedShaderKey) {
-            cachedShaderParams = new PresenceHudShaderParams(
-                    parameters.intensity(),
-                    parameters.speed(),
-                    parameters.convergence(),
-                    parameters.pulse(),
-                    1.0F,
-                    morph,
-                    shaderState,
-                    backgroundTask ? 1.0F : 0.0F
-            );
-            cachedShaderKey = key;
+        surface.shaderRect(preset.program(), cx - half, cy - half, cx + half, cy + half, cachedShaderParams);
+        if (allowed && (visible || partnerPresence > 0)) {
+            float offsetY = preset == PresenceHudVisualPreset.PRESET_FIVE ? WAVE_BADGE_Y : BADGE_Y;
+            var badge = new PresenceHudLayout(layout.centerX() - size * BADGE_X, layout.centerY() - size * offsetY,
+                    size * BADGE_SIZE, layout.defaultAnchor(), layout.normalizedX(), layout.normalizedY());
+            partnerRenderer.render(surface, badge, frame.partner(), now, frame.timing().wallAtMillis());
+        } else {
+            partnerRenderer.reset();
         }
-        return cachedShaderParams;
     }
 
-    private static HudProgram<PresenceHudShaderParams> programFor(PresenceHudVisualPreset preset) {
-        return preset == PresenceHudVisualPreset.PRESET_TWO
-                ? PresenceHudProgram.PRESET_TWO
-                : PresenceHudProgram.PRESET_ONE;
-    }
-
-    private static float quadLeft(PresenceHudLayout layout) {
-        return layout.centerX() - layout.sizePixels() / 2.0F;
-    }
-
-    private static float quadTop(PresenceHudLayout layout) {
-        return layout.centerY() - layout.sizePixels() / 2.0F;
-    }
-
-    private static float quadRight(PresenceHudLayout layout) {
-        return layout.centerX() + layout.sizePixels() / 2.0F;
-    }
-
-    private static float quadBottom(PresenceHudLayout layout) {
-        return layout.centerY() + layout.sizePixels() / 2.0F;
-    }
+    static final float BADGE_SHRINK = 0.12F;
+    static final float BADGE_SHIFT_X = 0.06F;
+    static final float BADGE_SHIFT_Y = 0.04F;
+    static final float BADGE_SIZE = 0.39F;
+    static final float BADGE_X = 0.27F;
+    static final float BADGE_Y = 0.18F;
+    static final float WAVE_BADGE_Y = 0.085F;
 }

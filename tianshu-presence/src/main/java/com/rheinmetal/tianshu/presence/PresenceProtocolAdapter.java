@@ -144,7 +144,7 @@ public final class PresenceProtocolAdapter extends AbstractProtocolAdapter {
                 Priority.LOW,
                 CompletionPolicy.AUTO_COMPLETE_ON_RETURN,
                 handler,
-                defaults()
+                defaults().withConcurrency(1, defaults().queueCapacity())
         );
     }
 

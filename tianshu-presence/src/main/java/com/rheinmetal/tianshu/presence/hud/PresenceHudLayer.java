@@ -30,6 +30,7 @@ public final class PresenceHudLayer implements HudLayer {
     private final Supplier<PresencePartnerSnapshot> partnerSupplier;
     private final PresenceStatusTextElementController statusTextController;
     private final PresenceIconElementController iconController;
+    private final PresenceIconElementRenderer iconRenderer;
     private final Map<PresenceHudElementType, PresenceHudElementRenderer> renderers;
 
     public PresenceHudLayer(
@@ -43,7 +44,7 @@ public final class PresenceHudLayer implements HudLayer {
         this.statusTextController = new PresenceStatusTextElementController(this.settings);
         this.iconController = new PresenceIconElementController(this.settings);
         PresenceStatusTextElementRenderer statusTextRenderer = new PresenceStatusTextElementRenderer();
-        PresenceIconElementRenderer iconRenderer = new PresenceIconElementRenderer(this.settings);
+        iconRenderer = new PresenceIconElementRenderer(this.settings);
         this.renderers = Map.of(
                 statusTextRenderer.type(), statusTextRenderer,
                 iconRenderer.type(), iconRenderer
@@ -72,7 +73,9 @@ public final class PresenceHudLayer implements HudLayer {
                 surface.height(),
                 partnerSupplier.get()
         );
-        renderFrame(surface, iconController.update(update));
+        var icon = iconController.update(update);
+        if (icon.isEmpty()) iconRenderer.reset();
+        renderFrame(surface, icon);
         renderFrame(surface, statusTextController.update(update));
     }
 
@@ -80,6 +83,7 @@ public final class PresenceHudLayer implements HudLayer {
     public void clear() {
         statusTextController.reset();
         iconController.reset();
+        iconRenderer.reset();
     }
 
     @Override

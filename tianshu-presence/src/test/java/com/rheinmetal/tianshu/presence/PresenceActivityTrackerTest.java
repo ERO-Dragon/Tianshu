@@ -152,17 +152,25 @@ class PresenceActivityTrackerTest {
     }
 
     @Test
-    void reservedConversationStatesRejectUntrustedSources() {
+    void conversationPartnersOwnTheirPhasesEvenWhenTurnIdsMatch() {
         AtomicLong now = new AtomicLong(4_000L);
         PresenceActivityTracker tracker = new PresenceActivityTracker(now::get);
         tracker.startWorldSession();
 
-        tracker.accept("external.mod", started("fake.chat", PresenceActivityType.THINKING, now.get(), 30_000L));
-        tracker.accept("external.mod", started("fake.reply", PresenceActivityType.RESPONDING, now.get(), 30_000L));
-        tracker.accept("external.mod", started("fake.speech", PresenceActivityType.LISTENING, now.get(), 30_000L));
+        tracker.accept("external.mod", started("turn.7", PresenceActivityType.THINKING, now.get(), 30_000L));
+        assertEquals(PresencePrimaryState.THINKING, tracker.snapshot().primaryState());
+        assertEquals("external.mod", tracker.snapshot().primarySourceId());
 
-        PresenceActivitySnapshot snapshot = tracker.snapshot();
-        assertEquals(PresencePrimaryState.IDLE, snapshot.primaryState());
+        tracker.accept("module.dubhe", started("turn.7", PresenceActivityType.THINKING, now.incrementAndGet(), 30_000L));
+        tracker.accept("external.mod", ended("turn.7", PresenceActivityType.THINKING, now.get()));
+        tracker.accept("external.mod", started("turn.7", PresenceActivityType.RESPONDING, now.get(), 30_000L));
+        tracker.accept("module.dubhe", ended("turn.7", PresenceActivityType.RESPONDING, now.get()));
+        assertEquals(PresencePrimaryState.RESPONDING, tracker.snapshot().primaryState());
+        assertEquals("external.mod", tracker.snapshot().primarySourceId());
+
+        tracker.accept("external.mod", ended("turn.7", PresenceActivityType.RESPONDING, now.get()));
+        assertEquals(PresencePrimaryState.THINKING, tracker.snapshot().primaryState());
+        assertEquals("module.dubhe", tracker.snapshot().primarySourceId());
     }
 
     @Test
@@ -217,6 +225,17 @@ class PresenceActivityTrackerTest {
         PresenceActivitySnapshot expired = tracker.snapshot();
         assertFalse(expired == unchanged);
         assertEquals(PresencePrimaryState.IDLE, expired.primaryState());
+    }
+
+    @Test
+    void aLateEndCannotCloseTheNextUseOfTheSameId() {
+        AtomicLong now = new AtomicLong(1000);
+        var tracker = new PresenceActivityTracker(now::get);
+        tracker.startWorldSession();
+        now.set(2000);
+        tracker.accept("module.llm", started("load", PresenceActivityType.LOADING, now.get(), 5000));
+        tracker.accept("module.llm", ended("load", PresenceActivityType.LOADING, 1500));
+        assertEquals(PresencePrimaryState.LOADING, tracker.snapshot().primaryState());
     }
 
     private static PresenceActivityPayload started(

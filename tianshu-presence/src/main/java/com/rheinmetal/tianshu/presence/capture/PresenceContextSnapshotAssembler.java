@@ -35,9 +35,14 @@ public final class PresenceContextSnapshotAssembler {
         Set<PresenceContextGroup> requested = groups == null || groups.isEmpty()
                 ? Set.of(PresenceContextGroup.INTERACTION_CONTEXT)
                 : groups;
-        GameInteractionContext interaction = requested.contains(PresenceContextGroup.INTERACTION_CONTEXT)
+        boolean includeInteraction = requested.contains(PresenceContextGroup.INTERACTION_CONTEXT);
+        // The game port carries the dimension in its interaction slice.
+        boolean needsDimension = includeInteraction || requested.contains(PresenceContextGroup.PLAYER_STATUS)
+                || requested.contains(PresenceContextGroup.WORLD_ENVIRONMENT);
+        GameInteractionContext metadata = needsDimension
                 ? port.captureInteraction()
                 : GameInteractionContext.empty();
+        GameInteractionContext interaction = includeInteraction ? metadata : GameInteractionContext.empty();
         GamePlayerStatus status = requested.contains(PresenceContextGroup.PLAYER_STATUS)
                 ? port.capturePlayerStatus()
                 : GamePlayerStatus.EMPTY;
@@ -55,8 +60,8 @@ public final class PresenceContextSnapshotAssembler {
                 : GameWorldEnvironment.EMPTY;
         return new PresenceContextSnapshot(
                 port.playerId(),
-                interaction.dimensionId(),
-                interaction.dimensionDisplayName(),
+                metadata.dimensionId(),
+                metadata.dimensionDisplayName(),
                 screenKind(interaction.screenKind()),
                 interaction.heldItemId(),
                 interaction.heldItemDisplayName(),
@@ -71,7 +76,7 @@ public final class PresenceContextSnapshotAssembler {
                 inventoryEntries(inventory),
                 equipment(equipment),
                 effects(effects),
-                interaction.capturedAtMillis()
+                metadata.capturedAtMillis()
         );
     }
 

@@ -7,14 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 final class PresenceHudVisualPresetTest {
     @Test
-    void exposesOnlyTheTwoApprovedNonLoadingPresets() {
-        assertEquals(2, PresenceHudVisualPreset.values().length);
-        assertNotNull(PresenceHudVisualPreset.PRESET_ONE);
-        assertNotNull(PresenceHudVisualPreset.PRESET_TWO);
+    void exposesThreeSelectedPresets() {
+        assertEquals(3, PresenceHudVisualPreset.values().length);
+        assertNotNull(PresenceHudVisualPreset.PRESET_THREE);
+        assertNotNull(PresenceHudVisualPreset.PRESET_FIVE);
     }
 
     @Test
-    void defaultHudSettingsUsePresetOne() {
-        assertEquals(PresenceHudVisualPreset.PRESET_ONE, PresenceHudSettings.ENABLED.visualPreset());
+    void defaultHudSettingsUsePresetFour() {
+        assertEquals(PresenceHudVisualPreset.PRESET_FOUR, PresenceHudSettings.ENABLED.visualPreset());
     }
 }

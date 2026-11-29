@@ -15,8 +15,15 @@ public record PresenceHudVisualParameters(
         float convergence,
         float pulse,
         float loadingBlend,
-        PresenceHudLayout layout
+        PresenceHudLayout layout,
+        PresenceShapeWeights weights
 ) {
+    public PresenceHudVisualParameters(PresenceHudVisualState state, float intensity, float speed, float convergence,
+                                       float pulse, float loadingBlend, PresenceHudLayout layout) {
+        this(state, intensity, speed, convergence, pulse, loadingBlend, layout,
+                PresenceShapeWeights.forState(state == null ? PresenceHudVisualState.IDLE : state));
+    }
+
     public PresenceHudVisualParameters(
             PresenceHudVisualState state,
             float intensity,
@@ -60,22 +67,22 @@ public record PresenceHudVisualParameters(
         float speed;
         float convergence;
         switch (effective) {
-            case LOADING -> {
+            case LOADING, RECONNECTING -> {
                 intensity = 0.70F;
                 speed = 0.70F;
                 convergence = 0.15F;
             }
-            case TASK -> {
+            case ERROR -> {
                 intensity = 0.78F;
                 speed = 0.90F;
                 convergence = 0.35F;
             }
-            case CHAT -> {
+            case RESPONDING -> {
                 intensity = 0.28F;
                 speed = 0.90F;
                 convergence = 0.34F;
             }
-            case CHAT_THINKING -> {
+            case THINKING -> {
                 intensity = 0.66F;
                 speed = 0.52F;
                 convergence = 0.34F;
@@ -123,7 +130,7 @@ public record PresenceHudVisualParameters(
                 lerp(start.convergence(), end.convergence(), t),
                 lerp(start.pulse(), end.pulse(), t),
                 lerp(start.loadingBlend(), end.loadingBlend(), t),
-                end.layout()
+                end.layout(), start.weights().towards(end.weights(), t)
         );
     }
 

@@ -37,11 +37,13 @@ final class PresenceHudShaderTest {
             PresenceHudShaders.declare();
             Map<HudProgramId, String> declared = HudShaderCatalog.declarations();
 
-            assertEquals(2, declared.size());
-            assertEquals(PresenceHudShaders.SHADER_PRESET_ONE,
-                    declared.get(PresenceHudProgram.PRESET_ONE.id()));
-            assertEquals(PresenceHudShaders.SHADER_PRESET_TWO,
-                    declared.get(PresenceHudProgram.PRESET_TWO.id()));
+            assertEquals(4, declared.size());
+            assertEquals("tianshu_presence:presence_partner_badge",
+                    declared.get(com.rheinmetal.tianshu.presence.hud.PresenceBadgeProgram.INSTANCE.id()));
+            for (PresenceHudProgram program : PresenceHudProgram.values()) {
+                assertEquals("tianshu_presence:presence_" + program.name().toLowerCase(java.util.Locale.ROOT),
+                        declared.get(program.id()));
+            }
         } finally {
             HudShaderCatalog.clear();
         }
@@ -50,14 +52,14 @@ final class PresenceHudShaderTest {
     @Test
     void eachProgramBindsTheUniformsItsShaderDeclares() {
         PresenceHudShaderParams params =
-                new PresenceHudShaderParams(0.5F, 0.6F, 0.7F, 0.2F, 1.0F, 0.4F, 3, 1.0F);
+                new PresenceHudShaderParams(com.rheinmetal.tianshu.presence.hud.PresenceHudVisualParameters.forState(null, null), true);
 
         for (PresenceHudProgram program : PresenceHudProgram.values()) {
             RecordingSink sink = new RecordingSink();
             program.bind(sink, params);
 
             assertEquals(Set.of(
-                    "Time", "Intensity", "Speed", "Convergence", "Pulse", "Opacity", "Morph", "State", "Task"
+                    "Time", "Intensity", "Speed", "Convergence", "ShapeA", "Opacity", "Morph", "ShapeB", "Task"
             ), sink.names, program.id().toString());
         }
     }
@@ -65,8 +67,7 @@ final class PresenceHudShaderTest {
     @Test
     void theDeclaredAssetsExistAndBlendWithAlpha() throws Exception {
         for (String shader : new String[]{
-                "presence_preset_one.json",
-                "presence_preset_two.json"
+                "presence_preset_three.json", "presence_preset_four.json", "presence_preset_five.json"
         }) {
             Path path = SHADER_DIR.resolve(shader);
             assertTrue(Files.isRegularFile(path), "declared shader missing: " + path);
@@ -74,7 +75,7 @@ final class PresenceHudShaderTest {
             assertTrue(source.contains("\"srcrgb\": \"srcalpha\""), shader);
             assertTrue(source.contains("\"dstrgb\": \"1-srcalpha\""), shader);
             for (String uniform : new String[]{
-                    "Time", "Intensity", "Speed", "Convergence", "Pulse", "Opacity", "Morph", "State", "Task"
+                    "Time", "Intensity", "Speed", "Convergence", "ShapeA", "Opacity", "Morph", "ShapeB", "Task"
             }) {
                 assertTrue(source.contains("\"name\": \"" + uniform + "\""),
                         shader + " must declare the shared uniform " + uniform);

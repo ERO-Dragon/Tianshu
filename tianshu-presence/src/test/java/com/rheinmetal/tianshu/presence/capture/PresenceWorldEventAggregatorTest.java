@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.presence.capture;
 
 import com.rheinmetal.tianshu.presence.payload.PresenceWorldEventPayload;
+import com.rheinmetal.tianshu.protocol.payload.WorldEventPayload;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -122,7 +123,42 @@ class PresenceWorldEventAggregatorTest {
         assertTrue(aggregator.drain().isEmpty());
     }
 
-    private static PresenceWorldEventPayload payload(String kind, Map<String, String> values) {
-        return new PresenceWorldEventPayload(null, kind, "player", "minecraft:overworld", 1_000L, values);
+    @Test
+    void concurrentProtocolWritersKeepEveryOccurrenceInItsOwnScope() {
+        PresenceEventCollector collector = new PresenceEventCollector(null, new PresenceWorldEventAggregator(now::get));
+        var received = new java.util.ArrayList<PresenceWorldEventPayload>();
+        collector.setWorldEventSink(received::add);
+        collector.startWorldSession();
+        List<WorldEventPayload> inputs = List.of(payload(KIND, Map.of()),
+                new WorldEventPayload(KIND, "player", "minecraft:the_nether", Map.of(), now.get()),
+                new WorldEventPayload(KIND, "other", "minecraft:overworld", Map.of(), now.get()));
+        java.util.stream.IntStream.range(0, 12000).parallel()
+                .forEach(index -> collector.recordWorldEvent(inputs.get(index % inputs.size())));
+        now.addAndGet(PresenceWorldEventAggregator.WINDOW_MILLIS);
+        collector.flushWorldEvents();
+
+        assertEquals(3, received.size());
+        for (WorldEventPayload input : inputs) {
+            assertEquals(4000, received.stream()
+                    .filter(event -> event.playerId().equals(input.playerId())
+                            && event.dimensionId().equals(input.dimensionId()))
+                    .mapToInt(PresenceWorldEventPayload::totalCount).sum());
+        }
+    }
+
+    @Test
+    void repeatedChatLinesKeepTheirArrivalOrderInsideTheWindow() {
+        var aggregator = new PresenceWorldEventAggregator(now::get);
+        for (String text : List.of("A", "B", "A")) {
+            aggregator.accept(WorldEventPayload.chatMessage("sender", "Player", text));
+        }
+        now.addAndGet(PresenceWorldEventAggregator.WINDOW_MILLIS);
+        var batch = aggregator.drain().payloads().getFirst();
+        assertEquals(List.of("A", "B", "A"), batch.occurrences().stream()
+                .map(line -> line.values().get(PresenceWorldEventPayload.VALUE_TEXT)).toList());
+    }
+
+    private static WorldEventPayload payload(String kind, Map<String, String> values) {
+        return new WorldEventPayload(kind, "player", "minecraft:overworld", values, 1_000L);
     }
 }

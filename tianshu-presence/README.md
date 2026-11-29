@@ -12,23 +12,22 @@ Presence is the HUD and context capability on the Ferry base: it turns the world
 
 ## Features
 
-- **Animated icon** — a shader-drawn fluid sphere: small and quiet when idle, largest with outward ripples while listening, back to the reference size and aurora while thinking, with a soap-bubble surface while responding. A raymarched preset is also available.
+- **Animated icon** — choose Shifting Forms, Aurora Glass or Singing Strings. The icon changes shape as the conversation progresses.
 - **Partner marker** — the icon and lease ring of the pre-winner or current owner, written by the arbitration module; visible before you speak.
 - **World snapshot** — dimension, health, hunger, inventory, equipment, potion effects, crosshair target and environment, answered per requested field group.
 - **Event window** — game events from one second are aggregated into a single counted record for subscribers.
 - **Interaction context** — a summary is pushed whenever the crosshair, main hand, equipment, sneaking, interaction key or screen kind changes.
-- **Adjustable display** — HUD, status text and animated icon toggle separately; icon sizes from 16 to 96 px; two visual presets; a position editor.
+- **Adjustable display** — HUD, status text and animated icon toggle separately; icon sizes from 16 to 96 px; a position editor.
 
 ## HUD states
 
-| Primary state | On screen |
+| Style | Conversation animation |
 |---|---|
-| Idle | Small sphere, faint aurora, no text |
-| Listening | Largest sphere with two outward ripples |
-| Loading | The sphere collapses to a dot, then unfolds into six liquid dots |
-| Thinking | Reference size and reference aurora |
-| Responding | Same size as thinking, listening-level aurora, soap-bubble surface |
-| Reconnecting / startup failure | Reuses the loading and background-task looks; only the text differs |
+| Shifting Forms | The silhouette changes with the state. Two rings orbit the core while thinking, and five bars pulse in sequence while responding. |
+| Aurora Glass (default) | Inside a transparent shell, a membrane ripples while listening, an aurora unfolds while thinking, and warm bands travel across the core while responding. |
+| Singing Strings | Three coloured ribbons open while listening, weave together while thinking, and carry travelling crests while responding. |
+
+Each style has idle, listening, thinking, responding, error and reconnecting shapes. Transitions between them take 480 ms. Entering or leaving the shared six-dot loading animation takes 900 ms and passes through a single central dot.
 
 When several activities overlap, one primary state is chosen by a fixed priority. Background tasks never take the primary slot; they show as a small dot at the lower right of the icon. Activities clear when the world is left.
 
@@ -45,7 +44,7 @@ Presence reads the current world and turns it into platform-neutral facts: playe
 
 ## Display settings
 
-The settings page lives under *Tianshu console · Presence* and persists to `config/Tianshu/module/module.presence.properties`. Toggle the HUD, status text and animated icon, switch visual presets, resize the icon, and drag the anchor with the position editor.
+The settings page lives under *Tianshu console · Presence* and persists to `config/Tianshu/module/module.presence.properties`. Toggle the HUD, status text and animated icon, switch icon styles, resize the icon, and drag the anchor with the position editor.
 
 ## License and credits
 

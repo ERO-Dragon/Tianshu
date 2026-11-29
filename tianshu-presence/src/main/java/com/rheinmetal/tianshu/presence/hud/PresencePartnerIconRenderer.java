@@ -17,12 +17,11 @@ import com.rheinmetal.tianshu.presence.partner.PresencePartnerSnapshot;
  * <p>Two transitions are carved out of that rule because they are the ring doing something on its own:</p>
  * <ul>
  *     <li>a lease <em>starts</em> (a winner appears, or a pre-winner on screen wins the turn) — the ring fills from
- *     empty to a full ring, then counts down;</li>
+ *     empty towards the current remaining fraction;</li>
  *     <li>a lease is <em>renewed</em> or <em>handed over</em> — the ring fills from the length it was already
- *     showing back to a full ring, instead of restarting at zero.</li>
+ *     showing towards the renewed deadline, instead of restarting at zero.</li>
  * </ul>
- * <p>Every fill ends at full, so the only jump the ring ever makes is the one from "just filled" to the real
- * remaining length, a couple of degrees at most. While the lease runs down the ring follows it exactly.</p>
+ * <p>Restoring an already observed lease resumes its countdown at the original deadline.</p>
  *
  * <p>Everything here is local presentation. The only time-sensitive input is the lease deadline inside the
  * snapshot, compared against the wall clock the layer hands in — the same clock the arbiter used to stamp it — so
@@ -31,7 +30,7 @@ import com.rheinmetal.tianshu.presence.partner.PresencePartnerSnapshot;
  */
 final class PresencePartnerIconRenderer {
     /** Fraction of the main icon's size the partner icon occupies. */
-    private static final float ICON_SCALE = 0.55F;
+    private static final float ICON_SCALE = 0.78F;
     /**
      * How far the icon leans, in radians: it rocks around its own centre like a tumbler instead of spinning, so
      * the texture stays upright and readable at every point of the swing.
@@ -41,21 +40,19 @@ final class PresencePartnerIconRenderer {
     private static final long CROSSFADE_MILLIS = 260L;
     /** How long the ring takes to grow to a longer lease; fast enough to read as one movement, not a fill bar. */
     private static final long RING_GROW_MILLIS = 220L;
-    /** A renewal shorter than this is not a renewal; it keeps the ring from restating itself every frame. */
-    private static final float RING_RENEW_THRESHOLD = 0.02F;
-    private static final long EXIT_MILLIS = 320L;
+    static final long EXIT_MILLIS = 320L;
     /** Scale the icon ends at while leaving; the spin and the fade share the same progress. */
     private static final float EXIT_MIN_SCALE = 0.55F;
     private static final float EXIT_SPIN_RADIANS = (float) Math.PI;
     /** The entrance mirrors the exit: the same distance, the same duration, spun the other way. */
-    private static final long ENTER_MILLIS = EXIT_MILLIS;
+    static final long ENTER_MILLIS = EXIT_MILLIS;
     private static final float ENTER_MIN_SCALE = EXIT_MIN_SCALE;
     private static final float ENTER_SPIN_RADIANS = -EXIT_SPIN_RADIANS;
     private static final float RING_RADIUS_SCALE = 0.52F;
     private static final float RING_THICKNESS_SCALE = 0.05F;
     private static final int RING_COLOR = 0xFFEAF7FF;
     private static final float RING_OPACITY = 0.85F;
-    private static final float START_ANGLE = (float) -Math.PI / 2.0F;
+    private static final int BACKING_COLOR = 0xD1111722;
 
     /** The partner on screen, refreshed in place while the same participant keeps the marker. */
     private PresencePartnerSnapshot shown;
@@ -71,6 +68,17 @@ final class PresencePartnerIconRenderer {
     private float ringDrawn;
     private long ringGrowSince = -1L;
     private float ringGrowFrom;
+    private PresencePartnerSnapshot lastDisplayedLease;
+
+    void reset() {
+        lastDisplayedLease = null;
+        shown = null;
+        fading = null;
+        hiddenSinceMillis = 0L;
+        entering = false;
+        ringDrawn = 0;
+        ringGrowSince = -1;
+    }
 
     void render(
             HudSurface surface,
@@ -94,34 +102,31 @@ final class PresencePartnerIconRenderer {
                 : 1.0F - Math.min(1.0F, (renderMillis - hiddenSinceMillis) / (float) EXIT_MILLIS);
         hiddenSinceMillis = 0L;
         boolean ring = partner.showRingAt(wallNow);
+        boolean changedMarker = shown == null || !samePartner(shown, partner);
+        if (!ring) {
+            startRing(false, 0.0F, renderMillis);
+        } else if (!sameLease(lastDisplayedLease, partner)) {
+            long grantedAt = partner.holdUntilMillis() - partner.holdDurationMillis();
+            boolean freshGrant = wallNow - grantedAt < RING_GROW_MILLIS;
+            startRing(freshGrant, shown != null && shown.showRingAt(wallNow) ? ringDrawn : 0.0F, renderMillis);
+            lastDisplayedLease = partner;
+        } else if (changedMarker || !shown.hasLease()) {
+            // A pre-winner can temporarily cover a lease without replacing it.
+            ringGrowSince = -1L;
+        }
         if (shown == null) {
-            // Coming from nothing: the icon turns and grows in, and the ring fills from empty.
+            // Coming from nothing: the icon turns and grows in.
             shown = partner;
             shownSinceMillis = renderMillis;
             entering = true;
             enterSinceMillis = renderMillis;
-            startRing(ring, 0.0F, renderMillis);
-        } else if (!samePartner(shown, partner)) {
-            // A change of subject: pure cross-dissolve, no entrance. Only the ring hands its length over, so a
-            // winner replacing another winner keeps one continuous clock; a pre-winner has no length to hand over.
-            float handedOver = shown.showRingAt(wallNow) ? ringDrawn : 0.0F;
+        } else if (changedMarker) {
             fading = shown;
             fadingSinceMillis = renderMillis - (long) ((1.0F - outgoingAlpha) * CROSSFADE_MILLIS);
             shown = partner;
             shownSinceMillis = renderMillis;
             entering = false;
-            startRing(ring, handedOver, renderMillis);
         } else {
-            float target = ringOf(partner, wallNow);
-            boolean appearing = ring && ringDrawn <= 0.01F;
-            boolean renewed = ring && ringDrawn > 0.01F && target > ringDrawn + RING_RENEW_THRESHOLD;
-            if (appearing) {
-                startRing(true, 0.0F, renderMillis);
-            } else if (renewed) {
-                startRing(true, ringDrawn, renderMillis);
-            } else if (!ring) {
-                startRing(false, 0.0F, renderMillis);
-            }
             shown = partner;
         }
 
@@ -133,6 +138,8 @@ final class PresencePartnerIconRenderer {
         if (entering && enter >= 1.0F) {
             entering = false;
         }
+        float fadingAlpha = fading == null ? 0 : 1 - progress(renderMillis - fadingSinceMillis);
+        drawBacking(surface, layout, fadingAlpha > 0 ? 1 : scale, Math.min(1, alpha + fadingAlpha));
         drawEntry(surface, layout, shown, alpha, coverage, scale, spin, renderMillis, wallNow);
         if (fading != null) {
             float fadeOut = 1.0F - progress(renderMillis - fadingSinceMillis);
@@ -181,6 +188,11 @@ final class PresencePartnerIconRenderer {
      * <p>{@code coverage} is the ring length to draw and is already the result of the growth animation;
      * {@code scale} and {@code spin} are only non-default while entering or leaving.</p>
      */
+    private static void drawBacking(HudSurface surface, PresenceHudLayout layout, float scale, float alpha) {
+        float radius = layout.sizePixels() * RING_RADIUS_SCALE * scale;
+        PresenceBadgeProgram.draw(surface, layout, radius, 0, 1, BACKING_COLOR, alpha);
+    }
+
     private void drawEntry(
             HudSurface surface,
             PresenceHudLayout layout,
@@ -196,16 +208,11 @@ final class PresencePartnerIconRenderer {
             return;
         }
         if (coverage > 0.001F && entry.showRingAt(wallNow)) {
-            PresenceHudShapes.drawRing(
-                    surface,
-                    layout.centerX(),
-                    layout.centerY(),
+            PresenceBadgeProgram.draw(
+                    surface, layout,
                     layout.sizePixels() * RING_RADIUS_SCALE * scale,
                     Math.max(1.0F, layout.sizePixels() * RING_THICKNESS_SCALE),
-                    RING_COLOR,
-                    RING_OPACITY * alpha,
-                    START_ANGLE,
-                    coverage
+                    coverage, RING_COLOR, RING_OPACITY * alpha
             );
         }
         if (entry.showIcon() && !entry.icon().isBlank()) {
@@ -226,7 +233,15 @@ final class PresencePartnerIconRenderer {
 
     /** Whether the payload still describes the participant that is already on screen. */
     private static boolean samePartner(PresencePartnerSnapshot left, PresencePartnerSnapshot right) {
-        return left.participantId().equals(right.participantId()) && left.icon().equals(right.icon());
+        return left.moduleId().equals(right.moduleId()) && left.participantId().equals(right.participantId())
+                && left.icon().equals(right.icon());
+    }
+
+    private static boolean sameLease(PresencePartnerSnapshot previous, PresencePartnerSnapshot next) {
+        return previous != null && previous.moduleId().equals(next.moduleId())
+                && previous.participantId().equals(next.participantId())
+                && previous.holdUntilMillis() == next.holdUntilMillis()
+                && previous.holdDurationMillis() == next.holdDurationMillis();
     }
 
     /** Starts (or cancels) the ring's growth from {@code from}; a ring always grows, never jumps forward. */
@@ -242,13 +257,7 @@ final class PresencePartnerIconRenderer {
         ringGrowSince = renderMillis;
     }
 
-    /**
-     * The length to draw this frame: exact while counting down, growing towards a full ring while filling.
-     *
-     * <p>Every fill ends at a full ring — from empty when a lease starts, from wherever it was when the same or a
-     * new winner takes over — and only then does the real countdown take over. Filling to the literal remaining
-     * length instead would end the animation a hair short of full and read as "it never quite filled".</p>
-     */
+    /** Interpolate towards the live countdown so the final growth frame joins it continuously. */
     private float advanceRing(PresencePartnerSnapshot entry, long renderMillis, long wallNow) {
         if (entry == null || !entry.showRingAt(wallNow)) {
             ringDrawn = 0.0F;
@@ -261,7 +270,7 @@ final class PresencePartnerIconRenderer {
             return ringDrawn;
         }
         float grown = Math.max(0.0F, Math.min(1.0F, (renderMillis - ringGrowSince) / (float) RING_GROW_MILLIS));
-        ringDrawn = ringGrowFrom + (1.0F - ringGrowFrom) * grown;
+        ringDrawn = ringGrowFrom + (target - ringGrowFrom) * grown;
         if (grown >= 1.0F) {
             ringGrowSince = -1L;
             ringDrawn = target;

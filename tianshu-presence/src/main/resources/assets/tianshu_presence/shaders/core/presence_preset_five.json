@@ -5,7 +5,7 @@
     "dstrgb": "1-srcalpha"
   },
   "vertex": "tianshu_presence:presence_icon",
-  "fragment": "tianshu_presence:presence_preset_two",
+  "fragment": "tianshu_presence:presence_preset_five",
   "uniforms": [
     { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
     { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
@@ -13,10 +13,10 @@
     { "name": "Intensity", "type": "float", "count": 1, "values": [1.0] },
     { "name": "Speed", "type": "float", "count": 1, "values": [1.0] },
     { "name": "Convergence", "type": "float", "count": 1, "values": [0.0] },
-    { "name": "Pulse", "type": "float", "count": 1, "values": [0.0] },
     { "name": "Opacity", "type": "float", "count": 1, "values": [1.0] },
     { "name": "Morph", "type": "float", "count": 1, "values": [0.0] },
-    { "name": "State", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "ShapeA", "type": "float", "count": 3, "values": [1.0, 0.0, 0.0] },
+    { "name": "ShapeB", "type": "float", "count": 3, "values": [0.0, 0.0, 0.0] },
     { "name": "Task", "type": "float", "count": 1, "values": [0.0] }
   ]
 }

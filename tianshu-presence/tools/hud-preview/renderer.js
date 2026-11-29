@@ -65,8 +65,9 @@
         const programs = new Map();
         const shaders = {
             vertex: sourceText('shader-presence-icon-vsh'),
-            presetOne: sourceText('shader-presence-preset-one-fsh'),
-            presetTwo: sourceText('shader-presence-preset-two-fsh')
+            PRESET_THREE: sourceText('shader-presence-preset-three-fsh'),
+            PRESET_FOUR: sourceText('shader-presence-preset-four-fsh'),
+            PRESET_FIVE: sourceText('shader-presence-preset-five-fsh')
         };
 
         function adapt(source) {
@@ -100,8 +101,8 @@
                 failed = '浏览器没有 WebGL2 上下文';
                 return;
             }
-            gl.enable(gl.BLEND);
-            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+            // This transparent canvas carries one straight-alpha quad. The browser composites it over the scene.
+            gl.disable(gl.BLEND);
             gl.disable(gl.DEPTH_TEST);
             applySize();
         }
@@ -136,7 +137,7 @@
                 throw new Error(label + ' link: ' + log);
             }
             const uniforms = {};
-            ['ProjMat', 'ModelViewMat', 'Time', 'Intensity', 'Speed', 'Convergence', 'Pulse', 'Opacity', 'Morph', 'State', 'Task']
+            ['ProjMat', 'ModelViewMat', 'Time', 'Intensity', 'Speed', 'Convergence', 'Opacity', 'Morph', 'Task', 'ShapeA', 'ShapeB']
                 .forEach((name) => {
                     uniforms[name] = gl.getUniformLocation(program, name);
                 });
@@ -156,15 +157,7 @@
                 return programs.get(key);
             }
             try {
-                const fragments = {
-                    presetOne: shaders.presetOne,
-                    presetTwo: shaders.presetTwo
-                };
-                const labels = {
-                    presetOne: 'presence_preset_one.fsh',
-                    presetTwo: 'presence_preset_two.fsh'
-                };
-                const built = buildProgram(fragments[key], labels[key]);
+                const built = buildProgram(shaders[key], key);
                 programs.set(key, built);
                 return built;
             } catch (failure) {
@@ -201,11 +194,12 @@
             if (!built) {
                 return;
             }
-            const scale = frame.scale;
-            const left = (frame.layout.centerX - frame.layout.sizePixels / 2) * scale;
-            const top = (frame.layout.centerY - frame.layout.sizePixels / 2) * scale;
-            const right = (frame.layout.centerX + frame.layout.sizePixels / 2) * scale;
-            const bottom = (frame.layout.centerY + frame.layout.sizePixels / 2) * scale;
+            const scaleX = canvas.width / frame.logicalW;
+            const scaleY = canvas.height / frame.logicalH;
+            const left = (frame.shaderLayout.centerX - frame.shaderLayout.sizePixels / 2) * scaleX;
+            const top = (frame.shaderLayout.centerY - frame.shaderLayout.sizePixels / 2) * scaleY;
+            const right = (frame.shaderLayout.centerX + frame.shaderLayout.sizePixels / 2) * scaleX;
+            const bottom = (frame.shaderLayout.centerY + frame.shaderLayout.sizePixels / 2) * scaleY;
             const vertices = new Float32Array([
                 left, bottom, 0, 0, 1,
                 right, bottom, 0, 1, 1,
@@ -237,11 +231,12 @@
             gl.uniform1f(built.uniforms.Intensity, frame.visual.intensity);
             gl.uniform1f(built.uniforms.Speed, frame.visual.speed);
             gl.uniform1f(built.uniforms.Convergence, frame.visual.convergence);
-            gl.uniform1f(built.uniforms.Pulse, frame.visual.pulse);
             gl.uniform1f(built.uniforms.Opacity, opacity);
             gl.uniform1f(built.uniforms.Morph, morph);
-            gl.uniform1f(built.uniforms.State, model.visualStates.indexOf(state === 'LISTENING' ? 'IDLE' : state));
             gl.uniform1f(built.uniforms.Task, frame.display.backgroundTask ? 1.0 : 0.0);
+            const [idle, listen, think, reply, error, reconnect] = frame.visual.weights;
+            gl.uniform3f(built.uniforms.ShapeA, idle, listen, think);
+            gl.uniform3f(built.uniforms.ShapeB, reply, error, reconnect);
             gl.drawArrays(gl.TRIANGLES, 0, 6);
             gl.deleteBuffer(buffer);
         }
@@ -253,16 +248,11 @@
             if (!gl) {
                 return;
             }
-            clear();
-            if (!frame.settings.hudEnabled || !frame.settings.iconEnabled) {
-                return;
-            }
             // The selected preset program owns the entire lifecycle; loadingBlend is its one handoff parameter.
-            const presetKey = frame.settings.preset === 'PRESET_TWO' ? 'presetTwo' : 'presetOne';
-            drawLayer(presetKey, frame, frame.visual.state, 1, frame.visual.loadingBlend);
+            drawLayer(frame.settings.preset, frame, frame.visual.state, 1, frame.visual.loadingBlend);
         }
 
-        function status() {
+        function status(styleNames) {
             if (failed) {
                 return { ok: false, text: failed };
             }
@@ -271,7 +261,7 @@
             }
             const compiled = Array.from(programs.entries())
                 .filter(([, value]) => value)
-                .map(([key]) => key);
+                .map(([key]) => styleNames[key]);
             if (compiled.length === 0) {
                 return { ok: false, text: '未编译' };
             }
@@ -289,8 +279,6 @@
         const shader = createShaderLayer(shaderCanvas, model);
         let screen = { physicalW: 1920, physicalH: 1080, scale: 2, logicalW: 960, logicalH: 540 };
 
-        const RING_SEGMENTS = constant(model, 'PresenceHudShapes', 'RING_SEGMENTS');
-        const RING_SEGMENT_LIMIT = constant(model, 'PresenceHudShapes', 'RING_SEGMENT_LIMIT');
         const PANEL_BACKGROUND = constant(model, 'PresenceStatusTextElementRenderer', 'PANEL_BACKGROUND');
         const TEXT_COLOR = constant(model, 'PresenceStatusTextElementRenderer', 'TEXT_COLOR');
         const ACTIVE_ACCENT = constant(model, 'PresenceStatusTextElementRenderer', 'ACTIVE_ACCENT');
@@ -303,7 +291,7 @@
         const RING_THICKNESS_SCALE = constant(model, 'PresencePartnerIconRenderer', 'RING_THICKNESS_SCALE');
         const RING_COLOR = constant(model, 'PresencePartnerIconRenderer', 'RING_COLOR');
         const RING_OPACITY = constant(model, 'PresencePartnerIconRenderer', 'RING_OPACITY');
-        const START_ANGLE = constant(model, 'PresencePartnerIconRenderer', 'START_ANGLE');
+        const START_ANGLE = -Math.PI / 2;
         const WOBBLE_AMPLITUDE_RADIANS = constant(model, 'PresencePartnerIconRenderer', 'WOBBLE_AMPLITUDE_RADIANS');
         const WOBBLE_PERIOD_MILLIS = constant(model, 'PresencePartnerIconRenderer', 'WOBBLE_PERIOD_MILLIS');
 
@@ -342,23 +330,15 @@
         }
 
         function ringOn(context, centreX, centreY, radius, thickness, color, opacity, rotation, coverage) {
-            const halfThickness = Math.max(1, thickness / 2);
-            const fullSegments = Math.min(RING_SEGMENT_LIMIT, Math.max(RING_SEGMENTS, Math.round(Math.PI * 2 * radius)));
-            const segments = Math.max(1, Math.round(fullSegments * clamp01(coverage)));
-            const step = (Math.PI * 2 * Math.max(0.001, radius)) / fullSegments;
-            const overlap = Math.max(1, (halfThickness * 2 + 1) / Math.max(0.001, step));
-            const smoothedAlpha = clamp(Math.round(opacity * ((color >>> 24) & 0xFF) / overlap), 0, 255);
-            if (smoothedAlpha <= 0) {
-                return;
-            }
-            const argbColor = ((smoothedAlpha << 24) | (color & 0x00FFFFFF)) >>> 0;
-            for (let index = 0; index < segments; index++) {
-                const angle = rotation + (index * Math.PI * 2) / fullSegments;
-                const x = centreX + Math.cos(angle) * radius;
-                const y = centreY + Math.sin(angle) * radius;
-                paint(context, x - halfThickness, y - halfThickness, x + halfThickness + 1,
-                    y + halfThickness + 1, argbColor);
-            }
+            context.save();
+            context.globalAlpha = clamp01(opacity * (color >>> 24) / 255);
+            context.strokeStyle = rgb(color);
+            context.lineWidth = thickness;
+            context.lineCap = 'round';
+            context.beginPath();
+            context.arc(centreX, centreY, radius, rotation, rotation + Math.PI * 2 * clamp01(coverage));
+            context.stroke();
+            context.restore();
         }
 
         function drawBackground(width, height) {
@@ -502,10 +482,9 @@
             return ctx.measureText(text).width;
         }
 
-        function drawPartner(context, frame) {
-            const partner = frame.partner;
-            const layout = frame.layout;
-            if (!partner || !partner.present || partner.alpha <= 0.01) {
+        function drawPartner(context, frame, partner) {
+            const layout = frame.markerLayout;
+            if (partner.alpha <= 0.01) {
                 return;
             }
             if (partner.ringCoverage > 0.001) {
@@ -523,7 +502,7 @@
             }
             const size = Math.max(4, Math.round(layout.sizePixels * ICON_SCALE));
             const wobble = WOBBLE_AMPLITUDE_RADIANS
-                * Math.sin((frame.wallMillis % WOBBLE_PERIOD_MILLIS) / WOBBLE_PERIOD_MILLIS * Math.PI * 2);
+                * Math.sin(((frame.renderSeconds * 1000) % WOBBLE_PERIOD_MILLIS) / WOBBLE_PERIOD_MILLIS * Math.PI * 2);
             context.save();
             context.translate(layout.centerX, layout.centerY);
             context.rotate(wobble + partner.spin);
@@ -538,17 +517,22 @@
             const radius = size / 2;
             context.fillStyle = 'rgb(234, 247, 255)';
             switch (iconId) {
+                case 'tile':
+                    context.fillRect(-radius, -radius, size, size);
+                    break;
                 case 'moon': {
                     context.beginPath();
-                    context.arc(0, 0, radius, 0, Math.PI * 2);
-                    context.arc(radius * 0.42, 0, radius * 0.92, 0, Math.PI * 2, true);
-                    context.fill('evenodd');
+                    const tipX = radius * 0.6;
+                    context.ellipse(tipX, 0, 2 * tipX, radius, 0, -Math.PI / 2, Math.PI / 2, true);
+                    context.quadraticCurveTo(-tipX, 0, tipX, -radius);
+                    context.closePath();
+                    context.fill();
                     break;
                 }
                 case 'note': {
-                    context.fillRect(-radius * 0.15, -radius, radius * 0.3, radius * 1.25);
+                    context.fillRect(-radius * 0.15, -radius, radius * 0.3, radius * 1.7);
                     context.beginPath();
-                    context.ellipse(-radius * 0.25, radius * 0.55, radius * 0.45, radius * 0.32, -0.4, 0, Math.PI * 2);
+                    context.ellipse(-radius * 0.35, radius * 0.68, radius * 0.50, radius * 0.32, 0, 0, Math.PI * 2);
                     context.fill();
                     context.fillRect(radius * 0.1, -radius, radius * 0.75, radius * 0.22);
                     break;
@@ -556,25 +540,29 @@
                 case 'bubble': {
                     const width = size * 0.95;
                     const height = size * 0.72;
+                    const tail = height * 0.34;
+                    context.translate(0, -tail / 2);
                     context.beginPath();
                     context.roundRect(-width / 2, -height / 2, width, height, radius * 0.25);
                     context.fill();
                     context.beginPath();
                     context.moveTo(-width * 0.18, height / 2);
-                    context.lineTo(-width * 0.30, height / 2 + height * 0.34);
+                    context.lineTo(-width * 0.30, height / 2 + tail);
                     context.lineTo(width * 0.02, height / 2);
                     context.closePath();
                     context.fill();
                     break;
                 }
                 default: {
+                    // A five-point star has one top tip and two lower tips.
+                    const centerOffsetY = radius * (1 - Math.cos(Math.PI / 5)) / 2;
                     context.beginPath();
                     for (let point = 0; point < 10; point++) {
                         const outer = point % 2 === 0;
                         const pointRadius = outer ? radius : radius * 0.46;
                         const angle = -Math.PI / 2 + (point * Math.PI) / 5;
                         const x = Math.cos(angle) * pointRadius;
-                        const y = Math.sin(angle) * pointRadius;
+                        const y = Math.sin(angle) * pointRadius + centerOffsetY;
                         if (point === 0) {
                             context.moveTo(x, y);
                         } else {
@@ -604,9 +592,9 @@
         }
 
         function draw(frame) {
-            ctx.setTransform(screen.scale, 0, 0, screen.scale, 0, 0);
+            ctx.setTransform(screen.physicalW / screen.logicalW, 0, 0, screen.physicalH / screen.logicalH, 0, 0);
             ctx.clearRect(0, 0, screen.logicalW, screen.logicalH);
-            overlay.setTransform(screen.scale, 0, 0, screen.scale, 0, 0);
+            overlay.setTransform(screen.physicalW / screen.logicalW, 0, 0, screen.physicalH / screen.logicalH, 0, 0);
             overlay.clearRect(0, 0, screen.logicalW, screen.logicalH);
             drawBackground(screen.logicalW, screen.logicalH);
             drawHotbar(screen.logicalW, screen.logicalH);
@@ -620,8 +608,26 @@
                 return;
             }
             if (frame.settings.iconEnabled) {
-                shader.draw(frame);
-                drawPartner(overlay, frame);
+                if (frame.settings.shaderEnabled) {
+                    shader.draw(frame);
+                }
+                // A single backing survives a partner-to-partner dissolve.
+                if (frame.partner.markers.length) {
+                    const markers = frame.partner.markers;
+                    const opacity = Math.min(1, markers.reduce((sum, marker) => sum + marker.alpha, 0));
+                    const scale = Math.max(...markers.map(marker => marker.scale));
+                    const badge = frame.markerLayout;
+                    overlay.save();
+                    overlay.globalAlpha = opacity;
+                    overlay.fillStyle = 'rgba(17, 23, 34, 0.82)';
+                    overlay.beginPath();
+                    overlay.arc(badge.centerX, badge.centerY, badge.sizePixels * RING_RADIUS_SCALE * scale, 0, Math.PI * 2);
+                    overlay.fill();
+                    overlay.restore();
+                }
+                for (const marker of frame.partner.markers) {
+                    drawPartner(overlay, frame, marker);
+                }
             }
             if (frame.settings.textEnabled) {
                 drawStatusText(overlay, frame);

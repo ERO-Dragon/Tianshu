@@ -86,8 +86,8 @@ final class PresenceContextSnapshotAssemblerTest {
 
         PresenceContextSnapshot snapshot = assembler.assemble(port, Set.of(PresenceContextGroup.PLAYER_STATUS));
 
-        assertEquals(Set.of("playerId", "capturePlayerStatus"), Set.copyOf(port.calls));
-        assertEquals("", snapshot.dimensionId());
+        assertEquals(Set.of("playerId", "captureInteraction", "capturePlayerStatus"), Set.copyOf(port.calls));
+        assertEquals("minecraft:overworld", snapshot.dimensionId());
         assertEquals("", snapshot.heldItemId());
         assertEquals(PresenceScreenKind.NONE, snapshot.screenKind());
         assertTrue(snapshot.equippedItemIds().isEmpty());

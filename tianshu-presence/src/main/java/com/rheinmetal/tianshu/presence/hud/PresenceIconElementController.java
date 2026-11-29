@@ -14,8 +14,8 @@ import java.util.Optional;
  */
 public final class PresenceIconElementController implements PresenceHudElementController {
     public static final String ELEMENT_ID = "presence.icon";
-    private static final long TRANSITION_MILLIS = 1000L;
-    private static final long LOADING_TRANSITION_MILLIS = 1500L;
+    private static final long TRANSITION_MILLIS = 480L;
+    private static final long LOADING_TRANSITION_MILLIS = 900L;
 
     private final PresenceHudSettings settings;
     private final PresenceHudVisualTransition visualTransition =

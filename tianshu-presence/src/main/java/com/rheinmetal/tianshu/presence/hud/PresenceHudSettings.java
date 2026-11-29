@@ -25,7 +25,7 @@ public interface PresenceHudSettings {
     }
 
     default PresenceHudVisualPreset visualPreset() {
-        return PresenceHudVisualPreset.PRESET_ONE;
+        return PresenceHudVisualPreset.PRESET_FOUR;
     }
 
     /**

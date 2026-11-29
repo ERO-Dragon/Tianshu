@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.presence;
 
 import com.rheinmetal.tianshu.api.client.host.hud.HudShaderCatalog;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudProgram;
+import com.rheinmetal.tianshu.presence.hud.PresenceBadgeProgram;
 
 /**
  * The shader assets presence ships.
@@ -12,15 +13,14 @@ import com.rheinmetal.tianshu.presence.hud.PresenceHudProgram;
  */
 public final class PresenceHudShaders {
 
-    static final String SHADER_PRESET_ONE = "tianshu_presence:presence_preset_one";
-    static final String SHADER_PRESET_TWO = "tianshu_presence:presence_preset_two";
-
     private PresenceHudShaders() {
     }
 
-    /** Declares the two program assets; each owns its loading entrance. */
+    /** Declares the program assets; each owns its loading entrance. */
     public static void declare() {
-        HudShaderCatalog.declare(PresenceHudProgram.PRESET_ONE.id(), SHADER_PRESET_ONE);
-        HudShaderCatalog.declare(PresenceHudProgram.PRESET_TWO.id(), SHADER_PRESET_TWO);
+        HudShaderCatalog.declare(PresenceBadgeProgram.INSTANCE.id(), "tianshu_presence:presence_partner_badge");
+        for (PresenceHudProgram program : PresenceHudProgram.values()) {
+            HudShaderCatalog.declare(program.id(), "tianshu_presence:presence_" + program.name().toLowerCase(java.util.Locale.ROOT));
+        }
     }
 }

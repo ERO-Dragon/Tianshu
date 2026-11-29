@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.presence.capture;
 
 import com.rheinmetal.tianshu.presence.payload.PresenceWorldEventPayload;
+import com.rheinmetal.tianshu.protocol.payload.WorldEventPayload;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -13,10 +14,8 @@ import java.util.function.LongSupplier;
 /**
  * Turns the arriving fact stream into one summary per kind per window.
  *
- * <p>Presence's cost must be bounded by "how many kinds happen", not "how many things happened". Every kind gets
- * one window; inside it, identical occurrences collapse into a single group with a count, and different
- * occurrences stay separate groups. A second of mining therefore leaves as one payload with one group, while
- * twenty dirt and sixty stone picked up in the same second leave as one payload with two groups.</p>
+ * <p>Events share a window only within the same kind, player and dimension. Equal game facts share a
+ * counter. Chat keeps each line in arrival order so repeated sentences reach the dialogue history.</p>
  *
  * <p>The window is a wall-clock second, advanced lazily: {@link #accept} checks whether the kind's window has
  * already run out, and {@link #drain()} closes every window that has. No tick is required for correctness, which is
@@ -30,10 +29,10 @@ public final class PresenceWorldEventAggregator {
     /** One second, measured on the wall clock so the window survives a stalled tick. */
     public static final long WINDOW_MILLIS = 1_000L;
     /** Distinct occurrence groups kept per kind per window; the rest is counted, not stored. */
-    public static final int MAX_GROUPS_PER_KIND = 32;
+    public static final int MAX_GROUPS_PER_KIND = PresenceWorldEventPayload.MAX_WINDOW_ENTRIES;
 
     private final LongSupplier clock;
-    private final Map<String, Window> openWindows = new LinkedHashMap<>();
+    private final Map<WindowKey, Window> openWindows = new LinkedHashMap<>();
     private final List<PresenceWorldEventPayload> ready = new ArrayList<>();
     private final Map<String, Integer> cappedSinceDrain = new LinkedHashMap<>();
 
@@ -46,21 +45,21 @@ public final class PresenceWorldEventAggregator {
     }
 
     /** Adds one arrived fact to its kind's window, closing a window that already ran out first. */
-    public void accept(PresenceWorldEventPayload event) {
+    public void accept(WorldEventPayload event) {
         if (event == null) {
             return;
         }
         long now = clock.getAsLong();
-        String kind = event.eventType();
-        Window window = openWindows.get(kind);
+        WindowKey key = new WindowKey(event.eventType(), event.playerId(), event.dimensionId());
+        Window window = openWindows.get(key);
         if (window != null && window.expired(now)) {
             close(window);
-            openWindows.remove(kind);
+            openWindows.remove(key);
             window = null;
         }
         if (window == null) {
             window = new Window(now, event);
-            openWindows.put(kind, window);
+            openWindows.put(key, window);
         }
         window.observe(event);
     }
@@ -73,7 +72,7 @@ public final class PresenceWorldEventAggregator {
      */
     public Drain drain() {
         long now = clock.getAsLong();
-        Iterator<Map.Entry<String, Window>> iterator = openWindows.entrySet().iterator();
+        Iterator<Map.Entry<WindowKey, Window>> iterator = openWindows.entrySet().iterator();
         while (iterator.hasNext()) {
             Window window = iterator.next().getValue();
             if (window.expired(now)) {
@@ -116,16 +115,21 @@ public final class PresenceWorldEventAggregator {
         }
     }
 
+    private record WindowKey(String kind, String playerId, String dimensionId) { }
+
     /** One kind's window: the representative fact, the groups seen, and how many groups were over the cap. */
     private static final class Window {
         private final long startedAtMillis;
-        private final PresenceWorldEventPayload first;
+        private final WorldEventPayload first;
         private final Map<Map<String, String>, Integer> groups = new LinkedHashMap<>();
+        // Chat is ordered speech. Keep repeated sentences in their arrival slots.
+        private final List<PresenceWorldEventPayload.Occurrence> chatLines;
         private int capped;
 
-        private Window(long startedAtMillis, PresenceWorldEventPayload first) {
+        private Window(long startedAtMillis, WorldEventPayload first) {
             this.startedAtMillis = startedAtMillis;
             this.first = first;
+            this.chatLines = PresenceWorldEventPayload.EVENT_CHAT_MESSAGE.equals(first.eventType()) ? new ArrayList<>() : null;
         }
 
         private boolean expired(long nowMillis) {
@@ -140,8 +144,16 @@ public final class PresenceWorldEventAggregator {
             return capped;
         }
 
-        private void observe(PresenceWorldEventPayload event) {
+        private void observe(WorldEventPayload event) {
             Map<String, String> group = event.values();
+            if (chatLines != null) {
+                if (chatLines.size() < MAX_GROUPS_PER_KIND) {
+                    chatLines.add(new PresenceWorldEventPayload.Occurrence(1, group));
+                } else {
+                    capped++;
+                }
+                return;
+            }
             Integer seen = groups.get(group);
             if (seen != null) {
                 groups.put(group, seen + 1);
@@ -155,9 +167,12 @@ public final class PresenceWorldEventAggregator {
         }
 
         private PresenceWorldEventPayload toPayload() {
-            List<PresenceWorldEventPayload.Occurrence> occurrences = new ArrayList<>(groups.size());
-            for (Map.Entry<Map<String, String>, Integer> group : groups.entrySet()) {
-                occurrences.add(new PresenceWorldEventPayload.Occurrence(group.getValue(), group.getKey()));
+            List<PresenceWorldEventPayload.Occurrence> occurrences = chatLines;
+            if (occurrences == null) {
+                occurrences = new ArrayList<>(groups.size());
+                for (Map.Entry<Map<String, String>, Integer> group : groups.entrySet()) {
+                    occurrences.add(new PresenceWorldEventPayload.Occurrence(group.getValue(), group.getKey()));
+                }
             }
             return new PresenceWorldEventPayload(
                     null,

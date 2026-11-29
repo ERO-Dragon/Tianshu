@@ -6,7 +6,6 @@ import com.rheinmetal.tianshu.presence.payload.PresenceActivityAction;
 import com.rheinmetal.tianshu.presence.payload.PresenceActivityPayload;
 import com.rheinmetal.tianshu.presence.payload.PresenceActivityType;
 
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -61,22 +60,19 @@ public final class PresenceActivityTracker {
             return;
         }
         PresenceActivityType type = payload.activityType();
-        ActivityKey key = new ActivityKey(source, payload.activityId(), type);
-        if (payload.action() == PresenceActivityAction.ENDED) {
-            // A turn-scoped activity is closed by whoever resolves the turn, not necessarily by the module that
-            // opened it, so its id and type are what identify it here.
-            if (endListeningByAnyPublisher(type, payload.activityId())) {
-                snapshotDirty = true;
-                return;
-            }
-            if (!sourceAllowed(source, type)) {
-                return;
-            }
-            activities.remove(key);
-            snapshotDirty = true;
+        boolean sharedEnd = payload.action() == PresenceActivityAction.ENDED && type.endableByAnyModule();
+        if ((!sharedEnd && !sourceAllowed(source, type)) || payload.occurredAtMillis() < worldSessionStartedAtMillis) {
             return;
         }
-        if (!sourceAllowed(source, type) || payload.occurredAtMillis() < worldSessionStartedAtMillis) {
+        ActivityKey key = new ActivityKey(sharedEnd ? type.publisherModuleId() : source, payload.activityId(), type);
+        ActiveActivity existing = activities.get(key);
+        if (existing != null && payload.occurredAtMillis() < existing.occurredAtMillis()) {
+            return;
+        }
+        if (payload.action() == PresenceActivityAction.ENDED) {
+            if (activities.remove(key) != null) {
+                snapshotDirty = true;
+            }
             return;
         }
         activities.put(key, new ActiveActivity(
@@ -142,27 +138,6 @@ public final class PresenceActivityTracker {
             }
         }
         return next;
-    }
-
-    /**
-     * Removes a turn-scoped activity by identity, whichever module ended it.
-     *
-     * @return true when this end was handled here
-     */
-    private boolean endListeningByAnyPublisher(PresenceActivityType type, String activityId) {
-        if (!type.endableByAnyModule()) {
-            return false;
-        }
-        Iterator<Map.Entry<ActivityKey, ActiveActivity>> iterator = activities.entrySet().iterator();
-        while (iterator.hasNext()) {
-            ActivityKey key = iterator.next().getKey();
-            if (key.activityType() == type && key.activityId().equals(activityId)) {
-                iterator.remove();
-                return true;
-            }
-        }
-        // Ending something that never started is not an error: the opener may have been torn down first.
-        return true;
     }
 
     /**

@@ -21,7 +21,7 @@ public final class PresenceEventCollector {
     private final PresenceWorldEventAggregator aggregator;
     private final LogSink logSink;
     private PresenceWorldEventSink worldEventSink = PresenceWorldEventSink.NOOP;
-    private volatile boolean worldSessionActive;
+    private boolean worldSessionActive;
 
     public PresenceEventCollector(LogSink logSink) {
         this(logSink, new PresenceWorldEventAggregator());
@@ -44,27 +44,22 @@ public final class PresenceEventCollector {
      * advancement and a block broken are the same thing here — a kind with values — so nothing downstream switches on
      * where the fact was born.</p>
      */
-    public void recordWorldEvent(WorldEventPayload event) {
+    public synchronized void recordWorldEvent(WorldEventPayload event) {
         if (!worldSessionActive || event == null) {
             return;
         }
-        aggregator.accept(new PresenceWorldEventPayload(
-                null,
-                event.eventType(),
-                event.playerId(),
-                event.dimensionId(),
-                event.occurredAtMillis(),
-                event.values()
-        ));
+        aggregator.accept(event);
     }
 
     /** Publishes every closed window; the only path from this collector to the protocol sink. */
     public void flushWorldEvents() {
-        if (!worldSessionActive) {
-            aggregator.reset();
-            return;
+        PresenceWorldEventAggregator.Drain drain;
+        synchronized (this) {
+            if (!worldSessionActive) {
+                return;
+            }
+            drain = aggregator.drain();
         }
-        PresenceWorldEventAggregator.Drain drain = aggregator.drain();
         if (drain.isEmpty()) {
             return;
         }
@@ -77,12 +72,12 @@ public final class PresenceEventCollector {
                 logSink.warn("presence.world_event_capped kind=" + kind + " dropped=" + dropped));
     }
 
-    public void startWorldSession() {
+    public synchronized void startWorldSession() {
         worldSessionActive = true;
         aggregator.reset();
     }
 
-    public void stopWorldSession() {
+    public synchronized void stopWorldSession() {
         worldSessionActive = false;
         aggregator.reset();
     }

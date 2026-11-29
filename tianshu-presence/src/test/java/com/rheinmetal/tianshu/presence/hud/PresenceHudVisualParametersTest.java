@@ -13,12 +13,12 @@ final class PresenceHudVisualParametersTest {
                 PresenceHudVisualState.IDLE, 1.0F, 0.2F, 0.25F, 0.0F, layout
         );
         PresenceHudVisualParameters to = new PresenceHudVisualParameters(
-                PresenceHudVisualState.CHAT_THINKING, 0.0F, 0.8F, 0.45F, 0.8F, layout
+                PresenceHudVisualState.THINKING, 0.0F, 0.8F, 0.45F, 0.8F, layout
         );
 
         PresenceHudVisualParameters halfway = PresenceHudVisualParameters.interpolate(from, to, 0.5F);
 
-        assertEquals(PresenceHudVisualState.CHAT_THINKING, halfway.state());
+        assertEquals(PresenceHudVisualState.THINKING, halfway.state());
         assertEquals(0.5F, halfway.intensity(), 0.001F);
         assertEquals(0.5F, halfway.speed(), 0.001F);
         assertEquals(0.35F, halfway.convergence(), 0.001F);
@@ -43,12 +43,11 @@ final class PresenceHudVisualParametersTest {
     }
 
     @Test
-    void shaderStateIndicesFollowTheVisualStateDeclarationOrder() {
-        assertEquals(PresenceHudShaderParams.STATE_IDLE, PresenceHudVisualState.IDLE.ordinal());
-        assertEquals(PresenceHudShaderParams.STATE_LOADING, PresenceHudVisualState.LOADING.ordinal());
-        assertEquals(PresenceHudShaderParams.STATE_TASK, PresenceHudVisualState.TASK.ordinal());
-        assertEquals(PresenceHudShaderParams.STATE_CHAT, PresenceHudVisualState.CHAT.ordinal());
-        assertEquals(PresenceHudShaderParams.STATE_CHAT_THINKING, PresenceHudVisualState.CHAT_THINKING.ordinal());
+    void partnerBadgeIsAllowedOnlyDuringInteractionStates() {
+        var allowed = java.util.Arrays.stream(PresenceHudVisualState.values())
+                .filter(PresenceHudVisualState::showsPartner).toList();
+        assertEquals(java.util.List.of(PresenceHudVisualState.IDLE, PresenceHudVisualState.LISTENING,
+                PresenceHudVisualState.THINKING, PresenceHudVisualState.RESPONDING), allowed);
     }
 
     @Test
@@ -72,9 +71,9 @@ final class PresenceHudVisualParametersTest {
         PresenceHudVisualParameters listening = PresenceHudVisualParameters.forState(
                 PresenceHudVisualState.LISTENING, layout);
         PresenceHudVisualParameters thinking = PresenceHudVisualParameters.forState(
-                PresenceHudVisualState.CHAT_THINKING, layout);
+                PresenceHudVisualState.THINKING, layout);
         PresenceHudVisualParameters responding = PresenceHudVisualParameters.forState(
-                PresenceHudVisualState.CHAT, layout);
+                PresenceHudVisualState.RESPONDING, layout);
 
         assertEquals(thinking.convergence(), responding.convergence(), 0.001F);
         assertEquals(listening.intensity(), responding.intensity(), 0.001F);

@@ -1,64 +1,17 @@
-#version 150
-
-// Preset one: the fluid bubble from the reference shader. The whole icon - the iridescent shell, the turbulent
-// interior and the bright core - is evaluated per fragment. The HUD uniforms only bias the reference: Speed scales
-// time, Convergence shrinks the bubble, Intensity brightens it, State rotates the palette a little, Pulse adds the
-// listening ripple and Task adds the background-work dot.
 uniform float Time;
 uniform float Intensity;
 uniform float Speed;
 uniform float Convergence;
-uniform float Pulse;
+uniform vec3 ShapeA;
+uniform vec3 ShapeB;
 uniform float Opacity;
 uniform float Morph;
-uniform float State;
 uniform float Task;
 
 in vec2 texCoord0;
 out vec4 fragColor;
 
-const float TAU = 6.28318530718;
 const float HANDOFF_DOT = 0.085;
-
-float rand(vec2 n) {
-    return fract(sin(dot(n, vec2(12.9898, 4.1414))) * 43758.5453);
-}
-
-float noise(vec2 p) {
-    vec2 ip = floor(p);
-    vec2 u = fract(p);
-    u = u * u * (3.0 - 2.0 * u);
-    float res = mix(
-            mix(rand(ip), rand(ip + vec2(1.0, 0.0)), u.x),
-            mix(rand(ip + vec2(0.0, 1.0)), rand(ip + vec2(1.0, 1.0)), u.x),
-            u.y);
-    return res * res;
-}
-
-float fbm(vec2 p, int octaves) {
-    float sum = 0.0;
-    float weight = 0.0;
-    float amplitude = 0.5;
-    for (int index = 0; index < 4; index++) {
-        if (index >= octaves) {
-            break;
-        }
-        sum += amplitude * noise(p);
-        weight += amplitude;
-        amplitude *= 0.5;
-        p *= 2.0;
-    }
-    return sum / weight;
-}
-
-vec3 palette(float t) {
-    return 0.3 + 0.5 * cos(TAU * (vec3(1.0) * t + vec3(0.0, 0.8, 0.8)));
-}
-
-float luma(vec3 color) {
-    return dot(color, vec3(0.299, 0.587, 0.114));
-}
-
 vec4 over(vec4 top, vec4 bottom) {
     float alpha = top.a + bottom.a * (1.0 - top.a);
     if (alpha <= 0.0001) {
@@ -68,17 +21,7 @@ vec4 over(vec4 top, vec4 bottom) {
     return vec4(rgb, alpha);
 }
 
-vec4 overlay(vec4 base, vec2 q, float t, float morph) {
-    if (Pulse > 0.01) {
-        for (int ringIndex = 0; ringIndex < 2; ringIndex++) {
-            float phase = fract(t * 0.30 + float(ringIndex) * 0.5);
-            float radius = mix(0.86, 0.995, phase);
-            float aa = fwidth(length(q)) + 0.003;
-            float ring = 1.0 - smoothstep(0.022, 0.022 + aa, abs(length(q) - radius));
-            float strength = sqrt(1.0 - phase) * Pulse * 0.9 * (1.0 - morph);
-            base = over(vec4(vec3(0.45, 0.92, 1.0), ring * strength * Opacity), base);
-        }
-    }
+vec4 overlay(vec4 base, vec2 q, float t) {
     if (Task > 0.5) {
         float blink = 0.55 + 0.45 * sin(t * 6.0);
         float aa = fwidth(length(q)) + 0.002;
@@ -226,69 +169,7 @@ vec3 loadScene(vec2 p, float t, float spread) {
     return core3 * edge3 * (cAcc / wAcc);
 }
 
-void main() {
-    vec2 q = texCoord0 * 2.0 - 1.0;
-    float t = Time * (0.65 + Speed * 0.35);
-    float morph = clamp(Morph, 0.0, 1.0);
-    float orbMorph = clamp(morph * 2.0, 0.0, 1.0);
-    float soap = step(2.5, State) * (1.0 - step(3.5, State));
-    float swayAngle = atan(q.y, q.x);
-    float sway = soap * (0.030 * sin(swayAngle * 4.0 + t * 1.7)
-            + 0.012 * sin(swayAngle * 7.0 - t * 2.3));
-    vec2 uv = q * mix(1.85, 1.05, 1.0 - Convergence) * (1.0 + sway);
-    float l = dot(uv, uv);
-    if (l > 2.5) {
-        fragColor = vec4(0.0);
-        return;
-    }
-
-    float sm = smoothstep(1.02, 0.98, l);
-    float depth = sm * l * l * l * 2.0;
-    vec3 normal = normalize(vec3(uv.x, uv.y, 0.7 - depth));
-    float nx = fbm(uv * 2.0 + t * 0.4 + 25.69, 4);
-    float ny = fbm(uv * 2.0 + t * 0.4 + 86.31, 4);
-    float n = fbm(uv * 3.0 + 2.0 * vec2(nx, ny), 3);
-
-    vec3 color = vec3(n * 0.5 + 0.25);
-    float angle = atan(uv.y, uv.x) / TAU + t * 0.1 + State * 0.02;
-    color *= palette(angle);
-    color *= 2.0;
-
-    vec3 tint = abs(color);
-    vec3 lit = color * depth;
-    lit += (lit * 0.5 + vec3(1.0) - luma(lit))
-            * vec3(max(0.0, pow(dot(normal, vec3(0.0, 0.0, -1.0)), 5.0) * 3.0));
-    lit += 1.5 * smoothstep(0.6, 1.0, fbm(normal.xy * 3.0 / (1.0 + normal.z), 2)) * depth;
-    color = lit + color * pow(
-            (1.0 - smoothstep(1.0, 0.98, l) - pow(max(0.0, length(uv) - 1.0), 0.2)) * 2.0,
-            4.0);
-
-    float shell = fbm(normalize(uv) * 2.0 + t, 2) + 0.1;
-    vec2 inner = uv * (shell + 0.1) * 0.5;
-    vec3 sparkle = normalize(tint + 0.0001) + 0.1;
-    float sparkleDepth = 0.2 + pow(smoothstep(0.0, 1.5, sqrt(dot(inner, inner))) * 48.0, 0.25);
-    sparkleDepth *= sparkleDepth * sparkleDepth * sparkleDepth;
-    sparkleDepth = 1.0 / sparkleDepth;
-    sparkle *= sparkleDepth;
-    color += sparkle * sparkle * sm * smoothstep(0.7, 1.0, sparkleDepth);
-    color += abs(normal) * (1.0 - depth) * sm * 0.25;
-    color = max(color, vec3(0.0));
-
-    float gain = 0.6 + 0.9 * Intensity;
-    float revealRadius = mix(1.20, HANDOFF_DOT, orbMorph);
-    float discRadius = mix(0.80, HANDOFF_DOT, orbMorph);
-    float soft = 0.02 + 0.14 * (1.0 - orbMorph);
-    float reveal = 1.0 - smoothstep(revealRadius - soft, revealRadius + soft, length(q));
-    float alpha = clamp(luma(color) * gain * 1.35, 0.0, 1.0)
-            * (1.0 - smoothstep(1.35, 1.75, length(uv))) * reveal;
-    vec4 orbLayer = vec4(color * gain * (1.0 + 0.08 * Pulse), alpha * Opacity);
-
-    float discEdge = 0.012 + 0.02 * orbMorph;
-    float discMask = 1.0 - smoothstep(discRadius - discEdge, discRadius + discEdge, length(q));
-    float birth = smoothstep(0.0, 0.35, orbMorph);
-    vec3 birthColor = mix(vec3(0.55, 0.86, 1.0), vec3(1.0), orbMorph);
-    orbLayer = over(vec4(birthColor, discMask * birth * Opacity), orbLayer);
-
+vec4 loadingColorAt(vec2 q, float morph) {
     float loadingT = Time * (0.75 + Speed * 0.4);
     float loadingSpread = smoothstep(0.5, 1.0, morph);
     vec2 loadingPoint = q * (0.50 + Convergence * 0.2);
@@ -299,10 +180,5 @@ void main() {
     loadingColor = min(loadingColor, vec3(1.0));
     loadingColor *= 0.9 + 0.35 * Intensity;
     float loadingAlpha = clamp(dot(loadingColor, vec3(0.299, 0.587, 0.114)) * 1.8, 0.0, 1.0) * Opacity;
-    vec4 loadingLayer = vec4(loadingColor, loadingAlpha);
-
-    float loadingWeight = smoothstep(0.45, 0.55, morph);
-    vec4 combined = mix(orbLayer, loadingLayer, loadingWeight);
-    float overlayMorph = 1.0 - smoothstep(0.0, 0.5, morph);
-    fragColor = overlay(combined, q, t, overlayMorph);
+    return vec4(loadingColor, loadingAlpha);
 }
