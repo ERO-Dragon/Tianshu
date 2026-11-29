@@ -67,21 +67,25 @@ public final class DialogueAcceptanceCases {
             }
             LabDialogueProbe probe = setup.probe();
             long mark = probe.repairMark();
+            // A sentence whose object the IR index is known to resolve: the first run of this bench recorded
+            // "把钻石放进箱子" -> 箱子=minecraft:chest. Commands such as "打开箱子" are parsed as commands instead, so their
+            // argument never appears in objectMatches and would make this case assert the wrong surface.
             if (!probe.inject("把钻石放进箱子")) {
                 return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
             }
             IrResultPayload repair = probe.awaitRepair(mark,
-                    payload -> payload.objectMatches().stream().anyMatch(DialogueAcceptanceCases::isDiamond),
+                    payload -> payload.objectMatches().stream().anyMatch(DialogueAcceptanceCases::isChest),
                     IR_TIMEOUT_MILLIS).orElse(null);
             if (repair == null) {
-                return AcceptanceOutcome.fail(id, title, "no repair result naming minecraft:diamond arrived");
+                return AcceptanceOutcome.fail(id, title, "no repair result naming minecraft:chest arrived");
             }
             if (repair.repairedText().contains("minecraft:")) {
                 return AcceptanceOutcome.fail(id, title,
                         "the registry id leaked into the sentence a prompt would show: " + repair.repairedText());
             }
             return AcceptanceOutcome.pass(id, title,
-                    "spoken=" + spoken(repair) + " resolved to minecraft:diamond, text kept as " + repair.repairedText());
+                    "spoken=" + spoken(repair, "minecraft:chest") + " resolved to minecraft:chest, text kept as "
+                            + repair.repairedText());
         });
     }
 
@@ -97,7 +101,7 @@ public final class DialogueAcceptanceCases {
             LabModuleControl control = probe.control();
             long mark = probe.repairMark();
             try {
-                useWakeWordOnly(control);
+                useWakeWordOnly(control, DialogueHoldTier.NONE);
                 if (!probe.inject("伽马打开箱子")) {
                     return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
                 }
@@ -159,7 +163,7 @@ public final class DialogueAcceptanceCases {
             LabDialogueProbe probe = setup.probe();
             LabModuleControl control = probe.control();
             try {
-                useWakeWordOnly(control);
+                useWakeWordOnly(control, DialogueHoldTier.NONE);
                 long mark = probe.sessionMark();
                 if (!probe.inject("伽马，打开箱子")) {
                     return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
@@ -190,10 +194,8 @@ public final class DialogueAcceptanceCases {
             LabDialogueProbe probe = setup.probe();
             LabModuleControl control = probe.control();
             try {
-                useWakeWordOnly(control);
                 // No lease either: the case is about a turn with no claim and no holder behind it.
-                control.setHoldTier(DialogueHoldTier.NONE);
-                control.registerParticipants();
+                useWakeWordOnly(control, DialogueHoldTier.NONE);
                 control.unregisterParticipant("alpha");
                 long mark = probe.sessionMark();
                 if (!probe.inject("今天天气不错")) {
@@ -231,7 +233,7 @@ public final class DialogueAcceptanceCases {
             LabDialogueProbe probe = setup.probe();
             LabModuleControl control = probe.control();
             try {
-                useWakeWordOnly(control);
+                useWakeWordOnly(control, DialogueHoldTier.TEN_SECONDS);
                 long first = probe.sessionMark();
                 if (!probe.inject("伽马你好")) {
                     return AcceptanceOutcome.fail(id, title, "Intake refused the first utterance");
@@ -275,7 +277,7 @@ public final class DialogueAcceptanceCases {
             LabModuleControl control = probe.control();
             try {
                 // beta stays registered the whole time: it simply never meets its condition.
-                useWakeWordOnly(control);
+                useWakeWordOnly(control, DialogueHoldTier.NONE);
                 int betaBefore = probe.deliveries("beta");
                 int gammaBefore = probe.deliveries("gamma");
                 long mark = probe.sessionMark();
@@ -324,7 +326,8 @@ public final class DialogueAcceptanceCases {
             boolean autoRelease = control.autoRelease();
             try {
                 control.setAutoRelease(false);
-                useWakeWordOnly(control);
+                useWakeWordOnly(control, DialogueHoldTier.NONE);
+                int handOversBefore = probe.deliveries("gamma");
                 long claimMark = probe.sessionMark();
                 if (!probe.inject("伽马你好")) {
                     return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
@@ -335,6 +338,15 @@ public final class DialogueAcceptanceCases {
                         SESSION_TIMEOUT_MILLIS).orElse(null);
                 if (claimed == null) {
                     return AcceptanceOutcome.fail(id, title, "gamma never claimed the turn");
+                }
+                // The claim event is published before the body is handed over, and the bench's own session handle is
+                // set by that hand-over. Extending before it lands would ask to extend a session it does not name yet.
+                long handOver = System.currentTimeMillis() + 5_000L;
+                while (System.currentTimeMillis() < handOver && probe.deliveries("gamma") <= handOversBefore) {
+                    Thread.sleep(25L);
+                }
+                if (probe.deliveries("gamma") <= handOversBefore) {
+                    return AcceptanceOutcome.fail(id, title, "the turn was claimed but never delivered");
                 }
                 String sessionId = claimed.sessionId();
                 long extendMark = probe.sessionMark();
@@ -397,11 +409,14 @@ public final class DialogueAcceptanceCases {
      * <p>The bench cannot aim the player's crosshair, so the crosshair participant is unregistered rather than
      * fought with; the held-item participant stays registered but is pointed at an item no player carries, which is
      * what makes "the loser received nothing" a real comparison instead of a comparison with an absent participant.</p>
+     *
+     * <p>The tier is a parameter because it outlives the turn: a case that wins with a ten-second hold leaves a lease
+     * the next case would inherit, and an "unclaimed turn" case cannot be run behind one of those.</p>
      */
-    private static void useWakeWordOnly(LabModuleControl control) {
+    private static void useWakeWordOnly(LabModuleControl control, DialogueHoldTier tier) {
         control.setWakeWords(GAMMA_WORDS);
         control.setHeldItemId(UNCLAIMABLE_ITEM);
-        control.setHoldTier(DialogueHoldTier.TEN_SECONDS);
+        control.setHoldTier(tier);
         control.registerParticipants();
         control.unregisterParticipant("alpha");
     }
@@ -414,8 +429,8 @@ public final class DialogueAcceptanceCases {
         control.registerParticipants();
     }
 
-    private static boolean isDiamond(IrObjectMatch match) {
-        return "minecraft:diamond".equals(match.registryId());
+    private static boolean isChest(IrObjectMatch match) {
+        return "minecraft:chest".equals(match.registryId());
     }
 
     private static boolean isBenchWake(IrModuleMatch match) {
@@ -426,9 +441,9 @@ public final class DialogueAcceptanceCases {
         return "module.lab".equals(event.ownerModuleId()) && participantId.equals(event.ownerParticipantId());
     }
 
-    private static String spoken(IrResultPayload repair) {
+    private static String spoken(IrResultPayload repair, String registryId) {
         return repair.objectMatches().stream()
-                .filter(DialogueAcceptanceCases::isDiamond)
+                .filter(match -> registryId.equals(match.registryId()))
                 .map(IrObjectMatch::spokenWord)
                 .findFirst()
                 .orElse("");
