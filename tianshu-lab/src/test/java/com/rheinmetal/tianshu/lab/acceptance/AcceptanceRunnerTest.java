@@ -123,8 +123,9 @@ class AcceptanceRunnerTest {
                 // Named by the intake module's acceptance document, not by the platform matrix: these drive repair and
                 // arbitration through Intake's injected turn and stay in the bench because that is where the bench's
                 // participants and report live.
-                "ACC-IR-1", "ACC-IR-2", "ACC-IR-3",
-                "ACC-DLG-1", "ACC-DLG-2", "ACC-DLG-3", "ACC-DLG-4", "ACC-DLG-5",
+                "ACC-IR-1", "ACC-IR-2", "ACC-IR-3", "ACC-IR-4", "ACC-IR-5",
+                "ACC-DLG-1", "ACC-DLG-2", "ACC-DLG-3", "ACC-DLG-4", "ACC-DLG-5", "ACC-DLG-6",
+                "ACC-PRS-1", "ACC-PRS-2", "ACC-PRS-3", "ACC-PRS-4", "ACC-PRS-5",
                 AcceptanceReport.SELF_CHECK_ID);
         List<String> actual = AcceptanceRunner.standard().cases().stream().map(AcceptanceCase::id).toList();
 

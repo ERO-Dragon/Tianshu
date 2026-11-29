@@ -178,6 +178,7 @@ public final class LabAcceptanceCases {
         // Dialogue turns through Intake's injected path: repair evidence and arbitration ownership. Kept in its own
         // file because these cases talk to another module's topics and participants.
         cases.addAll(DialogueAcceptanceCases.all());
+        cases.addAll(List.of(PresenceAcceptanceCase.values()));
         cases.add(deliberateFailure());
         return List.copyOf(cases);
     }

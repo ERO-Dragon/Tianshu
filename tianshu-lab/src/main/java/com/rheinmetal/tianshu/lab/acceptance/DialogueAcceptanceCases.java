@@ -48,18 +48,21 @@ public final class DialogueAcceptanceCases {
                 repairResolvesAnItemMention(),
                 repairReportsAWakeWordHit(),
                 aPlainSentenceCarriesNoEvidence(),
+                anEnglishAliasResolves(),
+                anEnglishWordThatOnlyLooksLikeAnAliasDoesNotMatch(),
                 aWakeWordTakesTheTurn(),
                 anUnclaimedTurnDoesNotGoToTheBench(),
                 aLiveLeaseContinuesTheTurn(),
                 onlyTheOwnerReceivesTheBody(),
-                theOwnerCanExtendAndReleaseItsSession());
+                theOwnerCanExtendAndReleaseItsSession(),
+                anEnglishWakeWordTakesTheTurn());
     }
 
     // ------------------------------------------------------------------ repair
 
     private static AcceptanceCase repairResolvesAnItemMention() {
         String id = "ACC-IR-1";
-        String title = "an item the player names is matched to its registry id";
+        String title = "both objects in the utterance resolve in mention order";
         return AcceptanceCase.of(id, title, () -> {
             Setup setup = setup(id, title);
             if (setup.skip() != null) {
@@ -67,24 +70,22 @@ public final class DialogueAcceptanceCases {
             }
             LabDialogueProbe probe = setup.probe();
             long mark = probe.repairMark();
-            // A sentence whose object the IR index is known to resolve: the first run of this bench recorded
-            // "把钻石放进箱子" -> 箱子=minecraft:chest. Commands such as "打开箱子" are parsed as commands instead, so their
-            // argument never appears in objectMatches and would make this case assert the wrong surface.
             if (!probe.inject("把钻石放进箱子")) {
                 return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
             }
             IrResultPayload repair = probe.awaitRepair(mark,
-                    payload -> payload.objectMatches().stream().anyMatch(DialogueAcceptanceCases::isChest),
+                    payload -> payload.objectMatches().stream().map(IrObjectMatch::registryId).toList()
+                            .equals(List.of("minecraft:diamond", "minecraft:chest")),
                     IR_TIMEOUT_MILLIS).orElse(null);
             if (repair == null) {
-                return AcceptanceOutcome.fail(id, title, "no repair result naming minecraft:chest arrived");
+                return AcceptanceOutcome.fail(id, title, "expected both diamond and chest in mention order");
             }
             if (repair.repairedText().contains("minecraft:")) {
                 return AcceptanceOutcome.fail(id, title,
                         "the registry id leaked into the sentence a prompt would show: " + repair.repairedText());
             }
             return AcceptanceOutcome.pass(id, title,
-                    "spoken=" + spoken(repair, "minecraft:chest") + " resolved to minecraft:chest, text kept as "
+                    "matched diamond and chest, spoken=" + spoken(repair, "minecraft:chest") + " resolved to minecraft:chest, text kept as "
                             + repair.repairedText());
         });
     }
@@ -111,6 +112,9 @@ public final class DialogueAcceptanceCases {
                 if (repair == null) {
                     return AcceptanceOutcome.fail(id, title,
                             "the wake word was not reported in moduleMatches; participants=" + control.registeredParticipants());
+                }
+                if (!repair.objectMatches().stream().map(IrObjectMatch::registryId).toList().equals(List.of("minecraft:chest"))) {
+                    return AcceptanceOutcome.fail(id, title, "unexpected objects in the wake utterance: " + repair.objectMatches());
                 }
                 IrModuleMatch hit = repair.moduleMatches().stream()
                         .filter(DialogueAcceptanceCases::isBenchWake).findFirst().orElseThrow();
@@ -147,6 +151,61 @@ public final class DialogueAcceptanceCases {
                                 + " objects=" + repair.objectMatches());
             }
             return AcceptanceOutcome.pass(id, title, "repaired text kept, no module or object evidence");
+        });
+    }
+
+    private static AcceptanceCase anEnglishAliasResolves() {
+        String id = "ACC-IR-4";
+        String title = "an English two-word alias resolves to its registry id";
+        return AcceptanceCase.of(id, title, () -> {
+            Setup setup = setup(id, title);
+            if (setup.skip() != null) {
+                return setup.skip();
+            }
+            LabDialogueProbe probe = setup.probe();
+            long mark = probe.repairMark();
+            if (!probe.inject("diamond sword")) {
+                return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
+            }
+            IrResultPayload repair = probe.awaitRepair(mark,
+                    payload -> payload.objectMatches().stream()
+                            .anyMatch(match -> "minecraft:diamond_sword".equals(match.registryId())),
+                    IR_TIMEOUT_MILLIS).orElse(null);
+            if (repair == null) {
+                return AcceptanceOutcome.fail(id, title, "no repair result naming minecraft:diamond_sword arrived");
+            }
+            if (!"diamond sword".equals(spoken(repair, "minecraft:diamond_sword"))
+                    || !"diamond sword".equals(repair.repairedText()) || repair.objectMatches().size() != 1) {
+                return AcceptanceOutcome.fail(id, title, "the English alias or its evidence changed: " + repair.objectMatches());
+            }
+            return AcceptanceOutcome.pass(id, title, "spoken=diamond sword resolved to minecraft:diamond_sword");
+        });
+    }
+
+    private static AcceptanceCase anEnglishWordThatOnlyLooksLikeAnAliasDoesNotMatch() {
+        String id = "ACC-IR-5";
+        String title = "a word that merely starts with an English alias does not resolve";
+        return AcceptanceCase.of(id, title, () -> {
+            Setup setup = setup(id, title);
+            if (setup.skip() != null) {
+                return setup.skip();
+            }
+            LabDialogueProbe probe = setup.probe();
+            long mark = probe.repairMark();
+            if (!probe.inject("chestnut")) {
+                return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
+            }
+            IrResultPayload repair = probe.awaitRepair(mark, payload -> true, IR_TIMEOUT_MILLIS).orElse(null);
+            if (repair == null) {
+                return AcceptanceOutcome.fail(id, title, "no repair result arrived");
+            }
+            boolean chestMatched = repair.objectMatches().stream()
+                    .anyMatch(match -> "minecraft:chest".equals(match.registryId()));
+            if (chestMatched) {
+                return AcceptanceOutcome.fail(id, title,
+                        "a word that only contains the alias resolved to minecraft:chest: " + repair.objectMatches());
+            }
+            return AcceptanceOutcome.pass(id, title, "chestnut stayed unmatched, text kept as " + repair.repairedText());
         });
     }
 
@@ -373,6 +432,37 @@ public final class DialogueAcceptanceCases {
         });
     }
 
+    private static AcceptanceCase anEnglishWakeWordTakesTheTurn() {
+        String id = "ACC-DLG-6";
+        String title = "an English wake word claims the turn for the participant that registered it";
+        return AcceptanceCase.of(id, title, () -> {
+            Setup setup = setup(id, title);
+            if (setup.skip() != null) {
+                return setup.skip();
+            }
+            LabDialogueProbe probe = setup.probe();
+            LabModuleControl control = probe.control();
+            try {
+                useWakeWordOnly(control, DialogueHoldTier.NONE);
+                long mark = probe.sessionMark();
+                if (!probe.inject("gamma open the chest")) {
+                    return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
+                }
+                DialogueSessionEventPayload claimed = probe.awaitSession(mark,
+                        event -> isBenchParticipant(event, "gamma")
+                                && event.eventType() == DialogueSessionEventType.CONVERSATION_CLAIMED,
+                        SESSION_TIMEOUT_MILLIS).orElse(null);
+                if (claimed == null) {
+                    return AcceptanceOutcome.fail(id, title, "the English wake word did not claim the turn");
+                }
+                return AcceptanceOutcome.pass(id, title,
+                        "owner=" + claimed.ownerParticipantId() + " reason=" + claimed.reasonCode());
+            } finally {
+                restoreBench(control);
+            }
+        });
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** A probe and the control over the bench, or the skip outcome that says why a case cannot run. */
@@ -427,10 +517,6 @@ public final class DialogueAcceptanceCases {
         control.setHeldItemId(BENCH_HELD_ITEM);
         control.setHoldTier(DialogueHoldTier.TEN_SECONDS);
         control.registerParticipants();
-    }
-
-    private static boolean isChest(IrObjectMatch match) {
-        return "minecraft:chest".equals(match.registryId());
     }
 
     private static boolean isBenchWake(IrModuleMatch match) {

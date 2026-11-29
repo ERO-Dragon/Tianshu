@@ -63,8 +63,10 @@ public record AcceptanceReport(String startedAt, List<AcceptanceOutcome> outcome
             new Covered("game context (needs a world)", List.of("ACC-GAME-1", "ACC-GAME-2")),
             new Covered("diagnostics", List.of("ACC-DIAG-1", "ACC-DIAG-2", "ACC-DIAG-3", "ACC-DIAG-4")),
             new Covered("dialogue repair and arbitration (through Intake's injected turn)",
-                    List.of("ACC-IR-1", "ACC-IR-2", "ACC-IR-3",
-                            "ACC-DLG-1", "ACC-DLG-2", "ACC-DLG-3", "ACC-DLG-4", "ACC-DLG-5")));
+                    List.of("ACC-IR-1", "ACC-IR-2", "ACC-IR-3", "ACC-IR-4", "ACC-IR-5",
+                            "ACC-DLG-1", "ACC-DLG-2", "ACC-DLG-3", "ACC-DLG-4", "ACC-DLG-5", "ACC-DLG-6")),
+            new Covered("PRESENCE", java.util.Arrays.stream(PresenceAcceptanceCase.values())
+                    .map(PresenceAcceptanceCase::id).toList()));
 
     public long count(AcceptanceOutcome.Status status) {
         return outcomes.stream().filter(outcome -> outcome.status() == status).count();

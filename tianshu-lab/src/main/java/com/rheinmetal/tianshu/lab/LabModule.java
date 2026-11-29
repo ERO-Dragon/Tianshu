@@ -18,6 +18,8 @@ import com.rheinmetal.tianshu.core.lifecycle.module.ModuleRegistrationContext;
 import com.rheinmetal.tianshu.core.lifecycle.module.ModuleRuntimeContext;
 import com.rheinmetal.tianshu.core.lifecycle.module.TianshuManagedModule;
 import com.rheinmetal.tianshu.lab.acceptance.AcceptanceEnvironment;
+import com.rheinmetal.tianshu.lab.acceptance.PresenceAcceptanceCase;
+import com.rheinmetal.tianshu.lab.bridge.presence.LabPresenceProbe;
 import com.rheinmetal.tianshu.lab.bridge.intake.LabIntakeWatch;
 import com.rheinmetal.tianshu.lab.bridge.intake.LabIntakeBridge;
 import com.rheinmetal.tianshu.intake.AsrModuleRuntimeControl;
@@ -175,6 +177,8 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
             this.diagnostics = context.diagnostics();
         }
         AcceptanceEnvironment.install(runtime, gameContext, scheduler, this);
+        PresenceAcceptanceCase.bind(texts, gameContext != null && TianshuRuntimePorts.find(InstalledMods.class)
+                .orElseGet(InstalledMods::none).isLoaded("tianshu_presence") ? new LabPresenceProbe(runtime) : null);
         // Intake's two broadcast topics plus the utterance path, handed to the acceptance cases as one probe. Lazy
         // subscription: Intake may register its topics after this module does.
         LabIntakeWatch.install(adapter, this, this::intakeControl, this::deliveriesOf);
@@ -396,6 +400,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
     @Override
     public void destroy() {
         AcceptanceEnvironment.clear();
+        PresenceAcceptanceCase.bind(ClientTextProvider.NOOP, null);
         LabIntakeWatch.clear();
         sessionId = "";
         ownerParticipantId = "";
