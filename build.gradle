@@ -1,97 +1,31 @@
-plugins {
-    id 'java-library'
-}
-
-version = mod_version
-group = mod_group_id
-
-java.toolchain.languageVersion = JavaLanguageVersion.of((findProperty('java_version') ?: '21') as int)
-
-repositories {
-    mavenCentral()
-}
-
-// Dev-only test bench: it is never part of the shipped feature set, so it is not in `featureModules` and no
-// adapter packaging task knows about it. It exists to give IA a participant to arbitrate against while the
-// player tests the speech module in a development client.
-dependencies {
-    compileOnly project(':tianshu-intake')
-    compileOnly 'com.google.code.gson:gson:2.10.1'
-    compileOnly fileTree(rootProject.file('libs')) { include 'tianshu_foundry-*.jar' }
-    testImplementation project(':tianshu-intake')
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
-    testImplementation 'com.google.code.gson:gson:2.10.1'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-tasks.withType(JavaCompile).configureEach {
-    options.encoding = 'UTF-8'
-}
-
-test {
-    useJUnitPlatform()
-}
-
-def tianshuModVersion = providers.gradleProperty('mod_version').get()
-def tianshuMcRange = providers.gradleProperty('minecraft_version_range').get()
-def tianshuLibsRange = providers.gradleProperty('tianshu_foundry_version_range').get()
-def tianshuHostRange = providers.gradleProperty('tianshu_ferry_version_range').get()
-def tianshuHostRangeFabric = providers.gradleProperty('tianshu_ferry_version_range_fabric').get()
-def tianshuModName = providers.gradleProperty('mod_name').get()
-
-processResources {
-    inputs.property('tianshuModVersion', tianshuModVersion)
-    inputs.property('tianshuMcRange', tianshuMcRange)
-    inputs.property('tianshuLibsRange', tianshuLibsRange)
-    inputs.property('tianshuModName', tianshuModName)
-    inputs.property('tianshuHostRange', tianshuHostRange)
-    inputs.property('tianshuHostRangeFabric', tianshuHostRangeFabric)
-    filesMatching(['META-INF/neoforge.mods.toml', 'fabric.mod.json']) {
-        expand(
-                tianshu_host_version_range : tianshuHostRange,
-                tianshu_host_version_range_fabric: tianshuHostRangeFabric,
-                mod_version               : tianshuModVersion,
-                minecraft_version_range   : tianshuMcRange,
-                tianshu_foundry_version_range: tianshuLibsRange,
-                mod_name                  : tianshuModName
-        )
+// This worktree is the build root for tianshu-lab/. It has no code of its own: the module lives in tianshu-lab/,
+// beside the ferry kernel and the sibling feature modules, which this build reads from their own worktrees.
+// gradle build covers the whole workspace, gradle : is this worktree's module alone.
+//
+// The test-side path resolver reads these system properties; the adapter's root build sets the same ones, and
+// the values agree because both builds read the projects from the same worktrees.
+allprojects {
+    tasks.withType(Test).configureEach {
+        def workspace = rootProject.projectDir.parentFile
+        def featureRoots = rootProject.allprojects.findAll { candidate ->
+            if (!candidate.name.startsWith('tianshu-')) {
+                return false
+            }
+            def shortName = candidate.name.substring('tianshu-'.length())
+            candidate.projectDir == new File(new File(workspace, "Tianshu-${shortName}"), candidate.name)
+        }.collect { "${it.name}=${it.projectDir.absolutePath}" }.join(File.pathSeparator)
+        systemProperty 'tianshu.workspaceRoot', rootProject.projectDir.absolutePath
+        systemProperty 'tianshu.ferryRoot', new File(workspace, 'Tianshu-ferry').absolutePath
+        systemProperty 'tianshu.featureRoots', featureRoots
     }
 }
 
-jar {
-    archiveBaseName = 'tianshu_lab'
-}
-
-// ---------------------------------------------------------------- loader entrypoint
-// Two thin shells (NeoForge @Mod, Fabric ModInitializer) over one loader-neutral bench; both are development-only.
-// Each adapter compiles Lab's loader entry against its mapped Minecraft API.
-def adapters = project(':tianshu-adapter')
-def fabricEntry = adapters.project('1.21.1-fabric').layout.buildDirectory.file('lab/entry.jar')
-def neoForgeEntry = adapters.project('1.21.1-neoforge').layout.buildDirectory.dir('classes/java/labEntry')
-jar {
-    dependsOn ':tianshu-adapter:1.21.1-fabric:remapLabFabricEntry', ':tianshu-adapter:1.21.1-neoforge:labEntryClasses'
-    from neoForgeEntry
-    from(zipTree(fabricEntry)) { include 'com/rheinmetal/tianshu/lab/**' }
-}
-
-// ---------------------------------------------------------------- launch from the lab itself
-// Running the bench should not require remembering the adapter task and the feature list. This task delegates to
-// the adapter's runClient with every dev module (lab included). Pick another line with -Padapter=..., trim the
-// modules with -Pmods=..., or force the local cache with -Poffline=true.
-tasks.register('runClient', Exec) {
-    group = 'run'
-    description = 'Launch the dev client with every module (Intake, Echo, Weaving, Dubhe, Presence, Lab).'
-    def adapterName = providers.gradleProperty('adapter').orElse('1.21.1-neoforge').get()
-    def featureList = providers.gradleProperty('mods')
-            .orElse('intake,echo,weaving,dubhe,presence,lab').get()
-    def gradleArgs = [":tianshu-adapter:${adapterName}:runClient", "-PfeatureMods=${featureList}", '--console=plain']
-    if (providers.gradleProperty('offline').orElse('false').get().toBoolean()) {
-        gradleArgs += '--offline'
-    }
-    workingDir rootProject.projectDir
-    if (System.getProperty('os.name').toLowerCase().contains('windows')) {
-        commandLine(['cmd', '/c', rootProject.file('gradlew.bat').absolutePath] + gradleArgs)
-    } else {
-        commandLine([rootProject.file('gradlew').absolutePath] + gradleArgs)
+// A slice tests the module it owns. The kernel's boundary gates read the adapter worktree, and the whole
+// workspace is gated by the adapter build: that build is where those gates run, so they stay off here.
+allprojects { candidate ->
+    if (candidate.name.startsWith('tianshu-') && candidate.name != 'tianshu-lab') {
+        candidate.tasks.withType(Test).configureEach {
+            enabled = false
+        }
     }
 }

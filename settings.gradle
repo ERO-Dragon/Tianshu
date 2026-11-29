@@ -1,0 +1,19 @@
+// This worktree is a slice build. The module it owns lives in tianshu-lab/, the same shape as
+// Tianshu-adapter/tianshu-adapter: Gradle cannot put a project and the build root in one directory, and the
+// testkit and the dialogue module reach feature modules by project path. The kernel and the other feature
+// modules are read from the worktrees beside this one.
+rootProject.name = 'Tianshu-lab'
+
+def kernelModule = { String name ->
+    include name
+    project(":${name}").projectDir = file("../Tianshu-ferry/${name}")
+}
+['tianshu-api', 'tianshu-core', 'tianshu-testkit', 'tianshu-client'].each(kernelModule)
+
+// Every feature module, this slice's own included: the testkit assembles fixtures across all of them.
+def featureModule = { String name ->
+    def shortName = name.substring('tianshu-'.length())
+    include name
+    project(":${name}").projectDir = file("../Tianshu-${shortName}/${name}")
+}
+['tianshu-intake', 'tianshu-echo', 'tianshu-weaving', 'tianshu-dubhe', 'tianshu-presence'].each(featureModule)
