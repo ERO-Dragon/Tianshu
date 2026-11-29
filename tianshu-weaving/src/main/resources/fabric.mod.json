@@ -18,6 +18,6 @@
     "tianshu_foundry": ">=1.0.0"
   },
   "suggests": {
-    "tianshu_presence": ">=${mod_version}"
+    "tianshu_presence": ">=${tianshu_presence_min_version}"
   }
 }
