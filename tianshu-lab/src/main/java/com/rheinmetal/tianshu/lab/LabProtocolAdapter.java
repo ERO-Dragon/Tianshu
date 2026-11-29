@@ -1,10 +1,14 @@
 package com.rheinmetal.tianshu.lab;
 
 import com.rheinmetal.tianshu.ia.protocol.IaCapabilities;
+import com.rheinmetal.tianshu.ia.protocol.IaTopics;
 import com.rheinmetal.tianshu.ia.contract.DialogueDeliveryPayload;
 import com.rheinmetal.tianshu.ia.contract.DialogueParticipantRegisterPayload;
 import com.rheinmetal.tianshu.ia.contract.DialogueParticipantUnregisterPayload;
 import com.rheinmetal.tianshu.ia.contract.DialogueSessionControlPayload;
+import com.rheinmetal.tianshu.ia.contract.DialogueSessionEventPayload;
+import com.rheinmetal.tianshu.ia.contract.IrResultPayload;
+import com.rheinmetal.tianshu.intake.protocol.IntakeTopics;
 import com.rheinmetal.tianshu.protocol.BrokerType;
 import com.rheinmetal.tianshu.protocol.CompletionPolicy;
 import com.rheinmetal.tianshu.protocol.DeliveryPolicy;
@@ -147,6 +151,38 @@ public final class LabProtocolAdapter extends AbstractProtocolAdapter {
     /** Publishes one event on the feed topic: every subscriber is supposed to see it. */
     public void publishFeed(String text) {
         publishTopic(FEED_TOPIC, PayloadType.TEXT, new TextPayload(text));
+    }
+
+    /**
+     * Watches what the repair step heard.
+     *
+     * <p>Intake already produces this topic for every consumer; subscribing is the contract, not a back door. The
+     * bench needs it because the evidence for "the text was repaired" is the repair's own output, and a delivered
+     * sentence alone cannot show which words resolved to which registry ids.</p>
+     */
+    public void subscribeIrResults(EnvelopeHandler handler) {
+        subscribeTopic(
+                IntakeTopics.IR_RESULT,
+                PayloadType.of("IR_RESULT"),
+                IrResultPayload.class,
+                BrokerType.BOUNDED_QUEUE,
+                EnumSet.of(PacketType.EVENT),
+                Priority.LOW,
+                handler
+        );
+    }
+
+    /** Watches the arbiter's session lifecycle: start, claim, owner change, release, rejection, expiry. */
+    public void subscribeSessionEvents(EnvelopeHandler handler) {
+        subscribeTopic(
+                IaTopics.DIALOGUE_SESSION_EVENTS,
+                PayloadType.of("DIALOGUE_SESSION_EVENT"),
+                DialogueSessionEventPayload.class,
+                BrokerType.BOUNDED_QUEUE,
+                EnumSet.of(PacketType.EVENT),
+                Priority.LOW,
+                handler
+        );
     }
 
     public void registerParticipant(DialogueParticipantDescriptor descriptor) {

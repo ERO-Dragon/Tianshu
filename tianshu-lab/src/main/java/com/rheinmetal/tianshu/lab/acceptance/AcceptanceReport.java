@@ -61,7 +61,10 @@ public record AcceptanceReport(String startedAt, List<AcceptanceOutcome> outcome
             new Covered("live tool examples", List.of("ACC-USE-1")),
             new Covered("model download verification", List.of("ACC-MDL-1", "ACC-MDL-2")),
             new Covered("game context (needs a world)", List.of("ACC-GAME-1", "ACC-GAME-2")),
-            new Covered("diagnostics", List.of("ACC-DIAG-1", "ACC-DIAG-2", "ACC-DIAG-3", "ACC-DIAG-4")));
+            new Covered("diagnostics", List.of("ACC-DIAG-1", "ACC-DIAG-2", "ACC-DIAG-3", "ACC-DIAG-4")),
+            new Covered("dialogue repair and arbitration (through Intake's injected turn)",
+                    List.of("ACC-IR-1", "ACC-IR-2", "ACC-IR-3",
+                            "ACC-DLG-1", "ACC-DLG-2", "ACC-DLG-3", "ACC-DLG-4", "ACC-DLG-5")));
 
     public long count(AcceptanceOutcome.Status status) {
         return outcomes.stream().filter(outcome -> outcome.status() == status).count();
@@ -97,9 +100,10 @@ public record AcceptanceReport(String startedAt, List<AcceptanceOutcome> outcome
             new Uncovered("body slot handover",
                     "needs a live body in a loaded world plus a blocked step",
                     "BodyOperationsTest / BodyFollowToolTest"),
-            new Uncovered("speech: TTS playback, ASR, device switching",
-                    "an ear judges these; the bench can only see that a call returned",
-                    "the intake / echo modules' own acceptance"));
+            new Uncovered("speech capture: microphone, audio pipeline, device switching, TTS playback",
+                    "an ear judges these and a headless bench has no capture device; the dialogue cases drive repair and"
+                            + " arbitration through Intake's injected turn, which is not the capture path",
+                    "Tianshu-intake/tianshu-intake/doc/听澜验收.md cases ASR-1..ASR-6; the echo module's own acceptance"));
 
     /** One line per case plus a footer that repeats the unknowns. */
     public String table() {

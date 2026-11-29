@@ -47,6 +47,9 @@ public interface LabModuleControl {
 
     void unregisterParticipants();
 
+    /** Removes one participant; the bench keeps the other two registered. */
+    void unregisterParticipant(String participantId);
+
     void releaseCurrentSession();
 
     void extendCurrentSession();

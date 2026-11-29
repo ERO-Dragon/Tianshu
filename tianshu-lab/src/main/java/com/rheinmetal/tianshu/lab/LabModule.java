@@ -18,16 +18,23 @@ import com.rheinmetal.tianshu.core.lifecycle.module.ModuleRegistrationContext;
 import com.rheinmetal.tianshu.core.lifecycle.module.ModuleRuntimeContext;
 import com.rheinmetal.tianshu.core.lifecycle.module.TianshuManagedModule;
 import com.rheinmetal.tianshu.lab.acceptance.AcceptanceEnvironment;
+import com.rheinmetal.tianshu.lab.bridge.intake.LabIntakeWatch;
 import com.rheinmetal.tianshu.lab.bridge.intake.LabIntakeBridge;
+import com.rheinmetal.tianshu.intake.AsrModuleRuntimeControl;
 import com.rheinmetal.tianshu.protocol.TianshuEnvelope;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueHoldTier;
 import com.rheinmetal.tianshu.protocol.payload.TextPayload;
 import com.rheinmetal.tianshu.protocol.runtime.ModuleRuntimeAccess;
 import com.rheinmetal.tianshu.protocol.runtime.ProtocolContext;
+import com.rheinmetal.tianshu.core.lifecycle.module.ModuleServiceRegistry;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The dev-only bench module: three participants, one per claim kind.
@@ -59,6 +66,10 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
     private final ClientScheduler scheduler;
     private final ClientTextProvider texts;
     private final boolean debugEnabled;
+    /** How many deliveries each participant received; the "only the owner gets the body" case reads it. */
+    private final ConcurrentMap<String, AtomicInteger> deliveriesByParticipant = new ConcurrentHashMap<>();
+    /** The host's service table, kept so the acceptance bench can feed Intake a turn without a microphone. */
+    private volatile ModuleServiceRegistry services;
     /** Removes the reference workflow this module published; null when it was never installed. */
     private Runnable workflowRemoval;
     private Thread acceptanceWorker;
@@ -116,6 +127,9 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
     public void register(ModuleRegistrationContext context) {
         Objects.requireNonNull(context, "context");
         registerCalls++;
+        // The host's service table arrives with registration and outlives it; the bench keeps it so an acceptance
+        // case can feed Intake one utterance through the module's own debug path.
+        services = context.services();
         // The delivery capabilities are intake's vocabulary: registering one resolves intake's payload class, so an
         // installation without intake throws here instead of simply having nothing to deliver to. The guard is the
         // same one the participants use, and the echo capability below is what stays available either way.
@@ -161,6 +175,9 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
             this.diagnostics = context.diagnostics();
         }
         AcceptanceEnvironment.install(runtime, gameContext, scheduler, this);
+        // Intake's two broadcast topics plus the utterance path, handed to the acceptance cases as one probe. Lazy
+        // subscription: Intake may register its topics after this module does.
+        LabIntakeWatch.install(adapter, this, this::intakeControl, this::deliveriesOf);
         // The bench's reference composite capability: published through the same path a module would use, and removed
         // again on stop. It lives here rather than in the base because the base ships the channel, not workflows.
         if (workflowRemoval == null) {
@@ -379,6 +396,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
     @Override
     public void destroy() {
         AcceptanceEnvironment.clear();
+        LabIntakeWatch.clear();
         sessionId = "";
         ownerParticipantId = "";
         lastDeliveryText = "";
@@ -528,6 +546,34 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
         ownerParticipantId = "";
     }
 
+    /**
+     * Removes one participant and keeps the page's record in step with it.
+     *
+     * <p>The acceptance cases use this to take the crosshair participant out of a turn they cannot aim; the page
+     * needs the same operation so its "registered" line never claims a participant that is already gone.</p>
+     */
+    @Override
+    public synchronized void unregisterParticipant(String participantId) {
+        String target = participantId == null ? "" : participantId.trim();
+        if (target.isEmpty()) {
+            return;
+        }
+        adapter.unregisterParticipant(target);
+        StringBuilder remaining = new StringBuilder();
+        for (String entry : registeredParticipants.split(",")) {
+            String id = entry.trim();
+            if (id.isEmpty() || id.equals(target)) {
+                continue;
+            }
+            if (remaining.length() > 0) {
+                remaining.append(',');
+            }
+            remaining.append(id);
+        }
+        registeredParticipants = remaining.toString();
+        participantsRegistered = !registeredParticipants.isEmpty();
+    }
+
     @Override
     public void releaseCurrentSession() {
         String current = sessionId;
@@ -573,6 +619,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
         sessionId = payload.sessionId();
         ownerParticipantId = participantId;
         lastDeliveryText = payload.repairedText();
+        deliveriesByParticipant.computeIfAbsent(participantId, ignored -> new AtomicInteger()).incrementAndGet();
         String text = payload.repairedText().isBlank() ? payload.normalizedText() : payload.repairedText();
         chat(UiText.key("tianshu.chat.progress.lab.delivery", participantId, text, payload.sessionId()));
         context.complete(envelope.envelopeId());
@@ -613,6 +660,25 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
                 .orElseGet(InstalledMods::none)
                 .isLoaded("tianshu_intake");
     }
+
+    /**
+     * Intake's own narrow port for one turn, when the module is installed and registered it.
+     *
+     * <p>Read through the host's service table rather than through a protocol capability, because Intake
+     * deliberately publishes no request capability for text: the microphone is its only product input. The bench is
+     * a development tool, and every case that uses this path says so in its own title.</p>
+     */
+    private Optional<AsrModuleRuntimeControl> intakeControl() {
+        ModuleServiceRegistry table = services;
+        return table == null ? Optional.empty() : table.find(AsrModuleRuntimeControl.class);
+    }
+
+    /** Deliveries that reached one participant; the "only the owner gets the body" case compares two of these. */
+    private int deliveriesOf(String participantId) {
+        AtomicInteger count = deliveriesByParticipant.get(participantId == null ? "" : participantId);
+        return count == null ? 0 : count.get();
+    }
+
     private static void appendError(StringBuilder errors, String participant, RuntimeException failure) {
         if (errors.length() > 0) {
             errors.append("; ");
