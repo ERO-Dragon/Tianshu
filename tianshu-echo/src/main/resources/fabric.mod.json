@@ -21,6 +21,6 @@
     { "file": "META-INF/jarjar/jlayer-1.0.1.jar" }
   ],
   "suggests": {
-    "tianshu_presence": ">=${mod_version}"
+    "tianshu_presence": ">=${tianshu_presence_min_version}"
   }
 }

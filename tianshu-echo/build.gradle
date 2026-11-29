@@ -42,6 +42,7 @@ test {
 // thing that makes it a mod, and the core declares it as a dependency from there.
 // Values are resolved here, at configuration time, so the closure never touches the project object.
 def tianshuModVersion = providers.gradleProperty('mod_version').get()
+def presenceMinVersion = project.property('tianshu_presence_min_version')
 def tianshuMcRange = providers.gradleProperty('minecraft_version_range').get()
 def tianshuLibsRange = providers.gradleProperty('tianshu_foundry_version_range').get()
 def tianshuHostRange = providers.gradleProperty('tianshu_ferry_version_range').get()
@@ -54,6 +55,7 @@ processResources {
     // The manifest is generated from gradle.properties; without these the task stays up to date and the old
     // range keeps shipping after the property changes.
     inputs.property('tianshuModVersion', tianshuModVersion)
+    inputs.property('presenceMinVersion', presenceMinVersion)
     inputs.property('tianshuMcRange', tianshuMcRange)
     inputs.property('tianshuLibsRange', tianshuLibsRange)
     inputs.property('tianshuModName', tianshuModName)
@@ -63,6 +65,7 @@ processResources {
     inputs.property('tianshuHostRangeFabric', tianshuHostRangeFabric)
     filesMatching('META-INF/neoforge.mods.toml') {
         expand(
+                tianshu_presence_min_version: presenceMinVersion,
                 tianshu_host_version_range : tianshuHostRange,
                 mod_version               : tianshuModVersion,
                 minecraft_version_range   : tianshuMcRange,
@@ -72,6 +75,7 @@ processResources {
     }
     filesMatching('fabric.mod.json') {
         expand(
+                tianshu_presence_min_version: presenceMinVersion,
                 tianshu_host_version_range_fabric: tianshuHostRangeFabric,
                 mod_version                  : tianshuModVersion,
                 mod_name                     : tianshuModName,
@@ -80,6 +84,7 @@ processResources {
     }
     filesMatching('META-INF/mods.toml') {
         expand(
+                tianshu_presence_min_version: presenceMinVersion,
                 tianshu_host_version_range : tianshuHostRange,
                 mod_version                   : tianshuModVersion,
                 minecraft_version_range_legacy: tianshuMcRangeLegacy,
