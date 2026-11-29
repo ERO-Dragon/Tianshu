@@ -1,123 +1,39 @@
-# 🎮 天枢 (Tianshu) - Minecraft AI 助手
+# Lab (实验台)
 
-> 语音在本机识别与合成，对话交给你自己配置的云端大模型；装好模组，按键说话就行。
+Lab is a small bench for developers, not a mod for players. It places three stand-in companions in the world so you can watch one thing: when several of them could answer, who actually gets the turn — the creature you are looking at, the item in your hand, or the name you just said.
 
----
-
-## ✨ 为什么选择天枢？
-
-### 🎤 语音走本机
-
-听澜负责语音识别，回响负责语音合成，两者都跑在玩家自己的电脑上：
-
-- 🎙️ **麦克风音频不上传** — 识别在本机完成
-- 🔊 **回答在本机合成** — 合成语音不经过云端
-- 📦 **模型游戏内下载** — 不用装 Ollama、配 Docker、敲命令行
-
-### 🧠 大脑可替换
-
-对话推理由织言接入任意 OpenAI 兼容端点（默认 DeepSeek）：
-
-- 🔑 **用自己的 Key** — 在设置页填端点、Key、模型名即可
-- 🔄 **换模型不重装** — 换服务商或换模型只改设置
-- 💳 **只为用量付费** — 费用按所选服务商结算，天枢本身不收费
-
-### 🧩 装谁是谁
-
-- **舟楫**（基座）负责界面、按键、设置、世界状态和模组装载
-- 对话智能体 **天枢** 与四个能力模组（听澜 / 回响 / 织言 / 映迹）可按需安装
-- 删掉任一能力模组，天枢照常启动
-- 语音、打字两条输入通道
-
-### 💪 对性能负责
-
-- 语音模型在本机运行，占用取决于所选模型
-- 对话推理在云端，不占本地显存
-- 设置里可以换更小或更大的语音模型
+**Game version covered here**: Minecraft 1.21.1. One development jar contains the Fabric and NeoForge entrypoints.
+**Loaders**: NeoForge / Fabric
+**Multiplayer installation**: install Lab and Ferry on the test server and every test client. Lab registers the acceptance orb entity and requires its peer on both loaders. The client also uses Intake for arbitration.
 
 ---
 
-## 🎯 功能一览
+## Running
 
-### 🎙️ 语音输入
+From the repository root:
 
-- 按住语音键说话，松开提交识别
-- 支持多种语言
-- 自动修复游戏内物品、实体名称
-
-### 💬 智能对话
-
-- 接入自己的大模型端点
-- 了解游戏内上下文（维度、血量、手持、准星等）
-- 多轮对话记忆与长期记忆
-- RAG：按当前游戏状态检索相关信息
-
-### 🔊 语音输出
-
-- 回复直接在本机合成语音
-- 支持多种声音风格
-- 高端模型支持音色克隆
-
-### ⌨️ 双输入
-
-- 不方便说话时，也可以打字对话
-
----
-
-## 💡 我们的方式
-
-| | 天枢 |
-|---|---|
-| 语音 | 本机识别 + 本机合成 |
-| 对话 | 云端大模型，OpenAI 兼容端点 |
-| 模型获取 | 语音模型游戏内下载；对话模型填端点与 Key |
-| 交互 | 语音为主，可打字 |
-| 费用 | 模组免费；对话按服务商计费 |
-| 隐私 | 音频不出本机；对话文本与必要上下文发送到所配置的端点 |
-
-> 天枢没有账号体系，也不上传诊断日志；发往模型端点的内容受该服务商的隐私政策约束。
-
----
-
-## 🛠️ 产品架构
-
-```
-玩家语音 / 打字
-      │
-      ▼
-听澜：语音识别 ─► 识意：文本修复 ─► 思衡：决定谁回答
-      │
-      ▼
-天枢：记忆 + 上下文 + 回答组织
-      │
-      ▼
-织言：云端大模型（OpenAI 兼容，流式）
-      │
-      ▼
-回响：本机语音合成 ─► 玩家听到
+```bash
+./gradlew :tianshu-lab:runClient
 ```
 
-- **舟楫**：负责界面、按键、设置、世界状态与功能模组装载
-- **映迹**：独立功能模组，把世界状态整理成模块可用的事实，并画出游戏内 HUD
-- **本地运行时**：本地语音与向量模型随功能模组一起安装
+That launches the adapter with every dev module (Intake, Echo, Weaving, Dubhe, Presence, Lab). Options:
 
-当前平台：**NeoForge 1.20.1–26.3、Fabric 1.20–26.3**，每个 Minecraft 版本一个包；功能模组是通用 jar。
+- `-Padapter=1.20.5-neoforge` — another adapter;
+- `-Pmods=intake,presence,lab` — a smaller set (Lab needs `intake`, and `intake` requires `presence`);
+- `-Poffline=true` — use the local Gradle cache.
 
----
+The default is `1.21.1-neoforge` with all modules. Open Settings → Arbitration Lab → **Capability self-check**
+(or the tool console) to verify the capability layer without the agent.
 
-## 📚 文档
+## What it gives you
 
-- 文档（架构、协议、各功能模块、历史与计划）统一在入口仓的 `doc/` 维护，本分支不保留副本
-- [外部接入指南](EXTERNAL_INTEGRATION_GUIDE.md) — 第三方模组如何依赖天枢与调用接入 API
+- **Three ways to ask for a turn, side by side** — one claims by crosshair, one by held item, one by wake word, each with its own priority so the winner is obvious.
+- **A visible lease** — how long a winner keeps the turn can be switched, including never, so you can watch ownership expire or persist.
+- **Editable wake words** — the default set can be replaced from the bench page.
+- **Nothing of its own to say** — a stand-in answers with its name and ownership, nothing else.
 
----
+## License and credits
 
-## 📄 许可证
+This mod is open source under the GNU Lesser General Public License v3.0 (© 2026 Ero-Dragon).
 
-代码以 **GNU 宽通用公共许可证第 3 版（LGPL-3.0）** 发布：许可全文见 [LICENSE](LICENSE)，其中援引的 GPL-3.0 全文见 [COPYING](COPYING)。
-
-`libs/` 下的第三方模型与工具保留各自许可，不因本仓库的 LGPL 声明而改变（MOSS-TTS-Nano、pocket-tts-zh-4l-onnx 为 Apache-2.0；llama.cpp、BGE-M3 为 MIT），以各自上游为准。
-
----
-
-*让每个人都能在 Minecraft 里拥有自己的 AI 伙伴*
+See [Intake](../Tianshu-intake/README.md) for the arbitration itself, and the [IA participant guide](../Tianshu/doc/function/intake/ia/IA_外部模组仲裁接入说明.md) for writing a participant of your own.
