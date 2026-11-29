@@ -1,123 +1,44 @@
-# 🎮 天枢 (Tianshu) - Minecraft AI 助手
+# Tianshu (天枢)
 
-> 语音在本机识别与合成，对话交给你自己配置的云端大模型；装好模组，按键说话就行。
+Tianshu is the companion itself — the part that decides what to say. Each turn it looks at where you are standing, what is in your hand and how you are doing, remembers what you told it before, notices what just happened in the world, asks the model for an answer, and hands that answer to Echo to be spoken. It is not a command line and not a search box: you talk, it answers, like a person would.
 
----
-
-## ✨ 为什么选择天枢？
-
-### 🎤 语音走本机
-
-听澜负责语音识别，回响负责语音合成，两者都跑在玩家自己的电脑上：
-
-- 🎙️ **麦克风音频不上传** — 识别在本机完成
-- 🔊 **回答在本机合成** — 合成语音不经过云端
-- 📦 **模型游戏内下载** — 不用装 Ollama、配 Docker、敲命令行
-
-### 🧠 大脑可替换
-
-对话推理由织言接入任意 OpenAI 兼容端点（默认 DeepSeek）：
-
-- 🔑 **用自己的 Key** — 在设置页填端点、Key、模型名即可
-- 🔄 **换模型不重装** — 换服务商或换模型只改设置
-- 💳 **只为用量付费** — 费用按所选服务商结算，天枢本身不收费
-
-### 🧩 装谁是谁
-
-- **舟楫**（基座）负责界面、按键、设置、世界状态和模组装载
-- 对话智能体 **天枢** 与四个能力模组（听澜 / 回响 / 织言 / 映迹）可按需安装
-- 删掉任一能力模组，天枢照常启动
-- 语音、打字两条输入通道
-
-### 💪 对性能负责
-
-- 语音模型在本机运行，占用取决于所选模型
-- 对话推理在云端，不占本地显存
-- 设置里可以换更小或更大的语音模型
+**Game versions**: unrestricted. Distributed as a single universal jar with both NeoForge and Fabric entrypoints; per-version compatibility is handled by Ferry.
+**Loaders**: NeoForge / Fabric
+**Runs with**: the Tianshu client, together with Weaving and Presence. Intake and Echo are optional.
+**Third-party integration**: other mods can ask questions, add context or publish events; see the [external integration guide](EXTERNAL_INTEGRATION_GUIDE.md).
 
 ---
 
-## 🎯 功能一览
+## What it gives you
 
-### 🎙️ 语音输入
+- **It remembers you** — what you said, what you prefer, and the big things that happened in this world stay with it and come back when they matter.
+- **It knows the moment** — weather, the mob in front of you, the block you just picked up, the ore you are mining can all reach the conversation.
+- **It does not nag** — the world's noise is folded into the next reply instead of interrupting you.
+- **It speaks** — Echo reads the answer aloud, and you can follow along on screen.
+- **It is open** — other mods can talk to it, or hand it events worth announcing.
 
-- 按住语音键说话，松开提交识别
-- 支持多种语言
-- 自动修复游戏内物品、实体名称
+## How a reply is made
 
-### 💬 智能对话
+1. You speak — typed or by voice — and the turn begins.
+2. Whatever the world just did is merged into memory first, so nothing you just saw is lost.
+3. It recalls relevant memories and takes a look at your current state.
+4. It turns all of that into one question and hands it to Weaving.
+5. The answer comes back, the body is written to history, and Echo speaks it.
 
-- 接入自己的大模型端点
-- 了解游戏内上下文（维度、血量、手持、准星等）
-- 多轮对话记忆与长期记忆
-- RAG：按当前游戏状态检索相关信息
+## Memory
 
-### 🔊 语音输出
+Short-term memory is the recent exchange; long-term memory is the notes, events and preferences it keeps for itself. Older material is compressed into summaries, so a long-lived world does not turn into an endless transcript. Memory is kept separate per save and per player.
 
-- 回复直接在本机合成语音
-- 支持多种声音风格
-- 高端模型支持音色克隆
+## World events
 
-### ⌨️ 双输入
+More than forty built-in events, from a change in weather to your first diamond, ranked by how much they matter. You choose what is spoken, what is only recorded, and what is ignored. The default is quiet: it speaks when there is something worth saying.
 
-- 不方便说话时，也可以打字对话
+## Delegation
 
----
+When something on the field can do a job, Tianshu can hand a subtask off and fold the result into the reply — what you hear stays one coherent answer, not a stream of tool logs.
 
-## 💡 我们的方式
+## License and credits
 
-| | 天枢 |
-|---|---|
-| 语音 | 本机识别 + 本机合成 |
-| 对话 | 云端大模型，OpenAI 兼容端点 |
-| 模型获取 | 语音模型游戏内下载；对话模型填端点与 Key |
-| 交互 | 语音为主，可打字 |
-| 费用 | 模组免费；对话按服务商计费 |
-| 隐私 | 音频不出本机；对话文本与必要上下文发送到所配置的端点 |
+This mod is open source under the GNU Lesser General Public License v3.0 (© 2026 Ero-Dragon).
 
-> 天枢没有账号体系，也不上传诊断日志；发往模型端点的内容受该服务商的隐私政策约束。
-
----
-
-## 🛠️ 产品架构
-
-```
-玩家语音 / 打字
-      │
-      ▼
-听澜：语音识别 ─► 识意：文本修复 ─► 思衡：决定谁回答
-      │
-      ▼
-天枢：记忆 + 上下文 + 回答组织
-      │
-      ▼
-织言：云端大模型（OpenAI 兼容，流式）
-      │
-      ▼
-回响：本机语音合成 ─► 玩家听到
-```
-
-- **舟楫**：负责界面、按键、设置、世界状态与功能模组装载
-- **映迹**：独立功能模组，把世界状态整理成模块可用的事实，并画出游戏内 HUD
-- **本地运行时**：本地语音与向量模型随功能模组一起安装
-
-当前平台：**NeoForge 1.20.1–26.3、Fabric 1.20–26.3**，每个 Minecraft 版本一个包；功能模组是通用 jar。
-
----
-
-## 📚 文档
-
-- 文档（架构、协议、各功能模块、历史与计划）统一在入口仓的 `doc/` 维护，本分支不保留副本
-- [外部接入指南](EXTERNAL_INTEGRATION_GUIDE.md) — 第三方模组如何依赖天枢与调用接入 API
-
----
-
-## 📄 许可证
-
-代码以 **GNU 宽通用公共许可证第 3 版（LGPL-3.0）** 发布：许可全文见 [LICENSE](LICENSE)，其中援引的 GPL-3.0 全文见 [COPYING](COPYING)。
-
-`libs/` 下的第三方模型与工具保留各自许可，不因本仓库的 LGPL 声明而改变（MOSS-TTS-Nano、pocket-tts-zh-4l-onnx 为 Apache-2.0；llama.cpp、BGE-M3 为 MIT），以各自上游为准。
-
----
-
-*让每个人都能在 Minecraft 里拥有自己的 AI 伙伴*
+More: [architecture](../Tianshu/doc/function/dubhe/Dubhe_运行架构.md) · [context assembly](../Tianshu/doc/function/dubhe/Dubhe_上下文编排.md) · [memory strategy](../Tianshu/doc/function/dubhe/Dubhe_记忆策略.md) · [event system](../Tianshu/doc/function/dubhe/Dubhe_事件系统.md)
