@@ -101,4 +101,4 @@
 | `CLN-10` | 架构测试靠读源码断言子串，改名即误报或读不到文件 | 待定：哪些迁到构建期门禁、哪些改行为断言 |
 | `LIF-3` | 采集线与释放线程的并发无测试锁住，切麦克风可能关不掉正阻塞的采集线 | 需要真实声卡，无代码项 |
 
-实机待验的六项见 [验收](验收.md) §4。目录、暴露范围与诊断用例 `ACC-CAT-4`、`ACC-EXP-10`、`ACC-DIAG-4` 定义在验收台的 [LabAcceptanceCases.java](../../Tianshu-lab/src/main/java/com/rheinmetal/tianshu/lab/acceptance/LabAcceptanceCases.java)。
+实机待验的六项见 [验收](验收.md) §4。目录、暴露范围与诊断用例 `ACC-CAT-4`、`ACC-EXP-10`、`ACC-DIAG-4` 定义在验收台的 [LabAcceptanceCases.java](../../Tianshu-lab/tianshu-lab/src/main/java/com/rheinmetal/tianshu/lab/acceptance/LabAcceptanceCases.java)。
