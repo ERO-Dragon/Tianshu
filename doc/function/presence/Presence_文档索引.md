@@ -8,7 +8,7 @@
 |---|---|---|
 | [Presence_游戏内反馈与交互上下文模块设计](Presence_游戏内反馈与交互上下文模块设计.md) | 模块定位、三期规划、协议入口、产品状态图标、伙伴标记、交互上下文、与 IA/IR 的关系、当前 NeoForge 结构与完成度、设计原则 | 要改模块边界、HUD 表现、伙伴标记或交互上下文时 |
 | [Presence_产品活动协议使用文档](Presence_产品活动协议使用文档.md) | 产品活动 payload、主状态语义、发布与结束规则、并发与展示、世界生命周期、内置模块约定 | 要让模块接入 HUD 活动，或排查状态不出现、不消失、被 TTL 清掉时 |
-| [HUD 浏览器预览](../../../tianshu-presence/tools/hud-preview/README.md) | 不启动游戏查看状态、预设、图标与伙伴标记；模型和着色器如何从源码生成 | 调 HUD 视觉、改 shader 或验证交接动画时 |
+| [HUD 浏览器预览](../../../../Tianshu-features/tianshu-presence/tools/hud-preview/README.md) | 不启动游戏查看状态、款式、图标与伙伴标记；模型和着色器如何从源码生成 | 调 HUD 视觉、改 shader 或验证交接动画时 |
 
 ## 跨模块文档入口
 
@@ -27,6 +27,8 @@
 4. 跨模块契约以协议中心为准；历史决策看拆分实施记录。
 
 ## 构建与验证
+
+在工作区的 `Tianshu-adapter` 目录运行以下命令。
 
 ```powershell
 .\gradlew.bat :tianshu-presence:test
