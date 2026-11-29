@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.dubhe;
 
+import com.rheinmetal.tianshu.testkit.WorkspacePaths;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -20,6 +22,9 @@ class DubheAssistantSettingsBoundaryTest {
 
     @Test
     void neoforgeClientConfigDoesNotDefaultWakeWord() throws Exception {
+        // The platform adapter is a worktree of its own; a build that does not include it has nothing to inspect.
+        Assumptions.assumeTrue(Files.isDirectory(WorkspacePaths.workspaceRoot().resolve("tianshu-adapter")),
+                "the adapter worktree is not part of this build");
         Path clientConfig = findNeoForgeClientConfig();
 
         String code = Files.readString(clientConfig, StandardCharsets.UTF_8);

@@ -214,6 +214,8 @@ class DubheMemoryMaintenanceServiceTest {
             await(() -> memorySystem.stmBlocks().loadAll(scope).size() == 1);
 
             assertEquals(2, llm.requests.size(), "one silent retry, never a loop");
+            // The retry writes its event on the dispatch thread, so the count is waited for rather than read once.
+            await(() -> memorySystem.events().loadAll(scope).size() == 1);
             assertEquals(1, memorySystem.events().loadAll(scope).size(),
                     "the failed attempt wrote nothing, so the retry cannot double-write");
         } finally {

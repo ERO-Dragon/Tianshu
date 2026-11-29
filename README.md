@@ -41,4 +41,4 @@ When something on the field can do a job, Tianshu can hand a subtask off and fol
 
 This mod is open source under the GNU Lesser General Public License v3.0 (© 2026 Ero-Dragon).
 
-More: [architecture](doc/Dubhe_运行架构.md) · [context assembly](doc/Dubhe_上下文编排.md) · [memory strategy](doc/Dubhe_记忆策略.md) · [event system](doc/Dubhe_事件系统.md)
+More: [architecture](tianshu-dubhe/doc/Dubhe_运行架构.md) · [context assembly](tianshu-dubhe/doc/Dubhe_上下文编排.md) · [memory strategy](tianshu-dubhe/doc/Dubhe_记忆策略.md) · [event system](tianshu-dubhe/doc/Dubhe_事件系统.md)
