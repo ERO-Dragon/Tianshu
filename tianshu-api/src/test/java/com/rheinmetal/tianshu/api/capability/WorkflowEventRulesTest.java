@@ -136,6 +136,32 @@ class WorkflowEventRulesTest {
     }
 
     @Test
+    void serverCanNotifyTheAddressedClientAndClientPublicationsStayLocal() {
+        var recipient = java.util.UUID.randomUUID();
+        var event = new WorldEventPayload(EVENT, recipient.toString(), "world", Map.of("entityUuid", "npc-a"), 1);
+        var local = new AtomicInteger();
+        var remote = new AtomicInteger();
+        try (var client = WorldEventSession.open(ToolSide.CLIENT);
+             var publisher = WorldEventSession.openServer((player, message) -> {
+                 assertEquals(recipient, player);
+                 client.publish(message);
+             })) {
+            publisher.subscribe(EVENT, "npc-a", ignored -> local.incrementAndGet());
+            client.subscribe(EVENT, "npc-a", ignored -> remote.incrementAndGet());
+            publisher.publishToPlayer(event);
+            assertEquals(1, local.get());
+            assertEquals(1, remote.get());
+            client.publish(event);
+            assertEquals(1, local.get());
+            assertEquals(2, remote.get());
+            assertThrows(IllegalStateException.class, () -> client.publishToPlayer(event));
+            publisher.close();
+            publisher.publishToPlayer(event);
+            assertEquals(2, remote.get());
+        }
+    }
+
+    @Test
     void aConfirmedFailureWinsOverTheEvent() throws Exception {
         var running = run(lowStamina());
         var active = first.signal();
@@ -145,6 +171,21 @@ class WorkflowEventRulesTest {
         assertTrue(running.get(2, TimeUnit.SECONDS).failure().contains("PATH_BLOCKED"));
         assertEquals(0, retreats.get());
         assertFalse(server.hasSubscribers());
+    }
+
+    @Test
+    void unloadingOnlyTheObservedEntityStopsItsWorkflow() throws Exception {
+        var running = run(lowStamina());
+        var action = first.signal();
+        server.entityUnloaded("npc-b");
+        assertFalse(action.isCancelled());
+        server.entityUnloaded("npc-a");
+        assertFalse(server.hasSubscribers());
+        server.publish(stamina("npc-a", 0));
+        assertTrue(action.isCancelled());
+        first.receipt.complete(success());
+        assertTrue(running.get(2, TimeUnit.SECONDS).failure().contains("entity unloaded"));
+        assertEquals(0, retreats.get());
     }
 
     @Test

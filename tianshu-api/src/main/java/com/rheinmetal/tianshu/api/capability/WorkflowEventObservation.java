@@ -34,7 +34,8 @@ final class WorkflowEventObservation implements AutoCloseable {
                 if (input == null || !input.isJsonPrimitive() || !input.getAsJsonPrimitive().isString()
                         || input.getAsString().isBlank()) throw new IllegalArgumentException("missing entity input " + rule.entityInput());
                 String entity = input.getAsString();
-                releases.add(session.subscribe(rule.eventType(), entity, event -> receive(rule, event)));
+                releases.add(session.subscribe(rule.eventType(), entity, event -> receive(rule, event),
+                        () -> unloaded(entity)));
             }
             for (var rule : rules) {
                 var query = rule.initialQuery();
@@ -57,6 +58,10 @@ final class WorkflowEventObservation implements AutoCloseable {
             synchronized (this) { failure = unavailable.toString(); }
         }
         return CompletableFuture.allOf(snapshots.toArray(CompletableFuture[]::new));
+    }
+
+    private synchronized void unloaded(String entity) {
+        if (!closed) failure = "observed entity unloaded: " + entity;
     }
 
     private synchronized void receive(WorkflowEventRule rule, WorldEventPayload event) {

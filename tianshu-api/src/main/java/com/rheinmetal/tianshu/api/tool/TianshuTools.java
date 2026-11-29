@@ -226,7 +226,7 @@ public final class TianshuTools {
         ToolContext context = new ToolContext(caller, side, cancellation, budget);
         CompletableFuture<JsonObject> result;
         if (tool.executionSide() == ToolSide.SERVER && side == ToolSide.CLIENT) {
-            result = callOverChannel(tool.id(), args, caller, tool.policy().timeoutMillis())
+            result = callOverChannel(tool.id(), args, context, tool.policy().timeoutMillis())
                     .handle((value, failure) -> failure == null
                             ? successEnvelope(value)
                             : failureEnvelope(failure));
@@ -383,7 +383,7 @@ public final class TianshuTools {
         ToolContext context = new ToolContext(caller, side);
         CompletableFuture<R> result;
         if (tool.executionSide() == ToolSide.SERVER && side == ToolSide.CLIENT) {
-            result = callOverChannel(tool.id(), toJson(args), caller, tool.policy().timeoutMillis())
+            result = callOverChannel(tool.id(), toJson(args), context, tool.policy().timeoutMillis())
                     .thenApply(value -> GSON.fromJson(value, tool.resultType()));
         } else {
             result = invokeRaw(tool, context, args);
@@ -451,7 +451,7 @@ public final class TianshuTools {
         RATE_LIMITER.clearCaller(callerId);
     }
 
-    private static CompletableFuture<JsonElement> callOverChannel(ToolId id, JsonElement args, ToolCaller caller,
+    private static CompletableFuture<JsonElement> callOverChannel(ToolId id, JsonElement args, ToolContext context,
                                                                   long timeoutMillis) {
         ServerToolChannel channel = serverChannel;
         if (channel == null) {
@@ -459,7 +459,10 @@ public final class TianshuTools {
                     new ToolException(ToolError.UNSUPPORTED_SIDE, "tool " + id + " needs the server component"));
         }
         JsonElement safeArgs = args == null ? new JsonObject() : args;
-        return channel.call(id, safeArgs, caller, timeoutMillis)
+        if (context.cancellation().isCancelled()) {
+            return CompletableFuture.failedFuture(new ToolException(ToolError.CANCELLED, "the call was cancelled"));
+        }
+        return channel.call(id, safeArgs, context.caller(), timeoutMillis, context.cancellation())
                 .orTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
                 .exceptionallyCompose(failure -> CompletableFuture.failedFuture(translate(failure, id)));
     }

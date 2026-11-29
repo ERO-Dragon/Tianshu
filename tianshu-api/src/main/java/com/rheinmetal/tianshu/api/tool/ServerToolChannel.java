@@ -32,6 +32,12 @@ public interface ServerToolChannel {
      */
     CompletableFuture<JsonElement> call(ToolId id, JsonElement args, ToolCaller caller, long timeoutMillis);
 
+    /** A cooperative stop requests the action to finish. The original future carries its terminal receipt. */
+    default CompletableFuture<JsonElement> call(ToolId id, JsonElement args, ToolCaller caller, long timeoutMillis,
+                                                 CancellationSignal cancellation) {
+        return call(id, args, caller, timeoutMillis);
+    }
+
     /** Same call with a caller-chosen retry id. Cancelling the returned future requests cancellation of that call. */
     default CompletableFuture<JsonElement> call(String requestId, ToolId id, JsonElement args, ToolCaller caller,
                                                 long timeoutMillis) {

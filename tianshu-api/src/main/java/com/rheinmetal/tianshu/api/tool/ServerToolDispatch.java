@@ -65,8 +65,8 @@ public final class ServerToolDispatch {
 
     public static CompletableFuture<Reply> respond(ToolCaller caller, String requestId, String toolId,
                                                    String argsJson) {
-        if (CANCEL_TOOL_ID.equals(toolId)) {
-            return CompletableFuture.completedFuture(cancelReply(caller, requestId, argsJson));
+        if (CANCEL_TOOL_ID.equals(toolId) || ReservedToolCalls.REQUEST_STOP.toString().equals(toolId)) {
+            return CompletableFuture.completedFuture(cancelReply(caller, requestId, argsJson, CANCEL_TOOL_ID.equals(toolId)));
         }
         if (CATALOG_TOOL_ID.equals(toolId)) {
             return CompletableFuture.completedFuture(catalogReply(caller, requestId));
@@ -118,7 +118,7 @@ public final class ServerToolDispatch {
         return true;
     }
 
-    private static boolean cancel(Request key) {
+    private static boolean cancel(Request key, boolean abandon) {
         Reply reply = Reply.failure(key.id(), ToolError.CANCELLED, "the call was cancelled");
         InFlight call;
         synchronized (IN_FLIGHT) {
@@ -128,6 +128,9 @@ public final class ServerToolDispatch {
                 return false;
             }
             call.token.cancel();
+            if (!abandon) {
+                return true;
+            }
             finish(key, call, reply);
         }
         call.result.complete(reply);
@@ -148,7 +151,7 @@ public final class ServerToolDispatch {
         return Reply.of(requestId, true, result.toString(), "", "");
     }
 
-    private static Reply cancelReply(ToolCaller caller, String requestId, String argsJson) {
+    private static Reply cancelReply(ToolCaller caller, String requestId, String argsJson, boolean abandon) {
         JsonElement args;
         try {
             args = JsonParser.parseString(argsJson == null ? "{}" : argsJson);
@@ -159,7 +162,7 @@ public final class ServerToolDispatch {
         if (target == null || !target.isJsonPrimitive() || !target.getAsJsonPrimitive().isString()) {
             return Reply.failure(requestId, ToolError.INVALID_ARGS, "cancel needs a requestId");
         }
-        boolean cancelled = cancel(new Request(caller.identity(), target.getAsString()));
+        boolean cancelled = cancel(new Request(caller.identity(), target.getAsString()), abandon);
         JsonObject result = new JsonObject();
         result.addProperty("cancelled", cancelled);
         return Reply.of(requestId, true, result.toString(), "", "");
@@ -167,12 +170,26 @@ public final class ServerToolDispatch {
 
     /** End this server's requests before another world can use the dispatcher. */
     public static void clear() {
+        abandon(owner -> true);
+    }
+
+    /** Disconnect the player's own requests and requests made by modules acting for that connection. */
+    public static void disconnected(String playerId) {
+        if (playerId == null) return;
+        abandon(owner -> playerId.equals(owner.actingFor())
+                || (owner.kind() == ToolCaller.Kind.PLAYER && playerId.equals(owner.id())));
+    }
+
+    private static void abandon(java.util.function.Predicate<ToolCaller.Identity> matches) {
         var abandoned = new ArrayList<InFlight>();
         synchronized (IN_FLIGHT) {
-            IN_FLIGHT.values().forEach(calls -> abandoned.addAll(calls.values()));
+            IN_FLIGHT.entrySet().removeIf(entry -> {
+                if (!matches.test(entry.getKey())) return false;
+                abandoned.addAll(entry.getValue().values());
+                return true;
+            });
             abandoned.forEach(call -> call.token.cancel());
-            IN_FLIGHT.clear();
-            COMPLETED.clear();
+            COMPLETED.keySet().removeIf(key -> matches.test(key.owner()));
         }
         abandoned.forEach(call -> call.result.cancel(false));
     }

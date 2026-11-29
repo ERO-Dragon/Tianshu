@@ -102,6 +102,30 @@ class ServerToolDispatchTest {
         assertTrue(cancelledBy(second, "same"));
     }
 
+    @Test
+    void disconnectDropsOnlyThatPlayersRequestsAndReplayHistory() {
+        var player = ToolCaller.player("p1", false);
+        var agent = ToolCaller.agentFor("test", "p1", false, ToolAutonomy.CONSERVATIVE);
+        var other = agent.actingFor("p2");
+        var direct = ServerToolDispatch.respond(player, "work", BLOCKING.toString(), "{}");
+        var proxy = ServerToolDispatch.respond(agent, "work", BLOCKING.toString(), "{}");
+        var late = blocking.lastInvocation;
+        var unaffected = ServerToolDispatch.respond(other, "work", BLOCKING.toString(), "{}");
+        ServerToolDispatch.respond(agent, "echo", ECHO.toString(), "{}").join();
+
+        ServerToolDispatch.disconnected("p1");
+        assertTrue(direct.isCancelled());
+        assertTrue(proxy.isCancelled());
+        assertFalse(unaffected.isDone());
+        var reconnected = ServerToolDispatch.respond(agent, "work", BLOCKING.toString(), "{}");
+        late.complete(new Reply());
+        assertFalse(reconnected.isDone());
+        blocking.lastInvocation.complete(new Reply());
+        assertTrue(reconnected.join().ok());
+        ServerToolDispatch.respond(agent, "echo", ECHO.toString(), "{}").join();
+        assertEquals(2, EchoTool.CALLS.get());
+    }
+
     private static boolean cancelledBy(ToolCaller caller, String target) {
         JsonObject args = new JsonObject();
         args.addProperty("requestId", target);
@@ -185,6 +209,22 @@ class ServerToolDispatchTest {
             Thread.sleep(10);
         }
         assertTrue(CooperativeTool.observed.get(), "the tool must see the token flip");
+    }
+
+    @Test
+    void requestingAStopKeepsTheSlotUntilTheActionReportsItsOutcome() throws Exception {
+        var owner = ToolCaller.player("owner", false);
+        var original = ServerToolDispatch.respond(owner, "action", BLOCKING.toString(), "{}");
+        var args = new JsonObject();
+        args.addProperty("requestId", "action");
+        var control = ServerToolDispatch.respond(owner, "stop", ReservedToolCalls.REQUEST_STOP.toString(), args.toString()).join();
+        assertTrue(control.ok());
+        assertTrue(com.google.gson.JsonParser.parseString(control.valueJson()).getAsJsonObject().get("cancelled").getAsBoolean());
+        assertFalse(original.isDone());
+        var retry = ServerToolDispatch.respond(owner, "action", BLOCKING.toString(), "{}");
+        blocking.lastInvocation.completeExceptionally(new ToolException(ToolError.FAILED, "path blocked"));
+        assertEquals("path blocked", original.get(2, TimeUnit.SECONDS).message());
+        assertEquals(original.join(), retry.join());
     }
 
     @Test

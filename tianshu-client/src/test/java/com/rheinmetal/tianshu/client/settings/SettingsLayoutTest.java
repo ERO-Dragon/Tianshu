@@ -33,9 +33,9 @@ final class SettingsLayoutTest {
         assertEquals(20, first.contentY());
         assertEquals(-10, first.screenY());
         assertFalse(first.visible());
-        assertEquals(44, second.contentY());
-        assertEquals(14, second.screenY());
+        assertEquals(42, second.contentY());
+        assertEquals(12, second.screenY());
         assertTrue(second.visible());
-        assertEquals(44, layout.contentHeight());
+        assertEquals(42, layout.contentHeight());
     }
 }

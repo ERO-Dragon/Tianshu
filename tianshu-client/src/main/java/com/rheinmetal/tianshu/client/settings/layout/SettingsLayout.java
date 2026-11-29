@@ -34,12 +34,12 @@ public final class SettingsLayout {
     }
 
     public void gap() {
-        cursorY += SettingsLayoutMetrics.GAP;
+        cursorY += SettingsLayoutMetrics.ROW_GAP;
         lastRow = null;
     }
 
     public void groupGap() {
-        cursorY += SettingsLayoutMetrics.GROUP_GAP;
+        cursorY += SettingsLayoutMetrics.SECTION_GAP;
         lastRow = null;
     }
 

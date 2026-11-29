@@ -5,6 +5,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
+import com.rheinmetal.tianshu.api.assembly.TickSignals;
+import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.ReservedToolCalls;
 import com.rheinmetal.tianshu.api.tool.ServerToolChannel;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
@@ -26,6 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The bridge from the registry to the server component.
@@ -140,12 +143,23 @@ public final class ConnectionToolChannel implements ServerToolChannel {
 
     @Override
     public CompletableFuture<JsonElement> call(ToolId id, JsonElement args, ToolCaller caller, long timeoutMillis) {
-        return call("tool-" + UUID.randomUUID(), id, args, caller, timeoutMillis);
+        return call(id, args, caller, timeoutMillis, CancellationSignal.NEVER);
+    }
+
+    @Override
+    public CompletableFuture<JsonElement> call(ToolId id, JsonElement args, ToolCaller caller, long timeoutMillis,
+                                               CancellationSignal cancellation) {
+        return send("tool-" + UUID.randomUUID(), id, args, caller, timeoutMillis, cancellation);
     }
 
     @Override
     public CompletableFuture<JsonElement> call(String requestId, ToolId id, JsonElement args, ToolCaller caller,
                                                long timeoutMillis) {
+        return send(requestId, id, args, caller, timeoutMillis, CancellationSignal.NEVER);
+    }
+
+    private CompletableFuture<JsonElement> send(String requestId, ToolId id, JsonElement args, ToolCaller caller,
+                                                long timeoutMillis, CancellationSignal cancellation) {
         Optional<ToolTransport> transport = TianshuRuntimePorts.find(ToolTransport.class);
         if (transport.isEmpty() || !transport.get().available()) {
             return CompletableFuture.failedFuture(
@@ -178,6 +192,16 @@ public final class ConnectionToolChannel implements ServerToolChannel {
             call.result().completeExceptionally(
                     new ToolException(ToolError.FAILED, "could not send the tool request", failure));
         }
+        if (cancellation != CancellationSignal.NEVER && !call.result().isDone()) {
+            // Poll only the local cancellation flag while this remote action owns its slot.
+            var requested = new AtomicBoolean();
+            var watch = TickSignals.subscribe(TickSignals.TICK, ignored -> {
+                if (!call.result().isDone() && cancellation.isCancelled() && requested.compareAndSet(false, true)) {
+                    sendControl(ReservedToolCalls.REQUEST_STOP, wireId, call);
+                }
+            });
+            call.result().whenComplete((reply, error) -> watch.close());
+        }
         // Attach after send so even a concurrent cancellation is forwarded after the original packet.
         call.result().orTimeout(timeoutMillis, TimeUnit.MILLISECONDS).whenComplete((value, failure) -> {
             boolean removed;
@@ -185,7 +209,7 @@ public final class ConnectionToolChannel implements ServerToolChannel {
                 removed = pending.remove(wireId, call);
             }
             if (removed && (call.result().isCancelled() || failure instanceof TimeoutException)) {
-                notifyServerCancel(wireId, call);
+                sendControl(ReservedToolCalls.CANCEL, wireId, call);
             }
         });
         return call.result();
@@ -211,13 +235,13 @@ public final class ConnectionToolChannel implements ServerToolChannel {
         return call != null && !call.result().isDone() && call.result().cancel(false);
     }
 
-    private static void notifyServerCancel(String wireId, Pending call) {
+    private static void sendControl(ToolId control, String wireId, Pending call) {
         JsonObject args = new JsonObject();
         args.addProperty("requestId", wireId);
         try {
-            call.transport().send("cancel-" + UUID.randomUUID(), ReservedToolCalls.CANCEL, args, call.caller(), 2_000L);
+            call.transport().send("cancel-" + UUID.randomUUID(), control, args, call.caller(), 2_000L);
         } catch (RuntimeException ignored) {
-            // Cancellation is best effort after the local waiter has finished.
+            // The action's own deadline still bounds a request if the connection disappears.
         }
     }
 

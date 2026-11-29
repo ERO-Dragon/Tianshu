@@ -4,6 +4,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.api.assembly.TickSignals;
+import com.rheinmetal.tianshu.api.tool.CancellationToken;
 import com.rheinmetal.tianshu.api.agent.AgentSession;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
@@ -185,6 +187,25 @@ class ConnectionToolChannelTest {
         assertFalse(two.result().isDone());
         ConnectionToolChannel.complete(secondWire, args);
         assertTrue(two.result().join().get("ok").getAsBoolean());
+    }
+
+    @Test
+    void aWorkflowStopWaitsForTheOriginalServerReceipt() throws Exception {
+        var stop = new CancellationToken();
+        var caller = ToolCaller.agent(false);
+        var reply = TianshuTools.callJson(REMOTE, new JsonObject(), caller, ToolSide.CLIENT, stop);
+        String action = lastRequestId.get();
+        stop.cancel();
+        TickSignals.publish(TickSignals.TICK, 1);
+        assertEquals(ReservedToolCalls.REQUEST_STOP, lastToolId.get());
+        assertEquals(action, lastArgs.get().getAsJsonObject().get("requestId").getAsString());
+        String control = lastRequestId.get();
+        TickSignals.publish(TickSignals.TICK, 2);
+        assertEquals(control, lastRequestId.get());
+        ConnectionToolChannel.complete(control, new JsonObject());
+        assertFalse(reply.isDone());
+        ConnectionToolChannel.fail(action, ToolError.FAILED, "path blocked");
+        assertEquals("path blocked", reply.get(2, TimeUnit.SECONDS).get("message").getAsString());
     }
 
     @Test

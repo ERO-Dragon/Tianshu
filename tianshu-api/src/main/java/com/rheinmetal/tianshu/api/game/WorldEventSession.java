@@ -11,17 +11,20 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 /** Indexed notifications for one world session. Consumers only record the occurrence in this callback. */
 public final class WorldEventSession implements AutoCloseable {
     private static final Map<ToolSide, WorldEventSession> ACTIVE = new EnumMap<>(ToolSide.class);
-    private record Key(String type, String entity) {}
-    private final Map<Key, List<Consumer<WorldEventPayload>>> listeners = new HashMap<>();
+    private record Listener(Consumer<WorldEventPayload> receive, Runnable unloaded) {}
+    private final Map<String, Map<String, List<Listener>>> listeners = new HashMap<>();
     private final ToolSide side;
     private volatile boolean closed;
     private final Function<Consumer<WorldEventPayload>, Runnable> connect;
+    private volatile BiConsumer<UUID, WorldEventPayload> forward;
     private Runnable disconnect;
     private long generation;
 
@@ -42,6 +45,23 @@ public final class WorldEventSession implements AutoCloseable {
         return session;
     }
 
+    /** The server can send a player-addressed occurrence on the optional game facts channel. */
+    public static synchronized WorldEventSession openServer(BiConsumer<UUID, WorldEventPayload> forward) {
+        Objects.requireNonNull(forward);
+        var session = open(ToolSide.SERVER);
+        session.forward = forward;
+        return session;
+    }
+
+    /** Publish on this server and notify the player identified by event.playerId(). */
+    public void publishToPlayer(WorldEventPayload event) {
+        var transport = forward;
+        if (closed) return;
+        if (transport == null) throw new IllegalStateException("no server event transport");
+        transport.accept(UUID.fromString(event.playerId()), event);
+        publish(event);
+    }
+
     public static synchronized WorldEventSession current(ToolSide side) {
         return ACTIVE.get(side);
     }
@@ -54,28 +74,51 @@ public final class WorldEventSession implements AutoCloseable {
         return !listeners.isEmpty();
     }
 
-    public synchronized Runnable subscribe(String type, String entity, Consumer<WorldEventPayload> listener) {
-        Objects.requireNonNull(listener);
-        Key key = new Key(Objects.requireNonNull(type), Objects.requireNonNull(entity));
-        if (closed) {
-            throw new IllegalStateException("world event session ended");
-        }
+    public Runnable subscribe(String type, String entity, Consumer<WorldEventPayload> listener) {
+        return subscribe(type, entity, listener, () -> {});
+    }
+
+    public synchronized Runnable subscribe(String type, String entity, Consumer<WorldEventPayload> listener,
+                                           Runnable unloaded) {
+        Objects.requireNonNull(type);
+        Objects.requireNonNull(entity);
+        var subscription = new Listener(Objects.requireNonNull(listener), Objects.requireNonNull(unloaded));
+        if (closed) throw new IllegalStateException("world event session ended");
         if (listeners.isEmpty() && connect != null) {
             long token = ++generation;
             disconnect = connect.apply(event -> deliver(event, token));
         }
-        // Each release belongs to one registration, even if the same consumer subscribes again.
-        Consumer<WorldEventPayload> registration = listener::accept;
-        listeners.computeIfAbsent(key, ignored -> new ArrayList<>()).add(registration);
-        return () -> remove(key, registration);
+        var types = listeners.computeIfAbsent(entity, ignored -> new HashMap<>());
+        var bucket = types.computeIfAbsent(type, ignored -> new ArrayList<>());
+        bucket.add(subscription);
+        return () -> remove(type, entity, subscription);
     }
 
-    private synchronized void remove(Key key, Consumer<WorldEventPayload> listener) {
-        var bucket = listeners.get(key);
-        if (bucket != null && bucket.remove(listener) && bucket.isEmpty()) {
-            listeners.remove(key);
+    private synchronized void remove(String type, String entity, Listener subscription) {
+        var types = listeners.get(entity);
+        if (types == null) return;
+        var bucket = types.get(type);
+        if (bucket == null || !bucket.removeIf(current -> current == subscription) || !bucket.isEmpty()) return;
+        types.remove(type);
+        if (types.isEmpty()) listeners.remove(entity);
+        if (listeners.isEmpty()) disconnect();
+    }
+
+    /** Forget only subscriptions belonging to the departing entity in this world. */
+    public void entityUnloaded(String entity) {
+        Map<String, List<Listener>> removed;
+        synchronized (this) {
+            removed = listeners.remove(entity);
+            if (removed == null) return;
             if (listeners.isEmpty()) disconnect();
         }
+        removed.forEach((type, bucket) -> bucket.forEach(listener -> {
+            try {
+                listener.unloaded().run();
+            } catch (RuntimeException failure) {
+                SignalFailures.report("world-events", type, failure);
+            }
+        }));
     }
 
     public void publish(WorldEventPayload event) {
@@ -83,16 +126,18 @@ public final class WorldEventSession implements AutoCloseable {
     }
 
     private void deliver(WorldEventPayload event, long token) {
-        List<Consumer<WorldEventPayload>> recipients;
+        List<Listener> recipients;
         synchronized (this) {
             if (listeners.isEmpty() || (token >= 0 && token != generation)) return;
-            var bucket = listeners.get(new Key(event.eventType(), event.values().getOrDefault(WorldEventTypes.VALUE_ENTITY_UUID, event.playerId())));
+            var types = listeners.get(event.values().getOrDefault(WorldEventTypes.VALUE_ENTITY_UUID, event.playerId()));
+            if (types == null) return;
+            var bucket = types.get(event.eventType());
             if (bucket == null) return;
             recipients = List.copyOf(bucket);
         }
         for (var listener : recipients) {
             try {
-                listener.accept(event);
+                listener.receive().accept(event);
             } catch (RuntimeException failure) {
                 SignalFailures.report("world-events", event.eventType(), failure);
             }
@@ -113,6 +158,7 @@ public final class WorldEventSession implements AutoCloseable {
             ACTIVE.remove(side, this);
             synchronized (this) {
                 closed = true;
+                forward = null;
                 listeners.clear();
                 disconnect();
             }
