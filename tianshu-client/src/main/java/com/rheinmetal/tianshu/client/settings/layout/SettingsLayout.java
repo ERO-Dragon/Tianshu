@@ -29,6 +29,15 @@ public final class SettingsLayout {
         return lastRow;
     }
 
+    /** A nested list gets one viewport shared with its header, optionally aligned to a sibling column. */
+    public SettingsLayoutItem catalogSlot(int sectionTop, int columnBottom) {
+        int bottom = sectionTop + viewport.height();
+        if (columnBottom > cursorY) {
+            bottom = Math.min(bottom, columnBottom);
+        }
+        return nextIntersecting(Math.max(1, bottom - cursorY - SettingsLayoutMetrics.SECTION_PADDING));
+    }
+
     public SettingsLayoutItem peekLastRow() {
         return lastRow == null ? row() : lastRow;
     }

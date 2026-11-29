@@ -19,9 +19,6 @@ public record SettingsViewport(int top, int bottom, int scrollOffset) {
         return Math.max(0, bottom - top);
     }
 
-    public int bottomContentY() {
-        return bottom + scrollOffset;
-    }
 }
 
 

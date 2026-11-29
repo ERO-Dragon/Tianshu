@@ -22,6 +22,30 @@ final class SettingsLayoutTest {
     }
 
     @Test
+    void scrollingPastACatalogDoesNotExtendThePage() {
+        // A catalog below the fold, with controls both above and below it.
+        for (int offset : new int[] {0, 200, 360, 500}) {
+            SettingsLayout page = new SettingsLayout(20, new SettingsViewport(20, 220, offset));
+            page.next(300);
+            int sectionTop = page.cursorY();
+            page.next(44);
+            SettingsLayoutItem slot = page.catalogSlot(sectionTop, -1);
+            page.next(70);
+            assertEquals(150, slot.height());
+            assertEquals(364 - offset, slot.screenY());
+            assertEquals(564, page.contentHeight());
+            assertEquals(364, new ScrollState(offset, page.contentHeight(), 200).maxOffset());
+        }
+    }
+
+    @Test
+    void columnAlignmentCapsTheCatalogAtItsSiblingBottom() {
+        SettingsLayout page = new SettingsLayout(100, new SettingsViewport(20, 220, 80));
+        page.next(44);
+        assertEquals(50, page.catalogSlot(100, 200).height());
+    }
+
+    @Test
     void layoutKeepsContentCoordinatesStableWhileTranslatingVisibleRows() {
         SettingsViewport viewport = new SettingsViewport(20, 80, 30);
         SettingsLayout layout = new SettingsLayout(20, viewport);
