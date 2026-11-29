@@ -1,12 +1,12 @@
 # 听澜模组代码审查
 
-审查范围：`Tianshu-features/tianshu-intake` 当前工作区源码，以及 `Tianshu/doc/function/intake` 中 ASR、IR、IA 架构和接入文档。重点核对语音采集/识别、文本修复、仲裁、生命周期、异常处理、性能与资源释放。
+审查范围：`Tianshu-intake` 当前工作区源码，以及 `Tianshu/doc/function/intake` 中 ASR、IR、IA 架构和接入文档。重点核对语音采集/识别、文本修复、仲裁、生命周期、异常处理、性能与资源释放。
 
 ## 发现
 
 ### [已修复] 录音上限的截断告警只会在服务生命周期内发出一次
 
-位置：`Tianshu-features/tianshu-intake/src/main/java/com/rheinmetal/tianshu/intake/audio/AudioCaptureService.java:83`、`:173`、`:205`
+位置：`Tianshu-intake/src/main/java/com/rheinmetal/tianshu/intake/audio/AudioCaptureService.java:83`、`:173`、`:205`
 
 `limitReported` 原先是服务实例级状态，第一次录音达到上限后，后续录音仍会静默截断。本次已将音频缓冲区与告警状态收进单轮 PTT capture 状态，并增加连续两轮触发上限的回归测试。
 

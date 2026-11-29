@@ -1,5 +1,5 @@
 #!/usr/bin/env pwsh
-# Creates the shared ferry/features worktrees and the adapter worktree once per clone.
+# Creates the shared ferry / feature / adapter worktrees once per clone.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $workspace = Split-Path -Parent $root
@@ -29,7 +29,22 @@ function Ensure-Worktree([string]$Path, [string]$Branch, [switch]$AnyBranch) {
 }
 
 Ensure-Worktree (Join-Path $workspace 'Tianshu-ferry') 'ferry'
-Ensure-Worktree (Join-Path $workspace 'Tianshu-features') 'features'
+
+# One worktree per feature module: the directory is named after the module and the branch carries only that
+# module, so each of them is edited and committed on its own. The adapter build compiles them together from
+# source; `settings.gradle` maps every Gradle module to its worktree root.
+$featureWorktrees = [ordered]@{
+    'Tianshu-intake'   = 'feature/intake'
+    'Tianshu-echo'     = 'feature/echo'
+    'Tianshu-weaving'  = 'feature/weaving'
+    'Tianshu-dubhe'    = 'feature/dubhe'
+    'Tianshu-presence' = 'feature/presence'
+    'Tianshu-lab'      = 'feature/lab'
+}
+foreach ($name in $featureWorktrees.Keys) {
+    Ensure-Worktree (Join-Path $workspace $name) $featureWorktrees[$name]
+}
+
 Ensure-Worktree (Join-Path $workspace 'Tianshu-adapter') 'adapter/1.21.1' -AnyBranch
 
 $adapter = Join-Path $workspace 'Tianshu-adapter'
