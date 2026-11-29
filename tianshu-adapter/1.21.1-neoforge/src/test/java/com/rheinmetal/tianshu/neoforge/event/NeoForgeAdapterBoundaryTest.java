@@ -23,14 +23,14 @@ final class NeoForgeAdapterBoundaryTest {
     void backgroundModuleConfigurationOnlyReadsTheCapturedLanguageSnapshot() throws Exception {
         String bootstrap = Files.readString(Path.of(BOOTSTRAP), StandardCharsets.UTF_8);
         String config = Files.readString(
-                Path.of("../../../Tianshu-weaving/src/main/java/com/rheinmetal/tianshu/weaving/settings/WeavingConfig.java"),
+                Path.of("../../../Tianshu-weaving/tianshu-weaving/src/main/java/com/rheinmetal/tianshu/weaving/settings/WeavingConfig.java"),
                 StandardCharsets.UTF_8
         );
 
         // The mapping from a platform locale to a prompt language moved into the module that owns it.
         assertFalse(bootstrap.contains("DubhePromptLanguageProvider"));
         assertTrue(Files.readString(
-                Path.of("../../../Tianshu-dubhe/src/main/java/com/rheinmetal/tianshu/dubhe/DubheModuleProvider.java"),
+                Path.of("../../../Tianshu-dubhe/tianshu-dubhe/src/main/java/com/rheinmetal/tianshu/dubhe/DubheModuleProvider.java"),
                 StandardCharsets.UTF_8
         ).contains("DubhePromptLanguageProvider.ofCode(ports.texts()::currentLanguage)"));
         assertFalse(bootstrap.contains("ClientLanguagePolicy::currentPromptLanguage"));

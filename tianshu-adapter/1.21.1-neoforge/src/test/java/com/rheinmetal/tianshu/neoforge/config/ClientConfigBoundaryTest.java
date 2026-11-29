@@ -19,13 +19,13 @@ final class ClientConfigBoundaryTest {
     private static final Path CONFIG_HOST =
             Path.of("src/main/java/com/rheinmetal/tianshu/neoforge/config/ClientConfig.java");
     private static final Path PRESENCE_CONFIG =
-            Path.of("../../../Tianshu-presence/src/main/java/com/rheinmetal/tianshu/presence/PresenceModuleConfig.java");
+            Path.of("../../../Tianshu-presence/tianshu-presence/src/main/java/com/rheinmetal/tianshu/presence/PresenceModuleConfig.java");
     private static final Path INTAKE_CONFIG =
-            Path.of("../../../Tianshu-intake/src/main/java/com/rheinmetal/tianshu/intake/settings/IntakeConfig.java");
+            Path.of("../../../Tianshu-intake/tianshu-intake/src/main/java/com/rheinmetal/tianshu/intake/settings/IntakeConfig.java");
     private static final Path WEAVING_CONFIG =
-            Path.of("../../../Tianshu-weaving/src/main/java/com/rheinmetal/tianshu/weaving/settings/WeavingConfig.java");
+            Path.of("../../../Tianshu-weaving/tianshu-weaving/src/main/java/com/rheinmetal/tianshu/weaving/settings/WeavingConfig.java");
     private static final Path WEAVING_MODEL_SETTINGS =
-            Path.of("../../../Tianshu-weaving/src/main/java/com/rheinmetal/tianshu/weaving/settings/LlmModelSettings.java");
+            Path.of("../../../Tianshu-weaving/tianshu-weaving/src/main/java/com/rheinmetal/tianshu/weaving/settings/LlmModelSettings.java");
 
     private static String read(Path path) throws Exception {
         return Files.readString(path, StandardCharsets.UTF_8);

@@ -24,27 +24,28 @@ include 'tianshu-core'
 project(':tianshu-core').projectDir = file('../Tianshu-ferry/tianshu-core')
 include 'tianshu-testkit'
 project(':tianshu-testkit').projectDir = file('../Tianshu-ferry/tianshu-testkit')
-// One worktree per feature module, beside this one: `../Tianshu-echo` is the root of `feature/echo`.
+// One worktree per feature module, beside this one: `../Tianshu-echo` holds `feature/echo`.
 //
-// The modules are compiled together here but edited and committed apart, so each of them owns a branch
-// and a working tree instead of sharing `../Tianshu-features`. The worktree is the module root: its
-// `build.gradle` and `src/` sit at the top level, which is why the project directory is the worktree
-// itself and not a directory inside it.
+// The modules are compiled together here but edited and committed apart, so each of them owns a branch and a
+// working tree instead of sharing `../Tianshu-features`. Inside the worktree the module keeps its own
+// directory, the way `tianshu-adapter/` keeps this slice's adapter project: that directory is the build root
+// of the worktree when the module is opened on its own, and Gradle cannot put a project and its build root in
+// the same directory while `tianshu-testkit` and `tianshu-dubhe` reach feature modules by project path.
 include 'tianshu-intake'
-project(':tianshu-intake').projectDir = file('../Tianshu-intake')
+project(':tianshu-intake').projectDir = file('../Tianshu-intake/tianshu-intake')
 include 'tianshu-echo'
-project(':tianshu-echo').projectDir = file('../Tianshu-echo')
+project(':tianshu-echo').projectDir = file('../Tianshu-echo/tianshu-echo')
 include 'tianshu-weaving'
-project(':tianshu-weaving').projectDir = file('../Tianshu-weaving')
+project(':tianshu-weaving').projectDir = file('../Tianshu-weaving/tianshu-weaving')
 include 'tianshu-dubhe'
-project(':tianshu-dubhe').projectDir = file('../Tianshu-dubhe')
+project(':tianshu-dubhe').projectDir = file('../Tianshu-dubhe/tianshu-dubhe')
 include 'tianshu-presence'
-project(':tianshu-presence').projectDir = file('../Tianshu-presence')
+project(':tianshu-presence').projectDir = file('../Tianshu-presence/tianshu-presence')
 include 'tianshu-client'
 project(':tianshu-client').projectDir = file('../Tianshu-ferry/tianshu-client')
 // Dev-only arbitration bench; never packaged by an adapter and not part of `featureModules`.
 include 'tianshu-lab'
-project(':tianshu-lab').projectDir = file('../Tianshu-lab')
+project(':tianshu-lab').projectDir = file('../Tianshu-lab/tianshu-lab')
 
 // One project per shipped Minecraft version. The shared `*-common` trees are not projects: each adapter compiles
 // the tree its `shared_layer` property names, so this list is the build surface and `verifyAdapterMatrixCoverage`
