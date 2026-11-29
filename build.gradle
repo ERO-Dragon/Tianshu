@@ -36,10 +36,11 @@ def neutralModules = featureModules + ['tianshu-api', 'tianshu-core', 'tianshu-c
 
 // Where a module's directory is.
 //
-// The modules live in their own worktrees (`../Tianshu-features`, `../Tianshu-ferry`); an older layout kept them under
-// `core/`. The gates below were written against `core/<module>/...`, which no longer exists here, so their inputs came
-// back empty and they passed by inspecting nothing — three architecture invariants reported green while unchecked.
-// Resolve through the included project, with `core/` kept as the fallback for the old layout.
+// The modules live in their own worktrees: the kernel modules under `../Tianshu-ferry/<module>` and each feature
+// module in a worktree of its own (`../Tianshu-echo` and siblings, whose root *is* the module); an older layout
+// kept them under `core/`. The gates below were written against `core/<module>/...`, which no longer exists here,
+// so their inputs came back empty and they passed by inspecting nothing — three architecture invariants reported
+// green while unchecked. Resolve through the included project, with `core/` kept as the fallback for the old layout.
 def moduleDir = { String module ->
     def legacy = file("core/${module}")
     if (legacy.isDirectory()) {
@@ -52,6 +53,16 @@ def moduleDir = { String module ->
 def featurePackages = { String module ->
     def root = new File(moduleDir(module), 'src/main/java/com/rheinmetal/tianshu')
     return root.isDirectory() ? root.listFiles().findAll { it.isDirectory() }*.name : []
+}
+// The feature worktrees as `<gradle module>=<worktree root>` pairs, joined by the platform path separator.
+//
+// A test resolves a repository-relative path such as `tianshu-echo/src/...` through this map instead of walking
+// up from its own working directory: with one worktree per module there is no single features directory to walk
+// up to, and the map is derived from the included projects, so it cannot drift away from `settings.gradle`.
+def featureRootsProperty = {
+    (featureModules + ['tianshu-lab'])
+            .collect { module -> "${module}=${moduleDir(module).absolutePath}" }
+            .join(File.pathSeparator)
 }
 
 // A feature module owns no loader; its development run delegates to the current adapter branch. The adapter
@@ -1007,8 +1018,8 @@ tasks.register('runServer') {
 allprojects {
     tasks.withType(Test).configureEach {
         systemProperty 'tianshu.workspaceRoot', rootProject.projectDir.absolutePath
-    systemProperty 'tianshu.ferryRoot', new File(rootProject.projectDir.parentFile, 'Tianshu-ferry').absolutePath
-        systemProperty 'tianshu.featuresRoot', new File(rootProject.projectDir.parentFile, 'Tianshu-features').absolutePath
+        systemProperty 'tianshu.ferryRoot', new File(rootProject.projectDir.parentFile, 'Tianshu-ferry').absolutePath
+        systemProperty 'tianshu.featureRoots', featureRootsProperty()
     }
 }
 

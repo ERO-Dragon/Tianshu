@@ -24,21 +24,27 @@ include 'tianshu-core'
 project(':tianshu-core').projectDir = file('../Tianshu-ferry/tianshu-core')
 include 'tianshu-testkit'
 project(':tianshu-testkit').projectDir = file('../Tianshu-ferry/tianshu-testkit')
+// One worktree per feature module, beside this one: `../Tianshu-echo` is the root of `feature/echo`.
+//
+// The modules are compiled together here but edited and committed apart, so each of them owns a branch
+// and a working tree instead of sharing `../Tianshu-features`. The worktree is the module root: its
+// `build.gradle` and `src/` sit at the top level, which is why the project directory is the worktree
+// itself and not a directory inside it.
 include 'tianshu-intake'
-project(':tianshu-intake').projectDir = file('../Tianshu-features/tianshu-intake')
+project(':tianshu-intake').projectDir = file('../Tianshu-intake')
 include 'tianshu-echo'
-project(':tianshu-echo').projectDir = file('../Tianshu-features/tianshu-echo')
+project(':tianshu-echo').projectDir = file('../Tianshu-echo')
 include 'tianshu-weaving'
-project(':tianshu-weaving').projectDir = file('../Tianshu-features/tianshu-weaving')
+project(':tianshu-weaving').projectDir = file('../Tianshu-weaving')
 include 'tianshu-dubhe'
-project(':tianshu-dubhe').projectDir = file('../Tianshu-features/tianshu-dubhe')
+project(':tianshu-dubhe').projectDir = file('../Tianshu-dubhe')
 include 'tianshu-presence'
-project(':tianshu-presence').projectDir = file('../Tianshu-features/tianshu-presence')
+project(':tianshu-presence').projectDir = file('../Tianshu-presence')
 include 'tianshu-client'
 project(':tianshu-client').projectDir = file('../Tianshu-ferry/tianshu-client')
 // Dev-only arbitration bench; never packaged by an adapter and not part of `featureModules`.
 include 'tianshu-lab'
-project(':tianshu-lab').projectDir = file('../Tianshu-features/tianshu-lab')
+project(':tianshu-lab').projectDir = file('../Tianshu-lab')
 
 // One project per shipped Minecraft version. The shared `*-common` trees are not projects: each adapter compiles
 // the tree its `shared_layer` property names, so this list is the build surface and `verifyAdapterMatrixCoverage`
