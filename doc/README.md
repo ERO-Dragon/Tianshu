@@ -5,9 +5,8 @@
 
 ## 一、架构（3 篇，按职责分工，不重复）
 
-> **舟楫自己的文档随舟楫仓库走**：职责边界、智能体能力中心、实体、技能撰写规范现在在 `Tianshu-ferry/doc/`
-> （入口 `Tianshu-ferry/doc/README.md`）——它们描述基座的决策、契约与内容规范，改动跟基座代码一起走。
-> 本仓库保留跨仓库的平台与适配层文档。**不设 history**：过时结论直接改掉，不归档。
+> **文档跟着代码走**：舟楫自己的文档在 `Tianshu-ferry/doc/`，每个功能模组的文档在各自 worktree 的
+> `doc/`（`Tianshu-<模组>/doc/`）。本仓库只留**跨仓库**的平台与适配层文档。**不设 history**：过时结论直接改掉，不归档。
 
 | 文档 | 唯一职责 |
 |---|---|
@@ -26,34 +25,36 @@
 
 ## 三、功能模块文档
 
-| 模块 | 入口 |
-|---|---|
-| 听澜（语音输入） | [ASR 协议](function/intake/ASR_协议中心使用文档.md)、[ASR 架构](function/intake/ASR_模块架构说明.md)、[IR 协议](function/intake/repair/IR_协议中心使用文档.md)、[IR 架构](function/intake/repair/IR_模块架构说明.md)、[游戏内测试说明](function/intake/听澜游戏内测试说明.md) |
-| 回响（语音输出） | [TTS 协议](function/echo/TTS_协议中心使用文档.md)、[TTS 架构](function/echo/TTS_模块架构说明.md) |
-| 织言（云端对话） | [LLM 接口设计](function/weaving/LLM接口设计.md)、[libs 接口设计](function/weaving/libs接口设计.md)、[黑盒测试](function/weaving/黑盒测试.md) |
-| 天枢（对话助手） | [文档索引](function/dubhe/Dubhe_文档索引.md)（运行架构 / 事件系统 / 上下文编排 / 记忆策略 / Agent 运行时 / 协议） |
-| 映迹（世界状态与 HUD） | [文档索引](function/presence/Presence_文档索引.md)（产品活动协议 / 模块设计） |
+> 每个功能模组一个 worktree，文档随模组走：入口是该模组的 `README.md` 与 `doc/`，模块自己维护里面的索引。
+> 这些路径跨工作区，所以只写路径、不做相对链接。
+
+| 模块 | 工作区 | 文档入口 |
+|---|---|---|
+| 听澜（语音输入） | `Tianshu-intake` | `doc/ASR_协议中心使用文档.md`、`doc/ASR_模块架构说明.md`、`doc/ia/IA_外部模组仲裁接入说明.md`、`doc/repair/IR_协议中心使用文档.md`、`doc/听澜游戏内测试说明.md` |
+| 回响（语音输出） | `Tianshu-echo` | `doc/TTS_协议中心使用文档.md`、`doc/TTS_模块架构说明.md`、`doc/TTS_云端后端接入计划.md`、`doc/TTS_低开销模型选型调研.md` |
+| 织言（云端对话） | `Tianshu-weaving` | `doc/LLM接口设计.md`、`doc/libs接口设计.md`、`doc/黑盒测试.md` |
+| 天枢（对话助手） | `Tianshu-dubhe` | `doc/Dubhe_文档索引.md`（运行架构 / 事件系统 / 上下文编排 / 记忆策略 / Agent 与技能 / 搜索 / 对外接口） |
+| 映迹（世界状态与 HUD） | `Tianshu-presence` | `doc/Presence_文档索引.md`（产品活动协议 / 模块设计） |
+| 实验室（开发验收台） | `Tianshu-lab` | 无独立文档，验收用例在代码里 |
 
 ## 四、历史（只读）
 
-> **舟楫相关的历史已清空**：能用的结论全部并进了上面 3 篇与舟楫仓库的 6 篇，剩下的原文删除——
-> 归档会让同一件事有两套说法。留在这里的只有**非舟楫**的部分，随各自模块走。
+> 各模组的实施记录随模组走：`Tianshu-weaving/doc/history/`（织言清洁实施记录、早期 LLM GUI 设计稿）、
+> `Tianshu-dubhe/doc/history/`（天枢设置页设计稿）、`Tianshu-intake/doc/review.md`。
+> 留在这里的只有**不属于任何模组**的部分。
 
 | 文档 | 是什么 |
 |---|---|
 | [版本功能矩阵](history/版本功能矩阵.md) | 各版本线实现了哪些功能面（结论已并入[多加载器与多版本](architecture/多加载器与多版本.md)） |
 | [多版本实测记录](history/多版本实测记录.md) | 逐版本的 API 断点、构建插件坑与实测过程 |
-| [织言清洁实施记录](history/织言清洁实施记录.md) | 织言侧的实施流水（协议侧结论已并入 `Tianshu-ferry/doc/协议中心.md`） |
 | [libs-1.0.7-更新日志](history/libs-1.0.7-更新日志.md) | 底层库自身的变更记录 |
-| `adapter-early/` | 早期适配层设计稿：`AXSettingsGuiDesign`、`ZhiyanLlmGuiDesign`（功能模块内部，随模块走） |
 
 ## 维护规则
 
-1. **一种信息只有一个落点**：决策 → 职责边界；能力、工具与验收 → 智能体能力中心；进度 → 未完成事项；过程 → `history/`。
-   其余文档只能链接，不复述。前两个落点在舟楫仓库（`Tianshu-ferry/doc/`），跨仓库只能写路径、不做相对链接。
+1. **一种信息只有一个落点**：决策 → 职责边界；能力、工具与验收 → 智能体能力中心；进度 → 未完成事项；过程 → 各仓的 `doc/history/`。
+   其余文档只能链接，不复述。前两个落点在 `Tianshu-ferry/doc/`，跨仓库只能写路径、不做相对链接。
 2. 新增文档先判断属于"活 / 历史"，历史不再更新。
 3. 活文档改动后，同步本索引与各模块索引里的链接。
-4. 功能模块文档放 `function/<模块>/`，模块自己维护入口索引。
-5. 平台/适配层文档放 `doc/architecture/` 或 `doc/protocol/`，不在 Gradle 模块目录里新建 `doc/`；
-   **舟楫自身**的文档放 `Tianshu-ferry/doc/`，跟基座代码一起改，那里不设 history。
-6. 一次性审计、实测、进度报告写进 `history/`，活文档只留当前规则与结论。
+4. **功能模块文档放该模组自己的 worktree**（`Tianshu-<模组>/doc/`），入口是该模组的 README；
+   平台/适配层文档放本仓库 `doc/architecture/`；**舟楫自身**的文档放 `Tianshu-ferry/doc/`，跟基座代码一起改，那里不设 history。
+5. 一次性审计、实测、进度报告写进该仓的 `doc/history/`，活文档只留当前规则与结论。

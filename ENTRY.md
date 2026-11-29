@@ -57,17 +57,17 @@ cd ..\Tianshu-ferry
 
 ## 文档
 
-`doc/` 只在入口仓维护，`ferry` / `features` / `adapter` 分支不再保留副本。
+文档跟着代码走：
 
-测试通过 `WorkspacePaths.doc(...)` 解析文档根，顺序是：
+- `Tianshu-ferry/doc/`：舟楫自己的文档；
+- `Tianshu-<模组>/doc/`：每个功能模组的文档，入口是该模组的 README；
+- 入口仓 `doc/`：只留跨仓库的平台与适配层文档（`architecture/`、`history/`、`api-deprecations.md`）与本索引。
 
-1. `-Dtianshu.docRoot=<目录>`；
-2. 当前工作区自己的 `doc/`；
-3. 顺着 `.git` 文件找到主工作区（入口仓）的 `doc/`。
+测试按工作区相对路径读文档，和源码同一套规则：`tianshu-intake/doc/...` 落到该模组的 worktree，
+`tianshu-core/doc/...` 落到 `Tianshu-ferry`。没有单独的文档根，也不需要额外配置。
 
-所以从 adapter 工作区跑测试时，文档会直接落到入口仓，不需要额外配置。
-
-各模块 README 用 `../Tianshu/doc/...` 指过来（模组 worktree 的根就在这一层），入口仓目录改名时要一并替换。
+模组 README 用 `doc/...` 指向自己的文档；跨工作区的链接（`../Tianshu/doc/...`、`../Tianshu-<模组>/doc/...`）
+在只看单个仓时是断的，入口仓或模组目录改名时要一并替换。
 
 ## 分支
 
