@@ -15,12 +15,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModuleProtocolUsageDocumentationBoundaryTest {
     private static final Map<Path, String> FUNCTION_PROTOCOL_GUIDES = Map.of(
-            WorkspacePaths.doc("function/intake/ASR_协议中心使用文档.md"), "IntakeTopics.INPUT_ASR_FINAL_TEXT",
-            WorkspacePaths.doc("function/intake/repair/IR_协议中心使用文档.md"), "IntakeTopics.IR_RESULT",
-            WorkspacePaths.doc("function/intake/ia/IA_外部模组仲裁接入说明.md"), "DIALOGUE_PARTICIPANT_REGISTER",
-            WorkspacePaths.doc("function/dubhe/Dubhe_对外接口.md"), "DubheProtocolAdapter.DIALOGUE_INPUT_CAPABILITY",
-            WorkspacePaths.doc("function/weaving/LLM接口设计.md"), "LLM_REQUEST",
-            WorkspacePaths.doc("function/echo/TTS_协议中心使用文档.md"), "TTS_SPEAK"
+            WorkspacePaths.require("tianshu-intake/doc/ASR_协议中心使用文档.md"), "IntakeTopics.INPUT_ASR_FINAL_TEXT",
+            WorkspacePaths.require("tianshu-intake/doc/repair/IR_协议中心使用文档.md"), "IntakeTopics.IR_RESULT",
+            WorkspacePaths.require("tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md"), "DIALOGUE_PARTICIPANT_REGISTER",
+            WorkspacePaths.require("tianshu-dubhe/doc/Dubhe_对外接口.md"), "DubheProtocolAdapter.DIALOGUE_INPUT_CAPABILITY",
+            WorkspacePaths.require("tianshu-weaving/doc/LLM接口设计.md"), "LLM_REQUEST",
+            WorkspacePaths.require("tianshu-echo/doc/TTS_协议中心使用文档.md"), "TTS_SPEAK"
     );
 
     @Test
@@ -37,7 +37,7 @@ class ModuleProtocolUsageDocumentationBoundaryTest {
 
     @Test
     void externalIaGuideDoesNotRecommendDirectImplementationServiceAccess() throws Exception {
-        Path guidePath = WorkspacePaths.doc("function/intake/ia/IA_外部模组仲裁接入说明.md");
+        Path guidePath = WorkspacePaths.require("tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md");
         String guide = Files.readString(guidePath, StandardCharsets.UTF_8);
 
         assertFalse(guide.contains("IaModuleService"));
