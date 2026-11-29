@@ -1,123 +1,70 @@
-# 🎮 天枢 (Tianshu) - Minecraft AI 助手
+# Echo · 回响
 
-> 语音在本机识别与合成，对话交给你自己配置的云端大模型；装好模组，按键说话就行。
+Echo is the text-to-speech capability on the Ferry base: it turns text into speech on the local machine and, once a model has been downloaded, works offline; an optional cloud backend can be selected in the settings instead, which needs a connection. It is open to every module — read a whole document, speak each sentence as it is generated, or take the audio and play it yourself.
 
----
-
-## ✨ 为什么选择天枢？
-
-### 🎤 语音走本机
-
-听澜负责语音识别，回响负责语音合成，两者都跑在玩家自己的电脑上：
-
-- 🎙️ **麦克风音频不上传** — 识别在本机完成
-- 🔊 **回答在本机合成** — 合成语音不经过云端
-- 📦 **模型游戏内下载** — 不用装 Ollama、配 Docker、敲命令行
-
-### 🧠 大脑可替换
-
-对话推理由织言接入任意 OpenAI 兼容端点（默认 DeepSeek）：
-
-- 🔑 **用自己的 Key** — 在设置页填端点、Key、模型名即可
-- 🔄 **换模型不重装** — 换服务商或换模型只改设置
-- 💳 **只为用量付费** — 费用按所选服务商结算，天枢本身不收费
-
-### 🧩 装谁是谁
-
-- **舟楫**（基座）负责界面、按键、设置、世界状态和模组装载
-- 对话智能体 **天枢** 与四个能力模组（听澜 / 回响 / 织言 / 映迹）可按需安装
-- 删掉任一能力模组，天枢照常启动
-- 语音、打字两条输入通道
-
-### 💪 对性能负责
-
-- 语音模型在本机运行，占用取决于所选模型
-- 对话推理在云端，不占本地显存
-- 设置里可以换更小或更大的语音模型
+**Game versions**: unrestricted. Distributed as a single universal jar with both NeoForge and Fabric entrypoints; per-version compatibility is handled by Tianshu.
+**Loaders**: NeoForge / Fabric
+**Dependencies**: Ferry and Foundry; Presence is optional — with it installed, playback state shows on the HUD.
+**Callers**: every module. Tianshu (AX) is one caller; other mods can connect directly.
 
 ---
 
-## 🎯 功能一览
+## What it gives you
 
-### 🎙️ 语音输入
+- **Speaks offline** — the default path: one model download, then synthesis stays on the local machine. The cloud backend is optional and needs a connection.
+- **A voice for your machine** — four models from 178 MB to 764 MB: the lightest starts almost instantly, the heaviest sounds closest to a person.
+- **Your own voice** — clone-capable models accept a WAV recording as a reference voice, and speech comes out in that voice.
+- **Speaks while writing** — feed sentences as they are generated and playback starts with the first finished sentence, instead of waiting for the whole text.
+- **Audio only, if you prefer** — Echo can return PCM and let the caller decide how and when to play it.
+- **Interrupts and queues** — drop when busy, queue, insert after the current document or sentence, cut the current sentence, or cut the whole document.
+- **One voice per caller** — each caller manages its own voices; model choice is a host-level setting.
 
-- 按住语音键说话，松开提交识别
-- 支持多种语言
-- 自动修复游戏内物品、实体名称
+## How it speaks
 
-### 💬 智能对话
+- **Whole document** (`DOCUMENT`) — give the complete text at once; the simplest path.
+- **Sentence stream** (`SENTENCE_STREAM`) — the caller has already split sentences; one packet per sentence, spoken as it arrives.
+- **Raw text stream** (`RAW_TEXT_STREAM`) — send arbitrary fragments; Echo buffers partial sentences, keeps whitespace across packets, and flushes on end of stream.
+- **Insert and interrupt** — a new request can drop when busy, queue, insert after the current document or sentence, cut the current sentence, or cut the whole document; nested inserts resume in most-recent-first order.
 
-- 接入自己的大模型端点
-- 了解游戏内上下文（维度、血量、手持、准星等）
-- 多轮对话记忆与长期记忆
-- RAG：按当前游戏状态检索相关信息
+## Choosing a model
 
-### 🔊 语音输出
+| Model | Languages | Size | Quality | Performance | Recommendation | Custom voice |
+|---|---|---|---|---|---|---|
+| **PocketTTS ZH 4L** | Chinese | 178 MB | 7/10 | 9/10 | 9/10 | ✔ |
+| **MOSS-TTS Nano 100M** | Chinese / English | 764 MB | 9/10 | 4/10 | 8/10 | ✔ |
+| **MeloTTS zh/en** | Chinese / English | 231 MB | 7/10 | 8/10 | 7/10 | — |
+| **Kokoro zh/en v1.1** | Chinese / English | 427 MB | 8/10 | 8/10 | 6/10 | — |
 
-- 回复直接在本机合成语音
-- 支持多种声音风格
-- 高端模型支持音色克隆
+The three scores are the same data the settings page sorts by, and the table is ordered by recommendation. PocketTTS is the everyday choice — smallest and fastest, and clone-capable for Chinese; MOSS sounds better at the cost of CPU; MeloTTS and Kokoro sit in between, with Kokoro stronger on multiple voices and mixed Chinese/English.
 
-### ⌨️ 双输入
+Models are downloaded from the settings page, with pause, resume, cancel and delete; downloads can resume across restarts when the server supports Range. Models download on demand and then run offline.
 
-- 不方便说话时，也可以打字对话
+## Voices, speed and settings
 
----
+- Speed from 0.1 to 5.0, with immediate preview.
+- Multi-speaker models can switch voices by speaker id (Kokoro ships several).
+- Clone-capable models: add a WAV to the voice library and pick it as the clone voice; the settings page says so when the current model cannot clone.
+- Streaming synthesis is on by default and can be turned off for whole-document synthesis.
+- An explicitly named voice that does not exist fails the request instead of quietly falling back to another voice.
 
-## 💡 我们的方式
+## Third-party integration
 
-| | 天枢 |
-|---|---|
-| 语音 | 本机识别 + 本机合成 |
-| 对话 | 云端大模型，OpenAI 兼容端点 |
-| 模型获取 | 语音模型游戏内下载；对话模型填端点与 Key |
-| 交互 | 语音为主，可打字 |
-| 费用 | 模组免费；对话按服务商计费 |
-| 隐私 | 音频不出本机；对话文本与必要上下文发送到所配置的端点 |
+- `TTS_SPEAK` — synthesize and play, with three input modes and six placements.
+- `TTS_SYNTHESIZE` — synthesize only, delivering complete PCM that the caller ACKs and plays.
+- `TTS_CONTROL` — stop, reload the model, manage voices.
+- `TTS.PLAYBACK` / `TTS_REQUEST_STATUS` — playback state and per-request state.
 
-> 天枢没有账号体系，也不上传诊断日志；发往模型端点的内容受该服务商的隐私政策约束。
+Voices belong to the caller; model choice is a host-level setting. See the [TTS protocol guide](../Tianshu/doc/function/echo/TTS_协议中心使用文档.md) for the full contract.
 
----
+## License and credits
 
-## 🛠️ 产品架构
+This mod is open source under the GNU Lesser General Public License v3.0 (© 2026 Ero-Dragon).
 
-```
-玩家语音 / 打字
-      │
-      ▼
-听澜：语音识别 ─► 识意：文本修复 ─► 思衡：决定谁回答
-      │
-      ▼
-天枢：记忆 + 上下文 + 回答组织
-      │
-      ▼
-织言：云端大模型（OpenAI 兼容，流式）
-      │
-      ▼
-回响：本机语音合成 ─► 玩家听到
-```
+Voice models come from public projects on Hugging Face, downloaded on demand, and remain the property of their respective authors:
 
-- **舟楫**：负责界面、按键、设置、世界状态与功能模组装载
-- **映迹**：独立功能模组，把世界状态整理成模块可用的事实，并画出游戏内 HUD
-- **本地运行时**：本地语音与向量模型随功能模组一起安装
+- Kokoro — `csukuangfj/kokoro-multi-lang-v1_1`
+- MeloTTS — `csukuangfj/vits-melo-tts-zh_en`
+- MOSS-TTS Nano — `OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX` (audio tokenizer: `MOSS-Audio-Tokenizer-Nano-ONNX`)
+- PocketTTS — `hustfyb/pocket-tts-zh-4l-onnx`
 
-当前平台：**NeoForge 1.20.1–26.3、Fabric 1.20–26.3**，每个 Minecraft 版本一个包；功能模组是通用 jar。
-
----
-
-## 📚 文档
-
-- 文档（架构、协议、各功能模块、历史与计划）统一在入口仓的 `doc/` 维护，本分支不保留副本
-- [外部接入指南](EXTERNAL_INTEGRATION_GUIDE.md) — 第三方模组如何依赖天枢与调用接入 API
-
----
-
-## 📄 许可证
-
-代码以 **GNU 宽通用公共许可证第 3 版（LGPL-3.0）** 发布：许可全文见 [LICENSE](LICENSE)，其中援引的 GPL-3.0 全文见 [COPYING](COPYING)。
-
-`libs/` 下的第三方模型与工具保留各自许可，不因本仓库的 LGPL 声明而改变（MOSS-TTS-Nano、pocket-tts-zh-4l-onnx 为 Apache-2.0；llama.cpp、BGE-M3 为 MIT），以各自上游为准。
-
----
-
-*让每个人都能在 Minecraft 里拥有自己的 AI 伙伴*
+Runtime from public projects: sherpa-onnx (k2-fsa), ONNX Runtime (Microsoft, provided through Foundry).
