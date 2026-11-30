@@ -55,7 +55,6 @@
             <h2>显示</h2>
             <label class="check"><input id="hud-enabled" type="checkbox" checked> HUD 总开关</label>
             <label class="check"><input id="icon-enabled" type="checkbox" checked> 图标</label>
-            <label class="check"><input id="text-enabled" type="checkbox" checked> 状态文字</label>
             <label class="check"><input id="partner-enabled" type="checkbox"> 伙伴标记</label>
         </section>
 
@@ -142,7 +141,7 @@
                 <canvas id="overlay-canvas"></canvas>
             </div>
         </div>
-        <p class="stage-note">游戏画面是示意背景；热键栏、经验条、状态面板与坐标都按逻辑像素绘制。图标本身完全由着色器绘制，没有 Java 形状层叠在下面。</p>
+        <p class="stage-note">游戏画面是示意背景；热键栏、经验条与坐标都按逻辑像素绘制。图标本身完全由着色器绘制，没有 Java 形状层叠在下面。</p>
     </section>
 
     <aside class="sidebar sidebar-right">
@@ -161,7 +160,6 @@
                 <li><code>PresenceHudLayout</code> 锚点与尺寸</li>
                 <li><code>PresenceHudVisualTransition</code> state / loading smootherstep</li>
                 <li><code>PresenceIconElementRenderer</code> 着色器 quad</li>
-                <li><code>PresenceStatusTextElementRenderer</code> 文字面板</li>
                 <li><code>PresencePartnerIconRenderer</code> 伙伴标记</li>
             </ul>
             <p class="hint">模型与着色器由 <code>:tianshu-presence:exportHudPreviewAssets</code> 生成；测试会拒绝过期页面。</p>
@@ -302,7 +300,6 @@
       "EXPERIENCE_LEVEL_TOP_OFFSET": 35.0
     },
     "PresenceIconElementController": {
-      "ELEMENT_ID": "presence.icon",
       "LOADING_TRANSITION_MILLIS": 900,
       "TRANSITION_MILLIS": 480
     },
@@ -314,15 +311,6 @@
       "BADGE_X": 0.27,
       "BADGE_Y": 0.18,
       "WAVE_BADGE_Y": 0.085
-    },
-    "PresenceStatusTextElementRenderer": {
-      "ACTIVE_ACCENT": -794299393,
-      "MIN_PANEL_WIDTH": 88,
-      "PANEL_BACKGROUND": -1979248362,
-      "PANEL_BOTTOM_MARGIN": 18,
-      "PANEL_HORIZONTAL_PADDING": 9,
-      "PANEL_LEFT": 12,
-      "TEXT_COLOR": -1378305
     },
     "PresencePartnerIconRenderer": {
       "BACKING_COLOR": -787409118,

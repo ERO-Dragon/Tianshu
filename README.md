@@ -17,7 +17,7 @@ Presence is the HUD and context capability on the Ferry base: it turns the world
 - **World snapshot** — dimension, health, hunger, inventory, equipment, potion effects, crosshair target and environment, answered per requested field group.
 - **Event window** — game events from one second are aggregated into a single counted record for subscribers.
 - **Interaction context** — a summary is pushed whenever the crosshair, main hand, equipment, sneaking, interaction key or screen kind changes.
-- **Adjustable display** — HUD, status text and animated icon toggle separately; icon sizes from 16 to 96 px; a position editor.
+- **Adjustable display** — HUD and animated icon toggle separately; icon sizes from 16 to 96 px; a position editor.
 
 ## HUD states
 
@@ -44,7 +44,7 @@ Presence reads the current world and turns it into platform-neutral facts: playe
 
 ## Display settings
 
-The settings page lives under *Tianshu console · Presence* and persists to `config/Tianshu/module/module.presence.properties`. Toggle the HUD, status text and animated icon, switch icon styles, resize the icon, and drag the anchor with the position editor.
+The settings page lives under *Tianshu console · Presence* and persists to `config/Tianshu/module/module.presence.properties`. Toggle the HUD and animated icon, switch icon styles, resize the icon, and drag the anchor with the position editor.
 
 ## License and credits
 

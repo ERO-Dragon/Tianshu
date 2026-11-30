@@ -20,7 +20,6 @@ import java.util.Objects;
  */
 public final class PresenceModuleConfig implements PresenceSettingsAccess, PresenceHudSettings {
     private static final String KEY_HUD_ENABLED = "hud.enabled";
-    private static final String KEY_STATUS_TEXT_ENABLED = "hud.status_text.enabled";
     private static final String KEY_ICON_ENABLED = "hud.icon.enabled";
     private static final String KEY_ICON_SIZE = "hud.icon.size";
     private static final String KEY_VISUAL_PRESET = "hud.icon.preset";
@@ -29,7 +28,6 @@ public final class PresenceModuleConfig implements PresenceSettingsAccess, Prese
 
     private final ModuleConfigStore store;
     private volatile boolean hudEnabled;
-    private volatile boolean statusTextEnabled;
     private volatile boolean iconEnabled;
     private volatile double iconSize;
     private volatile double positionX;
@@ -39,7 +37,6 @@ public final class PresenceModuleConfig implements PresenceSettingsAccess, Prese
     public PresenceModuleConfig(ModuleConfigStore store) {
         this.store = Objects.requireNonNull(store, "store");
         hudEnabled = store.getBoolean(KEY_HUD_ENABLED, true);
-        statusTextEnabled = store.getBoolean(KEY_STATUS_TEXT_ENABLED, true);
         iconEnabled = store.getBoolean(KEY_ICON_ENABLED, true);
         iconSize = validSize(store.getDouble(KEY_ICON_SIZE, DEFAULT_ICON_SIZE_PIXELS));
         positionX = clamp(store.getDouble(KEY_ICON_POSITION_X, 0.5D), 0.5D, 0.0D, 1.0D);
@@ -62,17 +59,6 @@ public final class PresenceModuleConfig implements PresenceSettingsAccess, Prese
     public void setHudEnabled(boolean enabled) {
         store.setBoolean(KEY_HUD_ENABLED, enabled);
         hudEnabled = enabled;
-    }
-
-    @Override
-    public boolean statusTextEnabled() {
-        return statusTextEnabled;
-    }
-
-    @Override
-    public void setStatusTextEnabled(boolean enabled) {
-        store.setBoolean(KEY_STATUS_TEXT_ENABLED, enabled);
-        statusTextEnabled = enabled;
     }
 
     @Override

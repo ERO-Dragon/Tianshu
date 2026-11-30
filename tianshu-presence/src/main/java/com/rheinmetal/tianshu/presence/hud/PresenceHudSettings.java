@@ -12,10 +12,6 @@ public interface PresenceHudSettings {
         return true;
     }
 
-    default boolean statusTextEnabled() {
-        return true;
-    }
-
     default boolean iconEnabled() {
         return true;
     }

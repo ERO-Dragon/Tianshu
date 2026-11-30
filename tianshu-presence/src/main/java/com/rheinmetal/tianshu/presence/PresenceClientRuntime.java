@@ -18,7 +18,6 @@ import com.rheinmetal.tianshu.presence.model.PresencePrimaryState;
 import com.rheinmetal.tianshu.presence.partner.PresencePartnerSnapshot;
 import com.rheinmetal.tianshu.presence.partner.PresencePartnerStore;
 import com.rheinmetal.tianshu.presence.status.PresenceActivityTracker;
-import com.rheinmetal.tianshu.presence.status.PresenceDisplayPolicy;
 import com.rheinmetal.tianshu.presence.status.PresenceHudDisplay;
 import com.rheinmetal.tianshu.core.lifecycle.module.TianshuModuleInstaller;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventPayload;
@@ -38,7 +37,6 @@ public final class PresenceClientRuntime {
     };
 
     private final PresenceActivityTracker activityTracker = new PresenceActivityTracker();
-    private final PresenceDisplayPolicy displayPolicy;
     private final PresenceContextQueryCoordinator contextQueryCoordinator;
     private final PresenceInteractionContextWatcher interactionContextWatcher;
     private final PresencePartnerStore partnerStore = new PresencePartnerStore();
@@ -51,13 +49,12 @@ public final class PresenceClientRuntime {
     /** Last value handed to {@link RuntimeGates}; the gate is written only on change. */
     private boolean inputBlocked;
 
-    public PresenceClientRuntime(ClientGameContextPort platform, PresenceTextProvider textProvider) {
-        this(platform, textProvider, LogSink.NOOP);
+    public PresenceClientRuntime(ClientGameContextPort platform) {
+        this(platform, LogSink.NOOP);
     }
 
-    public PresenceClientRuntime(ClientGameContextPort platform, PresenceTextProvider textProvider, LogSink logSink) {
+    public PresenceClientRuntime(ClientGameContextPort platform, LogSink logSink) {
         PresenceContextSnapshotAssembler assembler = new PresenceContextSnapshotAssembler();
-        this.displayPolicy = new PresenceDisplayPolicy(textProvider);
         this.contextQueryCoordinator = new PresenceContextQueryCoordinator(
                 Objects.requireNonNull(platform, "platform"),
                 assembler,
@@ -190,17 +187,15 @@ public final class PresenceClientRuntime {
         return worldSessionActive ? partnerStore.at(nowMillis) : PresencePartnerSnapshot.HIDDEN;
     }
 
-    /**
-     * The immutable snapshot the HUD draws. The mapping from product state to text runs only when the
-     * aggregated snapshot object changes, never per frame.
-     */
+    /** Reuses the HUD display while the aggregated snapshot is unchanged. */
     public PresenceHudDisplay currentHudDisplay() {
         if (!worldSessionActive) {
             return PresenceHudDisplay.HIDDEN;
         }
         PresenceActivitySnapshot snapshot = activityTracker.snapshot();
         if (snapshot != displayedActivitySnapshot) {
-            cachedHudDisplay = displayPolicy.hudDisplay(snapshot);
+            cachedHudDisplay = new PresenceHudDisplay(true, snapshot.primaryState(),
+                    snapshot.backgroundTask(), snapshot.primarySourceId());
             displayedActivitySnapshot = snapshot;
         }
         return cachedHudDisplay;

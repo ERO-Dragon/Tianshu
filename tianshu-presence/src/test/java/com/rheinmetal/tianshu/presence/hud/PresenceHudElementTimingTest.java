@@ -90,12 +90,11 @@ final class PresenceHudElementTimingTest {
                 case IDLE, LISTENING, THINKING, RESPONDING -> true;
                 default -> false;
             };
-            var display = new PresenceHudDisplay(true, "", primary, false, "");
+            var display = new PresenceHudDisplay(true, primary, false, "");
             for (int step = 0; step < 2; step++, now += 330) {
                 blits.set(0);
                 ring.set(0);
-                renderer.render(surface, new PresenceHudElementFrame("icon", PresenceHudElementType.ICON,
-                        PresenceHudElementState.ACTIVE, display, new PresenceHudElementTiming(now, now, now),
+                renderer.render(surface, new PresenceHudElementFrame(PresenceHudElementState.ACTIVE, display, new PresenceHudElementTiming(now, now, now),
                         PresenceHudVisualParameters.forState(display.visualState(), layout), snapshot));
                 if (!allowed || step == 1) assertEquals(allowed, blits.get() > 0);
                 if (!allowed || now >= snapshot.holdUntilMillis()) assertEquals(0, ring.get());

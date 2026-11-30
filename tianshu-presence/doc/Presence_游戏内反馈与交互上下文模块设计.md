@@ -8,6 +8,7 @@
 2. **上下文**：IA、IR、AX 等模块通过协议中心按需请求玩家、世界、背包、效果和交互信息；返回内容只对应当前世界。
 3. **产品状态**：主状态包含加载、空闲、聆听、思考、回复、错误、重连；`PROCESSING_TASK` 是唯一并行标记。HUD 不展示模块名、任务编号、错误细节或模型内部阶段。
 4. **世界边界**：退出世界时清空上下文、状态和排队查询；重新进入后重新建立当前世界的数据。
+5. **伙伴回复气泡（设计）**：任意伙伴可显式投递给玩家的回复，在屏幕右侧按轮展示。显示与设施面板设计见 §5.5。
 
 ## 1. 模块命名
 
@@ -139,7 +140,7 @@ WORLD_ENVIRONMENT
 
 - `PresenceEventCollector` 不再直接读取 `Minecraft.getInstance()`
 - `PresenceEventCollector` 不再接收 `Screen`、`Component`、`ClientboundUpdateAdvancementsPacket`
-- `PresenceContextFactMapper` 和 `PresenceDisplayPolicy` 不再直接调用 Minecraft `I18n`
+- `PresenceContextFactMapper` 不再直接调用 Minecraft `I18n`
 - NeoForge 细节集中到 `NeoForgeGameContextPort`、`NeoForgeWorldEventHooks`、`NeoForgeAdvancementEventTracker`、`NeoForgePresenceScreenClassifier`、`NeoForgeHudHost` / `NeoForgeHudSurface`
 
 ### 3.3 三期：UI 解耦与能力扩展
@@ -163,10 +164,8 @@ WORLD_ENVIRONMENT
 - `PresenceHudLayer`（映迹侧）负责 HUD 元素调度，并通过 api 的 `HudSurface` 绘制；平台侧
   `NeoForgeHudHost` 只负责图层注册、两套时钟、GUI 门控、异常熔断，`NeoForgeHudSurface` 只负责落笔
 - `PresenceHudElementFrame` 承载元素类型、状态、显示数据、两套时钟和状态时间
-- `PresenceStatusTextElementController` 负责状态文本元素的可见性和状态机
-- `PresenceStatusTextElementRenderer` 负责状态文本元素的排版与 `HudSurface` 绘制调用
 - `PresenceActivityTracker` 聚合显式 `PRESENCE.ACTIVITY`，并输出主状态（聆听是其中之一）与后台标记
-- `PresenceHudSettings` 控制 HUD 总开关、状态文本、图标、尺寸、视觉预设和位置（持久化在
+- `PresenceHudSettings` 控制 HUD 总开关、图标、尺寸、视觉预设和位置（持久化在
   `module.presence.properties`，不再进 `ClientConfig`）
 - Presence 图标在映迹侧按渲染帧采样，使用单调时间驱动 shader；shader 程序不可用时图标不绘制，
   没有 Java 回退层。loading 与预设通过中心实心点交接：loading 先收成点，所选款式再从点展开，同一时刻只画一个程序。
@@ -287,7 +286,7 @@ LISTENING > RESPONDING > THINKING > ERROR > RECONNECTING > LOADING > IDLE
 
 `LISTENING` 从录音开始，覆盖识别和文本修复。正常路径上，思衡收到修复结果后结束聆听，再仲裁并投递。伙伴接单后发布思考。如果 HUD 在两个事件之间取样，会暂时显示当时有效的主状态，无其他活动时为空闲。
 
-`PROCESSING_TASK` 是唯一并行标记：HUD 在主状态旁边画一个后台工作小点，不创建组合枚举，也不改变主状态；`LISTENING` 则是主状态本身，HUD 显示聆听文字并让图标进入聆听脉冲。`DEGRADED` 已删除——它是性能细节，不是玩家能感知的产品状态。
+`PROCESSING_TASK` 是唯一并行标记：HUD 在主状态旁边画一个后台工作小点，不创建组合枚举，也不改变主状态；`LISTENING` 则是主状态本身，图标进入聆听脉冲。`DEGRADED` 已删除——它是性能细节，不是玩家能感知的产品状态。
 
 两种运行时状况只表达"这条能力现在能不能用"：`RECONNECTING` 在通道恢复或模块停止时显式撤回，`ERROR` 在失败时发布、恢复时撤回，TTL 只是进程崩溃时的兜底。错误码、堆栈、队列长度、细分加载阶段和下载进度仍不进入产品状态；需要调试时只在设置页调试区域、诊断或日志查看。未来 shader 只消费 `primaryState`、`backgroundTask` 和状态持续时间，视觉参数不进入协议 payload。
 
@@ -375,6 +374,52 @@ LISTENING > RESPONDING > THINKING > ERROR > RECONNECTING > LOADING > IDLE
 - 伙伴标记不改变主状态，不参与主状态排序，也不产生组合枚举。
 - 每帧只读不可变快照；图标、环、摇摆都是本地渲染，不产生协议流量。租期截止时间用墙上时钟比较（和思衡写入时同源），动画相位用渲染时钟，所以环不会和图标消失时刻错开。
 - 租期到期不轮询：有活跃租期时排一个到期任务，续租即取消重排；到期触发一次重算，若当时画面已被预中标人占着则结果不变，靠"显示状态"去重不会发包。
+
+### 5.5 伙伴回复气泡（建设方案）
+
+伙伴把面向当前玩家的最终可见文字交给映迹。首段正文到达时，右侧出现署名和半透明气泡，同一轮的后续文字在原处增长。思考期间只有现有状态图标。头像和名称取自该轮发言伙伴，准星改变、租约到期或另一伙伴中标都不改变已有气泡的署名。没有头像时只排名称与正文。
+
+#### 5.5.1 阅读与布局
+
+- 显示区域锚定在右侧、中线偏下，向上容纳消息，给准星、快捷栏和字幕留出空间。游戏接入时结合原版计分板与字幕的实际占位测试窄屏。没有消息时立即释放绘制区域。
+- 当前回复优先。区域有余量时允许保留上一条，空间不足先移出旧气泡。短句按内容收窄，长句按实际字体度量换行，尊重显式换行。单条超过可用高度时显示最新的完整行。
+- 气泡底板半透明，正文与署名保持清晰。流式输出期间保持显示，收齐正文后才开始计算阅读时间，随后短暂淡出。明确取消立即撤回，断流且缺少终态的回复按无更新超时清理。
+
+#### 5.5.2 设施面板
+
+在「映迹 → 伙伴回复」提供以下设置。下列数值是首轮调参起点，宽高按 GUI 逻辑视口计算。更改 GUI 比例、窗口尺寸或语言后重新排版。
+
+| 设置 | 初始值 | 调整范围与含义 |
+|---|---|---|
+| 显示伙伴回复 | 开 | 受 HUD 总开关控制，独立于动态图标开关。关闭后清空当前展示，重新开启从下一轮开始。 |
+| 显示区域宽度 / 高度 | 30% / 28% | 宽 18–45%，高 15–45%。约束整组消息占屏的范围。 |
+| 气泡大小 | 100% | 75–150%。调整头像、边距、内边距和圆角，文字仍受区域边界约束。 |
+| 字体大小 | 100% | 75–175%。相对游戏字体调整正文和署名，按新字号重新换行。 |
+| 底板不透明度 | 65% | 0–100%。0% 仍可读正文，100% 为实心底板。 |
+| 完成后停留时间 | 6 秒 | 2–30 秒，从该轮完成时计时。调整时以原完成时刻重算。 |
+
+游戏设置复用映迹现有的草稿、保存与重置流程，持久化到 `module.presence.properties`。旧配置缺项或出现非有限数时采用默认值，越界数值限制到合法区间。面板标题、选项与单位进入映迹中英文语言分片。通过现有 HUD 预览导出流程共享参数边界、默认值与标签。
+
+#### 5.5.3 协议与生命周期
+
+- 映迹拥有独立的可选回复展示契约，第三方通过协议中心接入。正文单向进入展示层。`PRESENCE.ACTIVITY` 继续表达状态，`PRESENCE.PARTNER` 继续表达仲裁结果。展示正文不生成 `chat_message` 世界事件。
+- 一个回复由协议发送方身份和稳定的回复 ID 联合标识，绑定当前世界会话。首版采用带单调修订号的累计正文快照与终态。生产方合并高频 token 后再投递，终态立即提交最终正文。接收方可跳过中间修订，忽略重复、过期及终态后的更新。仅收到完成包也能显示完整回复。
+- 天枢从 `DubheChatOutputSink` 接入。启用文字输出时，首段正文到达后通过协议中心请求映迹承接本轮。映迹接受后，后续修订发往同一出口。映迹缺席、气泡已关闭或请求未获确认时，天枢在本轮完成时沿用既有聊天输出。承接请求只预留身份，收到首个正文更新才绘制，避免确认超时后两个出口都显示。中途关闭气泡立即撤下该轮，后续修订也不能让它重现。纯语音沿用天枢的输出设置。其他伙伴复用同一契约。
+- 映迹在客户端按世界会话收取有界更新，限制每条正文、并发轮数与终态去重记录。正文以有序增量传送，不为每个 token 重发整篇累计文本。生产方把一帧/一 client tick 内生成的片段合并后再投递，避免 token 速率直接放大协议消息数。序号缺口不阻塞 HUD，终态携带最终正文并覆盖本地累积结果。单条正文上限 2048 字符，每帧最多接收一次增量批次；终态优先投递。超限正文在 Unicode 码点边界截断并显示完整性提示。退服、换世界或模块关闭时释放消息、排版缓存和订阅对应的会话资源，拒收旧会话的迟到包。
+- 回复正文在客户端运行时组装为有界快照。网络投递只更新快照，不在协议回调中触碰 HUD 或 Minecraft 对象。HUD 每帧只绘制已算好的气泡；正文、字号、屏幕尺寸、GUI 比例或字体资源变化时才重新换行和测量。流式更新在下一次 HUD 帧前合并；同一帧无论收到多少包只排版一次。稳定行保留已测量宽度，只重排末行；显式换行或设置变化时才重排全文。时钟只驱动淡入淡出，不触发文字测量。
+- 缓存只保留当前展示队列所需的行布局，并随消息退出或字体重载清理。复用不可变的已排版行和颜色值；限制活动消息数、行数与文本长度，避免生成无界任务队列、逐 token 缓冲对象或每帧临时字符串。空闲时不创建计时任务，使用 HUD 帧已有的单调时钟检查到期。
+
+#### 5.5.4 绘制边界与舟楫接口
+
+游戏内实现复用舟楫 API 的 `HudHost` 注册层，以及每帧提供的 `HudSurface`。映迹仍决定气泡布局、颜色、透明度、文本和绘制顺序；适配器通过包装好的 surface 调用平台绘制。不得在映迹里直接依赖 Minecraft GUI、字体、pose stack、渲染系统或 loader API，也不为气泡另建一套逐帧回调、字体缓存或渲染状态管理。
+
+`HudSurface` 提供 GUI 逻辑尺寸和气泡底板绘制。舟楫 1.21.1 的 Fabric 和 NeoForge 均已提供 `ScalableTextSurface`。气泡布局器应按玩家选择的同一字号比例测量行宽、行高并绘制正文与署名。流式回复按帧合并更新，复用稳定行。文字测量修订号 `textMetricsRevision()` 改变时，当前可见回复须在下一帧重新换行，即使没有收到新文本。
+
+#### 5.5.5 建设与验收顺序
+
+1. 在现有 HUD 预览内调试短句、长回复流式换行、两位伙伴相继发言、显示范围和半透明底板。用窄屏、极限字号和浅色背景检查可读性。
+2. 将舟楫的缩放文字接口接入映迹设置会话与气泡绘制元素。在两种加载器上核对保存、取消、重进游戏、GUI 比例变化和原版 HUD 避让。让一段长回复停在窄气泡内，切换字形更宽的资源包，确认已有文字重新换行。
+3. 接通协议中心、天枢和 Lab 第三方发布者。覆盖无正文、仅完成包、重复与缺序号、长时间流式输出、插话取消、伙伴切换、断流、世界切换、纯语音与聊天回退。性能验收分别记录空闲、稳定文字显示、连续流式输出的帧时间和分配；统计每秒布局重算次数，并确认消息清场后会话、计时与缓存可回收。
 
 ## 6. 交互上下文
 
@@ -493,7 +538,6 @@ tianshu-presence/src/main/java/.../function/presence/protocol/
 
 tianshu-presence/src/main/java/.../function/presence/status/
   PresenceActivityTracker
-  PresenceDisplayPolicy
   PresenceHudDisplay
 
 tianshu-presence/src/main/java/.../function/presence/hud/
@@ -502,13 +546,10 @@ tianshu-presence/src/main/java/.../function/presence/hud/
   PresenceHudVisualState
   PresenceHudLayer
   PresenceHudAnchorView
-  PresenceHudElementController
   PresenceHudElementFrame
-  PresenceHudElementRenderer
   PresenceHudElementState
   PresenceHudElementStateTracker
   PresenceHudElementTiming
-  PresenceHudElementType
   PresenceHudElementUpdateContext
   PresenceHudLayout
   PresenceHudVisualParameters
@@ -518,8 +559,6 @@ tianshu-presence/src/main/java/.../function/presence/hud/
   PresencePartnerIconRenderer
   PresenceShapeWeights
   PresenceBadgeProgram
-  PresenceStatusTextElementController
-  PresenceStatusTextElementRenderer
 
 tianshu-presence/src/main/java/.../function/presence/
   PresenceModuleRegistration
@@ -624,7 +663,7 @@ tianshu-adapter/1.21.1-neoforge/src/main/java/.../neoforge/event/
 - 预中标人与中标租期由听澜算出并通过 `PRESENCE.PARTNER` 写出（预中标人变化 / 中标含续租 / 租期到期三种时机），映迹只消费
 - 伙伴徽标显示当前预中标或中标者，租约环按截止时间本地倒数；换人、续租及恢复显示的规则见 §5.4.3。
 - 产品状态机只呈现显式活动；错误码、加载细节和调试信息不进入产品状态，运行时状况只表达能力可用性，并在恢复时撤回
-- 设置页控制 HUD 总开关、状态文本、图标、尺寸、预设和位置，不按来源过滤真实产品活动
+- 设置页控制 HUD 总开关、图标、尺寸、预设和位置，不按来源过滤真实产品活动
 - 内测调试页已可查看 ASR / IA / AX / LLM / TTS / Presence 最新模块状态
 - 开口时冻结交互摘要，仲裁不再现取一次完整快照
 - 三种款式均由 shader 绘制，六点加载与主形态在同一个程序内交接，详见 §5.3.1。
@@ -699,7 +738,7 @@ tianshu-adapter/1.21.1-neoforge/src/main/java/.../neoforge/event/
 - **输入门禁**：`RuntimeGates.setInputBlocked`，映迹只在变化时写，平台按键判定只读。
 - **HUD**：api `HudSurface` / `HudLayer` / `HudHost` / `HudFrameContext` / `HudProgram` / `HudProgramId` /
   `HudUniformSink` / `HudAnchorEditor` / `HudAnchorView` / `HudAnchorPoint`；映迹拥有控制器、布局、视觉过渡、
-  图标/文本/伙伴标记渲染器与 uniform 绑定，宿主只剩 `NeoForgeHudHost`（图层、两套时钟、门控、异常熔断）、
+  图标/伙伴标记渲染器与 uniform 绑定，宿主只剩 `NeoForgeHudHost`（图层、两套时钟、门控、异常熔断）、
   `NeoForgeHudSurface`（pose/深度/着色器/贴图解析/文本度量）与 `HudAnchorEditorScreen`。
 - **配置**：HUD 七个键迁到 `module.presence.properties`（`PresenceModuleConfig`）。
 - **会话**：`WorldSessionListener` 列表，客户端运行时不再点名映迹。

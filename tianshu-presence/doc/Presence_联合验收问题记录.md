@@ -1,75 +1,25 @@
 # 映迹联合验收问题记录
 
-2026-11-30 联合验收（舟楫 × 映迹 × 天枢）现存问题。已通过的用例、截图与时间线不在此列。
+2026-11-30 修复与复验记录。以下事件复验使用 Minecraft 1.21.1 单人存档副本和真实客户端、服务端入口。Lab 同时订阅舟楫的 `GAME.WORLD_EVENT` 和映迹的 `PRESENCE.WORLD_EVENT`。
 
-## 存在的问题
+| 编号 | 原现象与归属 | 修复与证据 |
+|---|---|---|
+| PRS-AC-009 | 舟楫采集的开容器、换维度与 NeoForge Boss 事件缺玩家。Fabric 把维度 ID 写进了玩家字段。中文客户端可能显示英文维度名。 | 两端共享客户端事件构造。在主世界打开一次背包，两端均收到一次开容器，带本机玩家与主世界 ID。进入下界时，原始和聚合事件都有同一玩家、完整维度 ID 和中文“下界”。NeoForge 的 Boss 事件也带触发时的玩家和维度。 |
+| PRS-AC-010 | NeoForge 将每次进食上报为原堆大小，Fabric 缺数量。停止使用物品也可能被记为吃完。 | 两端共享服务端完成进食的回调。中途松手后仍为 64 片，无进食事件。随后在同一聚合窗口调用两次游戏物品完成使用入口，剩 62 片。两端均发出两条 `eat_food`，每条数量为 1，映迹折为一组，出现次数为 2。 |
+| PRS-AC-011 | 映迹在左下角绘制独立深色文字面板。 | 按持有人决定删除面板、配置项与网页预览的对应绘制。主状态继续驱动图标，预览资源一致性测试通过。 |
+| PRS-AC-012 | 下界之星被归为 `item_pickup`。 | 1.21.1 原版下界之星为 `UNCOMMON`，现行 `rare_item` 覆盖 `RARE` 与 `EPIC`。持有人决定保留现行规则，稀有拾取正例本轮免测。 |
 
-### 1. `PRS-AC-009` 客户端侧检测的三类事件不带玩家
+## Fabric 测试台
 
-**现象**：`container_open`（累计 39 次）、`dimension_changed`（2 次）、`boss_engage`（1 次）全部 `player=-`，其中 `container_open` 连维度也为空。
+- `ACC-DLG-5` 的两次失败中，听澜均完成续时。诊断记录显示续时通知两次都是该主题一秒内的第 41 条，超过每秒 40 条的限额。Lab 现在为连续注入的模拟发言留出间隔。复验观察到同一会话先续时、再释放。
+- `ACC-USE-1` 原先用第一处挖出的材料填两个坑。混合地面上第二次放置可能请求已经耗尽的沙子。第二处现在按自己的掉落物及实际库存放置，并回读方块核对。复验通过，执行了 44 个工具示例。
+- Fabric 报告 `acceptance-1796025089515.json` 中 `ACC-PRS-1` 至 `ACC-PRS-5` 全部通过。真实采集的证据另见两个加载器的事件复验日志。
 
-**附带**：`dimension_changed` 的 `dimensionName` 是英文 `The Nether`，而客户端语言为中文。
+## 游戏内手动试用
 
-**影响**：这三类事件进不了"谁做的"判定，天枢侧无法归因；本地化不一致会让同一维度出现两种叫法。
+- 持有人在游戏中连续切换交互时，未观察到上下文跟随异常。此次为实际游玩观察，未逐项测量六类输入的切换时延。
 
-**归属**：映迹（客户端侧采集）。
-
-### 2. `PRS-AC-010` `eat_food` 的数量是剩余堆数
-
-**现象**：连续吃两个西瓜片，两次事件的 `values.count` 分别是 `64` 和 `63`——那是手上剩的堆数，不是本次吃掉的数量（应为 `1`）。
-
-**连带影响**：映迹按 `values` 完全相同折叠 occurrence，堆数每次都变，同一种食物的连续进食**永远不会折成一组**：
-
-```
-agg kind=eat_food total=2
-agg.group[0] count=1   agg.group[0].count=64
-agg.group[1] count=1   agg.group[1].count=63
-```
-
-**对比**：`item_crafted` 的 `count=4`（本次产出）、`trade` 的 `count=1` 语义都正确，只有 `eat_food` 取了堆大小。
-
-**归属**：映迹（采集口径）。
-
-### 3. `PRS-AC-011` 状态文字元素超出设计形态（左下角深色面板）
-
-**现象**：游戏内左下角常驻一个深色面板，显示"正在听你说 / 正在思考 / 正在回复"等文案。
-
-**与设计的差距**：设计文档只有三处提到"状态文字"——两个类名（`PresenceStatusTextElementController` / `PresenceStatusTextElementRenderer`）、`PresenceHudSettings` 里的开关、"`LISTENING` 时 HUD 显示聆听文字"；**没有规定形态**：没有底板、没有位置、没有配色。
-
-实现自己定了：`PANEL_LEFT = 12`、底边距 18、`0x8A071116` 深色底、底边一条 `0xD0A7F3FF` 高亮线。HUD 其余部分都是纯图标、无底板，这个带底板的栏位与整体风格不一致。
-
-**决定（2026-11-30，持有人）**：彻底删除该元素。本轮只记录，代码与设计文档均未改动。
-
-**归属**：映迹。
-
-### 4. `PRS-AC-012` 稀有物品拾取没有产出 `rare_item`
-
-**现象**：捡起一个**下界之星**，采集端产出的是 `item_pickup`：
-
-```
-raw kind=item_pickup source=core.host player=380df991 dim=minecraft:overworld
-raw.value count=1
-raw.value itemId=minecraft:nether_star
-raw.value itemName=\u4E0B\u754C\u4E4B\u661F
-agg kind=item_pickup source=module.presence player=380df991 total=1
-```
-
-**实现现状**：`GameFactCollector` 里确有该判断（`rare(original) ? EVENT_RARE_ITEM : EVENT_ITEM_PICKUP`，`rare()` 判 `Rarity.RARE/EPIC`）。`rare_item` 是舟楫协议词汇表声明的类型（`WorldEventTypes.EVENT_RARE_ITEM`），两端采集器都实现了，天枢也有映射——因此这不是可删的死代码。
-
-**推测**：要么这条拾取走的是另一个不判稀有的回调，要么 `original` 在判定时不是玩家真正拿走的那一份。
-
-**影响**：稀有发现落进"频繁、弱化"的策略行，与代码注释里"稀有发现值得单独一句"的意图相反。
-
-**归属**：舟楫（采集产线）。
-
-### 5. 观察（非映迹）：`ACC-DLG-5` 两轮复现失败
-
-**现象**：`the owner can extend the processing window and release the session :: extend=false release=true`，Fabric 上两轮都失败；同批 `ACC-USE-1` 一轮失败一轮通过，判为不稳定用例。
-
-**归属**：听澜 / 对话协议一侧。
-
-## 附：单人环境无法覆盖（非缺陷，待有条件补测）
+## 待有条件补测
 
 - `friend_join` / `friend_leave`：需要第二名玩家进服再退出。
-- 六类交互逐项切换（主手、装备、准星实体、屏幕、潜行、交互键）：需要持续按住与实体瞄准的输入。
 - 性能对照：只有一个"静止 20 秒"采样点（CPU 59.3%、工作集 1917 MB、线程 120、G1 已用 847 MB），无开/关 HUD 对照，帧时间未测。

@@ -67,7 +67,6 @@
         preset: 'PRESET_FOUR',
         hud: true,
         icon: true,
-        text: true,
         shader: true,
         partnerEnabled: false,
         partnerPinned: false,
@@ -386,7 +385,6 @@
             settings: {
                 hudEnabled: state.hud,
                 iconEnabled: state.icon,
-                textEnabled: state.text,
                 shaderEnabled: state.shader,
                 preset: state.preset
             },
@@ -413,7 +411,6 @@
             ['视觉状态', frameData.visual.state],
             ['后台任务', state.backgroundTask ? '是' : '否'],
             ['文字键', textKey().replace(model.textKeyPrefix, '…')],
-            ['文字', frameData.display.text || '（空 → 面板隐藏）'],
             ['尺寸', frameData.layout.sizePixels.toFixed(1) + ' px'],
             ['中心', frameData.layout.centerX.toFixed(0) + ', ' + frameData.layout.centerY.toFixed(0)],
             ['着色器尺寸', frameData.shaderLayout.sizePixels.toFixed(1) + ' px'],
@@ -473,7 +470,6 @@
     const toggles = {
         'hud-enabled': 'hud',
         'icon-enabled': 'icon',
-        'text-enabled': 'text',
         'shader-enabled': 'shader'
     };
     Object.entries(toggles).forEach(([id, key]) => {
@@ -653,7 +649,6 @@
         state.posY = state.defaultAnchor ? -1 : clamp(number('posy', 0.5), 0, 1);
         state.hud = !text('hud') || flag('hud');
         state.icon = !text('icon') || flag('icon');
-        state.text = !text('text') || flag('text');
         state.shader = !text('shader') || flag('shader');
         state.partnerEnabled = flag('partner');
         state.partnerPinned = flag('pinned');
@@ -687,7 +682,6 @@
         });
         $('hud-enabled').checked = state.hud;
         $('icon-enabled').checked = state.icon;
-        $('text-enabled').checked = state.text;
         $('shader-enabled').checked = state.shader;
         $('partner-enabled').checked = state.partnerEnabled;
         $('partner-pinned').checked = state.partnerPinned;

@@ -2,7 +2,7 @@
 
 模块文档入口见 [Presence 文档索引](../../doc/Presence_文档索引.md)。
 
-不用启动游戏，直接在网页里切换映迹的主状态、预设、图标尺寸与伙伴标记，观察图标、状态文字和整个 HUD 的变化。
+不用启动游戏，直接在网页里切换映迹的主状态、预设、图标尺寸与伙伴标记，观察图标与伙伴标记的变化。
 
 双击 `index.html` 即可打开（`file://` 下也能运行，不需要起服务器）。
 
@@ -21,7 +21,7 @@
 
 - `PresenceHudPreviewAssetTest` 会比对页面里的生成块与源码；改了 HUD 却忘了重新生成时，`check` 会失败而不是让页面悄悄过期。
 
-- **手写部分是渲染过程本身**：`renderer.js` 只保留示意背景、状态文字面板和伙伴标记（它本来就是贴图 + 租约环）；
+- **手写部分是渲染过程本身**：`renderer.js` 只保留示意背景和伙伴标记（它本来就是贴图 + 租约环）；
   图标完全由 `.fsh` 绘制。`app.js` 复刻 `PresenceHudVisualTransition` 的状态过渡 / loading 交接时长与
   `PresencePartnerIconRenderer` 的入退场、租约环。游戏使用距离场绘制抗锯齿圆弧，预览使用 Canvas 圆弧；两者共享环半径、笔画宽度和租约进度。
 
@@ -40,7 +40,6 @@
 | 中心点与尺寸 | `PresenceHudLayout.resolve`（默认锚点在经验条上方） |
 | 状态 / loading 过渡 | `PresenceHudVisualTransition` |
 | 图标层 | `PresenceIconElementRenderer` 的 quad + `presence_preset_*.fsh`（预设、加载、后台小点同一个片元程序） |
-| 状态文字 | `PresenceDisplayPolicy` + `PresenceStatusTextElementRenderer` |
 | 伙伴标记 | `PresencePartnerSnapshot` 的租约 + `PresencePartnerIconRenderer` 的环/摆动/入退场 |
 | 着色器 | `assets/tianshu_presence/shaders/core/*`（原文，页面只补 `#version 300 es` 与 precision） |
 
@@ -67,11 +66,10 @@ index.html?primary=LISTENING&preset=PRESET_FIVE&size=64&zoom=1.5&paused=1&t=1.5
 ```
 
 可用参数：`primary`、`preset`、`size`、`posx`/`posy`（配合 `anchor=0` 自定义）、`lang`、`screen`、`zoom`、
-`primary=LISTENING`（旧参数 `listening=1` 仍兼容）、`background`、`hud`/`icon`/`text`/`shader`（`0` 关闭）、`partner`、`pinned`、`partnericon`、`lease`、`paused`、`t`、`speed`、`cycle`。
+`primary=LISTENING`（旧参数 `listening=1` 仍兼容）、`background`、`hud`/`icon`/`shader`（`0` 关闭）、`partner`、`pinned`、`partnericon`、`lease`、`paused`、`t`、`speed`、`cycle`。
 
 ## 不精确的地方（有意为之）
 
-- 字体使用浏览器字体，不是 Minecraft 的位图字体，所以状态面板宽度会差几个像素；布局坐标不受影响。
 - 背景、热键栏、经验条、血量/饥饿与聊天是示意画面，只为了让图标处在接近游戏的构图里。
 - 伙伴图标是占位图形（星形/月牙/音符/气泡），没有加载真实资源包贴图。
 - 这是开发工具，不参与 mod 打包；`tianshu-presence` 的 jar 里没有它。

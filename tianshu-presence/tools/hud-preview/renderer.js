@@ -279,13 +279,6 @@
         const shader = createShaderLayer(shaderCanvas, model);
         let screen = { physicalW: 1920, physicalH: 1080, scale: 2, logicalW: 960, logicalH: 540 };
 
-        const PANEL_BACKGROUND = constant(model, 'PresenceStatusTextElementRenderer', 'PANEL_BACKGROUND');
-        const TEXT_COLOR = constant(model, 'PresenceStatusTextElementRenderer', 'TEXT_COLOR');
-        const ACTIVE_ACCENT = constant(model, 'PresenceStatusTextElementRenderer', 'ACTIVE_ACCENT');
-        const MIN_PANEL_WIDTH = constant(model, 'PresenceStatusTextElementRenderer', 'MIN_PANEL_WIDTH');
-        const PANEL_HORIZONTAL_PADDING = constant(model, 'PresenceStatusTextElementRenderer', 'PANEL_HORIZONTAL_PADDING');
-        const PANEL_LEFT = constant(model, 'PresenceStatusTextElementRenderer', 'PANEL_LEFT');
-        const PANEL_BOTTOM_MARGIN = constant(model, 'PresenceStatusTextElementRenderer', 'PANEL_BOTTOM_MARGIN');
         const ICON_SCALE = constant(model, 'PresencePartnerIconRenderer', 'ICON_SCALE');
         const RING_RADIUS_SCALE = constant(model, 'PresencePartnerIconRenderer', 'RING_RADIUS_SCALE');
         const RING_THICKNESS_SCALE = constant(model, 'PresencePartnerIconRenderer', 'RING_THICKNESS_SCALE');
@@ -476,12 +469,6 @@
             paintText(ctx, text, x, y, color, align);
         }
 
-        function measureText(text) {
-            ctx.font = '9px ' + FONT_STACK;
-            ctx.textBaseline = 'top';
-            return ctx.measureText(text).width;
-        }
-
         function drawPartner(context, frame, partner) {
             const layout = frame.markerLayout;
             if (partner.alpha <= 0.01) {
@@ -576,21 +563,6 @@
             }
         }
 
-        function drawStatusText(context, frame) {
-            const text = frame.display.text;
-            if (!text || text.trim().length === 0) {
-                return;
-            }
-            const textWidth = measureText(text);
-            const panelWidth = Math.max(MIN_PANEL_WIDTH, Math.ceil(textWidth) + PANEL_HORIZONTAL_PADDING * 2);
-            const panelHeight = TEXT_LINE_HEIGHT + 10;
-            const left = PANEL_LEFT;
-            const top = frame.logicalH - panelHeight - PANEL_BOTTOM_MARGIN;
-            paint(context, left, top, left + panelWidth, top + panelHeight, PANEL_BACKGROUND);
-            paint(context, left, top + panelHeight - 1, left + panelWidth, top + panelHeight, ACTIVE_ACCENT);
-            paintText(context, text, left + PANEL_HORIZONTAL_PADDING, top + 5, TEXT_COLOR);
-        }
-
         function draw(frame) {
             ctx.setTransform(screen.physicalW / screen.logicalW, 0, 0, screen.physicalH / screen.logicalH, 0, 0);
             ctx.clearRect(0, 0, screen.logicalW, screen.logicalH);
@@ -628,9 +600,6 @@
                 for (const marker of frame.partner.markers) {
                     drawPartner(overlay, frame, marker);
                 }
-            }
-            if (frame.settings.textEnabled) {
-                drawStatusText(overlay, frame);
             }
         }
 

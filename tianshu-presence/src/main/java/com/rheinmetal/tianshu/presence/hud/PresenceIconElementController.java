@@ -12,8 +12,7 @@ import java.util.Optional;
  * instance and this controller returns a frame that carries it. Ordinary state changes and the loading handoff
  * have separate durations, so the collapse to the dot and the growth out of it can be tuned as one motion.</p>
  */
-public final class PresenceIconElementController implements PresenceHudElementController {
-    public static final String ELEMENT_ID = "presence.icon";
+public final class PresenceIconElementController {
     private static final long TRANSITION_MILLIS = 480L;
     private static final long LOADING_TRANSITION_MILLIS = 900L;
 
@@ -32,7 +31,6 @@ public final class PresenceIconElementController implements PresenceHudElementCo
         this.settings = settings == null ? PresenceHudSettings.ENABLED : settings;
     }
 
-    @Override
     public Optional<PresenceHudElementFrame> update(PresenceHudElementUpdateContext context) {
         if (context == null) {
             return Optional.empty();
@@ -48,8 +46,6 @@ public final class PresenceIconElementController implements PresenceHudElementCo
         PresenceHudLayout layout = layoutFor(context);
         visualTransition.accept(display.visualState(), nowMillis, layout);
         return Optional.of(new PresenceHudElementFrame(
-                ELEMENT_ID,
-                PresenceHudElementType.ICON,
                 elementState.state(),
                 display,
                 new PresenceHudElementTiming(nowMillis, elementState.enteredAtMillis(), context.wallMillis()),
@@ -58,7 +54,6 @@ public final class PresenceIconElementController implements PresenceHudElementCo
         ));
     }
 
-    @Override
     public void reset() {
         elementState.reset();
         visualTransition.reset();

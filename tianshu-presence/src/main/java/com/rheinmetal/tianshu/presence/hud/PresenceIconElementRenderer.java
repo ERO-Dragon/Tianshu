@@ -16,7 +16,7 @@ import com.rheinmetal.tianshu.api.client.host.hud.HudSurface;
  * <p>A missing or failing program draws nothing; there is no Java fallback, because a second, differently rendered
  * icon underneath the shader is what made the visual look blocky in the first place.</p>
  */
-public final class PresenceIconElementRenderer implements PresenceHudElementRenderer {
+public final class PresenceIconElementRenderer {
     private final PresenceHudSettings settings;
     private final PresencePartnerIconRenderer partnerRenderer = new PresencePartnerIconRenderer();
     /** One reusable parameter instance: a settled frame hands the same values, so nothing is allocated. */
@@ -28,18 +28,12 @@ public final class PresenceIconElementRenderer implements PresenceHudElementRend
         this.settings = settings == null ? PresenceHudSettings.ENABLED : settings;
     }
 
-    @Override
-    public PresenceHudElementType type() {
-        return PresenceHudElementType.ICON;
-    }
-
     void reset() {
         partnerPresence = 0;
         lastRenderMillis = -1;
         partnerRenderer.reset();
     }
 
-    @Override
     public void render(HudSurface surface, PresenceHudElementFrame frame) {
         if (surface == null || frame == null || frame.state() != PresenceHudElementState.ACTIVE) return;
         var visual = frame.visualParameters();

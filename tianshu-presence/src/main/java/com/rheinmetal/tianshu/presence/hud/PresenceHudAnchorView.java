@@ -58,11 +58,6 @@ public final class PresenceHudAnchorView implements HudAnchorView {
             }
 
             @Override
-            public boolean statusTextEnabled() {
-                return settings.statusTextEnabled();
-            }
-
-            @Override
             public boolean iconEnabled() {
                 return settings.iconEnabled();
             }

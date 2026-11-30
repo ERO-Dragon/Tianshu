@@ -38,7 +38,7 @@ public final class PresenceModuleProvider implements TianshuModuleProvider {
         }
         PresenceModuleConfig config = PresenceModuleConfig.create(ports.configStores());
         PresenceTextProvider texts = PresenceTextProvider.of(ports.texts());
-        PresenceClientRuntime runtime = new PresenceClientRuntime(ports.gameContext(), texts, logs());
+        PresenceClientRuntime runtime = new PresenceClientRuntime(ports.gameContext(), logs());
         // Presence owns its part of the routing table: the topics are registered here, while the session is being
         // assembled, so they exist before any module (including this one) publishes its first activity.
         PresenceProtocolAdapter protocol = new PresenceProtocolAdapter(context.moduleRuntime());

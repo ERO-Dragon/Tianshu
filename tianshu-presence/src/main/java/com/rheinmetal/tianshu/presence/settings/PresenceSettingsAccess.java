@@ -13,7 +13,6 @@ import com.rheinmetal.tianshu.presence.hud.PresenceHudVisualPreset;
 public interface PresenceSettingsAccess extends PresenceHudSettings {
     void setHudEnabled(boolean enabled);
 
-    void setStatusTextEnabled(boolean enabled);
 
     void setIconEnabled(boolean enabled);
 

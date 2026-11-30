@@ -6,9 +6,7 @@ import com.rheinmetal.tianshu.api.client.host.hud.HudSurface;
 import com.rheinmetal.tianshu.presence.partner.PresencePartnerSnapshot;
 import com.rheinmetal.tianshu.presence.status.PresenceHudDisplay;
 
-import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -28,10 +26,8 @@ public final class PresenceHudLayer implements HudLayer {
     private final PresenceHudSettings settings;
     private final Supplier<PresenceHudDisplay> displaySupplier;
     private final Supplier<PresencePartnerSnapshot> partnerSupplier;
-    private final PresenceStatusTextElementController statusTextController;
     private final PresenceIconElementController iconController;
     private final PresenceIconElementRenderer iconRenderer;
-    private final Map<PresenceHudElementType, PresenceHudElementRenderer> renderers;
 
     public PresenceHudLayer(
             PresenceHudSettings settings,
@@ -41,14 +37,8 @@ public final class PresenceHudLayer implements HudLayer {
         this.settings = settings == null ? PresenceHudSettings.ENABLED : settings;
         this.displaySupplier = Objects.requireNonNull(displaySupplier, "displaySupplier");
         this.partnerSupplier = partnerSupplier == null ? () -> PresencePartnerSnapshot.HIDDEN : partnerSupplier;
-        this.statusTextController = new PresenceStatusTextElementController(this.settings);
         this.iconController = new PresenceIconElementController(this.settings);
-        PresenceStatusTextElementRenderer statusTextRenderer = new PresenceStatusTextElementRenderer();
         iconRenderer = new PresenceIconElementRenderer(this.settings);
-        this.renderers = Map.of(
-                statusTextRenderer.type(), statusTextRenderer,
-                iconRenderer.type(), iconRenderer
-        );
     }
 
     @Override
@@ -74,14 +64,15 @@ public final class PresenceHudLayer implements HudLayer {
                 partnerSupplier.get()
         );
         var icon = iconController.update(update);
-        if (icon.isEmpty()) iconRenderer.reset();
-        renderFrame(surface, icon);
-        renderFrame(surface, statusTextController.update(update));
+        if (icon.isPresent()) {
+            iconRenderer.render(surface, icon.get());
+        } else {
+            iconRenderer.reset();
+        }
     }
 
     /** Drops every per-element animation; the next frame starts as a fresh entrance. */
     public void clear() {
-        statusTextController.reset();
         iconController.reset();
         iconRenderer.reset();
     }
@@ -98,16 +89,5 @@ public final class PresenceHudLayer implements HudLayer {
 
     public PresenceHudSettings settings() {
         return settings;
-    }
-
-    private void renderFrame(HudSurface surface, Optional<PresenceHudElementFrame> frame) {
-        if (frame.isEmpty()) {
-            return;
-        }
-        PresenceHudElementFrame element = frame.get();
-        PresenceHudElementRenderer renderer = renderers.get(element.type());
-        if (renderer != null) {
-            renderer.render(surface, element);
-        }
     }
 }

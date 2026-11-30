@@ -63,7 +63,6 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
     private void buildPanel(ModuleSettingsPanel panel, PresenceSettingsSession session) {
         panel.toggles("presence.hud.elements", presence("section.hud_elements"), group -> group
                         .toggle("presence.hud.enabled", presence("option.hud_enabled"), session.hudEnabled)
-                        .toggle("presence.hud.status_text", presence("option.status_text"), session.statusTextEnabled, session.hudEnabled::get)
                         .toggle("presence.hud.icon", presence("option.icon"), session.iconEnabled, session.hudEnabled::get))
                 .options("presence.hud.icon_style", presence("section.icon_style"),
                         () -> session.hudEnabled.get() && session.iconEnabled.get(), options -> options
@@ -83,7 +82,6 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
                                 ))))
                 .status("presence.hud.status", presence("section.current"), status -> status
                         .row("presence.status.hud", presence("row.hud"), () -> common(session.hudEnabled.get() ? "on" : "off"))
-                        .row("presence.status.text", presence("row.status_text"), () -> common(session.statusTextEnabled.get() ? "on" : "off"))
                         .row("presence.status.icon", presence("row.icon"), () -> common(session.iconEnabled.get() ? "on" : "off")))
                 // Hidden, not merely greyed: with the debug switch off — which is every release build — the page
                 // must not show a pipeline readout at all.
@@ -99,11 +97,6 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
             @Override
             public boolean hudEnabled() {
                 return session.hudEnabled.get();
-            }
-
-            @Override
-            public boolean statusTextEnabled() {
-                return session.statusTextEnabled.get();
             }
 
             @Override
@@ -217,7 +210,6 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
     private static final class PresenceSettingsSession implements com.rheinmetal.tianshu.client.settings.session.ModuleSettingsSession {
         private final PresenceSettingsAccess config;
         private final MutableSettingsValue<Boolean> hudEnabled;
-        private final MutableSettingsValue<Boolean> statusTextEnabled;
         private final MutableSettingsValue<Boolean> iconEnabled;
         private final MutableSettingsValue<Double> iconSize;
         private final MutableSettingsValue<PresenceHudVisualPreset> visualPreset;
@@ -227,7 +219,6 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
         private PresenceSettingsSession(PresenceSettingsAccess config) {
             this.config = config;
             this.hudEnabled = new MutableSettingsValue<>(config::hudEnabled, config::setHudEnabled);
-            this.statusTextEnabled = new MutableSettingsValue<>(config::statusTextEnabled, config::setStatusTextEnabled);
             this.iconEnabled = new MutableSettingsValue<>(config::iconEnabled, config::setIconEnabled);
             this.iconSize = new MutableSettingsValue<>(config::iconSizePixels, config::setIconSizePixels);
             this.visualPreset = new MutableSettingsValue<>(config::visualPreset, config::setVisualPreset);
@@ -243,7 +234,6 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
         @Override
         public boolean dirty() {
             return hudEnabled.dirty()
-                    || statusTextEnabled.dirty()
                     || iconEnabled.dirty()
                     || iconSize.dirty()
                     || visualPreset.dirty()
@@ -259,7 +249,7 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
         @Override
         public SettingsSaveResult save() {
             boolean changed = dirty();
-            new SettingsSaveTransaction(hudEnabled, statusTextEnabled, iconEnabled, iconSize, visualPreset, positionX, positionY)
+            new SettingsSaveTransaction(hudEnabled, iconEnabled, iconSize, visualPreset, positionX, positionY)
                     .commit(config::save);
             return SettingsSaveResult.success(presence("message.saved"), changed, false, false);
         }
@@ -267,7 +257,6 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
         @Override
         public void reset() {
             hudEnabled.reset();
-            statusTextEnabled.reset();
             iconEnabled.reset();
             iconSize.reset();
             visualPreset.reset();

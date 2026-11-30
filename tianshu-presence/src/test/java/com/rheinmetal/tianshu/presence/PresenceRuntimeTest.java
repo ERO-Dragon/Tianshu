@@ -192,8 +192,7 @@ class PresenceRuntimeTest {
     @Test
     void hudIsHiddenOutsideAnActiveWorldSession() {
         PresenceClientRuntime runtime = new PresenceClientRuntime(
-                new FakeGameContextPort(),
-                PresenceTextProvider.NOOP
+                new FakeGameContextPort()
         );
 
         assertFalse(runtime.currentHudDisplay().visible());
@@ -242,7 +241,7 @@ class PresenceRuntimeTest {
     @Test
     void failedRegistrationReleasesBothTheLayerAndTheTickSubscription() {
         var game = new FakeGameContextPort();
-        var session = new PresenceClientRuntime(game, PresenceTextProvider.NOOP);
+        var session = new PresenceClientRuntime(game);
         List<String> layers = new ArrayList<>();
         HudHost hud = new HudHost() {
             public void addLayer(HudLayer layer) {
