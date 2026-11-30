@@ -58,29 +58,27 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
     }
 
     private void buildPanel(ModuleSettingsPanel panel, PresenceSettingsSession session) {
-        panel.actions("presence.hud.position_editor", presence("section.position_editor"),
-                        () -> session.hudEnabled.get() && (session.iconEnabled.get()
-                                || session.repliesEnabled.get() && anchorEditor instanceof HudLayoutEditor), actions -> actions
-                        .button("presence.hud.edit_position", presence("action.edit_position"), () -> PresenceLayoutEditor.open(anchorEditor, session)))
-                .toggles("presence.hud.elements", presence("section.hud_elements"), group -> group
+        panel.toggles("presence.hud.elements", presence("section.hud_elements"), group -> group
                         .toggle("presence.hud.enabled", presence("option.hud_enabled"), session.hudEnabled)
                         .toggle("presence.hud.icon", presence("option.icon"), session.iconEnabled, session.hudEnabled::get)
                         .toggle("presence.hud.replies", presence("option.reply_enabled"), session.repliesEnabled, session.hudEnabled::get))
-                .options("presence.hud.reply", presence("section.reply"),
-                        () -> session.hudEnabled.get() && session.repliesEnabled.get(), options -> {
-                            for (ReplyOption option : ReplyOption.values()) {
-                                if (option == ReplyOption.RIGHT || option == ReplyOption.BOTTOM) continue;
-                                options.slider("presence.hud.reply." + option.key, presence("option.reply_" + option.key),
-                                        session.replyOptions.get(option), option.min, option.max);
-                            }
-                        })
+                .actions("presence.hud.position_editor", presence("section.position_editor"),
+                        () -> session.hudEnabled.get() && (session.iconEnabled.get()
+                                || session.repliesEnabled.get() && anchorEditor instanceof HudLayoutEditor), actions -> actions
+                        .button("presence.hud.edit_position", presence("action.edit_position"), () -> PresenceLayoutEditor.open(anchorEditor, session)))
                 .options("presence.hud.icon_style", presence("section.icon_style"),
                         () -> session.hudEnabled.get() && session.iconEnabled.get(), options -> options
                         .select("presence.hud.visual_preset", presence("option.visual_preset"), List.of(PresenceHudVisualPreset.values()), session.visualPreset, this::visualPresetLabel)
                 )
-                .status("presence.hud.status", presence("section.current"), status -> status
-                        .row("presence.status.hud", presence("row.hud"), () -> common(session.hudEnabled.get() ? "on" : "off"))
-                        .row("presence.status.icon", presence("row.icon"), () -> common(session.iconEnabled.get() ? "on" : "off")))
+                .options("presence.hud.reply", presence("section.reply"),
+                        () -> session.hudEnabled.get() && session.repliesEnabled.get(), options -> {
+                            for (ReplyOption option : ReplyOption.values()) {
+                                if (option == ReplyOption.RIGHT || option == ReplyOption.BOTTOM
+                                        || option == ReplyOption.WIDTH || option == ReplyOption.HEIGHT) continue;
+                                options.slider("presence.hud.reply." + option.key, presence("option.reply_" + option.key),
+                                        session.replyOptions.get(option), option.min, option.max);
+                            }
+                        })
                 // Hidden, not merely greyed: with the debug switch off — which is every release build — the page
                 // must not show a pipeline readout at all.
                 .<PresenceDebugPipelineSnapshot.Row>list("presence.debug.pipeline", presence("section.debug_pipeline"), debugEnabled, debugEnabled, list -> list
