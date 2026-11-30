@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.presence;
 
+import com.rheinmetal.tianshu.presence.payload.PresenceReplyPayload;
+
 import com.rheinmetal.tianshu.presence.payload.PresenceActivityPayload;
 import com.rheinmetal.tianshu.presence.payload.PresenceContextQueryPayload;
 import com.rheinmetal.tianshu.presence.payload.PresenceContextSnapshotPayload;
@@ -77,6 +79,8 @@ public final class PresenceProtocolAdapter extends AbstractProtocolAdapter {
                 DeliveryPolicy.LATEST_ONLY,
                 10
         ));
+        protocol.registerTopic(new TopicDescriptor(PresenceTopics.REPLY, PresencePayloadTypes.REPLY,
+                DeliveryPolicy.WAIT_IN_QUEUE, 40));
         ownedTopicsRegistered = true;
     }
 
@@ -92,6 +96,12 @@ public final class PresenceProtocolAdapter extends AbstractProtocolAdapter {
                 handler,
                 defaults()
         );
+    }
+
+    public void subscribeReplies(EnvelopeHandler handler) {
+        subscribeTopic(PresenceTopics.REPLY, PresencePayloadTypes.REPLY, PresenceReplyPayload.class,
+                BrokerType.BOUNDED_QUEUE, EnumSet.of(PacketType.EVENT), Priority.LOW,
+                CompletionPolicy.AUTO_COMPLETE_ON_RETURN, handler, defaults().withConcurrency(1, 64));
     }
 
     public void subscribePresenceActivity(EnvelopeHandler handler) {

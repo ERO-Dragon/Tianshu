@@ -1,4 +1,10 @@
 {
+"tianshu.gui.presence.section.reply": "Message Area",
+"tianshu.gui.presence.option.reply_enabled": "Show Message Area",
+  "tianshu.gui.presence.option.reply_size": "Bubble size (%)",
+  "tianshu.gui.presence.option.reply_font": "Font size (%)",
+  "tianshu.gui.presence.option.reply_opacity": "Background opacity (%)",
+  "tianshu.gui.presence.option.reply_hold": "Reading time (seconds)",
 "tianshu.gui.presence.title": "Presence",
 "tianshu.gui.presence.description": "Controls which module states and HUD elements are shown in game",
 "tianshu.gui.presence.section.hud_elements": "HUD Elements",
@@ -7,7 +13,6 @@
 "tianshu.gui.presence.option.hud_enabled": "Enable Presence HUD",
 "tianshu.gui.presence.option.icon": "Show Animated Icon",
 "tianshu.gui.presence.section.icon_style": "Animated Icon Style",
-"tianshu.gui.presence.option.icon_size": "Icon Size",
 "tianshu.gui.presence.option.visual_preset": "Icon Style",
 "tianshu.gui.presence.section.position_editor": "Position Editor",
 "tianshu.gui.presence.action.edit_position": "Open Position Editor",

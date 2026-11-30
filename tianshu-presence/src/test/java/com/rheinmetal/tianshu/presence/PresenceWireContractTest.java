@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * deliberate edit of this test rather than a silent drift.</p>
  *
  * <p>The test also proves the ownership move is complete: the kernel contributes no {@code PRESENCE.*} topic, and
- * registering presence's own topics produces exactly the four descriptors the pre-extraction build served.</p>
+ * presence registers the established descriptors alongside its reply channel.</p>
  */
 final class PresenceWireContractTest {
 
@@ -63,10 +63,11 @@ final class PresenceWireContractTest {
                     DeliveryPolicy.LATEST_ONLY, 20);
             assertTopic(runtime, PresenceTopics.PARTNER, "PRESENCE_PARTNER", DeliveryPolicy.LATEST_ONLY, 10);
 
+            assertTopic(runtime, PresenceTopics.REPLY, "PRESENCE_REPLY", DeliveryPolicy.WAIT_IN_QUEUE, 40);
             long presenceTopics = runtime.topics().snapshot().stream()
                     .filter(descriptor -> descriptor.topicId().startsWith("PRESENCE."))
                     .count();
-            assertEquals(4, presenceTopics, "presence owns exactly its four topics");
+            assertEquals(5, presenceTopics);
         }
     }
 

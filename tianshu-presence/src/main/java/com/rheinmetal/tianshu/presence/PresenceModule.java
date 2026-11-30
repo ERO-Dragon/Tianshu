@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.presence;
 
+import com.rheinmetal.tianshu.presence.payload.PresenceReplyPayload;
+
 import com.rheinmetal.tianshu.api.client.host.hud.HudHost;
 import com.rheinmetal.tianshu.api.client.host.hud.HudLayer;
 import com.rheinmetal.tianshu.presence.context.PresenceContextQueryCoordinator;
@@ -77,6 +79,11 @@ public final class PresenceModule implements TianshuManagedModule {
             adapter.registerQueryContextCapability(this::handleQueryContext);
             adapter.subscribePresenceActivity(this::handlePresenceActivity);
             adapter.subscribePartner(this::handlePartner);
+            adapter.subscribeReplies((envelope, protocol) -> {
+                if (envelope.payload() instanceof PresenceReplyPayload reply) {
+                    session.receiveReply(envelope.header().sourceId(), reply);
+                }
+            });
             adapter.subscribeWorldEventInput(this::handleWorldEventInput);
             layerRegistrationAttempted = true;
             hud.addLayer(layer);

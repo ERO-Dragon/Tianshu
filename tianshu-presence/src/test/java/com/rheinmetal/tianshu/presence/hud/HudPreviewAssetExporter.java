@@ -155,6 +155,11 @@ public final class HudPreviewAssetExporter {
         model.put("visualStateOf", visualStateOf());
         model.put("visualParameters", visualParameters());
         model.put("texts", texts());
+        Map<String, Object> replyBounds = new LinkedHashMap<>();
+        for (ReplyOption option : ReplyOption.values()) {
+            replyBounds.put(option.key, List.of(option.min, option.max, option.initial));
+        }
+        model.put("replyBounds", replyBounds);
         model.put("constants", constants());
         return json(model);
     }

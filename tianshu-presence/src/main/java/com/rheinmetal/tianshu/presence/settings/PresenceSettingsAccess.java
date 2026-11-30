@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.presence.settings;
 
+import com.rheinmetal.tianshu.presence.hud.ReplyOption;
+
 import com.rheinmetal.tianshu.presence.hud.PresenceHudSettings;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudVisualPreset;
 
@@ -13,6 +15,9 @@ import com.rheinmetal.tianshu.presence.hud.PresenceHudVisualPreset;
 public interface PresenceSettingsAccess extends PresenceHudSettings {
     void setHudEnabled(boolean enabled);
 
+    void setRepliesEnabled(boolean enabled);
+
+    void setReplyOption(ReplyOption option, double value);
 
     void setIconEnabled(boolean enabled);
 

@@ -1,5 +1,9 @@
 package com.rheinmetal.tianshu.presence;
 
+import com.rheinmetal.tianshu.presence.payload.PresenceReplyPayload;
+
+import com.rheinmetal.tianshu.presence.hud.ReplyFeed;
+
 import com.rheinmetal.tianshu.api.LogSink;
 import com.rheinmetal.tianshu.api.assembly.RuntimeGates;
 import com.rheinmetal.tianshu.api.assembly.TickSignals;
@@ -41,6 +45,9 @@ public final class PresenceClientRuntime {
     private final PresenceInteractionContextWatcher interactionContextWatcher;
     private final PresencePartnerStore partnerStore = new PresencePartnerStore();
     private final PresenceEventCollector eventCollector;
+    private final ReplyFeed replies = new ReplyFeed();
+    private PresenceHudSettings hudSettings = PresenceHudSettings.ENABLED;
+    private boolean acceptingReplies;
     private volatile PresenceActivitySnapshot displayedActivitySnapshot;
     private volatile PresenceHudDisplay cachedHudDisplay = PresenceHudDisplay.HIDDEN;
     private volatile boolean worldSessionActive;
@@ -70,6 +77,7 @@ public final class PresenceClientRuntime {
             return;
         }
         worldSessionActive = true;
+        syncReplyGate(System.currentTimeMillis());
         activityTracker.startWorldSession();
         contextQueryCoordinator.startWorldSession();
         interactionContextWatcher.reset();
@@ -85,6 +93,7 @@ public final class PresenceClientRuntime {
             return;
         }
         worldSessionActive = false;
+        syncReplyGate(System.currentTimeMillis());
         tickSubscription.close();
         tickSubscription = NO_TICK;
         interactionContextWatcher.reset();
@@ -111,7 +120,8 @@ public final class PresenceClientRuntime {
         contextQueryCoordinator.bindResponder(adapter::respondContextFacts);
         interactionContextWatcher.setSink(adapter::publishInteractionContext);
         eventCollector.setWorldEventSink(adapter::publishWorldEvent);
-        HudLayer layer = hudLayer(settings);
+        hudSettings = settings == null ? PresenceHudSettings.ENABLED : settings;
+        HudLayer layer = hudLayer(hudSettings);
         return new PresenceModuleInstaller(adapter, activityTracker, contextQueryCoordinator, partnerStore,
                 this::recordExternalEvent, this, hud, layer);
     }
@@ -127,7 +137,7 @@ public final class PresenceClientRuntime {
         return new PresenceHudLayer(
                 settings,
                 this::currentHudDisplay,
-                () -> currentPartner(System.currentTimeMillis())
+                () -> currentPartner(System.currentTimeMillis()), replies
         );
     }
 
@@ -142,8 +152,25 @@ public final class PresenceClientRuntime {
         eventCollector.recordWorldEvent(event);
     }
 
+    synchronized void receiveReply(String source, PresenceReplyPayload update) {
+        long now = System.currentTimeMillis();
+        syncReplyGate(now);
+        if (acceptingReplies) replies.accept(source, update, now);
+    }
+
+    private void syncReplyGate(long now) {
+        boolean enabled = worldSessionActive && hudSettings.hudEnabled() && hudSettings.repliesEnabled();
+        if (enabled == acceptingReplies) return;
+        acceptingReplies = enabled;
+        if (enabled) replies.open(now);
+        else replies.close();
+    }
+
     public synchronized void tick() {
         if (worldSessionActive) {
+            long now = System.currentTimeMillis();
+            syncReplyGate(now);
+            if (acceptingReplies) replies.expire(now, hudSettings.replyHoldMillis());
             contextQueryCoordinator.processPending();
             interactionContextWatcher.poll();
             eventCollector.flushWorldEvents();

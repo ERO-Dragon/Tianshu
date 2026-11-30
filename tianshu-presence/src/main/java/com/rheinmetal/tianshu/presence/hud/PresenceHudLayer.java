@@ -28,17 +28,26 @@ public final class PresenceHudLayer implements HudLayer {
     private final Supplier<PresencePartnerSnapshot> partnerSupplier;
     private final PresenceIconElementController iconController;
     private final PresenceIconElementRenderer iconRenderer;
+    private final ReplyFeed replies;
+    private final ReplyBubbleRenderer replyRenderer;
 
     public PresenceHudLayer(
             PresenceHudSettings settings,
             Supplier<PresenceHudDisplay> displaySupplier,
             Supplier<PresencePartnerSnapshot> partnerSupplier
     ) {
+        this(settings, displaySupplier, partnerSupplier, new ReplyFeed());
+    }
+
+    public PresenceHudLayer(PresenceHudSettings settings, Supplier<PresenceHudDisplay> displaySupplier,
+                            Supplier<PresencePartnerSnapshot> partnerSupplier, ReplyFeed replies) {
         this.settings = settings == null ? PresenceHudSettings.ENABLED : settings;
         this.displaySupplier = Objects.requireNonNull(displaySupplier, "displaySupplier");
         this.partnerSupplier = partnerSupplier == null ? () -> PresencePartnerSnapshot.HIDDEN : partnerSupplier;
         this.iconController = new PresenceIconElementController(this.settings);
         iconRenderer = new PresenceIconElementRenderer(this.settings);
+        this.replies = Objects.requireNonNull(replies);
+        replyRenderer = new ReplyBubbleRenderer(this.settings);
     }
 
     @Override
@@ -69,16 +78,20 @@ public final class PresenceHudLayer implements HudLayer {
         } else {
             iconRenderer.reset();
         }
+        if (settings.repliesEnabled()) replyRenderer.render(surface, replies, context.wallMillis());
+        else replyRenderer.reset();
     }
 
     /** Drops every per-element animation; the next frame starts as a fresh entrance. */
     public void clear() {
+        replyRenderer.reset();
         iconController.reset();
         iconRenderer.reset();
     }
 
     @Override
     public void reset() {
+        replies.resetWorld(System.currentTimeMillis());
         clear();
     }
 

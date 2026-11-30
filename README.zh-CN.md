@@ -44,7 +44,7 @@
 
 ## 显示设置
 
-设置页在「天枢控制台 · 映迹」，持久化在 `config/Tianshu/module/module.presence.properties`。可以开关 HUD与动态图标，切换图标款式、调节图标大小，并用位置编辑器拖动锚点。
+设置页在「天枢控制台 · 映迹」，持久化在 `config/Tianshu/module/module.presence.properties`。可以开关 HUD与动态图标，切换图标款式、调节图标大小，并在位置编辑器里移动图标和对话区域。拖边或角可调整大小，图标始终保持正方形。
 
 ## 许可与致谢
 

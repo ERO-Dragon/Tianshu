@@ -12,6 +12,18 @@ public interface PresenceHudSettings {
         return true;
     }
 
+    default boolean repliesEnabled() {
+        return true;
+    }
+
+    default double replyOption(ReplyOption option) {
+        return option.initial;
+    }
+
+    default long replyHoldMillis() {
+        return Math.round(replyOption(ReplyOption.HOLD) * 1000);
+    }
+
     default boolean iconEnabled() {
         return true;
     }

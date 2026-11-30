@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.presence;
 
+import com.rheinmetal.tianshu.presence.hud.ReplyOption;
+
 import com.rheinmetal.tianshu.api.config.ModuleConfigStore;
 import com.rheinmetal.tianshu.api.config.ModuleConfigStores;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudSettings;
@@ -28,6 +30,9 @@ public final class PresenceModuleConfig implements PresenceSettingsAccess, Prese
 
     private final ModuleConfigStore store;
     private volatile boolean hudEnabled;
+    private static final String REPLY_PREFIX = "hud.reply.";
+    private volatile boolean repliesEnabled;
+    private final double[] replyValues = new double[ReplyOption.values().length];
     private volatile boolean iconEnabled;
     private volatile double iconSize;
     private volatile double positionX;
@@ -37,6 +42,10 @@ public final class PresenceModuleConfig implements PresenceSettingsAccess, Prese
     public PresenceModuleConfig(ModuleConfigStore store) {
         this.store = Objects.requireNonNull(store, "store");
         hudEnabled = store.getBoolean(KEY_HUD_ENABLED, true);
+        repliesEnabled = store.getBoolean(REPLY_PREFIX + "enabled", true);
+        for (ReplyOption option : ReplyOption.values()) {
+            replyValues[option.ordinal()] = option.clamp(store.getDouble(REPLY_PREFIX + option.key, option.initial));
+        }
         iconEnabled = store.getBoolean(KEY_ICON_ENABLED, true);
         iconSize = validSize(store.getDouble(KEY_ICON_SIZE, DEFAULT_ICON_SIZE_PIXELS));
         positionX = clamp(store.getDouble(KEY_ICON_POSITION_X, 0.5D), 0.5D, 0.0D, 1.0D);
@@ -59,6 +68,29 @@ public final class PresenceModuleConfig implements PresenceSettingsAccess, Prese
     public void setHudEnabled(boolean enabled) {
         store.setBoolean(KEY_HUD_ENABLED, enabled);
         hudEnabled = enabled;
+    }
+
+    @Override
+    public boolean repliesEnabled() {
+        return repliesEnabled;
+    }
+
+    @Override
+    public void setRepliesEnabled(boolean enabled) {
+        store.setBoolean(REPLY_PREFIX + "enabled", enabled);
+        repliesEnabled = enabled;
+    }
+
+    @Override
+    public double replyOption(ReplyOption option) {
+        return replyValues[option.ordinal()];
+    }
+
+    @Override
+    public void setReplyOption(ReplyOption option, double value) {
+        double bounded = option.clamp(value);
+        store.setDouble(REPLY_PREFIX + option.key, bounded);
+        replyValues[option.ordinal()] = bounded;
     }
 
     @Override

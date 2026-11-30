@@ -1,25 +1,22 @@
 package com.rheinmetal.tianshu.presence.settings;
 
-import com.rheinmetal.tianshu.presence.diagnostics.PresenceDebugPipelineSnapshot;
-import com.rheinmetal.tianshu.client.api.settings.SettingsListCard;
+import com.rheinmetal.tianshu.api.assembly.ModuleRuntimeServices;
+import com.rheinmetal.tianshu.api.client.host.hud.HudAnchorEditor;
+import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor;
 import com.rheinmetal.tianshu.client.api.settings.ModuleSettingsContext;
 import com.rheinmetal.tianshu.client.api.settings.ModuleSettingsPanel;
+import com.rheinmetal.tianshu.client.api.settings.SettingsListCard;
+import com.rheinmetal.tianshu.client.api.text.UiText;
 import com.rheinmetal.tianshu.client.settings.model.ModuleSettingsCategory;
 import com.rheinmetal.tianshu.client.settings.registry.TianshuSettingsRegistry;
 import com.rheinmetal.tianshu.client.settings.registry.TianshuSettingsRegistrySource;
-import com.rheinmetal.tianshu.client.settings.session.MutableSettingsValue;
-import com.rheinmetal.tianshu.client.settings.session.SettingsSaveResult;
-import com.rheinmetal.tianshu.client.settings.session.SettingsSaveTransaction;
-import com.rheinmetal.tianshu.client.settings.session.SettingsValidationResult;
-import com.rheinmetal.tianshu.api.client.host.hud.HudAnchorEditor;
-import com.rheinmetal.tianshu.api.assembly.ModuleRuntimeServices;
 import com.rheinmetal.tianshu.presence.PresenceProtocolAdapter;
-import com.rheinmetal.tianshu.protocol.status.ModuleStatus;
-import com.rheinmetal.tianshu.client.api.text.UiText;
 import com.rheinmetal.tianshu.presence.PresenceTextProvider;
-import com.rheinmetal.tianshu.presence.hud.PresenceHudAnchorView;
+import com.rheinmetal.tianshu.presence.diagnostics.PresenceDebugPipelineSnapshot;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudSettings;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudVisualPreset;
+import com.rheinmetal.tianshu.presence.hud.ReplyOption;
+import com.rheinmetal.tianshu.protocol.status.ModuleStatus;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -61,25 +58,26 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
     }
 
     private void buildPanel(ModuleSettingsPanel panel, PresenceSettingsSession session) {
-        panel.toggles("presence.hud.elements", presence("section.hud_elements"), group -> group
+        panel.actions("presence.hud.position_editor", presence("section.position_editor"),
+                        () -> session.hudEnabled.get() && (session.iconEnabled.get()
+                                || session.repliesEnabled.get() && anchorEditor instanceof HudLayoutEditor), actions -> actions
+                        .button("presence.hud.edit_position", presence("action.edit_position"), () -> PresenceLayoutEditor.open(anchorEditor, session)))
+                .toggles("presence.hud.elements", presence("section.hud_elements"), group -> group
                         .toggle("presence.hud.enabled", presence("option.hud_enabled"), session.hudEnabled)
-                        .toggle("presence.hud.icon", presence("option.icon"), session.iconEnabled, session.hudEnabled::get))
+                        .toggle("presence.hud.icon", presence("option.icon"), session.iconEnabled, session.hudEnabled::get)
+                        .toggle("presence.hud.replies", presence("option.reply_enabled"), session.repliesEnabled, session.hudEnabled::get))
+                .options("presence.hud.reply", presence("section.reply"),
+                        () -> session.hudEnabled.get() && session.repliesEnabled.get(), options -> {
+                            for (ReplyOption option : ReplyOption.values()) {
+                                if (option == ReplyOption.RIGHT || option == ReplyOption.BOTTOM) continue;
+                                options.slider("presence.hud.reply." + option.key, presence("option.reply_" + option.key),
+                                        session.replyOptions.get(option), option.min, option.max);
+                            }
+                        })
                 .options("presence.hud.icon_style", presence("section.icon_style"),
                         () -> session.hudEnabled.get() && session.iconEnabled.get(), options -> options
-                        .slider("presence.hud.icon_size", presence("option.icon_size"), session.iconSize,
-                                PresenceHudSettings.MIN_ICON_SIZE_PIXELS, PresenceHudSettings.MAX_ICON_SIZE_PIXELS)
                         .select("presence.hud.visual_preset", presence("option.visual_preset"), List.of(PresenceHudVisualPreset.values()), session.visualPreset, this::visualPresetLabel)
                 )
-                .actions("presence.hud.position_editor", presence("section.position_editor"),
-                        () -> session.hudEnabled.get() && session.iconEnabled.get(), actions -> actions
-                        .button("presence.hud.edit_position", presence("action.edit_position"),
-                                () -> anchorEditor.open(new PresenceHudAnchorView(
-                                        draftSettings(session),
-                                        (x, y) -> {
-                                            session.positionX.set(x);
-                                            session.positionY.set(y);
-                                        }
-                                ))))
                 .status("presence.hud.status", presence("section.current"), status -> status
                         .row("presence.status.hud", presence("row.hud"), () -> common(session.hudEnabled.get() ? "on" : "off"))
                         .row("presence.status.icon", presence("row.icon"), () -> common(session.iconEnabled.get() ? "on" : "off")))
@@ -89,41 +87,6 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
                         .items(debugPipelineSnapshot::rows)
                         .card(this::debugPipelineCard)
                         .emptyText(presence("debug.empty")));
-    }
-
-    /** The settings as the page's draft currently has them, so the editor previews unsaved values. */
-    private static PresenceHudSettings draftSettings(PresenceSettingsSession session) {
-        return new PresenceHudSettings() {
-            @Override
-            public boolean hudEnabled() {
-                return session.hudEnabled.get();
-            }
-
-            @Override
-            public boolean iconEnabled() {
-                return session.iconEnabled.get();
-            }
-
-            @Override
-            public double iconSizePixels() {
-                return session.iconSize.get();
-            }
-
-            @Override
-            public PresenceHudVisualPreset visualPreset() {
-                return session.visualPreset.get();
-            }
-
-            @Override
-            public double iconPositionX() {
-                return session.positionX.get();
-            }
-
-            @Override
-            public double iconPositionY() {
-                return session.positionY.get();
-            }
-        };
     }
 
     private UiText visualPresetLabel(PresenceHudVisualPreset value) {
@@ -207,61 +170,4 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
         return UiText.key("tianshu.gui.common." + key, args);
     }
 
-    private static final class PresenceSettingsSession implements com.rheinmetal.tianshu.client.settings.session.ModuleSettingsSession {
-        private final PresenceSettingsAccess config;
-        private final MutableSettingsValue<Boolean> hudEnabled;
-        private final MutableSettingsValue<Boolean> iconEnabled;
-        private final MutableSettingsValue<Double> iconSize;
-        private final MutableSettingsValue<PresenceHudVisualPreset> visualPreset;
-        private final MutableSettingsValue<Double> positionX;
-        private final MutableSettingsValue<Double> positionY;
-
-        private PresenceSettingsSession(PresenceSettingsAccess config) {
-            this.config = config;
-            this.hudEnabled = new MutableSettingsValue<>(config::hudEnabled, config::setHudEnabled);
-            this.iconEnabled = new MutableSettingsValue<>(config::iconEnabled, config::setIconEnabled);
-            this.iconSize = new MutableSettingsValue<>(config::iconSizePixels, config::setIconSizePixels);
-            this.visualPreset = new MutableSettingsValue<>(config::visualPreset, config::setVisualPreset);
-            this.positionX = new MutableSettingsValue<>(config::iconPositionX, config::setIconPositionX);
-            this.positionY = new MutableSettingsValue<>(config::iconPositionY, config::setIconPositionY);
-        }
-
-        @Override
-        public String moduleId() {
-            return MODULE_ID;
-        }
-
-        @Override
-        public boolean dirty() {
-            return hudEnabled.dirty()
-                    || iconEnabled.dirty()
-                    || iconSize.dirty()
-                    || visualPreset.dirty()
-                    || positionX.dirty()
-                    || positionY.dirty();
-        }
-
-        @Override
-        public SettingsValidationResult validate() {
-            return SettingsValidationResult.successful();
-        }
-
-        @Override
-        public SettingsSaveResult save() {
-            boolean changed = dirty();
-            new SettingsSaveTransaction(hudEnabled, iconEnabled, iconSize, visualPreset, positionX, positionY)
-                    .commit(config::save);
-            return SettingsSaveResult.success(presence("message.saved"), changed, false, false);
-        }
-
-        @Override
-        public void reset() {
-            hudEnabled.reset();
-            iconEnabled.reset();
-            iconSize.reset();
-            visualPreset.reset();
-            positionX.reset();
-            positionY.reset();
-        }
-    }
 }

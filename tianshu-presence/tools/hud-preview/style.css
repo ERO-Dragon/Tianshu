@@ -357,6 +357,108 @@ body {
     aspect-ratio: 16 / 9;
 }
 
+#reply-panel textarea {
+    font: inherit;
+    color: var(--text);
+    padding: 7px;
+    background: #0e141c;
+    border: 1px solid var(--panel-border);
+    border-radius: 7px;
+    resize: vertical;
+}
+
+#reply-sliders {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 12px;
+}
+
+#reply-area {
+    position: absolute;
+    right: clamp(0%, calc(100% - var(--right)), calc(100% - var(--width)));
+    bottom: clamp(0%, calc(100% - var(--bottom)), calc(100% - var(--height)));
+    width: var(--width);
+    height: var(--height);
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    gap: 6px;
+    pointer-events: none;
+    overflow: hidden;
+    font-size: 11px;
+    line-height: 1.35;
+}
+
+.reply-bubble {
+    flex: none;
+    width: fit-content;
+    max-width: 100%;
+    max-height: 100%;
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: flex-end;
+    overflow: hidden;
+    gap: var(--bubble-gap, 3px);
+    padding: var(--bubble-padding, 6px) var(--bubble-padding-x, 8px);
+    border-radius: var(--bubble-radius, 8px) var(--bubble-radius, 8px) 0 var(--bubble-radius, 8px);
+    background: rgb(17 28 42 / var(--opacity));
+    color: #f1f7ff;
+    text-shadow: 0 1px 2px #162132;
+}
+
+.reply-speaker {
+    max-width: 40%;
+    align-self: flex-end;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    color: #b6edee;
+    font-size: .85em;
+    font-weight: 600;
+    text-align: right;
+}
+
+.reply-speaker > span {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.reply-speaker::after {
+    flex-shrink: 0;
+    content: "";
+    display: inline-block;
+    width: 1.1em;
+    aspect-ratio: 1;
+    margin-left: .45em;
+    vertical-align: baseline;
+    background: currentColor;
+    clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+
+.reply-bubble[data-speaker="1"] .reply-speaker { color: #f1cf9f; }
+.reply-bubble[data-speaker="player"] .reply-speaker { color: #cde6ac; }
+.reply-bubble[data-speaker="player"] .reply-speaker::after {
+    clip-path: inset(0 round 20%);
+}
+.reply-bubble.streaming { width: 100%; }
+.reply-bubble[data-speaker="1"] .reply-speaker::after {
+    clip-path: none;
+    border-radius: 50%;
+    background: radial-gradient(circle, transparent 38%, currentColor 42%);
+}
+
+.reply-content {
+    min-width: 0;
+    margin-right: auto;
+    max-height: 100%;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
 #fallback-canvas,
 #shader-canvas,
 #overlay-canvas {

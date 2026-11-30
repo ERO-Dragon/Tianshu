@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.presence.protocol;
 
+import com.rheinmetal.tianshu.presence.payload.PresenceReplyPayload;
+
 import com.rheinmetal.tianshu.presence.payload.PresenceActivityPayload;
 import com.rheinmetal.tianshu.presence.payload.PresenceContextQueryPayload;
 import com.rheinmetal.tianshu.presence.payload.PresenceContextSnapshotPayload;
@@ -16,6 +18,7 @@ import com.rheinmetal.tianshu.protocol.PayloadType;
  */
 public final class PresencePayloadTypes {
 
+    public static final PayloadType REPLY = PayloadType.of("PRESENCE_REPLY", PresenceReplyPayload.class);
     public static final PayloadType ACTIVITY =
             PayloadType.of("PRESENCE_ACTIVITY", PresenceActivityPayload.class);
     public static final PayloadType CONTEXT_QUERY =

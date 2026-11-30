@@ -139,12 +139,24 @@
                 <canvas id="fallback-canvas"></canvas>
                 <canvas id="shader-canvas"></canvas>
                 <canvas id="overlay-canvas"></canvas>
+                <div id="reply-area"></div>
             </div>
         </div>
         <p class="stage-note">游戏画面是示意背景；热键栏、经验条与坐标都按逻辑像素绘制。图标本身完全由着色器绘制，没有 Java 形状层叠在下面。</p>
     </section>
 
     <aside class="sidebar sidebar-right">
+        <section class="card" id="reply-panel">
+            <h2 data-reply-label="title"></h2>
+            <label class="check"><input id="reply-enabled" type="checkbox" checked><span data-reply-label="enabled"></span></label>
+            <label class="check"><input id="reply-player-enabled" type="checkbox" checked><span id="reply-player-label" data-reply-label="playerLine"></span></label>
+            <label class="field"><textarea id="reply-player" rows="2" maxlength="2048" aria-labelledby="reply-player-label"></textarea></label>
+            <label class="check"><input id="reply-partner-enabled" type="checkbox" checked><span data-reply-label="partnerLine"></span></label>
+            <label class="field"><span data-reply-label="speaker"></span><select id="reply-speaker"></select></label>
+            <label class="field"><span data-reply-label="body"></span><textarea id="reply-body" rows="2" maxlength="2048"></textarea></label>
+            <button id="reply-play" class="wide-button" type="button" data-reply-label="play"></button>
+            <div id="reply-sliders"></div>
+        </section>
         <section class="card">
             <h2>调试读数</h2>
             <dl id="readout" class="readout"></dl>
@@ -286,6 +298,48 @@
         "PRESET_FIVE": "Singing Strings"
       }
     }
+  },
+  "replyBounds": {
+    "width": [
+      18,
+      45,
+      30
+    ],
+    "height": [
+      15,
+      45,
+      28
+    ],
+    "size": [
+      75,
+      150,
+      100
+    ],
+    "right": [
+      0,
+      100,
+      98
+    ],
+    "bottom": [
+      0,
+      100,
+      72
+    ],
+    "font": [
+      75,
+      175,
+      100
+    ],
+    "opacity": [
+      0,
+      100,
+      65
+    ],
+    "hold": [
+      2,
+      30,
+      6
+    ]
   },
   "constants": {
     "PresenceHudSettings": {
@@ -1314,6 +1368,9 @@ void main() {
     fragColor = overlay(color, q, Time * (0.7 + Speed * 0.3));
 }
 </script>
+<script src="lang/zh_cn.js"></script>
+<script src="lang/en_us.js"></script>
+<script src="reply-preview.js"></script>
 <script src="renderer.js"></script>
 <script src="app.js"></script>
 </body>

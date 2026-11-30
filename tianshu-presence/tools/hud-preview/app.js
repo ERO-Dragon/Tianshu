@@ -85,6 +85,7 @@
     };
 
     let renderMs = 0;
+    const replies = window.createReplyPreview(() => renderMs, model.replyBounds);
     let wallMs = 0;
     let lastFrameTime = 0;
     let autoCycleAt = 0;
@@ -395,6 +396,7 @@
         };
 
         renderer.draw(frameData);
+        replies.tick(renderMs);
         updateReadout(frameData, now);
         requestAnimationFrame(frame);
     }
@@ -599,6 +601,7 @@
 
     function applyScreen() {
         renderer.resize(screen);
+        replies.resize(screen.logicalW);
         $('screen-label').textContent = screen.physicalW + '×' + screen.physicalH + ' · GUI ' + screen.scale + '× · 逻辑 '
             + screen.logicalW + '×' + screen.logicalH;
         applyZoom();
@@ -667,6 +670,7 @@
     }
 
     function syncStyleNames() {
+        replies.language(state.language);
         const names = model.texts[state.language].styles;
         document.querySelectorAll('input[name="preset"]').forEach(input => {
             input.nextElementSibling.textContent = names[input.value];
@@ -711,6 +715,7 @@
     syncControls();
     applyScreen();
     applyZoom();
+    replies.start();
     restartLease(wallMs);
     if (state.partnerEnabled && state.paused) {
         partner.shown = { iconId: state.partnerIcon, leaseUntil, duration: state.leaseSeconds * 1000 };

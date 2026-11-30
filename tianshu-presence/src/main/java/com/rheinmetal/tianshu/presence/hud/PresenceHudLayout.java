@@ -16,12 +16,15 @@ public record PresenceHudLayout(
 
     public static PresenceHudLayout resolve(PresenceHudSettings settings, int screenWidth, int screenHeight) {
         PresenceHudSettings effective = settings == null ? PresenceHudSettings.ENABLED : settings;
+        return resolve(effective.iconPositionX(), effective.iconPositionY(), effective.iconSizePixels(), screenWidth, screenHeight);
+    }
+
+    public static PresenceHudLayout resolve(double configuredX, double configuredY, double configuredSize, int screenWidth, int screenHeight) {
         int width = Math.max(1, screenWidth);
         int height = Math.max(1, screenHeight);
-        float size = (float) clamp(effective.iconSizePixels(), PresenceHudSettings.MIN_ICON_SIZE_PIXELS,
+        float size = (float) clamp(configuredSize, PresenceHudSettings.MIN_ICON_SIZE_PIXELS,
                 PresenceHudSettings.MAX_ICON_SIZE_PIXELS, PresenceHudSettings.DEFAULT_ICON_SIZE_PIXELS);
-        double x = clamp01(effective.iconPositionX());
-        double configuredY = effective.iconPositionY();
+        double x = clamp01(configuredX);
         boolean defaultAnchor = configuredY < DEFAULT_ANCHOR_SENTINEL;
         double y = defaultAnchor ? DEFAULT_ANCHOR_SENTINEL : clamp01(configuredY);
         float centerX = clamp((float) (x * width), size / 2.0F, width - size / 2.0F);

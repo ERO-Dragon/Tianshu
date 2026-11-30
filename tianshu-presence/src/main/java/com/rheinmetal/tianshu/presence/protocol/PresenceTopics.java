@@ -10,6 +10,8 @@ package com.rheinmetal.tianshu.presence.protocol;
  */
 public final class PresenceTopics {
 
+    public static final String REPLY = "PRESENCE.REPLY";
+
     /** Product activity reported by every module that wants the HUD to show it. */
     public static final String ACTIVITY = "PRESENCE.ACTIVITY";
     /** The claim-relevant interaction summary presence pushes when it changes. */

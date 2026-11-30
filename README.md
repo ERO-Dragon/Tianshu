@@ -44,7 +44,7 @@ Presence reads the current world and turns it into platform-neutral facts: playe
 
 ## Display settings
 
-The settings page lives under *Tianshu console · Presence* and persists to `config/Tianshu/module/module.presence.properties`. Toggle the HUD and animated icon, switch icon styles, resize the icon, and drag the anchor with the position editor.
+The settings page lives under *Tianshu console · Presence* and persists to `config/Tianshu/module/module.presence.properties`. Toggle the HUD and animated icon, switch icon styles, resize the icon, and move the icon and dialogue area in the position editor. Drag an edge or corner to resize either element. The icon stays square.
 
 ## License and credits
 

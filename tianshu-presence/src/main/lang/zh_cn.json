@@ -1,4 +1,10 @@
 {
+"tianshu.gui.presence.section.reply": "消息区域",
+"tianshu.gui.presence.option.reply_enabled": "显示消息区域",
+  "tianshu.gui.presence.option.reply_size": "气泡大小（%）",
+  "tianshu.gui.presence.option.reply_font": "字号（%）",
+  "tianshu.gui.presence.option.reply_opacity": "底板不透明度（%）",
+  "tianshu.gui.presence.option.reply_hold": "停留时间（秒）",
 "tianshu.gui.presence.title": "【映迹】HUD设置",
 "tianshu.gui.presence.description": "控制游戏 HUD 中展示的模块状态和显示元素",
 "tianshu.gui.presence.section.hud_elements": "HUD 元素",
@@ -7,7 +13,6 @@
 "tianshu.gui.presence.option.hud_enabled": "启用映迹 HUD",
 "tianshu.gui.presence.option.icon": "显示动态图标",
 "tianshu.gui.presence.section.icon_style": "动态图标样式",
-"tianshu.gui.presence.option.icon_size": "图标大小",
 "tianshu.gui.presence.option.visual_preset": "图标款式",
 "tianshu.gui.presence.section.position_editor": "位置编辑",
 "tianshu.gui.presence.action.edit_position": "打开位置编辑器",
