@@ -6,7 +6,7 @@ package com.rheinmetal.tianshu.api.client.host.hud;
  * <p>A feature decides <em>what</em> the player sees; the platform decides how pixels are produced. This interface is
  * the whole of that contract: it carries no game types (no graphics object, font, pose stack or resource location), so
  * a feature that ships for every loader and every version can compose a HUD, and the platform can change its renderer
- * without touching the feature.</p>
+ * without touching the feature. Hosts supporting scaled text also implement {@link ScalableTextSurface}.</p>
  *
  * <p>Coordinates are GUI-scaled pixels. Every method may be called many times per frame; implementations must not
  * allocate per call beyond what the shape itself requires. The platform owns every piece of render state (blend,

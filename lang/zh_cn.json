@@ -1,4 +1,7 @@
 {
+  "tianshu.dimension.minecraft.overworld": "主世界",
+  "tianshu.dimension.minecraft.the_nether": "下界",
+  "tianshu.dimension.minecraft.the_end": "末地",
   "tianshu.body.autonomy.denied": "服务器设置的 NPC 档位不允许此动作。",
   "tianshu.body.controller.required": "需要指定身体和控制者。",
   "tianshu.body.controller.mismatch": "该 NPC 属于其他模组。",

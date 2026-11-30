@@ -1,4 +1,7 @@
 {
+  "tianshu.dimension.minecraft.overworld": "Overworld",
+  "tianshu.dimension.minecraft.the_nether": "Nether",
+  "tianshu.dimension.minecraft.the_end": "End",
   "tianshu.body.autonomy.denied": "The server NPC tier does not allow this action.",
   "tianshu.body.controller.required": "A body and controller are required.",
   "tianshu.body.controller.mismatch": "This NPC belongs to another mod.",
