@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.neoforge.event;
 
-import com.rheinmetal.tianshu.protocol.payload.WorldEventPayload;
+import com.rheinmetal.tianshu.mc.event.ClientWorldFacts;
+import net.minecraft.client.Minecraft;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
@@ -10,7 +11,6 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import com.rheinmetal.tianshu.mc.event.WorldEventHooks;
 
 /**
  * Turns "a boss bar appeared on screen" into a world event.
@@ -43,13 +43,8 @@ public final class NeoForgeBossEventWatch {
         if (id == null || !REPORTED.add(id)) {
             return;
         }
-        WorldEventHooks.publish(new WorldEventPayload(
-                WorldEventTypes.EVENT_BOSS_ENGAGE,
-                "",
-                "",
-                Map.of(WorldEventTypes.VALUE_ENTITY_NAME, event.getBossEvent().getName().getString()),
-                System.currentTimeMillis()
-        ));
+        ClientWorldFacts.publish(Minecraft.getInstance(), WorldEventTypes.EVENT_BOSS_ENGAGE,
+                Map.of(WorldEventTypes.VALUE_ENTITY_NAME, event.getBossEvent().getName().getString()));
     }
 
     /** Drops the reported ids: a new world must be able to report the same boss again. */

@@ -70,7 +70,7 @@ final class ClientConfigBoundaryTest {
 
         String presence = read(PRESENCE_CONFIG);
         assertTrue(presence.contains("\"hud.enabled\""));
-        assertTrue(presence.contains("\"hud.status_text.enabled\""));
+        assertFalse(presence.contains("\"hud.status_text.enabled\""));
         assertTrue(presence.contains("\"hud.icon.enabled\""));
         assertTrue(presence.contains("\"hud.icon.size\""));
         assertTrue(presence.contains("\"hud.icon.preset\""));

@@ -85,7 +85,7 @@ public final class HudLayerHost implements HudHost {
                 minecraft.getWindow().getGuiScaledWidth(),
                 minecraft.getWindow().getGuiScaledHeight()
         );
-        surface.bind(graphics, minecraft.font, frame);
+        surface.bind(graphics, minecraft.font, frame, minecraft.getWindow().getGuiScale());
         for (HudLayer layer : active) {
             try {
                 layer.render(frame, surface);

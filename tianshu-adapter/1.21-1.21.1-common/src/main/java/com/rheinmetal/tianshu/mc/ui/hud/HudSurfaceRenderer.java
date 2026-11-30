@@ -11,6 +11,7 @@ import com.mojang.math.Axis;
 import com.rheinmetal.tianshu.api.client.host.hud.HudFrameContext;
 import com.rheinmetal.tianshu.api.client.host.hud.HudProgram;
 import com.rheinmetal.tianshu.api.client.host.hud.HudSurface;
+import com.rheinmetal.tianshu.api.client.host.hud.ScalableTextSurface;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -35,7 +36,7 @@ import java.util.Set;
  * <p>The instance is bound to one frame at a time and reused; nothing here may be retained by a caller. Text widths and
  * texture lookups are cached because both are per-frame questions with stable answers.</p>
  */
-public final class HudSurfaceRenderer implements HudSurface {
+public final class HudSurfaceRenderer implements ScalableTextSurface {
     /**
      * Measured widths are keyed by the text itself, so a HUD layer that renders changing text (coordinates,
      * timers, counters) would otherwise grow this map for the whole session. The cap is far above what a
@@ -43,9 +44,9 @@ public final class HudSurfaceRenderer implements HudSurface {
      */
     private static final int TEXT_WIDTH_CACHE_CAPACITY = 256;
 
-    private final Map<String, Integer> textWidths = new LinkedHashMap<>(TEXT_WIDTH_CACHE_CAPACITY, 0.75F, true) {
+    private final Map<String, Float> textWidths = new LinkedHashMap<>(TEXT_WIDTH_CACHE_CAPACITY, 0.75F, true) {
         @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<String, Float> eldest) {
             return size() > TEXT_WIDTH_CACHE_CAPACITY;
         }
     };
@@ -57,20 +58,36 @@ public final class HudSurfaceRenderer implements HudSurface {
 
     private GuiGraphics graphics;
     private Font font;
+    private double guiScale;
+    private long textMetricsRevision;
     private HudFrameContext frame;
 
-    void bind(GuiGraphics graphics, Font font, HudFrameContext frame) {
+    void bind(GuiGraphics graphics, Font font, HudFrameContext frame, double guiScale) {
+        if (this.font != font || this.guiScale != guiScale) {
+            invalidateTextMetrics();
+        }
         this.graphics = graphics;
         this.font = font;
         this.frame = frame;
+        this.guiScale = guiScale;
     }
 
     /** Resource and language reloads change both caches' answers, so the platform clears them together. */
     void resetCaches() {
-        textWidths.clear();
+        invalidateTextMetrics();
         textures.clear();
         missingTextures.clear();
         unavailablePrograms.clear();
+    }
+
+    private void invalidateTextMetrics() {
+        textWidths.clear();
+        textMetricsRevision++;
+    }
+
+    @Override
+    public long textMetricsRevision() {
+        return textMetricsRevision;
     }
 
     @Override
@@ -85,14 +102,23 @@ public final class HudSurfaceRenderer implements HudSurface {
 
     @Override
     public int textWidth(String text) {
+        return (int) Math.ceil(measuredWidth(text));
+    }
+
+    @Override
+    public float textWidth(String text, float scale) {
+        return measuredWidth(text) * ScalableTextSurface.effectiveScale(scale);
+    }
+
+    private float measuredWidth(String text) {
         if (text == null || text.isEmpty() || font == null) {
             return 0;
         }
-        Integer cached = textWidths.get(text);
+        Float cached = textWidths.get(text);
         if (cached != null) {
             return cached;
         }
-        int width = font.width(text);
+        float width = font.getSplitter().stringWidth(text);
         textWidths.put(text, width);
         return width;
     }
@@ -119,10 +145,28 @@ public final class HudSurfaceRenderer implements HudSurface {
 
     @Override
     public void text(String text, float x, float y, int argb, boolean shadow) {
+        text(text, x, y, argb, shadow, 1.0F);
+    }
+
+    @Override
+    public void text(String text, float x, float y, int argb, boolean shadow, float scale) {
         if (graphics == null || font == null || text == null || text.isBlank()) {
             return;
         }
-        graphics.drawString(font, text, Math.round(x), Math.round(y), argb, shadow);
+        float factor = ScalableTextSurface.effectiveScale(scale);
+        if (factor == 1.0F) {
+            graphics.drawString(font, text, Math.round(x), Math.round(y), argb, shadow);
+            return;
+        }
+        var pose = graphics.pose();
+        pose.pushPose();
+        try {
+            pose.translate(x, y, 0.0F);
+            pose.scale(factor, factor, 1.0F);
+            graphics.drawString(font, text, 0, 0, argb, shadow);
+        } finally {
+            pose.popPose();
+        }
     }
 
     @Override

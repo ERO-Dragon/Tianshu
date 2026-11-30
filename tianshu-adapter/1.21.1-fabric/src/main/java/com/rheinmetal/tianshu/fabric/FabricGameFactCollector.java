@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.fabric;
 
+import com.rheinmetal.tianshu.mc.event.PlayerFoodConsumption;
 import com.rheinmetal.tianshu.mc.network.GameFact;
 import com.rheinmetal.tianshu.mc.network.GameFactBatch;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
@@ -70,22 +71,14 @@ public final class FabricGameFactCollector {
     /** Last vehicle seen per player: mount and dismount are state changes, not events in this loader's API. */
     private final Map<ServerPlayer, net.minecraft.world.entity.Entity> lastVehicles = new LinkedHashMap<>();
 
-    /** Sleeping and eating are read as transitions: this loader has no callback for either. */
+    /** Previous sleeping state per player. */
     private final Map<ServerPlayer, Boolean> sleepingOld = new LinkedHashMap<>();
-    private final Map<ServerPlayer, Boolean> eatingOld = new LinkedHashMap<>();
-
-    /**
-     * The food stack as it was while it was being eaten.
-     *
-     * <p>The completion clears {@code useItem} before this tick's sample reads it, so the stack has to be remembered at
-     * the moment eating starts; reading it at the transition reports air.</p>
-     */
-    private final Map<ServerPlayer, net.minecraft.world.item.ItemStack> eatingItem = new LinkedHashMap<>();
 
     /** Weather is world state; the transition is the fact, and the token names the new state. */
     private final Map<net.minecraft.server.level.ServerLevel, String> weatherOld = new LinkedHashMap<>();
 
     public void register() {
+        PlayerFoodConsumption.bind((player, values) -> send(player, WorldEventTypes.EVENT_EAT_FOOD, values));
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (player instanceof ServerPlayer serverPlayer
                     && hand == net.minecraft.world.InteractionHand.MAIN_HAND) {
@@ -100,7 +93,7 @@ public final class FabricGameFactCollector {
             if (++inventoryTick % 4 == 0) {
                 publishPickups(server);
             }
-            publishSleepingAndEating(server);
+            publishSleeping(server);
             publishWeather(server);
             flush();
         });
@@ -114,34 +107,15 @@ public final class FabricGameFactCollector {
                         Map.of(WorldEventTypes.VALUE_DIMENSION, dimensionId(newPlayer.level()))));
     }
 
-    /** Lying down to sleep, and finishing a meal: both are state transitions in this loader. */
-    private void publishSleepingAndEating(MinecraftServer server) {
+    /** Publishes the transition into sleep. */
+    private void publishSleeping(MinecraftServer server) {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             boolean sleeping = player.isSleeping();
             Boolean wasSleeping = sleepingOld.put(player, sleeping);
             if (wasSleeping != null && !wasSleeping && sleeping) {
                 send(player, WorldEventTypes.EVENT_SLEEP, Map.of());
             }
-            boolean eating = player.isUsingItem()
-                    && player.getUseItem().get(net.minecraft.core.component.DataComponents.FOOD) != null;
-            Boolean wasEating = eatingOld.put(player, eating);
-            if (eating) {
-                // Remember the stack while it is still in hand; the completion clears it before the next sample.
-                eatingItem.put(player, player.getUseItem().copy());
-                continue;
-            }
-            if (wasEating == null || !wasEating) {
-                eatingItem.remove(player);
-                continue;
-            }
-            send(player, WorldEventTypes.EVENT_EAT_FOOD, itemValues(eatenStack(player)));
         }
-    }
-
-    /** The stack that was being eaten; falls back to the held stack if the transition was missed. */
-    private net.minecraft.world.item.ItemStack eatenStack(ServerPlayer player) {
-        net.minecraft.world.item.ItemStack remembered = eatingItem.remove(player);
-        return remembered == null || remembered.isEmpty() ? player.getUseItem().copy() : remembered;
     }
 
     /** Weather changes once per world, not per player; each player in that world gets the line. */
@@ -222,8 +196,6 @@ public final class FabricGameFactCollector {
         // The per-player transition memories belong to that player alone; keeping them would carry a stale
         // "was sleeping / was eating / held this stack" into the next session of the same account.
         sleepingOld.remove(leaving);
-        eatingOld.remove(leaving);
-        eatingItem.remove(leaving);
         lastVehicles.remove(leaving);
         lastInventory.remove(leaving);
         pendingPlacements.remove(leaving);
@@ -311,14 +283,6 @@ public final class FabricGameFactCollector {
         }
     }
 
-    /** The two values every item-shaped fact carries, built the same way as the NeoForge collector's. */
-    private static Map<String, String> itemValues(net.minecraft.world.item.ItemStack stack) {
-        Map<String, String> values = new HashMap<>();
-        values.put(WorldEventTypes.VALUE_ITEM_ID,
-                net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
-        values.put(WorldEventTypes.VALUE_ITEM_NAME, stack.getHoverName().getString());
-        return values;
-    }
     private static Map<String, String> entityValues(net.minecraft.world.entity.Entity entity) {
         Map<String, String> values = new HashMap<>();
         values.put(WorldEventTypes.VALUE_ENTITY_NAME, entity.getName().getString());
