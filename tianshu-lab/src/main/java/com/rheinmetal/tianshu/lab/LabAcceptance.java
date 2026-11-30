@@ -6,6 +6,9 @@ import com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink;
+import com.rheinmetal.tianshu.lab.acceptance.AcceptanceEnvironment;
+import com.rheinmetal.tianshu.lab.acceptance.PresenceAcceptanceCase;
+import com.rheinmetal.tianshu.client.host.game.GameScreenKind;
 import com.rheinmetal.tianshu.lab.acceptance.AcceptanceOutcome;
 import com.rheinmetal.tianshu.lab.acceptance.AcceptanceReport;
 import com.rheinmetal.tianshu.lab.acceptance.AcceptanceRunner;
@@ -56,6 +59,14 @@ public final class LabAcceptance {
      * six seconds: the budget case waits out its full five-second deadline, and that wait is the point of the case.</p>
      */
     public void run() {
+        if ("reply-demo".equalsIgnoreCase(System.getProperty("tianshu.lab.acceptance", ""))) {
+            PresenceAcceptanceCase.setReplyDemoEnabled(true);
+            return;
+        }
+        if ("reply-bubbles".equalsIgnoreCase(System.getProperty("tianshu.lab.acceptance", ""))) {
+            runReplies();
+            return;
+        }
         if (!running.compareAndSet(false, true)) {
             return;
         }
@@ -73,6 +84,47 @@ public final class LabAcceptance {
             publish(result, written);
         } finally {
             running.set(false);
+        }
+    }
+
+    /** A standalone run uses the same registered case and waits for an unobstructed game HUD. */
+    public void runReplies() {
+        if (!running.compareAndSet(false, true)) return;
+        var test = PresenceAcceptanceCase.REPLY;
+        try {
+            report = test.label("reply_wait");
+            var session = AcceptanceEnvironment.host();
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(90);
+            while (session != null && session == AcceptanceEnvironment.host() && System.nanoTime() < deadline) {
+                boolean ready = Boolean.TRUE.equals(AcceptanceEnvironment.readGame(game ->
+                        !game.playerId().isBlank() && game.captureInteraction().screenKind() == GameScreenKind.NONE));
+                if (ready) {
+                    var outcome = AcceptanceRunner.standard().runOne(test.id());
+                    finishReplies(outcome);
+                    return;
+                }
+                Thread.sleep(200);
+            }
+            finishReplies(test.skip("reply_wait"));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            finishReplies(test.skip("reply_interrupted"));
+        } catch (RuntimeException failure) {
+            finishReplies(AcceptanceOutcome.fail(test.id(), test.title(), failure.toString()));
+        } finally {
+            running.set(false);
+        }
+    }
+
+    private void finishReplies(AcceptanceOutcome outcome) {
+        report = outcome.id() + " " + outcome.status() + " " + outcome.detail();
+        LOGGER.log(System.Logger.Level.INFO, report);
+        Path path = Path.of(REPORT_DIRECTORY, "reply-bubbles-" + System.currentTimeMillis() + ".json");
+        try {
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, GSON.toJson(outcome), StandardCharsets.UTF_8);
+        } catch (IOException failure) {
+            LOGGER.log(System.Logger.Level.WARNING, "Could not write " + path, failure);
         }
     }
 

@@ -9,11 +9,12 @@ import java.util.Locale;
 /** The suite can list these cases even in an installation without the optional Presence jar. */
 public enum PresenceAcceptanceCase implements AcceptanceCase {
     QUERY("ACC-PRS-1"), ACTIVITY("ACC-PRS-2"), INTERACTION("ACC-PRS-3"),
-    WORLD("ACC-PRS-4"), PARTNER("ACC-PRS-5");
+    WORLD("ACC-PRS-4"), PARTNER("ACC-PRS-5"), REPLY("ACC-PRS-6");
 
-    @FunctionalInterface
     public interface Probe {
         AcceptanceOutcome check(PresenceAcceptanceCase test, String player) throws Exception;
+        boolean replyDemoEnabled();
+        void setReplyDemoEnabled(boolean enabled);
     }
 
     private record Session(ClientTextProvider texts, Probe probe) {}
@@ -24,8 +25,21 @@ public enum PresenceAcceptanceCase implements AcceptanceCase {
         this.id = id;
     }
 
-    public static void bind(ClientTextProvider texts, Probe probe) {
+    public static synchronized void bind(ClientTextProvider texts, Probe probe) {
+        if (session.probe() != null) session.probe().setReplyDemoEnabled(false);
         session = new Session(texts, probe);
+    }
+
+    public static boolean available() {
+        return session.probe() != null;
+    }
+
+    public static synchronized boolean replyDemoEnabled() {
+        return session.probe() != null && session.probe().replyDemoEnabled();
+    }
+
+    public static synchronized void setReplyDemoEnabled(boolean enabled) {
+        if (session.probe() != null) session.probe().setReplyDemoEnabled(enabled);
     }
 
     @Override

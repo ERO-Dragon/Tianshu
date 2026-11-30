@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.lab.acceptance.AcceptanceOutcome;
 import com.rheinmetal.tianshu.lab.acceptance.PresenceAcceptanceCase;
 import com.rheinmetal.tianshu.lab.bridge.intake.LabDialogueProbe;
 import com.rheinmetal.tianshu.lab.LabParticipants;
+import com.rheinmetal.tianshu.presence.PresenceReplyPublisher;
 import com.rheinmetal.tianshu.presence.PresenceActivityPublisher;
 import com.rheinmetal.tianshu.presence.PresenceProtocolAdapter;
 import com.rheinmetal.tianshu.presence.payload.*;
@@ -37,12 +38,20 @@ public final class LabPresenceProbe extends AbstractProtocolAdapter implements P
     private static final String SOURCE = LabProtocolAdapter.MODULE_ID;
     private static final long TIMEOUT_MS = 5_000;
     private final PresenceActivityPublisher publisher;
+    private final PresenceReplyPublisher replyPublisher;
+    private final LabReplyDemo demo;
     private volatile PresenceInteractionContextPayload interaction;
     private volatile Consumer<TianshuEnvelope> observer;
 
     public LabPresenceProbe(ModuleRuntimeAccess runtime) {
         super(SOURCE, SOURCE, runtime, AdapterDefaults.standard());
         publisher = new PresenceActivityPublisher(runtime, SOURCE);
+        replyPublisher = new PresenceReplyPublisher(runtime, SOURCE);
+        demo = new LabReplyDemo(replyPublisher, PresenceAcceptanceCase.REPLY::label, () -> {
+            var game = AcceptanceEnvironment.gameContext();
+            return game != null && game.captureInteraction().screenKind() == GameScreenKind.NONE;
+        });
+        observe(PresenceTopics.REPLY, PresencePayloadTypes.REPLY, PresenceReplyPayload.class);
         observe(PresenceTopics.ACTIVITY, PresencePayloadTypes.ACTIVITY, PresenceActivityPayload.class);
         observe(PresenceTopics.PARTNER, PresencePayloadTypes.PARTNER, PresencePartnerPayload.class);
         observe(PresenceTopics.WORLD_EVENT, PayloadType.CUSTOM, PresenceWorldEventPayload.class);
@@ -66,6 +75,16 @@ public final class LabPresenceProbe extends AbstractProtocolAdapter implements P
     }
 
     @Override
+    public boolean replyDemoEnabled() {
+        return demo.enabled();
+    }
+
+    @Override
+    public void setReplyDemoEnabled(boolean enabled) {
+        demo.setEnabled(enabled);
+    }
+
+    @Override
     public synchronized AcceptanceOutcome check(PresenceAcceptanceCase test, String player) throws Exception {
         try {
             return switch (test) {
@@ -74,6 +93,7 @@ public final class LabPresenceProbe extends AbstractProtocolAdapter implements P
                 case ACTIVITY -> activities(test);
                 case WORLD -> world(test);
                 case PARTNER -> partner(test);
+                case REPLY -> replies(test);
             };
         } finally {
             observer = null;
@@ -221,6 +241,59 @@ public final class LabPresenceProbe extends AbstractProtocolAdapter implements P
                     && ended.ttlMillis() == 0, ended.toString());
         }
         return test.pass(PresenceTopics.ACTIVITY);
+    }
+
+    private AcceptanceOutcome replies(PresenceAcceptanceCase test) throws Exception {
+        // Lab observes the wire too. Its own subscription alone must never qualify as a receiver.
+        require(runtime().topicSubscriberCount(PresenceTopics.REPLY) >= 2, PresenceTopics.REPLY);
+        String turn = UUID.randomUUID().toString();
+        var events = watch(e -> SOURCE.equals(e.header().sourceId())
+                && e.payload() instanceof PresenceReplyPayload r && turn.equals(r.message().turnId()));
+        long now = System.currentTimeMillis();
+        var player = new PresenceReplyPayload.Message(turn, "player", PresenceReplyPayload.Role.PLAYER,
+                test.label("reply_player"), "", now);
+        var partner = new PresenceReplyPayload.Message(turn, "partner", PresenceReplyPayload.Role.PARTNER,
+                test.label("reply_long_name"), "minecraft:textures/item/spyglass.png", now);
+        String question = test.label("reply_question");
+        replyPublisher.publish(new PresenceReplyPayload(player, 0, PresenceReplyPayload.Phase.COMPLETE, question));
+        expectReply(events, player, 0, PresenceReplyPayload.Phase.COMPLETE, question);
+
+        String body = test.label("reply_body");
+        long sequence = 0;
+        try (var stream = replyPublisher.stream(partner)) {
+            for (int start = 0; start < body.length();) {
+                int end = start;
+                for (int i = 0; i < 4 && end < body.length(); i++) {
+                    end += Character.charCount(body.codePointAt(end));
+                }
+                String chunk = body.substring(start, end);
+                stream.append(chunk);
+                expectReply(events, partner, ++sequence, PresenceReplyPayload.Phase.APPEND, chunk);
+                start = end;
+                Thread.sleep(120);
+            }
+            stream.complete(body);
+        }
+        expectReply(events, partner, ++sequence, PresenceReplyPayload.Phase.COMPLETE, body);
+        // A second identity proves cancellation cannot close the completed message from the same turn.
+        var interrupted = new PresenceReplyPayload.Message(turn, "cancel", PresenceReplyPayload.Role.PARTNER,
+                test.label("reply_cancel_name"), "", now);
+        String partial = test.label("reply_partial");
+        try (var stream = replyPublisher.stream(interrupted)) {
+            stream.append(partial);
+            expectReply(events, interrupted, 1, PresenceReplyPayload.Phase.APPEND, partial);
+            Thread.sleep(1100);
+        }
+        expectReply(events, interrupted, 2, PresenceReplyPayload.Phase.CANCEL, "");
+        return test.pass("source=" + SOURCE + ", turn=" + turn + ", chunks=" + (sequence - 1)
+                + ", PLAYER/COMPLETE, PARTNER/APPEND+COMPLETE, PARTNER/APPEND+CANCEL");
+    }
+
+    private static void expectReply(ArrayBlockingQueue<TianshuEnvelope> events, PresenceReplyPayload.Message message,
+                                    long sequence, PresenceReplyPayload.Phase phase, String text) throws Exception {
+        var actual = (PresenceReplyPayload) take(events, message.messageId() + "/" + phase).payload();
+        require(actual.message().equals(message) && actual.sequence() == sequence
+                && actual.phase() == phase && actual.text().equals(text), actual.toString());
     }
 
     private AcceptanceOutcome world(PresenceAcceptanceCase test) throws Exception {

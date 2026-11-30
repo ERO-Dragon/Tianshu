@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.lab.LabModuleControl;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
@@ -47,6 +48,7 @@ public final class LabDialogueProbe {
     private final Deque<Event> sessions = new ArrayDeque<>();
     private long repairsSeen;
     private long sessionsSeen;
+    private Long lastInjectedNanos;
     private boolean subscribeAttempted;
     private boolean subscribed;
     private String subscribeFailure = "";
@@ -119,9 +121,22 @@ public final class LabDialogueProbe {
     }
 
     /** Feeds one utterance through Intake's debug injection, i.e. through repair and arbitration. */
-    public boolean inject(String text) {
+    public synchronized boolean inject(String text) {
         Optional<AsrModuleRuntimeControl> bound = injection.get();
-        return bound.isPresent() && bound.get().injectRecognizedText(text);
+        if (bound.isEmpty()) return false;
+        // A synthetic utterance fans out into several lifecycle events. Give successive utterances
+        // distinct rate windows so a functional case does not inadvertently run a burst-load test.
+        if (lastInjectedNanos != null) {
+            long remaining = TimeUnit.SECONDS.toNanos(1) - (System.nanoTime() - lastInjectedNanos);
+            try {
+                TimeUnit.NANOSECONDS.sleep(remaining);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        lastInjectedNanos = System.nanoTime();
+        return bound.get().injectRecognizedText(text);
     }
 
     /** Waits for the first repair published after {@code mark} that matches; empty on timeout. */

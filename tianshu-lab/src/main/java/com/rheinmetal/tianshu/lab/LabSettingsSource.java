@@ -12,6 +12,8 @@ import com.rheinmetal.tianshu.client.settings.session.SettingsSaveResult;
 import com.rheinmetal.tianshu.client.settings.session.SettingsValidationResult;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueHoldTier;
 
+import com.rheinmetal.tianshu.lab.acceptance.PresenceAcceptanceCase;
+
 import java.util.List;
 import java.util.Locale;
 
@@ -58,6 +60,8 @@ public final class LabSettingsSource implements TianshuSettingsRegistrySource {
                         .select("lab.hold_tier", lab("option.hold_tier"), List.of(DialogueHoldTier.values()),
                                 module::holdTier, LabSettingsSource::holdTierLabel, module::setHoldTier, module::debugEnabled))
                 .toggles("lab.behaviour", lab("section.behaviour"), module::debugEnabled, module::debugEnabled, group -> group
+                        .toggle("lab.reply_demo", lab("action.reply_demo"), PresenceAcceptanceCase::replyDemoEnabled,
+                                PresenceAcceptanceCase::setReplyDemoEnabled, PresenceAcceptanceCase::available)
                         .toggle("lab.auto_release", lab("option.auto_release"),
                                 module::autoRelease, module::setAutoRelease, module::debugEnabled))
                 .options("lab.tool", lab("section.tool"), module::debugEnabled, module::debugEnabled, options -> options
@@ -81,6 +85,11 @@ public final class LabSettingsSource implements TianshuSettingsRegistrySource {
                                     worker.setDaemon(true);
                                     worker.start();
                                 }, () -> true)
+                        .button("lab.reply_bubbles", lab("action.reply_bubbles"), () -> {
+                            Thread worker = new Thread(acceptance::runReplies, "tianshu-lab-reply-bubbles");
+                            worker.setDaemon(true);
+                            worker.start();
+                        }, () -> true)
                         .button("lab.acceptance", lab("action.acceptance"), SettingsButtonStyle.PRIMARY,
                                 () -> {
                                     Thread worker = new Thread(acceptance::run, "tianshu-lab-acceptance");

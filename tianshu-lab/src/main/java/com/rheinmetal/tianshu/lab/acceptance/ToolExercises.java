@@ -160,6 +160,7 @@ final class ToolExercises {
         private final String mineBlockId;
         private final boolean mineSoft;
         private final String carriedItem;
+        private final String secondPlacementItem;
         private final String groundId;
         private final boolean secondHole;
         /** Furnace and chest the container and machine examples work with, once a session can place them. */
@@ -186,6 +187,7 @@ final class ToolExercises {
             this.secondHoleY = second == null ? 0 : second.y();
             this.secondHoleZ = second == null ? 0 : second.z();
             this.secondHole = second != null;
+            this.secondPlacementItem = second == null ? null : SELF_DROPPING.get(second.id());
             this.mineX = mine.x();
             this.mineY = mine.y();
             this.mineZ = mine.z();
@@ -689,17 +691,19 @@ final class ToolExercises {
 
         examples.put(tool("entity.place"), onServer("puts a carried block back into the world", false,
                 (stage, caller, side) -> {
-                    if (stage.carriedItem() == null) {
-                        throw new NotApplicable("the ground here is " + stage.groundId() + ", so the body carries nothing to place");
-                    }
                     if (!stage.hasSecondHole()) {
                         throw new NotApplicable("the ground here is " + stage.groundId()
                                 + ", and the body only found one hole to fill");
                     }
+                    // The first placement can consume the only item of its kind. The second hole
+                    // has its own drop, which may be a different block on mixed ground.
+                    if (!holds(Stage.bodyInventory(stage.bodyId(), caller), stage.secondPlacementItem)) {
+                        throw new NotApplicable("the second hole's drop is unavailable: " + stage.secondPlacementItem);
+                    }
                     JsonObject placed = call(tool("entity.place"),
                             // Aimed at the support below the hole with face up, because that is what a placement
                             // means: the block lands on the face it was aimed at, not on the position clicked.
-                            args("body", stage.bodyId(), "item", stage.carriedItem(), "x", stage.secondHoleX(),
+                            args("body", stage.bodyId(), "item", stage.secondPlacementItem, "x", stage.secondHoleX(),
                                     "y", stage.secondHoleY() - 1, "z", stage.secondHoleZ(), "face", "up"),
                             caller, side);
                     require(outcome(placed).equals("DONE") || okOf(placed),
@@ -710,8 +714,8 @@ final class ToolExercises {
                     settle();
                     String after = bodyBlockAt(stage.bodyId(), stage.secondHoleX(), stage.secondHoleY(), stage.secondHoleZ(),
                             ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.FULL));
-                    require(stage.carriedItem().equals(after),
-                            "the placed block reads back as " + after + " instead of " + stage.carriedItem());
+                    require(stage.secondPlacementItem.equals(after),
+                            "the placed block reads back as " + after + " instead of " + stage.secondPlacementItem);
 
                 }));
 
