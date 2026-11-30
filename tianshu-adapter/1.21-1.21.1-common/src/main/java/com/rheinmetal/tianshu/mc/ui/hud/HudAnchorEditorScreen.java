@@ -1,7 +1,11 @@
 package com.rheinmetal.tianshu.mc.ui.hud;
 
-import com.rheinmetal.tianshu.api.client.host.hud.HudAnchorPoint;
 import com.rheinmetal.tianshu.api.client.host.hud.HudAnchorView;
+import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor;
+import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor.Bounds;
+import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor.Element;
+import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor.Limits;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Renderable;
@@ -9,45 +13,37 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-import java.util.Objects;
+import java.util.List;
 
-/**
- * Full-screen, reversible editor for a normalized HUD anchor position.
- *
- * <p>It previews through the feature's own {@link HudAnchorView}, so the icon is resolved by the same layout the real
- * HUD uses and the preview cannot disagree with the element: dragging to a place the layout would clamp shows the
- * clamped result here too. The saved coordinate stays normalized, and the "not moved yet" case keeps the feature's
- * default anchor instead of freezing today's pixel position.</p>
- *
- * <p>It belongs to the platform because it is a screen, and a screen is platform UI: widgets, mouse capture, focus and
- * the transparent canvas are all game concerns. What the anchor means is the feature's.</p>
- */
+/** A single translucent overlay on the world. Each feature owns its draft and its layout. */
 public final class HudAnchorEditorScreen extends Screen {
-    private static final int ICON_HIT_PADDING = 8;
-    private static final int GRID_COLOR = 0x553F6470;
-    private static final int CANVAS_COLOR = 0x660B1115;
-    private static final int ICON_COLOR = 0xFF7DEBFF;
+    public static final HudLayoutEditor EDITOR = new HudLayoutEditor() {
+        @Override
+        public void openLayout(List<Element> elements) {
+            Minecraft client = Minecraft.getInstance();
+            client.setScreen(new HudAnchorEditorScreen(client.screen, elements));
+        }
+
+        @Override
+        public void open(HudAnchorView view) {
+            openLayout(List.of(new Anchor(view)));
+        }
+    };
 
     private final Screen parent;
-    private final HudAnchorView view;
-    private final boolean initialDefaultAnchor;
-    private double positionX;
-    private double positionY;
-    private boolean dragging;
-    private boolean positionChanged;
+    private final List<Element> elements;
+    private Element selected;
+    private HudDrag drag;
 
-    public HudAnchorEditorScreen(Screen parent, HudAnchorView view) {
+    private HudAnchorEditorScreen(Screen parent, List<Element> elements) {
         super(Component.translatable("tianshu.gui.hud.anchor_editor.title"));
         this.parent = parent;
-        this.view = Objects.requireNonNull(view, "view");
-        this.positionX = clamp(view.normalizedX(), 0.5D);
-        double configuredY = view.normalizedY();
-        this.initialDefaultAnchor = configuredY < 0.0D;
-        this.positionY = initialDefaultAnchor ? -1.0D : clamp(configuredY, 0.5D);
+        this.elements = List.copyOf(elements);
     }
 
     @Override
     protected void init() {
+        drag = null;
         int buttonWidth = 92;
         int buttonHeight = 20;
         int gap = 8;
@@ -60,117 +56,104 @@ public final class HudAnchorEditorScreen extends Screen {
         addRenderableWidget(Button.builder(
                 Component.translatable("tianshu.gui.settings.action.save"),
                 button -> {
-                    view.apply(positionX, savedPositionY());
-                    returnToParent();
+                    elements.forEach(Element::apply);
+                    onClose();
                 }
         ).pos(left + buttonWidth + gap, top).size(buttonWidth, buttonHeight).build());
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        renderTransparentBackground(graphics);
-        graphics.fill(0, 0, width, height, CANVAS_COLOR);
-        drawGrid(graphics);
+        graphics.fill(0, 0, width, height, 0x30000000);
+        for (Element element : elements) {
+            Bounds box = element.resolve(width, height);
+            int x = (int) Math.round(box.left());
+            int y = (int) Math.round(box.top());
+            int w = (int) Math.round(box.right()) - x;
+            int h = (int) Math.round(box.bottom()) - y;
+            int color = element == selected ? 0xFFFFFFFF : 0xFF89D9E8;
+            graphics.fill(x, y, x + w, y + h, 0x2851B4C4);
+            graphics.renderOutline(x, y, w, h, color);
+            if (element.resizable()) drawHandles(graphics, x, y, w, h, color);
+            graphics.drawString(font, Component.translatable(element.labelKey()), x, Math.max(0, y - font.lineHeight - 2), color);
+        }
         graphics.drawCenteredString(font, title, width / 2, 8, 0xFFFFFFFF);
-        graphics.drawCenteredString(font,
-                Component.translatable("tianshu.gui.hud.anchor_editor.description"),
-                width / 2, 22, 0xFFB9D5DE);
-
-        HudAnchorPoint anchor = anchor();
-        int halfSize = Math.max(1, Math.round(anchor.sizePixels() / 2.0F));
-        int iconX = Math.round(anchor.centreX());
-        int iconY = Math.round(anchor.centreY());
-        graphics.fill(iconX - halfSize, iconY - halfSize, iconX + halfSize + 1, iconY + halfSize + 1, ICON_COLOR);
-        graphics.renderOutline(iconX - halfSize - 2, iconY - halfSize - 2, halfSize * 2 + 5, halfSize * 2 + 5, 0xFFFFFFFF);
+        graphics.drawCenteredString(font, Component.translatable("tianshu.gui.hud.anchor_editor.description"),
+                width / 2, 22, 0xFFE1EDF0);
         for (GuiEventListener child : children()) {
-            if (child instanceof Renderable renderable) {
-                renderable.render(graphics, mouseX, mouseY, partialTick);
+            if (child instanceof Renderable renderable) renderable.render(graphics, mouseX, mouseY, partialTick);
+        }
+    }
+
+    private static void drawHandles(GuiGraphics graphics, int x, int y, int w, int h, int color) {
+        for (int column = 0; column < 3; column++) {
+            for (int row = 0; row < 3; row++) {
+                if (row == 1 && column == 1) continue;
+                int hx = x + (w - 1) * column / 2;
+                int hy = y + (h - 1) * row / 2;
+                graphics.fill(hx - 1, hy - 1, hx + 2, hy + 2, color);
             }
         }
     }
 
     @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (super.mouseClicked(mouseX, mouseY, button)) {
-            return true;
-        }
-        if (button == 0 && isNearIcon(mouseX, mouseY)) {
-            dragging = true;
-            updatePosition(mouseX, mouseY);
-            return true;
+    public boolean mouseClicked(double x, double y, int button) {
+        if (super.mouseClicked(x, y, button)) return true;
+        if (button != 0) return false;
+        for (Element element : elements.reversed()) {
+            drag = HudDrag.hit(element.resolve(width, height), x, y, element.resizable());
+            if (drag != null) {
+                selected = element;
+                return true;
+            }
         }
         return false;
     }
 
     @Override
-    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        if (dragging && button == 0) {
-            updatePosition(mouseX, mouseY);
-            return true;
-        }
-        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (button != 0 || drag == null) return super.mouseDragged(x, y, button, dx, dy);
+        Bounds next = drag.at(x, y, selected.limits(width, height), width, height);
+        if (!next.equals(selected.resolve(width, height))) selected.update(next, width, height);
+        return true;
     }
 
     @Override
-    public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        if (button == 0 && dragging) {
-            dragging = false;
-            updatePosition(mouseX, mouseY);
-            return true;
-        }
-        return super.mouseReleased(mouseX, mouseY, button);
+    public boolean mouseReleased(double x, double y, int button) {
+        if (button != 0 || drag == null) return super.mouseReleased(x, y, button);
+        mouseDragged(x, y, button, 0, 0);
+        drag = null;
+        return true;
     }
 
     @Override
     public void onClose() {
-        returnToParent();
-    }
-
-    private void drawGrid(GuiGraphics graphics) {
-        for (int column = 1; column < 4; column++) {
-            int x = width * column / 4;
-            graphics.fill(x, 36, x + 1, height - 44, GRID_COLOR);
-        }
-        for (int row = 1; row < 4; row++) {
-            int y = 36 + (height - 80) * row / 4;
-            graphics.fill(0, y, width, y + 1, GRID_COLOR);
-        }
-    }
-
-    /** Exactly what the HUD would draw for the draft position: the feature's resolver, the feature's clamping. */
-    private HudAnchorPoint anchor() {
-        return view.resolve(positionX, positionY, width, height);
-    }
-
-    private void updatePosition(double mouseX, double mouseY) {
-        positionX = clamp(mouseX / Math.max(1.0D, width), positionX);
-        positionY = clamp(mouseY / Math.max(1.0D, height), positionY);
-        positionChanged = true;
-    }
-
-    private boolean isNearIcon(double mouseX, double mouseY) {
-        HudAnchorPoint anchor = anchor();
-        double reach = anchor.sizePixels() / 2.0D + ICON_HIT_PADDING;
-        double dx = mouseX - anchor.centreX();
-        double dy = mouseY - anchor.centreY();
-        return dx * dx + dy * dy <= reach * reach;
-    }
-
-    private double savedPositionY() {
-        if (positionChanged || !initialDefaultAnchor) {
-            return clamp(positionY, 0.5D);
-        }
-        return -1.0D;
-    }
-
-    private void returnToParent() {
         minecraft.setScreen(parent);
     }
 
-    private static double clamp(Double value, double fallback) {
-        if (value == null || !Double.isFinite(value)) {
-            return fallback;
+    /** Existing position-only clients keep their own default-anchor convention. */
+    private static final class Anchor implements Element {
+        private final HudAnchorView view;
+        private double x, y;
+
+        Anchor(HudAnchorView view) {
+            this.view = view;
+            x = view.normalizedX();
+            y = view.normalizedY();
         }
-        return Math.max(0.0D, Math.min(1.0D, value));
+
+        public String labelKey() { return "tianshu.gui.hud.anchor_editor.anchor"; }
+        public boolean resizable() { return false; }
+        public Bounds resolve(int w, int h) {
+            var point = view.resolve(x, y, w, h);
+            double size = point.sizePixels();
+            return new Bounds(point.centreX() - size / 2, point.centreY() - size / 2, size, size);
+        }
+        public Limits limits(int w, int h) { return new Limits(0, w, 0, h, true); }
+        public void update(Bounds box, int w, int h) {
+            x = (box.left() + box.width() / 2) / w;
+            y = (box.top() + box.height() / 2) / h;
+        }
+        public void apply() { view.apply(x, y); }
     }
 }

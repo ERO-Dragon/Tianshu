@@ -185,10 +185,7 @@ public final class NeoForgeClientBootstrap {
             refreshNamedObjectSnapshot();
             GameTextProvider clientTexts = new GameTextProvider();
             // The HUD host is the platform half: it renders whatever layers are registered and knows none of them.
-            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter, view -> {
-                Minecraft minecraft = Minecraft.getInstance();
-                minecraft.setScreen(new HudAnchorEditorScreen(minecraft.screen, view));
-            });
+            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter, HudAnchorEditorScreen.EDITOR);
             this.hudHost = hudHost;
             // The game context port. A feature reads it; the platform only captures.
             var gameContextPort = new LiveGameContext(languageSnapshot, diagnosticRouter);

@@ -33,7 +33,9 @@ final class PresenceHudPresentationBoundaryTest {
     void anchorEditorUsesATransparentCanvasWithoutVanillaBlur() throws Exception {
         String source = read(ANCHOR_SCREEN);
 
-        assertTrue(source.contains("renderTransparentBackground(graphics)"));
+        assertTrue(source.contains("graphics.fill(0, 0, width, height,"));
+        assertFalse(source.contains("renderTransparentBackground("));
+        assertFalse(source.contains("drawGrid("));
         assertFalse(source.contains("renderBackground(graphics"));
     }
 

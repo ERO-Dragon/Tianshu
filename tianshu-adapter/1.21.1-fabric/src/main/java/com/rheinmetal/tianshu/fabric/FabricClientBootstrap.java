@@ -141,10 +141,7 @@ public final class FabricClientBootstrap {
             createNamedObjectDictionary();
             refreshNamedObjectSnapshot();
             GameTextProvider clientTexts = new GameTextProvider();
-            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter, view -> {
-                Minecraft minecraft = Minecraft.getInstance();
-                minecraft.setScreen(new HudAnchorEditorScreen(minecraft.screen, view));
-            });
+            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter, HudAnchorEditorScreen.EDITOR);
             this.hudHost = hudHost;
             LiveGameContext gameContextPort = new LiveGameContext(languageSnapshot, diagnosticRouter);
             TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.game.ClientGameContextPort.class,
