@@ -4,16 +4,15 @@ import com.rheinmetal.tianshu.api.capability.CapabilityAccess;
 import com.rheinmetal.tianshu.dubhe.DubheModule;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.rheinmetal.tianshu.api.agent.AgentSession;
 import com.rheinmetal.tianshu.api.capability.CapabilityCatalog;
 import com.rheinmetal.tianshu.api.capability.CapabilityId;
 import com.rheinmetal.tianshu.api.capability.CapabilityDescriptor;
 import com.rheinmetal.tianshu.api.capability.CapabilityKind;
-import com.rheinmetal.tianshu.api.capability.CapabilityExposure;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolId;
-import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillBudget;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillContext;
@@ -143,7 +142,7 @@ public final class DubheRelaySkill {
         if (id == null) {
             return failed("INVALID_TARGET", DubheActionFailure.TARGET_UNKNOWN, "");
         }
-        for (var descriptor : CapabilityExposure.exposed(effectiveCaller(), ToolSide.CLIENT)) {
+        for (var descriptor : AgentSession.client(effectiveCaller()).capabilities()) {
             if (!descriptor.id().equals(id.capabilityId())) {
                 continue;
             }
@@ -178,7 +177,7 @@ public final class DubheRelaySkill {
     private JsonObject listTargets() {
         com.google.gson.JsonArray targets = new com.google.gson.JsonArray();
         int count = 0;
-        for (var descriptor : CapabilityExposure.exposed(effectiveCaller(), ToolSide.CLIENT)) {
+        for (var descriptor : AgentSession.client(effectiveCaller()).capabilities()) {
             if (count >= 50) {
                 break;
             }

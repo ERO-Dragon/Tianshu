@@ -10,32 +10,6 @@
         "FREQUENT": "emphasis"
       }
     },
-    "tianshu:health_critical": {
-      "tier": "RARE",
-      "states": {
-        "RARE": "emphasis",
-        "NORMAL": "emphasis",
-        "FREQUENT": "emphasis"
-      }
-    },
-    "tianshu:health_change": {
-      "tier": "FREQUENT",
-      "states": {
-        "FREQUENT": "normal"
-      }
-    },
-    "tianshu:hunger_critical": {
-      "tier": "FREQUENT",
-      "states": {
-        "FREQUENT": "normal"
-      }
-    },
-    "tianshu:hunger_change": {
-      "tier": "FREQUENT",
-      "states": {
-        "FREQUENT": "weakened"
-      }
-    },
     "tianshu:damage_taken": {
       "tier": "NORMAL",
       "states": {
@@ -62,22 +36,6 @@
         "FREQUENT": "weakened"
       }
     },
-    "tianshu:on_fire": {
-      "tier": "RARE",
-      "states": {
-        "RARE": "emphasis",
-        "NORMAL": "emphasis",
-        "FREQUENT": "emphasis"
-      }
-    },
-    "tianshu:drowning": {
-      "tier": "RARE",
-      "states": {
-        "RARE": "emphasis",
-        "NORMAL": "emphasis",
-        "FREQUENT": "emphasis"
-      }
-    },
     "tianshu:fall_damage": {
       "tier": "NORMAL",
       "states": {
@@ -93,38 +51,7 @@
         "FREQUENT": "normal"
       }
     },
-    "tianshu:structure_discovery": {
-      "tier": "NORMAL",
-      "states": {
-        "NORMAL": "normal",
-        "FREQUENT": "normal"
-      }
-    },
-    "tianshu:structure_enter": {
-      "tier": "FREQUENT",
-      "states": {
-        "FREQUENT": "weakened"
-      }
-    },
-    "tianshu:altitude_shift": {
-      "tier": "FREQUENT",
-      "states": {
-        "FREQUENT": "weakened"
-      }
-    },
-    "tianshu:underwater": {
-      "tier": "FREQUENT",
-      "states": {
-        "FREQUENT": "weakened"
-      }
-    },
     "tianshu:weather_change": {
-      "tier": "FREQUENT",
-      "states": {
-        "FREQUENT": "weakened"
-      }
-    },
-    "tianshu:time_of_day": {
       "tier": "FREQUENT",
       "states": {
         "FREQUENT": "weakened"
@@ -148,18 +75,6 @@
       "tier": "NORMAL",
       "states": {
         "NORMAL": "normal",
-        "FREQUENT": "normal"
-      }
-    },
-    "tianshu:durability_low": {
-      "tier": "FREQUENT",
-      "states": {
-        "FREQUENT": "normal"
-      }
-    },
-    "tianshu:inventory_full": {
-      "tier": "FREQUENT",
-      "states": {
         "FREQUENT": "normal"
       }
     },
@@ -212,23 +127,10 @@
         "FREQUENT": "normal"
       }
     },
-    "tianshu:player_nearby_first": {
-      "tier": "NORMAL",
-      "states": {
-        "NORMAL": "normal",
-        "FREQUENT": "normal"
-      }
-    },
     "tianshu:advancement": {
       "tier": "NORMAL",
       "states": {
         "NORMAL": "normal",
-        "FREQUENT": "normal"
-      }
-    },
-    "tianshu:recipe_unlock": {
-      "tier": "FREQUENT",
-      "states": {
         "FREQUENT": "normal"
       }
     },

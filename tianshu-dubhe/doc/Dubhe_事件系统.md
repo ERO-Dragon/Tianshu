@@ -2,7 +2,7 @@
 
 > **要点**：五档 `IMMEDIATE / DEFERRED / SILENT / FOLD / DROP`；三态 `强调 / 常规 / 削弱`；
 > 处置由九格固定映射查得；频率门只换行；H1（高频不外放）/ H2（不插在对话中间）。
-> 内置表 42 条（schemaVersion 5）；`SILENT` 每次一条、`FOLD` 达阈值一条 `transient`。
+> 内置表 27 条（schemaVersion 5）；`SILENT` 每次一条、`FOLD` 达阈值一条 `transient`。
 
 ## 1. 定位与范围
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | 1 | 事件与状态的分界、两者的落点 | §2 |
 | 2 | 对外契约：`DubheEventDescriptor` 字段、`kind` 规则、文本清洗 | §3 |
-| 3 | 档位（频率）与 40 条内置映射 | §4 |
+| 3 | 档位（频率）与 27 条内置映射 | §4 |
 | 4 | 状态三态与生产者的 `highlight` / `suppress` | §5 |
 | 5 | 频率修正（档位层） | §6 |
 | 6 | 处置 = 九格固定映射 | §7 |
@@ -162,46 +162,35 @@ Prompt 里的历史轮次只有一种包裹：`<event>…</event>`。所有非�
 
 | 惯例 | 内容 | 例 |
 |---|---|---|
-| 成对事件只让一头占高档 | A 导致 B，只让触发因占高档，结果降一档 | `damage_taken` NORMAL → `health_change` FREQUENT |
-| 威胁是否仍在 | 持续存在→高；已过去但留下因果→中；只剩数字→低 | `on_fire` RARE / `fall_damage` NORMAL / `health_change` FREQUENT |
+| 成对事件只让一头占高档 | A 导致 B，只让触发因占高档，结果降一档 | `boss_engage` RARE → `mob_killed` NORMAL |
+| 威胁是否仍在 | 持续存在→高；已过去但留下因果→中；只剩数字→低 | `boss_engage` RARE / `fall_damage` NORMAL / `pickup` FREQUENT |
 | 可见 ≠ 可解释 | 看得见形状看不懂含义→中；连含义都看得见→低 | `effect_gained` NORMAL / `exp_level` blacklist |
 
 ### 4.2 "肉眼可见"这一条为什么必须存在
 
-语音是抢占式通道：血条就在屏幕正下方，半秒前数字从 8 变成 2，玩家已经看到了。此时再说"你掉血了"，信息增量为零、注意力消耗为正。"看到了"不等于"懂了"，但要由 kind 来分：`health_change`（数字变了）是 FREQUENT，`health_critical`（进入危急档）是 RARE——后者意味着"现在需要行动"，是语义不是数字。把这个区分交给 kind，是这套表同时防噪和防漏的关键。
+语音是抢占式通道：血条就在屏幕正下方，半秒前数字从 8 变成 2，玩家已经看到了。此时再说"你掉血了"，信息增量为零、注意力消耗为正。"看到了"不等于"懂了"，所以要由 kind 来分：`damage_taken`（受击）是 NORMAL，因为它带来"谁打的"这个新因果；而"数字变了"本身是 FREQUENT——把区分交给 kind，是这套表同时防噪和防漏的关键。
+
+> 曾经的 `health_change`（数字变了）/ `health_critical`（进入危急档）是这个区分最好的例子，但它们需要自建状态采样器才有生产者，已随 §4.4 一并下线。判据保留：**有了新因果才升档，只是数字变了就降档**。
 
 漏报的代价远小于误报：语音助手只有"静音"这一种降级手段，一次误报会被记住。所以取向是宁可漏、不可多——这也是"未知 kind 按 FREQUENT"的同一个取向。
 
-### 4.3 内置表（40 条）
+### 4.3 内置表（27 条）
 
-表在 `ax_event_tiers.json`，`kinds` 记档位、`list` 记名单；代码只读表，判定里没有 kind 分支。名单列为 `白/黑/中性`。
+表在 `dubhe_event_tiers.json`，`kinds` 记档位与三态；代码只读表，判定里没有 kind 分支。名单列为 `白/黑/中性`。
 
 | kind | 分类 | 档位 | 名单 | 说明 |
 |---|---|---|---|---|
 | `tianshu:death` | 玩家状态 | RARE | 白 | 不可逆，且玩家马上有"下一步怎么办"的需求 |
-| `tianshu:health_critical` | 玩家状态 | RARE | 白 | 即时威胁：进入危急档需要立刻行动 |
-| `tianshu:health_change` | 玩家状态 | FREQUENT | 中性 | 血条在屏幕上；融合后可成为"这片区域在持续掉血" |
-| `tianshu:hunger_critical` | 玩家状态 | FREQUENT | 中性 | 饥饿条可见，掉血有缓冲 |
-| `tianshu:hunger_change` | 玩家状态 | FREQUENT | 黑 | 纯状态波动、肉眼可见、无后续因果 |
 | `tianshu:damage_taken` | 玩家状态 | NORMAL | 中性 | 带来源的伤害；受击瞬间的血条不解释来源 |
 | `tianshu:effect_gained` | 玩家状态 | NORMAL | 中性 | 图标可见但语义不可见（效果名、时长） |
 | `tianshu:effect_expired` | 玩家状态 | FREQUENT | 黑 | 图标消失即事实，无后续价值 |
 | `tianshu:exp_level` | 玩家状态 | FREQUENT | 黑 | 等级数字就在经验条上 |
-| `tianshu:on_fire` | 玩家状态 | RARE | 白 | 即时威胁且持续 |
-| `tianshu:drowning` | 玩家状态 | RARE | 白 | 即时威胁，致死路径极短 |
 | `tianshu:fall_damage` | 玩家状态 | NORMAL | 中性 | 威胁已过去，但"摔了 7 心"有因果价值 |
 | `tianshu:dimension_enter` | 移动与环境 | RARE | 中性 | 不可逆的上下文切换，同时改写状态块的全部维度 |
-| `tianshu:structure_discovery` | 移动与环境 | NORMAL | 中性 | 可见但不可解释（村庄 vs 要塞）；"首次"有记忆价值 |
-| `tianshu:structure_enter` | 移动与环境 | FREQUENT | 黑 | 走进去的过程由玩家自己完成 |
-| `tianshu:altitude_shift` | 移动与环境 | FREQUENT | 黑 | 玩家自己在爬升，坐标可见 |
-| `tianshu:underwater` | 移动与环境 | FREQUENT | 黑 | 屏幕变色、氧气条出现 |
 | `tianshu:weather_change` | 移动与环境 | FREQUENT | 黑 | 雨滴就在画面上 |
-| `tianshu:time_of_day` | 移动与环境 | FREQUENT | 黑 | 天色肉眼可见 |
 | `tianshu:rare_item` | 物品与背包 | RARE | 中性 | 强不可逆 + 强收益；玩家常想立刻追问"这个能做什么" |
 | `tianshu:pickup` | 物品与背包 | FREQUENT | 黑 | 物品飞进背包 + 音效；一次一条必然刷屏 |
 | `tianshu:item_crafted` | 物品与背包 | NORMAL | 中性 | 明确收益，常是下一句提问的起点 |
-| `tianshu:durability_low` | 物品与背包 | FREQUENT | 中性 | 耐久条不显眼；"快断了"是可抽取的风险事实 |
-| `tianshu:inventory_full` | 物品与背包 | FREQUENT | 中性 | 有明确后果，但玩家多半已知道 |
 | `tianshu:container_open` | 物品与背包 | FREQUENT | 黑 | 自己打开的箱子，界面就在眼前 |
 | `tianshu:mob_killed` | 战斗与生物 | NORMAL | 中性 | 单只击杀无意义，靠融合表达"击杀 12 只僵尸" |
 | `tianshu:boss_engage` | 战斗与生物 | RARE | 白 | 即时威胁 + 世界状态不可逆 |
@@ -209,9 +198,7 @@ Prompt 里的历史轮次只有一种包裹：`<event>…</event>`。所有非�
 | `tianshu:trade` | 战斗与生物 | NORMAL | 中性 | 明确收益，可能被追问交易内容 |
 | `tianshu:friend_join` | 社交 | NORMAL | 中性 | 有收益但不紧迫，不应打断当前一轮 |
 | `tianshu:friend_leave` | 社交 | FREQUENT | 中性 | 无行动必要，但"他什么时候走的"会有人问——留档 |
-| `tianshu:player_nearby_first` | 社交 | NORMAL | 中性 | 陌生玩家首次进入视野，社交上值得知道 |
 | `tianshu:advancement` | 进度与交互 | NORMAL | 中性 | 弹窗可见，但成就名与含义是长期人物事实 |
-| `tianshu:recipe_unlock` | 进度与交互 | FREQUENT | 中性 | 配方 toast 可见，但"我现在能做什么"会被追问 |
 | `tianshu:sleep` | 进度与交互 | NORMAL | 中性 | 时段跳变 + 重生点变更 |
 | `tianshu:mount` | 进度与交互 | FREQUENT | 黑 | 上载具的视觉反馈在画面中央 |
 | `tianshu:dismount` | 进度与交互 | FREQUENT | 黑 | 同上 |
@@ -223,6 +210,30 @@ Prompt 里的历史轮次只有一种包裹：`<event>…</event>`。所有非�
 
 第三方 namespace 的 kind 也不在这张表里，而且不该在：它们的频率是外部事实，天枢 不替它定档。外部模组通过事件型入口只声明**行为**（`IMMEDIATE` / `DEFERRED` / `SILENT`），由 `DubheEventPolicy` 翻译成档位声明，见《Dubhe_协议中心》§4。
 
+### 4.4 已下线的行（没有生产者）
+
+下面 15 个 kind 曾经在表里，但**舟楫不提供、映迹也不聚合**——它们是"玩家状态采样"类事实（血量、饥饿、着火、溺水、建筑、时间、耐久、背包、附近玩家、配方），需要天枢自建采集器才有输入。既然没有输入，行留着只是文档里的摆设，已连同语言键一并删除；判据与档位记在这里，等自建采样器时照原样接回。
+
+| 原 kind | 原档位 | 原名单 | 判据（保留） |
+|---|---|---|---|
+| `health_critical` | RARE | 白 | 进入危急档 = 需要立刻行动，是语义不是数字 |
+| `health_change` | FREQUENT | 中性 | 只是数字变了，无新因果 |
+| `hunger_critical` | FREQUENT | 中性 | 饥饿条可见，掉血有缓冲 |
+| `hunger_change` | FREQUENT | 黑 | 纯状态波动、肉眼可见 |
+| `on_fire` | RARE | 白 | 即时威胁且持续 |
+| `drowning` | RARE | 白 | 即时威胁，致死路径极短 |
+| `structure_discovery` | NORMAL | 中性 | 可见但不可解释（村庄 vs 要塞） |
+| `structure_enter` | FREQUENT | 黑 | 走进去的过程由玩家自己完成 |
+| `altitude_shift` | FREQUENT | 黑 | 玩家自己在爬升，坐标可见 |
+| `underwater` | FREQUENT | 黑 | 屏幕变色、氧气条出现 |
+| `time_of_day` | FREQUENT | 黑 | 天色肉眼可见 |
+| `durability_low` | FREQUENT | 中性 | 耐久条不显眼，"快断了"是可抽取的风险事实 |
+| `inventory_full` | FREQUENT | 中性 | 有明确后果，但玩家多半已知道 |
+| `player_nearby_first` | NORMAL | 中性 | 陌生玩家首次进入视野，社交上值得知道 |
+| `recipe_unlock` | FREQUENT | 中性 | 配方 toast 可见，但"我现在能做什么"会被追问 |
+
+接回时只需三件事：采集器把每种事实变成一行 `tianshu:*` 事件、把行写回表、把语言键补回两个语言文件。
+
 ## 5. 状态：三态（强调 / 常规 / 削弱）
 
 状态与档位是两个独立维度：档位说"多久发生一次"（行），状态说"这一行希望被怎么对待"。每个 kind 在它**可达的每一行**各声明一个状态，频率门只换行，不改行内状态。
@@ -233,11 +244,11 @@ Prompt 里的历史轮次只有一种包裹：`<event>…</event>`。所有非�
 | `normal` | 常规：按矩阵的常规列处理 |
 | `weakened` | 削弱：这一行不希望被打扰 |
 
-当前分布（按声明行统计）：强调 5、削弱 14、常规 21。
+当前分布（按声明行统计）：强调 2、削弱 10、常规 15。
 
 | 强调 | 理由 |
 |---|---|
-| `death` / `health_critical` / `drowning` / `on_fire` | 可行动警告：晚几秒说就没有意义 |
+| `death` | 可行动警告：晚几秒说就没有意义 |
 | `boss_engage` | 危险 + 里程碑 |
 
 ### 5.1 `highlight` 与 `suppress`：逐次三态

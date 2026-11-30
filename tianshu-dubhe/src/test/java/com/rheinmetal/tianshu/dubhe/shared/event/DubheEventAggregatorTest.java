@@ -20,7 +20,7 @@ class DubheEventAggregatorTest {
     private static final long START = 1_000_000L;
     private static final long WINDOW = DubheEventSettings.DEFAULT_AGGREGATE_WINDOW_MILLIS;
     private static final String SOURCE = "module.probe";
-    private static final String AGGREGATE_KEY = DubheEventTexts.AGGREGATE_PREFIX + "tianshu.health_change";
+    private static final String AGGREGATE_KEY = DubheEventTexts.AGGREGATE_PREFIX + "tianshu.damage_taken";
 
     /** Fold templates the aggregator asked the renderer to word, in order. */
     private final List<DubheEventText> rendered = new ArrayList<>();
@@ -40,16 +40,16 @@ class DubheEventAggregatorTest {
     void repeatedOccurrencesFoldIntoOneTransientLine() {
         DubheEventAggregator aggregator = aggregator("血量多次下降");
 
-        fold(aggregator, "tianshu:health_change", "失去 5 心", 20, DubheEventFold.RANGE, SOURCE, START);
-        fold(aggregator, "tianshu:health_change", "失去 4 心", 15, DubheEventFold.RANGE, SOURCE, START + 1_000L);
-        fold(aggregator, "tianshu:health_change", "失去 3 心", 11, DubheEventFold.RANGE, SOURCE, START + 2_000L);
+        fold(aggregator, "tianshu:damage_taken", "失去 5 心", 20, DubheEventFold.RANGE, SOURCE, START);
+        fold(aggregator, "tianshu:damage_taken", "失去 4 心", 15, DubheEventFold.RANGE, SOURCE, START + 1_000L);
+        fold(aggregator, "tianshu:damage_taken", "失去 3 心", 11, DubheEventFold.RANGE, SOURCE, START + 2_000L);
 
         List<DubheEventAppend> appends = aggregator.drainAll();
 
         assertEquals(1, appends.size());
         DubheEventAppend.Transient folded = (DubheEventAppend.Transient) appends.get(0);
         assertTrue(folded.transientEntry(), "the folded line must never reach long-term memory");
-        assertEquals("tianshu:health_change", folded.kind());
+        assertEquals("tianshu:damage_taken", folded.kind());
         assertEquals(3, folded.count());
         assertEquals("血量多次下降", folded.text());
 
@@ -125,7 +125,7 @@ class DubheEventAggregatorTest {
     @Test
     void numericArgumentsDoNotSplitAWindow() {
         DubheEventAggregator aggregator = new DubheEventAggregator(threshold(2), template -> "folded");
-        DubheEventDescriptor hit = DubheEventDescriptor.of("tianshu:health_change", SOURCE,
+        DubheEventDescriptor hit = DubheEventDescriptor.of("tianshu:damage_taken", SOURCE,
                 DubheEventPayload.of(), DubheEventText.of("line.health", "5"), DubheEventFold.COUNT);
 
         assertTrue(aggregator.offer(hit, "失去 5 心", START));

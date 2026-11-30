@@ -16,13 +16,13 @@ class DubheEventTierTableTest {
     void builtinTableShipsTheDocumentedKinds() {
         DubheEventTierTable table = DubheEventTierTable.builtin();
 
-        assertEquals(42, table.size(), "chat is a presence world event type, and biome change has no exact source");
-        assertEquals(9, table.count(DubheEventTier.RARE));
-        assertEquals(12, table.count(DubheEventTier.NORMAL));
-        assertEquals(21, table.count(DubheEventTier.FREQUENT));
-        assertEquals(15, table.count(DubheEventState.WEAKENED));
-        assertEquals(5, table.count(DubheEventState.EMPHASIS), "the shipped emphasis set is the actionable warnings");
-        assertEquals(22, table.count(DubheEventState.NORMAL));
+        assertEquals(27, table.size(), "only kinds with a producer are listed; chat stays a presence world event type");
+        assertEquals(6, table.count(DubheEventTier.RARE));
+        assertEquals(10, table.count(DubheEventTier.NORMAL));
+        assertEquals(11, table.count(DubheEventTier.FREQUENT));
+        assertEquals(10, table.count(DubheEventState.WEAKENED));
+        assertEquals(2, table.count(DubheEventState.EMPHASIS), "the shipped emphasis set is the actionable warnings");
+        assertEquals(15, table.count(DubheEventState.NORMAL));
     }
 
     @Test
@@ -34,8 +34,8 @@ class DubheEventTierTableTest {
         assertEquals(DubheEventTier.NORMAL, table.tierOf("tianshu:damage_taken").orElseThrow());
         assertEquals(DubheEventState.NORMAL, table.stateFor("tianshu:damage_taken", DubheEventTier.NORMAL),
                 "a damage line is context, not an interruption");
-        assertEquals(DubheEventTier.FREQUENT, table.tierOf("tianshu:health_change").orElseThrow());
-        assertEquals(DubheEventState.NORMAL, table.stateFor("tianshu:health_change", DubheEventTier.FREQUENT));
+        assertEquals(DubheEventTier.FREQUENT, table.tierOf("tianshu:friend_leave").orElseThrow());
+        assertEquals(DubheEventState.NORMAL, table.stateFor("tianshu:friend_leave", DubheEventTier.FREQUENT));
         assertEquals(DubheEventState.WEAKENED, table.stateFor("tianshu:block_break", DubheEventTier.FREQUENT));
     }
 

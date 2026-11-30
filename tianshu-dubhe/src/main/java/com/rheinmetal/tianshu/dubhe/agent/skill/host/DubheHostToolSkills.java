@@ -1,10 +1,9 @@
 package com.rheinmetal.tianshu.dubhe.agent.skill.host;
 
 import com.google.gson.JsonObject;
-import com.rheinmetal.tianshu.api.tool.TianshuTools;
+import com.rheinmetal.tianshu.api.agent.AgentSession;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolId;
-import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.api.tool.ToolSpec;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillBudget;
@@ -19,9 +18,9 @@ import java.util.concurrent.CompletableFuture;
  *
  * <p>为什么走 {@link DubheSkill} 这一层：代理循环只认一种"工具"——目录项 + executor。宿主工具天生就是这个形状，
  * 适配器只做三件事：把 {@code minecraft:recipe.query} 的 id 换成 provider 合法的工具名 {@code minecraft_recipe_query}、把
- * schema/描述带进目录、把调用转发给 {@link TianshuTools#callJson}。没有为任何具体工具写分支。</p>
+ * schema/描述带进目录、把调用交给 {@link AgentSession#call}。没有为任何具体工具写分支。</p>
  *
- * <p>档位过滤由 {@link TianshuTools#catalog} 完成：目录只包含当前 caller 档位允许、且已启用的工具。
+ * <p>档位过滤由 {@link AgentSession#tools()} 完成：目录只包含当前 caller 档位允许、且已启用的工具。
  * caller 由装配处按设置构造，因此代理永远不会看到高于自己档位的工具。</p>
  */
 public final class DubheHostToolSkills {
@@ -34,12 +33,13 @@ public final class DubheHostToolSkills {
 
     /** The host tools this caller may use, as agent tools. Disabled tools are omitted (they cannot be called). */
     public static List<DubheSkill> fromCatalog(ToolCaller caller) {
+        AgentSession session = AgentSession.client(caller);
         List<DubheSkill> skills = new ArrayList<>();
-        for (ToolSpec tool : TianshuTools.catalog(caller, ToolSide.CLIENT)) {
+        for (ToolSpec tool : session.tools()) {
             if (!tool.enabled()) {
                 continue;
             }
-            skills.add(toSkill(tool, caller));
+            skills.add(toSkill(session, tool));
         }
         return List.copyOf(skills);
     }
@@ -49,22 +49,22 @@ public final class DubheHostToolSkills {
         return id.toString().replace(':', '_').replace('.', '_');
     }
 
-    private static DubheSkill toSkill(ToolSpec tool, ToolCaller caller) {
+    private static DubheSkill toSkill(AgentSession session, ToolSpec tool) {
         String description = describe(tool.description());
         DubheSkillSpec spec = DubheSkillSpec.builder(agentToolName(tool.id()), description)
                 .inputSchema(tool.argsSchema() == null ? DubheSkillSpec.emptySchema() : tool.argsSchema())
                 .budget(DubheSkillBudget.of(DEFAULT_TIMEOUT_MILLIS))
                 .build();
-        return new DubheSkill(spec, (context, args) -> invoke(tool.id(), args, caller));
+        return new DubheSkill(spec, (context, args) -> invoke(session, tool.id(), args));
     }
 
     /**
      * The real call. The envelope ({@code ok/result} or {@code ok:false/code/message}) is passed back verbatim:
      * the model reads the tool's own outcome, and the skill layer does not invent a second result shape.
      */
-    private static CompletableFuture<JsonObject> invoke(ToolId id, JsonObject args, ToolCaller caller) {
+    private static CompletableFuture<JsonObject> invoke(AgentSession session, ToolId id, JsonObject args) {
         JsonObject safeArgs = args == null ? new JsonObject() : args;
-        return TianshuTools.callJson(id, safeArgs, caller, ToolSide.CLIENT);
+        return session.call(id, safeArgs);
     }
 
     private static String describe(String description) {

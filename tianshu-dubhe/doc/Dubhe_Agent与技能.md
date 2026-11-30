@@ -133,7 +133,7 @@ simple 输出 <delegate>问题</delegate>
 
 ## 10. 平台的公共技能
 
-三档与工具说明由**舟楫**注册成公共技能 `minecraft:player-tools`（入口 + 按档位的三篇 references）。模组运行时用 `minecraft:capability.read` 读它，**不在本地存副本**；天枢把它包成内部技能 `read-shared-skill`，`work` 第 0 步先读。
+三档与工具说明由**舟楫**注册成公共技能 `tianshu:player-tools`（入口 + 按档位的三篇 references）。模组运行时用 `minecraft:capability.read` 读它，**不在本地存副本**；天枢把它包成内部技能 `read-shared-skill`，`work` 第 0 步先读。
 
 ## 11. 验收
 

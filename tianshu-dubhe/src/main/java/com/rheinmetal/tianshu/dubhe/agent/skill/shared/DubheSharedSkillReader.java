@@ -3,11 +3,11 @@ package com.rheinmetal.tianshu.dubhe.agent.skill.shared;
 import com.rheinmetal.tianshu.dubhe.DubheModule;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.rheinmetal.tianshu.api.tool.TianshuTools;
+import com.rheinmetal.tianshu.api.capability.CapabilityAccess;
+import com.rheinmetal.tianshu.api.agent.AgentSession;
 import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolId;
-import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillBudget;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillSpec;
@@ -26,7 +26,9 @@ import java.util.concurrent.CompletableFuture;
 public final class DubheSharedSkillReader {
 
     public static final String ID = "read-shared-skill";
-    private static final ToolId CAPABILITY_READ = ToolId.of("minecraft", "capability.read");
+    /** 平台保留的"读文档"入口；id 取自平台常量，避免在这里再写一遍字符串。 */
+    private static final ToolId CAPABILITY_READ =
+            ToolId.of(CapabilityAccess.DOCUMENT_READER.namespace(), CapabilityAccess.DOCUMENT_READER.name());
 
     private DubheSharedSkillReader() {
     }
@@ -35,7 +37,7 @@ public final class DubheSharedSkillReader {
         JsonObject schema = new JsonObject();
         schema.addProperty("type", "object");
         JsonObject properties = new JsonObject();
-        properties.add("id", property("string", "共享技能 id，例如 minecraft:player-tools"));
+        properties.add("id", property("string", "共享技能 id，例如 tianshu:player-tools"));
         properties.add("file", property("string", "技能内的参考路径，例如 references/tiers.md"));
         properties.add("page", property("integer", "长文分页，从 1 开始"));
         schema.add("properties", properties);
@@ -54,7 +56,7 @@ public final class DubheSharedSkillReader {
         copy(args, request, "file");
         copy(args, request, "page");
         ToolCaller caller = ToolCaller.agent(DubheModule.MOD_ID, false, ToolAutonomy.READ_ONLY);
-        return TianshuTools.callJson(CAPABILITY_READ, request, caller, ToolSide.CLIENT)
+        return AgentSession.client(caller).call(CAPABILITY_READ, request)
                 .handle((envelope, error) -> {
                     JsonObject result = new JsonObject();
                     if (error != null || envelope == null) {

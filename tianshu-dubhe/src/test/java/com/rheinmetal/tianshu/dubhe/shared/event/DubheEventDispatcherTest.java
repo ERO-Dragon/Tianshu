@@ -58,30 +58,26 @@ class DubheEventDispatcherTest {
     }
 
     /**
-     * The shipped whitelist is the actionable warnings: a player can still act on a drowning or a boss fight. A
+     * The shipped whitelist is the actionable warnings: a boss fight or a death is worth interrupting for. A
      * neutral kind such as taking damage stays neutral on purpose — it is context, not a line worth interrupting for.
      */
     @Test
     void theShippedWhitelistLiftsTheActionableWarnings() {
         assertEquals(DubheEventClass.IMMEDIATE, decide(event("tianshu:death", "line.death"), START).eventClass());
-        assertEquals(DubheEventClass.IMMEDIATE,
-                decide(event("tianshu:health_critical", "line.death"), START).eventClass());
-        assertEquals(DubheEventClass.IMMEDIATE, decide(event("tianshu:drowning", "line.death"), START).eventClass());
-        assertEquals(DubheEventClass.IMMEDIATE, decide(event("tianshu:on_fire", "line.death"), START).eventClass());
         assertEquals(DubheEventClass.IMMEDIATE, decide(event("tianshu:boss_engage", "line.death"), START).eventClass());
 
         assertEquals(DubheEventClass.SILENT, decide(event("tianshu:damage_taken", "line.death"), START).eventClass(),
                 "a neutral kind outside the whitelist is only a counted history line");
     }
 
-    /** The whitelist is not an exemption from the frequency step: dying three times still quietens the second and third. */
+    /** The whitelist is not an exemption from the frequency step: a boss met three times still quietens the last. */
     @Test
     void aWhitelistedKindIsStillPulledBackByRepetition() {
-        assertEquals(DubheEventClass.IMMEDIATE, decide(event("tianshu:drowning", "line.death"), START).eventClass());
+        assertEquals(DubheEventClass.IMMEDIATE, decide(event("tianshu:boss_engage", "line.death"), START).eventClass());
         assertEquals(DubheEventClass.IMMEDIATE,
-                decide(event("tianshu:drowning", "line.death"), START + 1_000L).eventClass());
+                decide(event("tianshu:boss_engage", "line.death"), START + 1_000L).eventClass());
         assertEquals(DubheEventClass.DEFERRED,
-                decide(event("tianshu:drowning", "line.death"), START + 2_000L).eventClass());
+                decide(event("tianshu:boss_engage", "line.death"), START + 2_000L).eventClass());
     }
 
     /** A producer's highlight is a dynamic whitelist: it outranks the static blacklist row. */
@@ -165,7 +161,7 @@ class DubheEventDispatcherTest {
     @Test
     void aSilentKindAppendsPerOccurrenceEvenWithAFoldShape() {
         DubheEventDecision first = decide(
-                event("tianshu:health_change", "line.health", DubheEventPayload.ofMagnitude(15), FOLD)
+                event("tianshu:friend_leave", "line.friend_leave", DubheEventPayload.ofMagnitude(15), FOLD)
                         .withHighlight(true),
                 START);
 
@@ -177,7 +173,7 @@ class DubheEventDispatcherTest {
     @Test
     void theFoldedWindowIsAppendedOnceAfterItCloses() {
         for (int occurrence = 0; occurrence < 3; occurrence++) {
-            decide(event("tianshu:health_change", "line.health", DubheEventPayload.of(), FOLD),
+            decide(event("tianshu:friend_leave", "line.friend_leave", DubheEventPayload.of(), FOLD),
                     START + occurrence * 100L);
         }
         assertTrue(dispatcher.drainDueAppends(START + 200L).isEmpty(), "the window is still open");
@@ -186,7 +182,7 @@ class DubheEventDispatcherTest {
 
         assertEquals(1, due.size());
         DubheEventAppend.Transient aggregated = (DubheEventAppend.Transient) due.get(0);
-        assertEquals("tianshu:health_change", aggregated.kind());
+        assertEquals("tianshu:friend_leave", aggregated.kind());
         assertEquals(3, aggregated.count());
         assertEquals("folded", aggregated.text());
     }
@@ -206,9 +202,9 @@ class DubheEventDispatcherTest {
                 template -> "folded");
 
         for (int occurrence = 0; occurrence < 2; occurrence++) {
-            perSubject.decide(event("tianshu:health_change", "line.health", DubheEventPayload.of(), FOLD),
+            perSubject.decide(event("tianshu:friend_leave", "line.friend_leave", DubheEventPayload.of(), FOLD),
                     "sentence", START + occurrence * 100L);
-            perSubject.decide(event("tianshu:health_change", "line.health_other", DubheEventPayload.of(), FOLD),
+            perSubject.decide(event("tianshu:friend_leave", "line.friend_leave_other", DubheEventPayload.of(), FOLD),
                     "sentence", START + occurrence * 100L);
         }
 
@@ -231,10 +227,10 @@ class DubheEventDispatcherTest {
                 },
                 template -> "folded");
 
-        // health_change is frequent x normal, the FOLD cell.
+        // friend_leave is frequent x normal, the FOLD cell.
         for (int occurrence = 0; occurrence < 2; occurrence++) {
             DubheEventDecision decision = folding.decide(
-                    event("tianshu:health_change", "line.health", DubheEventPayload.of(), FOLD),
+                    event("tianshu:friend_leave", "line.friend_leave", DubheEventPayload.of(), FOLD),
                     "sentence", START + occurrence * 100L);
             assertEquals(DubheEventClass.FOLD, decision.eventClass());
             assertTrue(decision.folded());
@@ -242,7 +238,7 @@ class DubheEventDispatcherTest {
         assertTrue(folding.flushAppends().isEmpty(), "below the threshold a FOLD window disappears");
 
         for (int occurrence = 0; occurrence < 3; occurrence++) {
-            folding.decide(event("tianshu:health_change", "line.health", DubheEventPayload.of(), FOLD),
+            folding.decide(event("tianshu:friend_leave", "line.friend_leave", DubheEventPayload.of(), FOLD),
                     "sentence", START + 1_000L + occurrence * 100L);
         }
         var due = folding.flushAppends();

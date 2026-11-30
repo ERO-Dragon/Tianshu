@@ -32,11 +32,10 @@ class DubheGameEventLanguageSymmetryTest {
 
     /** Kinds whose folded window is rendered from an aggregate sentence. */
     private static final List<String> FOLDED_KINDS = List.of(
-            "damage_taken", "health_change", "hunger_critical", "hunger_change"
+            "damage_taken", "fall_damage"
     );
 
     private static final List<String> DETAIL_SEGMENTS = List.of(
-            "health_critical", "health_change", "hunger_critical", "hunger_change",
             "dimension.minecraft.overworld", "dimension.minecraft.the_nether", "dimension.minecraft.the_end"
     );
 

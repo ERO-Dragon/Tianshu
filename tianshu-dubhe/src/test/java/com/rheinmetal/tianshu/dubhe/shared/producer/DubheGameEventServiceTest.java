@@ -47,7 +47,7 @@ class DubheGameEventServiceTest {
             return switch (key == null ? "" : key) {
                 case "line.death" -> "被岩浆怪杀死";
                 case "line.block" -> "挖掉圆石";
-                case "line.health" -> "失去 3 点生命";
+                case "line.friend_leave" -> "失去 3 点生命";
                 case "line.stone" -> "合成圆石";
                 case "line.dirt" -> "合成泥土";
                 default -> "";
@@ -242,7 +242,7 @@ class DubheGameEventServiceTest {
         DubheGameEventService service = service(false, true);
 
         for (int occurrence = 0; occurrence < 10; occurrence++) {
-            service.submit(event("tianshu:health_change", "line.health", DubheEventFold.COUNT).withHighlight(true),
+            service.submit(event("tianshu:friend_leave", "line.friend_leave", DubheEventFold.COUNT).withHighlight(true),
                     START + occurrence * 100L);
         }
         service.flush(START + 2_000L);
