@@ -19,6 +19,7 @@ import com.rheinmetal.tianshu.core.lifecycle.module.ModuleRuntimeContext;
 import com.rheinmetal.tianshu.core.lifecycle.module.TianshuManagedModule;
 import com.rheinmetal.tianshu.lab.acceptance.AcceptanceEnvironment;
 import com.rheinmetal.tianshu.lab.acceptance.PresenceAcceptanceCase;
+import com.rheinmetal.tianshu.lab.bridge.presence.LabHudSweep;
 import com.rheinmetal.tianshu.lab.bridge.presence.LabPresenceProbe;
 import com.rheinmetal.tianshu.lab.bridge.intake.LabIntakeWatch;
 import com.rheinmetal.tianshu.lab.bridge.intake.LabIntakeBridge;
@@ -158,7 +159,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
         adapter.registerFeedTopic();
         adapter.subscribeFeed(this::handleFeed);
         peerAdapter.subscribeFeed(this::handleFeedPeer);
-        // A capability id belongs to one module, so this must be refused — and the refusal must name what it collided
+        // A capability id belongs to one module, so this must be refused 鈥?and the refusal must name what it collided
         // with. Caught here on purpose: the bench is checking the rule, not failing to install.
         try {
             peerAdapter.registerShared(this::handleSharedPeer);
@@ -177,6 +178,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
             this.diagnostics = context.diagnostics();
         }
         AcceptanceEnvironment.install(runtime, gameContext, scheduler, this);
+        adapter.subscribeWorldEvents();
         PresenceAcceptanceCase.bind(texts, gameContext != null && TianshuRuntimePorts.find(InstalledMods.class)
                 .orElseGet(InstalledMods::none).isLoaded("tianshu_presence") ? new LabPresenceProbe(runtime) : null);
         // Intake's two broadcast topics plus the utterance path, handed to the acceptance cases as one probe. Lazy
@@ -191,6 +193,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
             registerParticipants();
         }
         autoRunAcceptanceIfRequested();
+        autoRunHudSweepIfRequested();
     }
 
     @Override
@@ -307,16 +310,36 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
      * <p>Triggered by the {@code tianshu.lab.acceptance} system property, which the development run sets from
      * {@code -PtianshuLabAcceptance=1}. Two things make this honest rather than convenient: the bench waits for the
      * tool registry to fill in (a run against an empty table would compare two empty views and call it a pass), and
-     * it reports whatever it finds — a boot that never registers anything produces a failing run, not a silent
+     * it reports whatever it finds 鈥?a boot that never registers anything produces a failing run, not a silent
      * no-op.</p>
      *
      * <p>Its evidence is the JSON report beside the run <em>and</em> the {@code acceptance.run} diagnostics event,
      * both taken from the same run: the sink comes from the module runtime context, so an unattended run lands in
      * {@code tianshu-diagnostics.log} exactly like the page's button does.</p>
      */
+    /**
+     * Runs the HUD state sweep when the acceptance property asks for it.
+     *
+     * <p>{@code -PtianshuLabAcceptance=hud-sweep} reuses the one property the build already forwards: the bench's
+     * own run and the sweep are alternatives, never both, because the bench's cases publish activities of their own
+     * and would fight this one for the primary state.</p>
+     */
+    private void autoRunHudSweepIfRequested() {
+        String requested = System.getProperty("tianshu.lab.acceptance");
+        if (requested == null || !"hud-sweep".equalsIgnoreCase(requested.trim())) {
+            return;
+        }
+        LabHudSweep.start(runtime, MODULE_ID, this::inWorld, AUTO_RUN_WORLD_WAIT_MILLIS);
+    }
+
     private void autoRunAcceptanceIfRequested() {
         String requested = System.getProperty("tianshu.lab.acceptance");
         if (requested == null || requested.isBlank()) {
+            return;
+        }
+        // `hud-sweep` belongs to the state sweep, not to the case suite: both would publish activities and the HUD
+        // would show whichever won last.
+        if ("hud-sweep".equalsIgnoreCase(requested.trim())) {
             return;
         }
         boolean needsCatalogue = requiresServerCatalogue();

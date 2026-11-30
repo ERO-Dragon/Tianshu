@@ -9,6 +9,9 @@ import com.rheinmetal.tianshu.ia.contract.DialogueSessionControlPayload;
 import com.rheinmetal.tianshu.ia.contract.DialogueSessionEventPayload;
 import com.rheinmetal.tianshu.ia.contract.IrResultPayload;
 import com.rheinmetal.tianshu.intake.protocol.IntakeTopics;
+import com.rheinmetal.tianshu.lab.bridge.presence.LabWorldEventLog;
+import com.rheinmetal.tianshu.presence.payload.PresenceWorldEventPayload;
+import com.rheinmetal.tianshu.presence.protocol.PresenceTopics;
 import com.rheinmetal.tianshu.protocol.BrokerType;
 import com.rheinmetal.tianshu.protocol.CompletionPolicy;
 import com.rheinmetal.tianshu.protocol.DeliveryPolicy;
@@ -23,6 +26,7 @@ import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueSessionControlActi
 import com.rheinmetal.tianshu.protocol.registry.EnvelopeHandler;
 import com.rheinmetal.tianshu.protocol.registry.TopicDescriptor;
 import com.rheinmetal.tianshu.protocol.payload.TextPayload;
+import com.rheinmetal.tianshu.protocol.payload.WorldEventPayload;
 import com.rheinmetal.tianshu.protocol.runtime.ModuleRuntimeAccess;
 
 import java.util.EnumSet;
@@ -151,6 +155,39 @@ public final class LabProtocolAdapter extends AbstractProtocolAdapter {
     /** Publishes one event on the feed topic: every subscriber is supposed to see it. */
     public void publishFeed(String text) {
         publishTopic(FEED_TOPIC, PayloadType.TEXT, new TextPayload(text));
+    }
+
+    /**
+     * Writes both halves of the world-event chain to the log.
+     *
+     * <p>The acceptance plan needs a real pickup to be followed from the collector's {@code GAME.WORLD_EVENT} to
+     * presence's one-second {@code PRESENCE.WORLD_EVENT}. Neither module logs that by itself, and the presence
+     * probe is only attached when its own preconditions hold, so the evidence is taken here: the bench adapter is
+     * created with the session and subscribes to both topics unconditionally.</p>
+     */
+    public void subscribeWorldEvents() {
+        subscribeTopic(
+                WorldEventPayload.TOPIC,
+                PayloadType.CUSTOM,
+                WorldEventPayload.class,
+                BrokerType.BOUNDED_QUEUE,
+                EnumSet.of(PacketType.EVENT),
+                Priority.LOW,
+                (envelope, context) -> LabWorldEventLog.raw(envelope.header().sourceId(),
+                        (WorldEventPayload) envelope.payload())
+        );
+        subscribeTopic(
+                PresenceTopics.WORLD_EVENT,
+                PayloadType.CUSTOM,
+                PresenceWorldEventPayload.class,
+                BrokerType.BOUNDED_QUEUE,
+                EnumSet.of(PacketType.EVENT),
+                Priority.LOW,
+                (envelope, context) -> LabWorldEventLog.aggregated(envelope.header().sourceId(),
+                        (PresenceWorldEventPayload) envelope.payload())
+        );
+        // A run that prints nothing must be tellable apart from a run that never attached, so the bench says so.
+        LabWorldEventLog.subscribed();
     }
 
     /**
