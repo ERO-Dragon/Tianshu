@@ -8,8 +8,6 @@ import com.rheinmetal.tianshu.api.game.TagQueryPort;
 import com.rheinmetal.tianshu.mc.tool.TagQuerySource;
 import com.rheinmetal.tianshu.api.game.InventoryQueryPort;
 import com.rheinmetal.tianshu.mc.tool.InventoryQuerySource;
-import com.rheinmetal.tianshu.api.client.host.hud.HudProgramId;
-import com.rheinmetal.tianshu.api.client.host.hud.HudShaderCatalog;
 import com.rheinmetal.tianshu.api.game.NamedObjectDictionary;
 import com.rheinmetal.tianshu.api.game.WorldEventPublisher;
 import com.rheinmetal.tianshu.api.game.WorldFactsSource;
@@ -304,12 +302,6 @@ public final class FabricClientBootstrap {
         if (host != null) {
             host.onResourcesReloaded();
         }
-        FabricShaders.reload(diagnosticRouter);
-    }
-
-    /** The HUD programs features declared; the platform owns the {@code ShaderInstance} lifecycle. */
-    public static Set<HudProgramId> declaredPrograms() {
-        return new HashSet<>(HudShaderCatalog.declarations().keySet());
     }
 
     public synchronized void shutdown() {

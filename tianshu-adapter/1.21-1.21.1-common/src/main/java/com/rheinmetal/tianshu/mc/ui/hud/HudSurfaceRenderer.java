@@ -70,6 +70,7 @@ public final class HudSurfaceRenderer implements HudSurface {
         textWidths.clear();
         textures.clear();
         missingTextures.clear();
+        unavailablePrograms.clear();
     }
 
     @Override
@@ -151,7 +152,7 @@ public final class HudSurfaceRenderer implements HudSurface {
             graphics.pose().scale(Math.max(0.01F, scale), Math.max(0.01F, scale), 1.0F);
             // Keep half-pixels in the pose: blit's integer origin would shift an odd-sized quad off its pivot.
             graphics.pose().translate(-0.5F * drawWidth, -0.5F * drawHeight, 0.0F);
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, Math.min(1.0F, alpha));
+            beginOverlay(Math.min(1.0F, alpha));
             graphics.blit(
                     location,
                     0,
@@ -166,7 +167,7 @@ public final class HudSurfaceRenderer implements HudSurface {
         } catch (RuntimeException missing) {
             missingTextures.add(textureId);
         } finally {
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            endOverlay();
             graphics.pose().popPose();
         }
     }
@@ -187,9 +188,6 @@ public final class HudSurfaceRenderer implements HudSurface {
         if (shader == null || unavailablePrograms.contains(shader)) {
             return;
         }
-        MeshData mesh = null;
-        boolean depthTestDisabled = false;
-        boolean depthMaskDisabled = false;
         try {
             float time = (frame == null ? 0L : frame.renderMillis()) / 1_000.0F;
             uniforms.begin(shader, time);
@@ -200,31 +198,36 @@ public final class HudSurfaceRenderer implements HudSurface {
             buffer.addVertex(right, bottom, 0.0F).setUv(1.0F, 1.0F);
             buffer.addVertex(right, top, 0.0F).setUv(1.0F, 0.0F);
             buffer.addVertex(left, top, 0.0F).setUv(0.0F, 0.0F);
-            mesh = buffer.build();
+            MeshData mesh = buffer.build();
             if (mesh == null) {
                 return;
             }
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            RenderSystem.disableDepthTest();
-            depthTestDisabled = true;
-            RenderSystem.depthMask(false);
-            depthMaskDisabled = true;
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-            RenderSystem.setShader(() -> shader);
-            BufferUploader.drawWithShader(mesh);
+            beginOverlay(1.0F);
+            try {
+                RenderSystem.setShader(() -> shader);
+                BufferUploader.drawWithShader(mesh);
+            } finally {
+                endOverlay();
+            }
         } catch (RuntimeException failure) {
             // One bad program must not cost a frame every tick: remember it and skip that program for the rest of the session.
             unavailablePrograms.add(shader);
-        } finally {
-            if (depthMaskDisabled) {
-                RenderSystem.depthMask(true);
-            }
-            if (depthTestDisabled) {
-                RenderSystem.enableDepthTest();
-            }
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         }
+    }
+
+    /** HUD quads composite in submission order, including where the chat overlay has written depth. */
+    private static void beginOverlay(float alpha) {
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableDepthTest();
+        RenderSystem.depthMask(false);
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, alpha);
+    }
+
+    private static void endOverlay() {
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        RenderSystem.depthMask(true);
+        RenderSystem.enableDepthTest();
     }
 
     private ResourceLocation resolve(String textureId) {

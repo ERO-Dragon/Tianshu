@@ -11,6 +11,7 @@ import com.rheinmetal.tianshu.mc.host.ClientPlayerIdentity;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback;
 import net.fabricmc.fabric.api.resource.IdentifiableResourceReloadListener;
 import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.minecraft.server.packs.PackType;
@@ -54,6 +55,7 @@ public final class TianshuFabricClient implements ClientModInitializer {
         bootstrap.registerKeyMappings();
         // Client-observed world facts: only what Fabric notifies natively (a container screen opening).
         FabricClientFactWatch.register();
+        CoreShaderRegistrationCallback.EVENT.register(FabricShaders::register);
         ResourceManagerHelper.get(PackType.CLIENT_RESOURCES)
                 .registerReloadListener(identifiable("named_objects", bootstrap.reloadListener()));
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> bootstrap.start());
