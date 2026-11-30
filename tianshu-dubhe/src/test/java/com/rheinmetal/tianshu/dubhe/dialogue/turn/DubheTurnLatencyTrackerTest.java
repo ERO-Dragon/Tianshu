@@ -1,7 +1,6 @@
 package com.rheinmetal.tianshu.dubhe.dialogue.turn;
 
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent;
-import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

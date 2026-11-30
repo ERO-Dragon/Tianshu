@@ -9,9 +9,7 @@ import com.rheinmetal.tianshu.api.assembly.ModResources;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillBudget;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillLane;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillSpec;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillVisibility;
 import com.rheinmetal.tianshu.dubhe.dialogue.system.DubhePromptLanguage;
 import com.rheinmetal.tianshu.dubhe.dialogue.system.DubhePromptLanguageProvider;
 
@@ -61,11 +59,7 @@ public final class DubheBookSkill {
 
         DubheSkillSpec spec = DubheSkillSpec.builder(ID, "查阅已装模组自带的手册（游戏内那本书）：按说法找、看目录、读指定条目")
                 .inputSchema(schema)
-                .visibility(DubheSkillVisibility.INTERNAL)
-                .budget(DubheSkillBudget.of(20_000L, 1))
-                .reportSchema(List.of("outcome"))
-                .retry(false)
-                .lane(DubheSkillLane.PLAYER)
+                .budget(DubheSkillBudget.of(20_000L))
                 .build();
         Cache cache = new Cache(languages);
         return new DubheSkill(spec, (context, args) -> CompletableFuture.completedFuture(run(cache, args)));

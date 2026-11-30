@@ -1,7 +1,7 @@
 # Dubhe 决策与进度
 
 > 本文件回答两件事：**已经定下什么**（决策速查，代码注释引用这些编号），**还剩什么**。
-> 现状：改造已完成 P1–P9 主体；下面「剩余」是仍未闭环的部分。
+> 现状：改造已完成 P1–P10 主体；下面「剩余」是仍未闭环的部分。
 
 ## 1. 验收判据（全部满足才算做完）
 
@@ -64,7 +64,7 @@
 | ~~G42~~ | ~~恢复派单口径~~ → 作废（见 G43/G50） |
 | G43 | 代理层 = 有界 supervisor，**技能即它的工具**；代理不与玩家说话，只交报告 |
 | G44 | 代理预算闭集（步数/时长/技能调用次数）；报告强制字段 |
-| G45 | 术语统一"技能"；技能自描述：id/说明/输入 schema/可见性/自主权限/预算/报告契约 |
+| G45 | 术语统一"技能"；技能自描述 = 目录真正读的四个字段（id / 说明 / 输入 schema / 单次超时）；~~可见性 / 自主权限 / 报告契约~~ 无人读取，已删（见《Agent与技能》§8） |
 | G46 | 护栏是参数：25 步 / 120 秒 / 连续 3 步无进展即止 / 每次任务技能调用上限 8 |
 | ~~G47~~ | ~~对外发布的是**技能（SKILL）**不是工具；内部技能不发布；`DubheSkillVisibility` 只有 `INTERNAL`~~ → 作废（G66：什么都不发布） |
 | G48 | 长任务：软预算 70% → `PAUSED` 检查点 → 同意词续跑（最多 2 次）→ `EXPIRED` |
@@ -101,6 +101,7 @@
 | P7 | 外交（技能 + relay 工具）、三档 + 首次确认、承诺-兑现人设、办事失败词表 |
 | P8 | 接入文档、端到端回归；~~对外发布 `dubhe:search`、闭集契约、配额~~ → 已撤销（G66） |
 | P9 | 搜索：本地 Patchouli 手册 + 中文 Wiki + 英文 Wiki、`book` / `wiki` 技能、模组资源端口、`DubheWeb`、`search` 技能包；MC百科被站点挡住，不做 |
+| P10 | 清洁：删掉文本 JSON 工具轮（`DubheToolTurn` / `DubheToolRoundHandler`，主流程早已走 `DubheAgentLoop`）、技能描述符里七个无人读取的字段、`visibility` / `lane` 两个枚举、八处无人调用的公共方法、`allowed-tools` 死字段；同步修正平台改名后的残留注释与文档 |
 | 附加 | 宿主工具接代理（G60）、平台公共技能 `player-tools`（G59）、技能包规范（SKILL.md + references） |
 
 ## 4. 剩余
@@ -112,10 +113,9 @@
 | 1 | `memory` 技能化 | 压缩仍是内部维护服务，没有技能入口 |
 | 2 | 设置页档位一行 | 键 `autonomy` 与 `setAxAutonomy` 都在，但 `DubheSettingsSession` 没有这一项、面板没有这一行 → 玩家改不了，实际恒为默认 `READ_ONLY`；`setAxAutonomy` 目前是死方法 |
 | 3 | 宿主工具 `operator` | 装配处固定 `false`（`DubheModule` 两处）；即使档位到 `FULL`，需要 op 的工具也进不了目录 |
-| 4 | 清理未用路径 | `DubheToolTurn` / `DubheToolRoundHandler` 只有自己的测试在用，主流程已走 `DubheAgentLoop` |
-| 5 | 玩家/第三方技能目录 | `DubheSkillPackageResourceLoader.loadBuiltin()` 只读 classpath；无热加载与第三方校验 |
-| 6 | 技能集合命名 | 多技能归组用 collection 还是 namespace，未定名 |
-| 7 | 端到端用例 | 缺"读 `work` → 调 `tianshu_recipe_query` → 交报告"一条；全仓测试无 `recipe.query` 引用 |
+| 4 | 玩家/第三方技能目录 | `DubheSkillPackageResourceLoader.loadBuiltin()` 只读 classpath；无热加载与第三方校验 |
+| 5 | 技能集合命名 | 多技能归组用 collection 还是 namespace，未定名 |
+| 6 | 端到端用例 | 缺"读 `work` → 调 `minecraft:recipe.query` → 交报告"一条；全仓测试无 `recipe.query` 引用 |
 
 ### 4.2 待你定（产品）
 

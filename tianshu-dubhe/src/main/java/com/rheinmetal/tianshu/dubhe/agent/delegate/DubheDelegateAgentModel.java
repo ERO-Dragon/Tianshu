@@ -16,7 +16,6 @@ import com.rheinmetal.tianshu.dubhe.agent.loop.DubheStepOutcome;
 import com.rheinmetal.tianshu.dubhe.agent.loop.DubheStepSignal;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptResultPayload;
-import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 
 import java.time.Duration;

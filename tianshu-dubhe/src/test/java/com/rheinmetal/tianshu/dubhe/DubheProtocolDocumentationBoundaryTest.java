@@ -1,6 +1,5 @@
 package com.rheinmetal.tianshu.dubhe;
 
-import com.rheinmetal.tianshu.dubhe.protocol.DubheCapabilities;
 
 import com.rheinmetal.tianshu.presence.protocol.PresenceCapabilities;
 

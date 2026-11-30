@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.dubhe.module.memory.retrieval;
 
 import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmRagClient;
 import com.rheinmetal.tianshu.dubhe.module.memory.event.DubheMemoryEvent;
-import com.rheinmetal.tianshu.dubhe.module.memory.DubheMemoryBlockView;
 import com.rheinmetal.tianshu.dubhe.module.memory.DubheMemorySystem;
 import com.rheinmetal.tianshu.dubhe.module.memory.shortterm.DubheStmBlock;
 import com.rheinmetal.tianshu.weaving.contract.LLMCacheManageResultPayload;
@@ -98,12 +97,6 @@ public final class DubheMemoryRetriever {
             }
             safeCompletion.complete(DubheMemoryRetrievalResult.empty());
         }
-    }
-
-    public CompletableFuture<DubheMemoryRetrievalResult> retrieveAsync(DubheMemoryRetrievalRequest request) {
-        CompletableFuture<DubheMemoryRetrievalResult> future = new CompletableFuture<>();
-        retrieve(request, future::complete);
-        return future;
     }
 
     public void cancel(String requestKey, String reason) {

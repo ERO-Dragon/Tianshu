@@ -25,19 +25,11 @@ public record DubheAgentModelReply(String text, List<DubheSkillCall> calls, Dubh
         return new DubheAgentModelReply("", calls, null);
     }
 
-    public static DubheAgentModelReply working(String text, List<DubheSkillCall> calls) {
-        return new DubheAgentModelReply(text, calls, null);
-    }
-
     public static DubheAgentModelReply finished(DubheAgentReport report) {
         return new DubheAgentModelReply("", List.of(), report);
     }
 
     public boolean finished() {
         return calls.isEmpty();
-    }
-
-    public boolean hasCalls() {
-        return !calls.isEmpty();
     }
 }

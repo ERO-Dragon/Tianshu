@@ -3,11 +3,8 @@ package com.rheinmetal.tianshu.dubhe.agent.skill.definition;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillBudget;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillLane;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillSpec;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillVisibility;
 
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -37,11 +34,7 @@ public final class DubheSkillPackageAdapter {
 
         DubheSkillSpec spec = DubheSkillSpec.builder(metadata.name(), metadata.description())
                 .inputSchema(schema)
-                .visibility(DubheSkillVisibility.INTERNAL)
-                .budget(DubheSkillBudget.of(15_000L, 1))
-                .reportSchema(List.of("outcome"))
-                .retry(false)
-                .lane(DubheSkillLane.PLAYER)
+                .budget(DubheSkillBudget.of(15_000L))
                 .build();
         return new DubheSkill(spec, (context, args) -> {
             String reference = text(args, "reference");

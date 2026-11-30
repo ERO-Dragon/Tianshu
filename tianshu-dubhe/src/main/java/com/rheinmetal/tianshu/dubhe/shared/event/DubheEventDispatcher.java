@@ -80,11 +80,6 @@ public final class DubheEventDispatcher {
         return aggregator.drainAll();
     }
 
-    /** Occurrences of {@code kind} inside the frequency window as of {@code nowMillis}; diagnostics and tests. */
-    public int recentOccurrences(String kind, long nowMillis) {
-        return frequencyGate.count(kind, nowMillis);
-    }
-
     private DubheEventTier resolveTier(DubheEventDescriptor descriptor) {
         if (descriptor.tier() != null) {
             return descriptor.tier();

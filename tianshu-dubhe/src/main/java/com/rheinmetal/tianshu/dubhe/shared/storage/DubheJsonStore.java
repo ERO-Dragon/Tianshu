@@ -114,13 +114,6 @@ public final class DubheJsonStore {
         }
     }
 
-    public void appendJsonLine(Path path, JsonObject object) {
-        if (path == null || object == null) {
-            return;
-        }
-        appendJsonLines(path, List.of(object));
-    }
-
     public void appendJsonLines(Path path, List<JsonObject> objects) {
         tryAppendJsonLines(path, objects);
     }

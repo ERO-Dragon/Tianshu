@@ -18,7 +18,7 @@ class DubheSkillRegistryTest {
 
     private static DubheSkill skill(String id) {
         DubheSkillSpec spec = DubheSkillSpec.builder(id, "做一个 " + id + " 测试")
-                .budget(DubheSkillBudget.of(5_000L, 1))
+                .budget(DubheSkillBudget.of(5_000L))
                 .build();
         return new DubheSkill(spec, NOOP);
     }

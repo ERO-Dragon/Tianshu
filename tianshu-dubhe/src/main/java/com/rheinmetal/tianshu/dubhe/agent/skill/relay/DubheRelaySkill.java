@@ -17,12 +17,9 @@ import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillBudget;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillContext;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillLane;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillSpec;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillVisibility;
 import com.rheinmetal.tianshu.dubhe.shared.failure.DubheActionFailure;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
@@ -99,13 +96,7 @@ public final class DubheRelaySkill {
         return DubheSkillSpec.builder(ID,
                         "转办：发现其他模组的入口、投递任务、按需查进度；流程见 diplomacy 技能")
                 .inputSchema(schema)
-                .promptProfile("skill.diplomacy")
-                .visibility(DubheSkillVisibility.INTERNAL)
-                .autonomy(ToolAutonomy.CONSERVATIVE)
-                .budget(DubheSkillBudget.of(TIMEOUT_MILLIS, 1))
-                .reportSchema(List.of("outcome", "taskId", "progress"))
-                .retry(true)
-                .lane(DubheSkillLane.PLAYER)
+                .budget(DubheSkillBudget.of(TIMEOUT_MILLIS))
                 .build();
     }
 
@@ -178,13 +169,16 @@ public final class DubheRelaySkill {
         return answer;
     }
 
+    /**
+     * 可委托的对象：别人发布的、本调用方看得见的行，加对方声明为任务入口的 connector。
+     *
+     * <p>不排"自己"：天枢不向舟楫发布任何能力（G66），本身没有行可排。若将来发布，要按发布时的 provider 过滤，
+     * 而不是在这里写一个永远匹配不上的字面量。</p>
+     */
     private JsonObject listTargets() {
         com.google.gson.JsonArray targets = new com.google.gson.JsonArray();
         int count = 0;
         for (var descriptor : CapabilityExposure.exposed(effectiveCaller(), ToolSide.CLIENT)) {
-            if ("dubhe".equals(descriptor.provider())) {
-                continue;
-            }
             if (count >= 50) {
                 break;
             }
@@ -196,11 +190,9 @@ public final class DubheRelaySkill {
             if (!CapabilityKind.CONNECTOR.equals(descriptor.kind()) || !CapabilityAccess.visibleTo(descriptor, effectiveCaller())) {
                 continue;
             }
-            if (!"dubhe".equals(descriptor.provider())) {
-                if (descriptor.attributes().has("taskEntry")
-                        && descriptor.attributes().get("taskEntry").getAsBoolean()) {
-                    taskEntries.add(row(descriptor.id().toString(), "connector", descriptor.description()));
-                }
+            if (descriptor.attributes().has("taskEntry")
+                    && descriptor.attributes().get("taskEntry").getAsBoolean()) {
+                taskEntries.add(row(descriptor.id().toString(), "connector", descriptor.description()));
             }
         }
         JsonObject answer = new JsonObject();

@@ -47,8 +47,7 @@ class DubheRelaySkillTest {
         DubheSkillSpec spec = DubheRelaySkill.spec();
 
         assertEquals("relay", spec.id());
-        assertTrue(spec.reportSchema().contains("outcome"));
-        assertTrue(spec.reportSchema().contains("progress"));
+        assertTrue(spec.description().contains("投递"), "the directory entry says what it is for");
         assertTrue(spec.inputSchema().has("properties"));
     }
 

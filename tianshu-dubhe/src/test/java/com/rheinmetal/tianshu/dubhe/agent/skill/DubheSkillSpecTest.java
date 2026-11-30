@@ -1,36 +1,28 @@
 package com.rheinmetal.tianshu.dubhe.agent.skill;
 
 import com.google.gson.JsonObject;
-import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DubheSkillSpecTest {
 
-    private static final DubheSkillBudget BUDGET = DubheSkillBudget.of(1_000L, 1);
+    private static final DubheSkillBudget BUDGET = DubheSkillBudget.of(1_000L);
 
     private static DubheSkillSpec.Builder valid() {
         return DubheSkillSpec.builder("research", "查资料并整理成结论")
-                .budget(DubheSkillBudget.of(30_000L, 8));
+                .budget(DubheSkillBudget.of(30_000L));
     }
 
     @Test
-    void aMinimalInternalSkillDeclaresEverythingTheAgentNeeds() {
+    void aMinimalSkillDeclaresEverythingTheAgentNeeds() {
         DubheSkillSpec spec = valid().build();
 
         assertEquals("research", spec.id());
-        assertEquals(List.of("outcome", "facts", "blocked"), spec.reportSchema());
-        assertEquals(DubheSkillVisibility.INTERNAL, spec.visibility());
-        assertFalse(spec.mayWrite());
-        assertEquals(DubheSkillLane.PLAYER, spec.lane());
+        assertEquals("查资料并整理成结论", spec.description());
         assertEquals("object", spec.inputSchema().get("type").getAsString());
+        assertEquals(30_000L, spec.budget().timeoutMillis());
     }
 
     @Test
@@ -52,23 +44,6 @@ class DubheSkillSpecTest {
     }
 
     @Test
-    void skillsAreAlwaysInternal() {
-        assertEquals(1, DubheSkillVisibility.values().length, "there is no external skill visibility");
-        assertEquals(DubheSkillVisibility.INTERNAL, DubheSkillVisibility.values()[0]);
-
-        DubheSkillSpec declared = valid()
-                .autonomy(ToolAutonomy.READ_ONLY)
-                .build();
-        assertFalse(declared.mayWrite(), "autonomy is a declaration, never an exposure switch");
-    }
-
-    @Test
-    void aReportSchemaWithoutOutcomeIsRejected() {
-        assertThrows(IllegalArgumentException.class,
-                () -> valid().reportSchema(List.of("facts", "blocked")).build());
-    }
-
-    @Test
     void theBudgetIsMandatory() {
         assertThrows(NullPointerException.class, () -> DubheSkillSpec.builder("research", "x").build());
     }
@@ -76,14 +51,20 @@ class DubheSkillSpecTest {
     @Test
     void theSpecDoesNotShareMutableStateWithItsCaller() {
         JsonObject schema = DubheSkillSpec.emptySchema();
-        List<String> capabilities = new ArrayList<>(List.of("cap.a"));
-        DubheSkillSpec spec = valid().inputSchema(schema).capabilities(capabilities).build();
+        DubheSkillSpec spec = valid().inputSchema(schema).build();
 
         schema.addProperty("type", "mutated");
-        capabilities.add("cap.b");
 
         assertEquals("object", spec.inputSchema().get("type").getAsString());
-        assertEquals(List.of("cap.a"), spec.capabilities());
-        assertThrows(UnsupportedOperationException.class, () -> spec.capabilities().add("cap.c"));
+    }
+
+    /**
+     * 技能自描述只留目录真正读到的东西。曾经还有 visibility / autonomy / retry / reportSchema / lane，
+     * 但没有任何消费者：档位由调用方决定、技能不发布、失败就结束任务。留一个没人读的字段等于承诺运行时不做的行为。
+     */
+    @Test
+    void theSpecCarriesNoFieldTheLoopDoesNotRead() {
+        assertEquals(4, DubheSkillSpec.class.getRecordComponents().length,
+                "id, description, inputSchema, budget");
     }
 }

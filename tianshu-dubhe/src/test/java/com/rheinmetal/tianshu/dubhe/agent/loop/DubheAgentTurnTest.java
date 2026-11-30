@@ -25,7 +25,7 @@ class DubheAgentTurnTest {
 
     private static DubheSkillSpec spec(String id, long timeoutMillis) {
         return DubheSkillSpec.builder(id, "测试技能 " + id)
-                .budget(DubheSkillBudget.of(timeoutMillis, 2))
+                .budget(DubheSkillBudget.of(timeoutMillis))
                 .build();
     }
 

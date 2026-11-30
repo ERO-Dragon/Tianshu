@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.dubhe.module.memory;
 
 import com.rheinmetal.tianshu.dubhe.agent.context.DubheMemoryWindowPolicy;
 import com.rheinmetal.tianshu.dubhe.module.memory.retrieval.DubheMemoryRetrievalPolicy;
-import com.rheinmetal.tianshu.dubhe.module.memory.retrieval.index.DubheMemoryPosition;
 import com.rheinmetal.tianshu.dubhe.module.memory.retrieval.index.DubheMemoryRetrievalIndex;
 import com.rheinmetal.tianshu.dubhe.module.memory.retrieval.index.DubheMemoryRetrievalIndexCache;
 import com.rheinmetal.tianshu.dubhe.module.memory.retrieval.index.DubheMemoryRetrievalIndexSnapshot;

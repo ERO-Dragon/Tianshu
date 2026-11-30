@@ -10,11 +10,8 @@ import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillBudget;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillLane;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillSpec;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillVisibility;
 
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -38,7 +35,7 @@ public final class DubheSharedSkillReader {
         JsonObject schema = new JsonObject();
         schema.addProperty("type", "object");
         JsonObject properties = new JsonObject();
-        properties.add("id", property("string", "共享技能 id，例如 tianshu:player-tools"));
+        properties.add("id", property("string", "共享技能 id，例如 minecraft:player-tools"));
         properties.add("file", property("string", "技能内的参考路径，例如 references/tiers.md"));
         properties.add("page", property("integer", "长文分页，从 1 开始"));
         schema.add("properties", properties);
@@ -46,11 +43,7 @@ public final class DubheSharedSkillReader {
 
         DubheSkillSpec spec = DubheSkillSpec.builder(ID, "读取舟楫上发布的共享技能正文或参考（平台公共知识）")
                 .inputSchema(schema)
-                .visibility(DubheSkillVisibility.INTERNAL)
-                .budget(DubheSkillBudget.of(15_000L, 1))
-                .reportSchema(List.of("outcome"))
-                .retry(false)
-                .lane(DubheSkillLane.PLAYER)
+                .budget(DubheSkillBudget.of(15_000L))
                 .build();
         return new DubheSkill(spec, (context, args) -> read(args));
     }

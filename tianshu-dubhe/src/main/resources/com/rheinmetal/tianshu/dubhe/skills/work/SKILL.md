@@ -1,7 +1,6 @@
 ---
 name: work
 description: 替玩家干活时的业务策略：先只读确认、再保守操作、全权动作必须确认；工具怎么调、三档语义以舟楫公共技能 minecraft:player-tools 为准。
-allowed-tools: capability.read recipe.query loot.query tag.query inventory.inspect container.inspect craft.recipe block.machine container.transfer block.interact block.place block.place.line server.say server.*
 metadata:
   owner: dubhe
   version: "2"

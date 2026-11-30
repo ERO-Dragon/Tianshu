@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.dubhe.agent.delegate;
 
 import com.rheinmetal.tianshu.dubhe.agent.loop.DubheRunTermination;
 
-import java.util.List;
 
 /**
  * 一次委派"该播报什么"的句柄（设计 §6.2 / §6.1 通道③）。

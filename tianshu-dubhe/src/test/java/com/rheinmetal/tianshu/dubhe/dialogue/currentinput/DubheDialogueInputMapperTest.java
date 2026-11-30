@@ -6,8 +6,6 @@ import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueEntityRef;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueInteractionHints;
 import com.rheinmetal.tianshu.dubhe.dialogue.input.DubheDialogueInput;
 import com.rheinmetal.tianshu.dubhe.dialogue.input.DubheMatchedObject;
-import com.rheinmetal.tianshu.ia.contract.IrModuleMatch;
-import com.rheinmetal.tianshu.ia.contract.IrObjectMatch;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

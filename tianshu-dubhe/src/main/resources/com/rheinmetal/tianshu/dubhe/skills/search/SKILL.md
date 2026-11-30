@@ -1,7 +1,6 @@
 ---
 name: search
 description: 查资料时的顺序：先查玩家已装模组自带的手册（游戏内那本书），原版内容再查 Wiki；两边都没有就如实说不确定，不要用记忆补细节。
-allowed-tools: book wiki
 metadata:
   owner: dubhe
   version: "2"

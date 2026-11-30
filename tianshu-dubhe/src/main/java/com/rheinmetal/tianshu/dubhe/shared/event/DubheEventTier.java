@@ -33,20 +33,6 @@ public enum DubheEventTier {
     }
 
     /**
-     * One step towards "this happens all the time"; {@link #FREQUENT} is already the last tier.
-     *
-     * <p>The step belongs to the tier, not to the handling class: a kind that keeps happening is by definition a more
-     * frequent kind than its table row says. What that means for the player is then read off the policy table, which
-     * stays a pure function of tier and list.
-     */
-    public DubheEventTier downgraded() {
-        return switch (this) {
-            case RARE -> NORMAL;
-            case NORMAL, FREQUENT -> FREQUENT;
-        };
-    }
-
-    /**
      * Parses a tier id such as {@code "RARE"} (case insensitive).
      *
      * @return the matching tier, or {@code null} when the id is blank or unknown so the caller can apply its own

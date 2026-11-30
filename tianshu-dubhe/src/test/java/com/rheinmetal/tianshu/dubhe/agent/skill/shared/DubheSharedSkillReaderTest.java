@@ -6,7 +6,6 @@ import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCategory;
 import com.rheinmetal.tianshu.api.tool.ToolContext;
 import com.rheinmetal.tianshu.api.tool.ToolId;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillContext;
 import com.rheinmetal.tianshu.dubhe.shared.scope.DubheScope;
 import com.rheinmetal.tianshu.dubhe.shared.scope.DubheScopeKind;

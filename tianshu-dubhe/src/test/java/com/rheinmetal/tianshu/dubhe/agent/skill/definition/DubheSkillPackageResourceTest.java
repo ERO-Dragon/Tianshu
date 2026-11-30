@@ -37,8 +37,6 @@ class DubheSkillPackageResourceTest {
 
         DubheSkillDefinition search = byName.get("search");
         assertTrue(search.metadata().description().contains("手册"), "the entry says what to try first");
-        assertTrue(search.metadata().allowedTools().containsAll(List.of("book", "wiki")),
-                "it drives both the manual and the wiki");
         assertTrue(search.body().contains("action=list"), "it explains how to fall back when a query misses");
         assertTrue(search.references().isEmpty(), "no references until the mod sites exist");
 

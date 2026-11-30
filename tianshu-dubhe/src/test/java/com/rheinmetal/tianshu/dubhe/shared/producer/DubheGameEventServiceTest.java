@@ -7,7 +7,6 @@ import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventDescriptor;
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventFold;
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventPayload;
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventSettings;
-import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventSpeechSink;
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventText;
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventTexts;
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventTier;

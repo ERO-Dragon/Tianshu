@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DubheDelegateAgentModelTest {
 
     private static final DubheSkillSpec ECHO = DubheSkillSpec.builder("echo", "回显一句话")
-            .budget(DubheSkillBudget.of(1_000L, 1))
+            .budget(DubheSkillBudget.of(1_000L))
             .build();
 
     private static DubheAgentRequest request() {

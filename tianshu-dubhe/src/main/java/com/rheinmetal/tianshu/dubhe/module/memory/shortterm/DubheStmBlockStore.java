@@ -25,15 +25,6 @@ public final class DubheStmBlockStore {
                 .toList();
     }
 
-    public List<DubheStmBlock> loadRecent(DubheScope scope, int limit) {
-        if (limit <= 0) {
-            return List.of();
-        }
-        List<DubheStmBlock> blocks = loadAll(scope);
-        int from = Math.max(0, blocks.size() - limit);
-        return List.copyOf(blocks.subList(from, blocks.size()));
-    }
-
     public boolean append(DubheScope scope, DubheStmBlock block) {
         if (!readable(scope) || block == null || block.isEmpty()) {
             return false;

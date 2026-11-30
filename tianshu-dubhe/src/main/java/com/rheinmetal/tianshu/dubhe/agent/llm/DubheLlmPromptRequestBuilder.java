@@ -8,7 +8,6 @@ import com.rheinmetal.tianshu.dubhe.dialogue.prompt.DubhePromptAssembly;
 import com.rheinmetal.tianshu.dubhe.dialogue.prompt.DubhePromptOrchestrator;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 
-import java.util.List;
 import java.util.Objects;
 
 public final class DubheLlmPromptRequestBuilder {

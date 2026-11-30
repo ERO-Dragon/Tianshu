@@ -7,17 +7,13 @@ import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.LogSink;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillBudget;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillLane;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillSpec;
-import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillVisibility;
 import com.rheinmetal.tianshu.dubhe.dialogue.system.DubhePromptLanguage;
 import com.rheinmetal.tianshu.dubhe.dialogue.system.DubhePromptLanguageProvider;
 import com.rheinmetal.tianshu.dubhe.shared.web.DubheWeb;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -54,11 +50,7 @@ public final class DubheWikiSkill {
     static DubheSkill skill(DubhePromptLanguageProvider languages, DubheWeb.Fetcher fetcher) {
         DubheSkillSpec spec = DubheSkillSpec.builder(ID, "查 Minecraft Wiki（原版机制、物品、方块），返回导语摘要")
                 .inputSchema(schema())
-                .visibility(DubheSkillVisibility.INTERNAL)
-                .budget(DubheSkillBudget.of(20_000L, 1))
-                .reportSchema(List.of("outcome"))
-                .retry(false)
-                .lane(DubheSkillLane.PLAYER)
+                .budget(DubheSkillBudget.of(20_000L))
                 .build();
         return new DubheSkill(spec, (context, args) -> search(languages, fetcher, args));
     }

@@ -16,16 +16,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  * all — not even as an import, a type reference or a comment-level Javadoc link.
  *
  * <p>This is stronger than reading a runtime flag: a flag can be flipped by configuration, a missing reference
- * cannot. The tool-round implementation lives in the execution layer and is wired there, not here.</p>
+ * cannot. Tool use lives behind the delegation the dialogue layer submits, never in the layer that talks.</p>
  */
 class DubheDialogueLayerBoundaryTest {
 
     private static final List<String> FORBIDDEN = List.of(
             "TianshuTool",
             "ToolCaller",
-            "CapabilityCatalog",
-            "DubheToolTurn",
-            "DubheToolRoundHandler");
+            "CapabilityCatalog");
 
     @Test
     void theDialogueLayerNeverTouchesTheToolVocabulary() throws IOException {

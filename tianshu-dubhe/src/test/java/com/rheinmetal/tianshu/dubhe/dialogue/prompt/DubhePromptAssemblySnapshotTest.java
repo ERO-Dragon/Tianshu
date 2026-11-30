@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.dubhe.dialogue.prompt;
 
 import com.rheinmetal.tianshu.testkit.FakeGameEnvironment;
 import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmPromptRequestBuilder;
-import com.rheinmetal.tianshu.dubhe.DubheAssistantSettings;
 import com.rheinmetal.tianshu.dubhe.DubheRequest;
 import com.rheinmetal.tianshu.dubhe.agent.context.DubheContextBudget;
 import com.rheinmetal.tianshu.dubhe.agent.context.DubheContextSnapshot;

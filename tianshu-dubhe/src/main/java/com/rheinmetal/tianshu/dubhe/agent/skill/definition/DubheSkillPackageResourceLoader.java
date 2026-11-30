@@ -74,15 +74,12 @@ public final class DubheSkillPackageResourceLoader {
         if (description == null || description.isBlank() || description.strip().length() > MAX_DESCRIPTION) {
             throw new IllegalArgumentException("skill " + name + " needs a description of 1-" + MAX_DESCRIPTION + " characters");
         }
-        String allowed = front.get("allowed-tools");
-        List<String> allowedTools = allowed == null || allowed.isBlank()
-                ? List.of() : List.of(allowed.strip().split("\\s+"));
         Map<String, String> contents = new LinkedHashMap<>();
         for (String reference : references) {
             contents.put(reference, readText(ROOT + name + "/" + reference));
         }
         return new DubheSkillDefinition(
-                new DubheSkillMetadata(name, description.strip(), allowedTools),
+                new DubheSkillMetadata(name, description.strip()),
                 FrontMatter.body(document).strip(),
                 contents
         );
