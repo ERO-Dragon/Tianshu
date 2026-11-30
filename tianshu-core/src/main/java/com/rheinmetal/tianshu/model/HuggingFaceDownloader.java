@@ -8,19 +8,13 @@ import com.rheinmetal.tianshu.api.IGameEnvironment;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.ConnectException;
-import java.net.NoRouteToHostException;
-import java.net.SocketTimeoutException;
 import java.net.URI;
-import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import javax.net.ssl.SSLException;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -34,10 +28,11 @@ public class HuggingFaceDownloader {
     private static final int FILE_READ_TIMEOUT_MILLIS = 120_000;
     private static final long FILE_RETRY_BACKOFF_MILLIS = 1_000L;
     private static final Gson GSON = new Gson();
-        /** A repository listing is paginated; this bounds the walk so a looping server cannot hang a download. */
+    private static final int SOURCE_TIMEOUT_MILLIS = 3_000;
+    /** A repository listing is paginated; this bounds the walk so a looping server cannot hang a download. */
     private static final int MAX_TREE_PAGES = 50;
     private static final ModelDownloadHttpClient.RetryPolicy TREE_RETRY =
-            new ModelDownloadHttpClient.RetryPolicy(1, 10_000, 15_000, 0L);
+            new ModelDownloadHttpClient.RetryPolicy(1, 10_000, 15_000, 0L, SOURCE_TIMEOUT_MILLIS);
 
     private static volatile String activeBaseUrl;
 
@@ -93,12 +88,7 @@ public class HuggingFaceDownloader {
         http.cancelActiveTransfers();
     }
 
-    /**
-     * Returns the selected host without making a network request.
-     *
-     * <p>The first request goes to the official source. A failed transfer switches to the mirror. Keeping host
-     * selection free of network I/O ensures every request passes through the platform access policy.
-     */
+    /** Uses the official host until a request succeeds on another source. */
     public static synchronized String getActiveBaseUrl() {
         if (activeBaseUrl != null) {
             return activeBaseUrl;
@@ -111,29 +101,7 @@ public class HuggingFaceDownloader {
         activeBaseUrl = null;
     }
 
-    /**
-     * The host to try after a connectivity failure: the other one, and it becomes the active host.
-     *
-     * <p>A probe can only be wrong in the direction of "looks reachable"; a download that dies in transit is proof it
-     * is not, so the sibling host gets one immediate attempt. The one that is about to serve data is then adopted as
-     * the active host: only clearing the cache made the next file probe again, and on a network where the API answers
-     * but the file CDN is filtered, that probe keeps picking the official host — every file then burns its whole retry
-     * budget before falling back to the mirror that works. One model is a dozen files, so that is the difference
-     * between minutes and an hour.</p>
-     */
-    private String fallbackBaseUrl(String failedBaseUrl) {
-        String fallback = sources.officialBase().equals(failedBaseUrl) ? sources.mirrorBase() : sources.officialBase();
-        adoptBaseUrl(fallback);
-        return fallback;
-    }
-
-    /**
-     * Adopts the host that actually answered.
-     *
-     * <p>The candidate list offered to one request contains both hosts, so a success deep inside the transport never
-     * passed through {@link #fallbackBaseUrl} — the session kept believing it was on the official host and every later
-     * file waited out the same failure again. This is the missing half: success reports its source, and the source wins.</p>
-     */
+    /** Remembers the source that served this request for subsequent transfers. */
     private void adoptAnsweringSource(URI source) {
         if (source == null) {
             return;
@@ -151,40 +119,9 @@ public class HuggingFaceDownloader {
         return authority == null ? source.toString() : source.getScheme() + "://" + authority;
     }
 
-    /** Records the host the session is actually using, so later files skip both the probe and the failure. */
+    /** Records the host the session is actually using, so later files start on the working host. */
     private static synchronized void adoptBaseUrl(String baseUrl) {
         activeBaseUrl = baseUrl;
-    }
-
-    /** Connectivity-class failures are the ones a different host may fix; HTTP and disk errors are not. */
-    private static boolean isConnectivityFailure(Throwable failure) {
-        return looksLikeConnectivityFailure(failure, 0);
-    }
-
-    /**
-     * Walks the whole failure tree, suppressed failures included: the transport aggregates one failure per
-     * source, so the reason it never reaches the surface as a plain cause chain.
-     */
-    private static boolean looksLikeConnectivityFailure(Throwable failure, int depth) {
-        if (failure == null || depth > 8) {
-            return false;
-        }
-        if (failure instanceof SocketTimeoutException
-                || failure instanceof ConnectException
-                || failure instanceof UnknownHostException
-                || failure instanceof NoRouteToHostException
-                || failure instanceof SSLException) {
-            return true;
-        }
-        if (looksLikeConnectivityFailure(failure.getCause(), depth + 1)) {
-            return true;
-        }
-        for (Throwable suppressed : failure.getSuppressed()) {
-            if (looksLikeConnectivityFailure(suppressed, depth + 1)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public void downloadModelFiles(
@@ -376,26 +313,8 @@ public class HuggingFaceDownloader {
             String revision,
             DownloadControl control
     ) throws IOException {
-        ModelDownloadHttpClient.Page page;
-        try {
-            page = http.readUtf8Page(
-                    sources.huggingFaceTreeCandidates(preferredBase, repoId, revision),
-                    TREE_RETRY,
-                    adapt(control)
-            );
-        } catch (IOException failure) {
-            if (!isConnectivityFailure(failure)) {
-                throw failure;
-            }
-            String fallback = fallbackBaseUrl(preferredBase);
-            env.warn("[model.download] tree fetch died in transit on " + preferredBase
-                    + "; retrying via " + fallback);
-            page = http.readUtf8Page(
-                    sources.huggingFaceTreeCandidates(fallback, repoId, revision),
-                    TREE_RETRY,
-                    adapt(control)
-            );
-        }
+        ModelDownloadHttpClient.Page page = http.readUtf8Page(
+                sources.huggingFaceTreeCandidates(preferredBase, repoId, revision), TREE_RETRY, adapt(control));
         // The first page may have come from the mirror inside a single request; adopt it before any file is fetched.
         adoptAnsweringSource(page.source());
         List<RepositoryFile> result = new ArrayList<>();
@@ -504,15 +423,7 @@ public class HuggingFaceDownloader {
                 // so report the published fact instead of "all sources failed", which sent the user to their network.
                 throw rejected;
             }
-            if (!isConnectivityFailure(failure)) {
-                throw failure;
-            }
-            String fallback = fallbackBaseUrl(preferredBase);
-            env.warn("[model.download] file download died in transit on " + preferredBase
-                    + "; retrying via " + fallback);
-            answeringSource = downloadCandidates(
-                    sources.huggingFaceFileCandidates(fallback, repoId, revision, filePath),
-                    target, file, maxRetries, control, progress);
+            throw failure;
         }
         adoptAnsweringSource(answeringSource);
         env.info("HF_FILE_COMPLETE repo=" + repoId + " file=" + filePath);
@@ -674,7 +585,7 @@ public class HuggingFaceDownloader {
     }
 
     private static ModelDownloadHttpClient.RetryPolicy fileRetry(int maxRetries) {
-        return new ModelDownloadHttpClient.RetryPolicy(maxRetries, FILE_CONNECT_TIMEOUT_MILLIS, FILE_READ_TIMEOUT_MILLIS, FILE_RETRY_BACKOFF_MILLIS);
+        return new ModelDownloadHttpClient.RetryPolicy(maxRetries, FILE_CONNECT_TIMEOUT_MILLIS, FILE_READ_TIMEOUT_MILLIS, FILE_RETRY_BACKOFF_MILLIS, SOURCE_TIMEOUT_MILLIS);
     }
 
     private static ModelDownloadHttpClient.DownloadControl adapt(DownloadControl control) {

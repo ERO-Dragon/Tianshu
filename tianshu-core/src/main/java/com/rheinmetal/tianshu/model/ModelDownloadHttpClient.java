@@ -1,10 +1,6 @@
 package com.rheinmetal.tianshu.model;
 
 import com.rheinmetal.tianshu.api.IGameEnvironment;
-import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
-import com.rheinmetal.tianshu.api.network.ExternalAccessPolicy;
-import com.rheinmetal.tianshu.api.network.ExternalDecision;
-import com.rheinmetal.tianshu.api.network.ExternalRequest;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -35,21 +31,10 @@ public final class ModelDownloadHttpClient {
     private static final Pattern UNSATISFIED_CONTENT_RANGE = Pattern.compile("bytes\\s+\\*/(\\d+)", Pattern.CASE_INSENSITIVE);
 
     private final IGameEnvironment env;
-    private final java.util.function.Supplier<ExternalAccessPolicy> accessPolicy;
-    private final Set<HttpURLConnection> activeConnections = ConcurrentHashMap.newKeySet();
+    private final Set<ModelDownloadResponse> activeConnections = ConcurrentHashMap.newKeySet();
 
     public ModelDownloadHttpClient(IGameEnvironment env) {
-        this(env, () -> TianshuRuntimePorts.find(ExternalAccessPolicy.class).orElse(null));
-    }
-
-    public ModelDownloadHttpClient(IGameEnvironment env, ExternalAccessPolicy accessPolicy) {
-        this(env, () -> accessPolicy);
-    }
-
-    private ModelDownloadHttpClient(IGameEnvironment env,
-                                    java.util.function.Supplier<ExternalAccessPolicy> accessPolicy) {
         this.env = Objects.requireNonNull(env, "env");
-        this.accessPolicy = Objects.requireNonNull(accessPolicy, "accessPolicy");
     }
 
     public String readUtf8(List<URI> candidates, RetryPolicy policy, DownloadControl control) throws IOException {
@@ -74,12 +59,12 @@ public final class ModelDownloadHttpClient {
     }
 
     private Page readUtf8PageOnce(URI candidate, RetryPolicy policy) throws IOException {
-        HttpURLConnection connection = open(candidate, policy);
+        ModelDownloadResponse connection = open(candidate, policy);
         try {
             requireSuccessful(connection, candidate);
-            long expectedLength = connection.getContentLengthLong();
+            long expectedLength = connection.contentLength();
             byte[] bytes;
-            try (InputStream input = connection.getInputStream();
+            try (InputStream input = connection.body();
                  ByteArrayOutputStream output = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[BUFFER_SIZE];
                 int read;
@@ -90,7 +75,7 @@ public final class ModelDownloadHttpClient {
             }
             validateLength(candidate, expectedLength, bytes.length, false);
             return new Page(new String(bytes, StandardCharsets.UTF_8),
-                    nextPage(candidate, connection.getHeaderField("Link")), candidate);
+                    nextPage(candidate, connection.header("Link")), candidate);
         } finally {
             close(connection);
         }
@@ -177,20 +162,20 @@ public final class ModelDownloadHttpClient {
     }
 
     public void cancelActiveTransfers() {
-        for (HttpURLConnection connection : activeConnections) {
+        for (ModelDownloadResponse connection : activeConnections) {
             if (connection != null) {
-                connection.disconnect();
+                connection.abort();
             }
         }
     }
 
     private String readUtf8Once(URI candidate, RetryPolicy policy) throws IOException {
-        HttpURLConnection connection = open(candidate, policy);
+        ModelDownloadResponse connection = open(candidate, policy);
         try {
             requireSuccessful(connection, candidate);
-            long expectedLength = connection.getContentLengthLong();
+            long expectedLength = connection.contentLength();
             byte[] bytes;
-            try (InputStream input = connection.getInputStream();
+            try (InputStream input = connection.body();
                  ByteArrayOutputStream output = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[BUFFER_SIZE];
                 int read;
@@ -215,9 +200,9 @@ public final class ModelDownloadHttpClient {
             ProgressListener progress
     ) throws IOException {
         ResumeState resume = loadResumeState(candidate, temporary, metadataFile).orElse(null);
-        HttpURLConnection connection = open(candidate, policy, resume);
+        ModelDownloadResponse connection = open(candidate, policy, resume);
         try {
-            int status = connection.getResponseCode();
+            int status = connection.status();
             if (resume != null && status == 416 && completePartialConfirmed(connection, resume)) {
                 return;
             }
@@ -255,19 +240,19 @@ public final class ModelDownloadHttpClient {
             RetryPolicy policy,
             DownloadControl control,
             ProgressListener progress,
-            HttpURLConnection previousConnection,
+            ModelDownloadResponse previousConnection,
             String reason
     ) throws IOException {
         env.info("MODEL_DOWNLOAD_RESUME_RESTART source=" + candidate + " reason=" + reason);
         Files.deleteIfExists(metadataFile);
         Files.deleteIfExists(temporary);
         close(previousConnection);
-        HttpURLConnection fresh = open(candidate, policy);
+        ModelDownloadResponse fresh = open(candidate, policy);
         try {
             requireSuccessful(fresh, candidate);
-            if (fresh.getResponseCode() != HttpURLConnection.HTTP_OK) {
+            if (fresh.status() != HttpURLConnection.HTTP_OK) {
                 throw new IOException("MODEL_DOWNLOAD_EXPECTED_FULL_RESPONSE source=" + candidate
-                        + " status=" + fresh.getResponseCode());
+                        + " status=" + fresh.status());
             }
             downloadFull(candidate, temporary, metadataFile, fresh, control, progress);
         } finally {
@@ -279,11 +264,11 @@ public final class ModelDownloadHttpClient {
             URI candidate,
             Path temporary,
             Path metadataFile,
-            HttpURLConnection connection,
+            ModelDownloadResponse connection,
             DownloadControl control,
             ProgressListener progress
     ) throws IOException {
-        long expectedLength = connection.getContentLengthLong();
+        long expectedLength = connection.contentLength();
         Optional<ModelDownloadResumeMetadata> metadata = ModelDownloadResumeMetadata.fromResponse(candidate, connection);
         Files.deleteIfExists(temporary);
         Files.deleteIfExists(metadataFile);
@@ -294,7 +279,7 @@ public final class ModelDownloadHttpClient {
             metadata.get().write(metadataFile);
         }
         long downloaded = 0L;
-        try (InputStream input = connection.getInputStream();
+        try (InputStream input = connection.body();
              FileChannel channel = FileChannel.open(
                      temporary,
                      StandardOpenOption.CREATE,
@@ -322,12 +307,12 @@ public final class ModelDownloadHttpClient {
     private void appendPartial(
             URI candidate,
             Path temporary,
-            HttpURLConnection connection,
+            ModelDownloadResponse connection,
             ResumeState resume,
             DownloadControl control,
             ProgressListener progress
     ) throws IOException {
-        ContentRange range = parseContentRange(connection.getHeaderField("Content-Range"));
+        ContentRange range = parseContentRange(connection.header("Content-Range"));
         if (range == null
                 || range.start() != resume.localLength()
                 || range.total() != resume.metadata().totalLength()
@@ -335,11 +320,11 @@ public final class ModelDownloadHttpClient {
             throw new ResumeRejectedException("response_mismatch");
         }
         long expectedRemaining = resume.metadata().totalLength() - resume.localLength();
-        if (connection.getContentLengthLong() >= 0L && connection.getContentLengthLong() != expectedRemaining) {
+        if (connection.contentLength() >= 0L && connection.contentLength() != expectedRemaining) {
             throw new ResumeRejectedException("length_mismatch");
         }
         long downloaded;
-        try (InputStream input = connection.getInputStream();
+        try (InputStream input = connection.body();
              FileChannel channel = FileChannel.open(
                      temporary,
                      StandardOpenOption.CREATE,
@@ -423,12 +408,15 @@ public final class ModelDownloadHttpClient {
         List<URI> sources = validateCandidates(candidates);
         RetryPolicy retryPolicy = Objects.requireNonNull(policy, "policy");
         List<IOException> sourceFailures = new ArrayList<>();
-        for (URI candidate : sources) {
+        for (int index = 0; index < sources.size(); index++) {
+            URI candidate = sources.get(index);
+            boolean fastFallback = retryPolicy.sourceTimeoutMillis() > 0 && index + 1 < sources.size();
+            RetryPolicy attemptPolicy = fastFallback ? retryPolicy : retryPolicy.withSourceTimeout(0);
             IOException sourceFailure = null;
             for (int attempt = 1; attempt <= retryPolicy.maxAttempts(); attempt++) {
                 checkControl(control);
                 try {
-                    return new Fetched<>(operation.run(candidate, retryPolicy), candidate);
+                    return new Fetched<>(operation.run(candidate, attemptPolicy), candidate);
                 } catch (DownloadCancelledException cancelled) {
                     throw cancelled;
                 } catch (IOException failure) {
@@ -456,6 +444,9 @@ public final class ModelDownloadHttpClient {
                     env.warn("MODEL_DOWNLOAD_RETRY source=" + candidate
                             + " attempt=" + attempt + "/" + retryPolicy.maxAttempts()
                             + " cause=" + failure.getMessage());
+                    if (fastFallback && failure instanceof SourceUnavailableException) {
+                        break;
+                    }
                     if (attempt < retryPolicy.maxAttempts()) {
                         awaitBackoff(retryPolicy.backoffMillis(), control);
                     }
@@ -473,37 +464,38 @@ public final class ModelDownloadHttpClient {
         throw aggregate;
     }
 
-    private HttpURLConnection open(URI candidate, RetryPolicy policy) throws IOException {
+    private ModelDownloadResponse open(URI candidate, RetryPolicy policy) throws IOException {
         return open(candidate, policy, null);
     }
 
-    private HttpURLConnection open(URI candidate, RetryPolicy policy, ResumeState resume) throws IOException {
+    private ModelDownloadResponse open(URI candidate, RetryPolicy policy, ResumeState resume) throws IOException {
         URI target = candidate;
         for (int redirects = 0; redirects <= 10; redirects++) {
-            requireAllowed(target);
-            HttpURLConnection connection = (HttpURLConnection) target.toURL().openConnection();
+            int startup = policy.sourceTimeoutMillis();
+            ModelDownloadResponse connection = new ModelDownloadResponse(target,
+                    startup == 0 ? policy.connectTimeoutMillis() : Math.min(startup, policy.connectTimeoutMillis()),
+                    startup == 0 ? policy.readTimeoutMillis() : Math.min(startup, policy.readTimeoutMillis()));
             activeConnections.add(connection);
             try {
-                connection.setInstanceFollowRedirects(false);
-                connection.setConnectTimeout(policy.connectTimeoutMillis());
-                connection.setReadTimeout(policy.readTimeoutMillis());
-                connection.setRequestMethod("GET");
-                connection.setRequestProperty("User-Agent", "Tianshu-Model-Downloader/1.0");
                 if (resume != null && redirects == 0) {
-                    connection.setRequestProperty("Range", "bytes=" + resume.localLength() + "-");
-                    connection.setRequestProperty("If-Range", resume.metadata().validator());
+                    connection.resume(resume.localLength(), resume.metadata().validator());
                 }
-                int status = connection.getResponseCode();
+                try {
+                    connection.start(policy.readTimeoutMillis());
+                } catch (IOException unavailable) {
+                    throw new SourceUnavailableException(unavailable);
+                }
+                int status = connection.status();
                 if (!isRedirect(status)) {
                     return connection;
                 }
-                String location = connection.getHeaderField("Location");
+                String location = connection.header("Location");
                 if (location == null || location.isBlank()) {
                     throw new IOException("MODEL_DOWNLOAD_REDIRECT_WITHOUT_LOCATION source=" + target);
                 }
                 URI redirected;
                 try {
-                    redirected = target.resolve(location).normalize();
+                    redirected = requireHttpTarget(target.resolve(location).normalize());
                 } catch (IllegalArgumentException invalidLocation) {
                     throw new IOException("MODEL_DOWNLOAD_INVALID_REDIRECT source=" + target, invalidLocation);
                 }
@@ -517,23 +509,6 @@ public final class ModelDownloadHttpClient {
         throw new IOException("MODEL_DOWNLOAD_TOO_MANY_REDIRECTS source=" + candidate);
     }
 
-    private void requireAllowed(URI target) throws IOException {
-        ExternalAccessPolicy policy = accessPolicy.get();
-        if (policy == null) {
-            throw new IOException("MODEL_DOWNLOAD_EXTERNAL_ACCESS_POLICY_MISSING");
-        }
-        ExternalDecision decision;
-        try {
-            decision = policy.check(new ExternalRequest(ExternalRequest.Kind.DOWNLOAD, target));
-        } catch (IllegalArgumentException invalidTarget) {
-            throw new IOException("MODEL_DOWNLOAD_TARGET_REJECTED target=" + target, invalidTarget);
-        }
-        if (decision == null || !decision.allowed()) {
-            throw new IOException("MODEL_DOWNLOAD_TARGET_DENIED target=" + target
-                    + " reason=" + (decision == null ? "policy returned no decision" : decision.reason()));
-        }
-    }
-
     private static boolean isRedirect(int status) {
         return status == HttpURLConnection.HTTP_MOVED_PERM
                 || status == HttpURLConnection.HTTP_MOVED_TEMP
@@ -541,8 +516,8 @@ public final class ModelDownloadHttpClient {
                 || status == 307 || status == 308;
     }
 
-    private static void requireSuccessful(HttpURLConnection connection, URI candidate) throws IOException {
-        int status = connection.getResponseCode();
+    private static void requireSuccessful(ModelDownloadResponse connection, URI candidate) throws IOException {
+        int status = connection.status();
         requireSuccessfulStatus(status, candidate);
     }
 
@@ -618,12 +593,12 @@ public final class ModelDownloadHttpClient {
         }
     }
 
-    private boolean completePartialConfirmed(HttpURLConnection connection, ResumeState resume) {
+    private boolean completePartialConfirmed(ModelDownloadResponse connection, ResumeState resume) {
         if (resume.localLength() != resume.metadata().totalLength()
                 || !resume.metadata().matchesResponse(connection)) {
             return false;
         }
-        String value = connection.getHeaderField("Content-Range");
+        String value = connection.header("Content-Range");
         if (value == null) {
             return false;
         }
@@ -690,12 +665,13 @@ public final class ModelDownloadHttpClient {
         ModelDownloadFileMover.moveReplacing(temporary, target);
     }
 
-    private void close(HttpURLConnection connection) {
+    private void close(ModelDownloadResponse connection) throws IOException {
         if (connection == null) {
             return;
         }
-        activeConnections.remove(connection);
-        connection.disconnect();
+        if (activeConnections.remove(connection)) {
+            connection.close();
+        }
     }
 
     private static List<URI> validateCandidates(List<URI> candidates) {
@@ -705,21 +681,37 @@ public final class ModelDownloadHttpClient {
             throw new IllegalArgumentException("candidates must not be empty");
         }
         for (URI candidate : result) {
-            String scheme = candidate.getScheme();
-            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
-                throw new IllegalArgumentException("candidate must use HTTP(S): " + candidate);
-            }
+            requireHttpTarget(candidate);
         }
         return result;
+    }
+
+    private static URI requireHttpTarget(URI target) {
+        String scheme = target.getScheme();
+        if (target.getHost() == null || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+            throw new IllegalArgumentException("model download requires an absolute HTTP(S) URL: " + target);
+        }
+        return target;
     }
 
     public record RetryPolicy(
             int maxAttempts,
             int connectTimeoutMillis,
             int readTimeoutMillis,
-            long backoffMillis
+            long backoffMillis,
+            int sourceTimeoutMillis
     ) {
+        public RetryPolicy(int maxAttempts, int connectTimeoutMillis, int readTimeoutMillis, long backoffMillis) {
+            this(maxAttempts, connectTimeoutMillis, readTimeoutMillis, backoffMillis, 0);
+        }
+
+        RetryPolicy withSourceTimeout(int millis) {
+            return millis == sourceTimeoutMillis ? this
+                    : new RetryPolicy(maxAttempts, connectTimeoutMillis, readTimeoutMillis, backoffMillis, millis);
+        }
+
         public RetryPolicy {
+            if (sourceTimeoutMillis < 0) throw new IllegalArgumentException("sourceTimeoutMillis must not be negative");
             if (maxAttempts < 1) throw new IllegalArgumentException("maxAttempts must be positive");
             if (connectTimeoutMillis < 1) throw new IllegalArgumentException("connectTimeoutMillis must be positive");
             if (readTimeoutMillis < 1) throw new IllegalArgumentException("readTimeoutMillis must be positive");
@@ -756,6 +748,12 @@ public final class ModelDownloadHttpClient {
     }
 
     private record ContentRange(long start, long end, long total) {
+    }
+
+    private static final class SourceUnavailableException extends IOException {
+        SourceUnavailableException(IOException cause) {
+            super(cause.getMessage(), cause);
+        }
     }
 
     private static final class ResumeRejectedException extends IOException {

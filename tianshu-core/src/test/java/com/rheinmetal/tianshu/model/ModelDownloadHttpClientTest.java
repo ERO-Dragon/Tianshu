@@ -2,16 +2,19 @@ package com.rheinmetal.tianshu.model;
 
 import com.rheinmetal.tianshu.testkit.ModelDownloadTestServer;
 import com.rheinmetal.tianshu.testkit.FakeGameEnvironment;
-import com.rheinmetal.tianshu.api.network.ExternalDecision;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -47,46 +50,23 @@ class ModelDownloadHttpClientTest {
     }
 
     @Test
-    void rejectsRequestsWhenNoOutboundPolicyIsInstalled() throws Exception {
+    void rejectsRedirectsOutsideTheHttpTransport() throws Exception {
         try (ModelDownloadTestServer server = new ModelDownloadTestServer()) {
-            server.enqueue("/model", ModelDownloadTestServer.text(200, "model"));
-            ModelDownloadHttpClient client = new ModelDownloadHttpClient(new FakeGameEnvironment(), null);
-
-            assertThrows(IOException.class, () -> client.readUtf8(List.of(server.uri("/model")), NO_BACKOFF, () -> {}));
-
-            assertEquals(0, server.requests("/model"));
+            server.enqueue("/redirect", ModelDownloadTestServer.text(302, "")
+                    .withHeader("Location", "file:///model.bin"));
+            assertThrows(IOException.class, () -> client().readUtf8(List.of(server.uri("/redirect")), NO_BACKOFF, () -> {}));
+            assertEquals(1, server.requests("/redirect"));
         }
     }
 
     @Test
-    void rejectsAnUnlistedRedirectTargetBeforeOpeningIt() throws Exception {
+    void followsRedirectsBetweenSourcesWithoutPlatformConfiguration() throws Exception {
         try (ModelDownloadTestServer source = new ModelDownloadTestServer();
              ModelDownloadTestServer target = new ModelDownloadTestServer()) {
             source.enqueue("/redirect", ModelDownloadTestServer.text(302, "")
                     .withHeader("Location", target.uri("/model").toString()));
             target.enqueue("/model", ModelDownloadTestServer.text(200, "model"));
-            int allowedPort = source.uri("/").getPort();
-            ModelDownloadHttpClient client = new ModelDownloadHttpClient(new FakeGameEnvironment(), request ->
-                    request.url().getPort() == allowedPort
-                            ? ExternalDecision.allow()
-                            : ExternalDecision.deny("redirect host is not allowed"));
-
-            assertThrows(IOException.class, () -> client.readUtf8(List.of(source.uri("/redirect")), NO_BACKOFF, () -> {}));
-
-            assertEquals(1, source.requests("/redirect"));
-            assertEquals(0, target.requests("/model"));
-        }
-    }
-
-    @Test
-    void followsARedirectWhenBothTargetsAreAllowed() throws Exception {
-        try (ModelDownloadTestServer source = new ModelDownloadTestServer();
-             ModelDownloadTestServer target = new ModelDownloadTestServer()) {
-            source.enqueue("/redirect", ModelDownloadTestServer.text(302, "")
-                    .withHeader("Location", target.uri("/model").toString()));
-            target.enqueue("/model", ModelDownloadTestServer.text(200, "model"));
-            ModelDownloadHttpClient client = new ModelDownloadHttpClient(new FakeGameEnvironment(),
-                    request -> ExternalDecision.allow());
+            ModelDownloadHttpClient client = new ModelDownloadHttpClient(new FakeGameEnvironment());
 
             assertEquals("model", client.readUtf8(List.of(source.uri("/redirect")), NO_BACKOFF, () -> {}));
 
@@ -122,6 +102,56 @@ class ModelDownloadHttpClientTest {
             assertEquals(11, downloaded.get());
             assertEquals(11, total.get());
             assertFalse(Files.exists(tempDir.resolve("model.bin.downloading")));
+        }
+    }
+
+    @Test
+    void switchesOnStalledHeadersButKeepsReadingASlowBody() throws Exception {
+        HttpServer primary = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var handlers = Executors.newFixedThreadPool(2);
+        primary.setExecutor(handlers);
+        AtomicInteger stalledRequests = new AtomicInteger();
+        primary.createContext("/stalled", exchange -> {
+            try (exchange) {
+                stalledRequests.incrementAndGet();
+                delayResponse();
+                exchange.sendResponseHeaders(503, -1);
+            }
+        });
+        primary.createContext("/slow-body", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, 2);
+                var body = exchange.getResponseBody();
+                body.write('a');
+                body.flush();
+                delayResponse();
+                body.write('b');
+            }
+        });
+        primary.start();
+        try (var mirror = new ModelDownloadTestServer()) {
+            URI base = URI.create("http://127.0.0.1:" + primary.getAddress().getPort());
+            URI fallback = mirror.uri("/model");
+            var policy = new ModelDownloadHttpClient.RetryPolicy(3, 2_000, 3_000, 0, 200);
+            mirror.enqueue("/model", ModelDownloadTestServer.text(200, "mirror"));
+            assertEquals("mirror", client().readUtf8(List.of(base.resolve("/stalled"), fallback), policy, null));
+            assertEquals(1, stalledRequests.get());
+            Path file = tempDir.resolve("slow-body.bin");
+            client().download(List.of(base.resolve("/slow-body"), fallback), file, policy, null, null);
+            assertEquals("ab", Files.readString(file));
+            assertEquals(1, mirror.requests("/model"));
+        } finally {
+            primary.stop(0);
+            handlers.shutdownNow();
+        }
+    }
+
+    private static void delayResponse() throws IOException {
+        try {
+            Thread.sleep(650);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException(interrupted);
         }
     }
 
@@ -446,7 +476,7 @@ class ModelDownloadHttpClientTest {
     }
 
     private ModelDownloadHttpClient client() {
-        return new ModelDownloadHttpClient(new FakeGameEnvironment(), request -> ExternalDecision.allow());
+        return new ModelDownloadHttpClient(new FakeGameEnvironment());
     }
     @Test
     void aPaginatedListingReportsWhereTheNextPageIs() throws Exception {

@@ -5,7 +5,6 @@ import com.google.gson.JsonParser;
 
 import java.io.Reader;
 import java.io.Writer;
-import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -31,19 +30,19 @@ record ModelDownloadResumeMetadata(
         validator = validator.trim();
     }
 
-    static Optional<ModelDownloadResumeMetadata> fromResponse(URI source, HttpURLConnection connection) {
+    static Optional<ModelDownloadResumeMetadata> fromResponse(URI source, ModelDownloadResponse connection) {
         if (source == null || connection == null || !supportsByteRanges(connection)) {
             return Optional.empty();
         }
-        long totalLength = connection.getContentLengthLong();
+        long totalLength = connection.contentLength();
         if (totalLength < 1L) {
             return Optional.empty();
         }
-        String etag = clean(connection.getHeaderField("ETag"));
+        String etag = clean(connection.header("ETag"));
         if (!etag.isEmpty() && !etag.regionMatches(true, 0, "W/", 0, 2)) {
             return Optional.of(new ModelDownloadResumeMetadata(source, ValidatorKind.ETAG, etag, totalLength));
         }
-        String lastModified = clean(connection.getHeaderField("Last-Modified"));
+        String lastModified = clean(connection.header("Last-Modified"));
         if (!lastModified.isEmpty()) {
             return Optional.of(new ModelDownloadResumeMetadata(source, ValidatorKind.LAST_MODIFIED, lastModified, totalLength));
         }
@@ -94,15 +93,15 @@ record ModelDownloadResumeMetadata(
         }
     }
 
-    boolean matchesResponse(HttpURLConnection connection) {
+    boolean matchesResponse(ModelDownloadResponse connection) {
         String header = validatorKind == ValidatorKind.ETAG
-                ? connection.getHeaderField("ETag")
-                : connection.getHeaderField("Last-Modified");
+                ? connection.header("ETag")
+                : connection.header("Last-Modified");
         return validator.equals(clean(header));
     }
 
-    private static boolean supportsByteRanges(HttpURLConnection connection) {
-        String value = clean(connection.getHeaderField("Accept-Ranges")).toLowerCase(Locale.ROOT);
+    private static boolean supportsByteRanges(ModelDownloadResponse connection) {
+        String value = clean(connection.header("Accept-Ranges")).toLowerCase(Locale.ROOT);
         for (String token : value.split(",")) {
             if ("bytes".equals(token.trim())) {
                 return true;
