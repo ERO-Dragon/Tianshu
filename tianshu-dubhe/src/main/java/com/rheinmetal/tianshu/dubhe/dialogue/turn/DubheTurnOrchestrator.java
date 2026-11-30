@@ -9,7 +9,6 @@ import com.rheinmetal.tianshu.dubhe.agent.context.DubheRuntimeLlmBudgetResolver;
 import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegateService;
 import com.rheinmetal.tianshu.dubhe.dialogue.gamecontext.DubheDynamicFact;
 import com.rheinmetal.tianshu.dubhe.dialogue.gamecontext.DubheDynamicFactClient;
-import com.rheinmetal.tianshu.dubhe.module.recentdialogue.DubheRecentDialogueSnapshot;
 import com.rheinmetal.tianshu.dubhe.module.recentdialogue.DubheRecentDialogueSystem;
 import com.rheinmetal.tianshu.dubhe.dialogue.currentinput.DubheDialogueInputMapper;
 import com.rheinmetal.tianshu.dubhe.dialogue.currentinput.DubheInputNormalizer;
@@ -48,9 +47,7 @@ import java.util.Objects;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.atomic.AtomicBoolean;
 import com.rheinmetal.tianshu.dubhe.DubheModule;
-import com.rheinmetal.tianshu.dubhe.DubheParticipantRegistrar;
 import com.rheinmetal.tianshu.dubhe.DubheRequest;
 import com.rheinmetal.tianshu.dubhe.DubheTurnCancellation;
 import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmClient;
@@ -472,6 +469,7 @@ public final class DubheTurnOrchestrator implements DubheTurnPipeline {
                 true,
                 () -> execution.latencyTracker().mark(DubheTurnLatencyStage.TTS_SUBMITTED)
         );
+        execution.attachOutput(outputTurn);
         if (statusPublisher != null) {
             statusPublisher.active(execution, "THINKING", allowInterruption);
         }

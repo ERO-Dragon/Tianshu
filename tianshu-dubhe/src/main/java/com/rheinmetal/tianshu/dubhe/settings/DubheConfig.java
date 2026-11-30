@@ -135,7 +135,40 @@ public final class DubheConfig implements DubheAssistantSettings, DubheSettingsA
     }
 
     @Override
-    public DubheOutputMode outputMode() {        return isAxReplySpeechEnabled() ? DubheOutputMode.TTS_ONLY : DubheOutputMode.DISABLED;
+    public boolean playerBubbleEnabled() {
+        return store.getBoolean("playerBubbleEnabled", true);
+    }
+
+    @Override
+    public void setPlayerBubbleEnabled(boolean enabled) {
+        store.setBoolean("playerBubbleEnabled", enabled);
+    }
+
+    @Override
+    public boolean partnerBubbleEnabled() {
+        return store.getBoolean("partnerBubbleEnabled", true);
+    }
+
+    @Override
+    public void setPartnerBubbleEnabled(boolean enabled) {
+        store.setBoolean("partnerBubbleEnabled", enabled);
+    }
+
+    @Override
+    public boolean replyChatEnabled() {
+        return store.getBoolean("replyChatEnabled", false);
+    }
+
+    @Override
+    public void setReplyChatEnabled(boolean enabled) {
+        store.setBoolean("replyChatEnabled", enabled);
+    }
+
+    @Override
+    public DubheOutputMode outputMode() {
+        boolean speech = isAxReplySpeechEnabled();
+        if (replyChatEnabled()) return speech ? DubheOutputMode.UI_AND_TTS : DubheOutputMode.UI_ONLY;
+        return speech ? DubheOutputMode.TTS_ONLY : DubheOutputMode.DISABLED;
     }
 
     @Override

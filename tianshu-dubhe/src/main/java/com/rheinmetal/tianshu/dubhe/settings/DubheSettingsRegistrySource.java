@@ -75,6 +75,9 @@ public final class DubheSettingsRegistrySource implements TianshuSettingsRegistr
         panel.options("dubhe.identity", ax("section.identity"), session.enabled::get, options -> options
                         .text("dubhe.identity.wake_word", ax("option.wake_word"), session.wakeWord, session.enabled::get))
                 .toggles("dubhe.reply", ax("section.reply"), session.enabled::get, toggles -> toggles
+                        .toggle("dubhe.reply.player_bubble", ax("option.player_bubble"), session.playerBubbleEnabled, session.enabled::get)
+                        .toggle("dubhe.reply.partner_bubble", ax("option.partner_bubble"), session.partnerBubbleEnabled, session.enabled::get)
+                        .toggle("dubhe.reply.chat", ax("option.reply_chat"), session.replyChatEnabled, session.enabled::get)
                         .toggle("dubhe.reply.speech", ax("option.reply_speech"), session.replySpeechEnabled, session.enabled::get))
                 .toggles("dubhe.behavior", ax("section.behavior"), session.enabled::get, toggles -> toggles
                         .toggle("dubhe.behavior.thinking", ax("option.chat_thinking"), session.chatThinkingEnabled, session.enabled::get)
@@ -209,6 +212,9 @@ public final class DubheSettingsRegistrySource implements TianshuSettingsRegistr
         private final ModuleRuntimeServices services;
         private final MutableSettingsValue<Boolean> enabled;
         private final MutableSettingsValue<String> wakeWord;
+        private final MutableSettingsValue<Boolean> playerBubbleEnabled;
+        private final MutableSettingsValue<Boolean> partnerBubbleEnabled;
+        private final MutableSettingsValue<Boolean> replyChatEnabled;
         private final MutableSettingsValue<Boolean> replySpeechEnabled;
         private final MutableSettingsValue<Boolean> chatThinkingEnabled;
         private final MutableSettingsValue<Boolean> allowInterruption;
@@ -219,6 +225,9 @@ public final class DubheSettingsRegistrySource implements TianshuSettingsRegistr
             this.services = Objects.requireNonNull(services, "services");
             this.enabled = new MutableSettingsValue<>(config::assistantEnabled, config::setAxEnabled);
             this.wakeWord = new MutableSettingsValue<>(config::wakeWord, config::setAxWakeWord);
+            this.playerBubbleEnabled = new MutableSettingsValue<>(config::playerBubbleEnabled, config::setPlayerBubbleEnabled);
+            this.partnerBubbleEnabled = new MutableSettingsValue<>(config::partnerBubbleEnabled, config::setPartnerBubbleEnabled);
+            this.replyChatEnabled = new MutableSettingsValue<>(config::replyChatEnabled, config::setReplyChatEnabled);
             this.replySpeechEnabled = new MutableSettingsValue<>(config::isAxReplySpeechEnabled, config::setAxReplySpeechEnabled);
             this.chatThinkingEnabled = new MutableSettingsValue<>(config::chatThinkingEnabled, config::setAxChatThinkingEnabled);
             this.allowInterruption = new MutableSettingsValue<>(config::allowInterruption, config::setAxAllowInterruption);
@@ -234,6 +243,9 @@ public final class DubheSettingsRegistrySource implements TianshuSettingsRegistr
         public boolean dirty() {
             return enabled.dirty()
                     || wakeWord.dirty()
+                    || playerBubbleEnabled.dirty()
+                    || partnerBubbleEnabled.dirty()
+                    || replyChatEnabled.dirty()
                     || replySpeechEnabled.dirty()
                     || chatThinkingEnabled.dirty()
                     || allowInterruption.dirty()
@@ -247,7 +259,7 @@ public final class DubheSettingsRegistrySource implements TianshuSettingsRegistr
                 return SettingsSaveResult.unchanged(ax("message.saved"));
             }
             boolean runtimeRegistrationChanged = enabled.dirty() || wakeWord.dirty() || textInputEnabled.dirty();
-            new SettingsSaveTransaction(enabled, wakeWord, replySpeechEnabled, chatThinkingEnabled, allowInterruption,
+            new SettingsSaveTransaction(enabled, wakeWord, playerBubbleEnabled, partnerBubbleEnabled, replyChatEnabled, replySpeechEnabled, chatThinkingEnabled, allowInterruption,
                     textInputEnabled)
                     .commit(config::save);
             if (runtimeRegistrationChanged) {
@@ -260,6 +272,9 @@ public final class DubheSettingsRegistrySource implements TianshuSettingsRegistr
         public void reset() {
             enabled.reset();
             wakeWord.reset();
+            playerBubbleEnabled.reset();
+            partnerBubbleEnabled.reset();
+            replyChatEnabled.reset();
             replySpeechEnabled.reset();
             chatThinkingEnabled.reset();
             allowInterruption.reset();

@@ -9,7 +9,9 @@ public record DubheOutputContext(
         String requestId,
         String turnId,
         String playerId,
-        long startedAtMillis
+        long startedAtMillis,
+        String playerText,
+        String playerName
 ) {
     public DubheOutputContext {
         sessionId = clean(sessionId);
@@ -17,21 +19,25 @@ public record DubheOutputContext(
         turnId = clean(turnId);
         playerId = clean(playerId);
         startedAtMillis = Math.max(0L, startedAtMillis);
+        playerText = playerText == null ? "" : playerText;
+        playerName = clean(playerName);
+    }
+
+    public DubheOutputContext(String sessionId, String requestId, String turnId, String playerId, long startedAtMillis) {
+        this(sessionId, requestId, turnId, playerId, startedAtMillis, "", "");
     }
 
     public DubheOutputContext(String sessionId, String turnId, String playerId, long startedAtMillis) {
         // The four-field form is what callers have: a turn id is the only per-turn identity there is. The
         // five-field record keeps a third slot for the numeric-id fallback and fills it with the same value.
-        this(sessionId, turnId, turnId, playerId, startedAtMillis);
+        this(sessionId, turnId, turnId, playerId, startedAtMillis, "", "");
     }
 
     public static DubheOutputContext from(DubheDialogueInput input) {
         Objects.requireNonNull(input, "input");
         return new DubheOutputContext(
-                input.sessionId(),
-                input.turnId(),
-                input.playerId(),
-                System.currentTimeMillis()
+                input.sessionId(), input.turnId(), input.turnId(), input.playerId(), System.currentTimeMillis(),
+                input.text(), input.displayNames().getOrDefault(input.playerId(), "")
         );
     }
 

@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.dubhe.dialogue.turn;
 
+import com.rheinmetal.tianshu.dubhe.dialogue.output.DubheOutputProcessor;
+
 import com.rheinmetal.tianshu.dubhe.DubheTurnCancellation;
 import com.rheinmetal.tianshu.protocol.TianshuEnvelope;
 import com.rheinmetal.tianshu.dubhe.dialogue.input.DubheDialogueInput;
@@ -26,6 +28,12 @@ final class DubheTurnExecution {
     private volatile String llmRequestId = "";
     private volatile DubheTurnCancellation cancellation;
     private volatile DubheTurnLatencyTracker latencyTracker;
+    private DubheOutputProcessor.DubheOutputTurn output;
+
+    synchronized void attachOutput(DubheOutputProcessor.DubheOutputTurn turn) {
+        if (cancelled.get()) turn.cancel();
+        else output = turn;
+    }
 
     DubheTurnExecution(long generation, TianshuEnvelope deliveryEnvelope, DubheDialogueInput delivery, DubheScope scope) {
         this.generation = generation;
@@ -71,6 +79,7 @@ final class DubheTurnExecution {
         boolean changed = cancelled.compareAndSet(false, true);
         if (changed) {
             cancellation = reason;
+            if (output != null) output.cancel();
         }
         return changed;
     }

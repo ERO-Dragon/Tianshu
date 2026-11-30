@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.dubhe.dialogue.output;
 
+import com.rheinmetal.tianshu.presence.PresenceReplyPublisher;
+
 import com.rheinmetal.tianshu.dubhe.DubheProtocolAdapter;
 import com.rheinmetal.tianshu.protocol.TianshuEnvelope;
 import com.rheinmetal.tianshu.dubhe.dialogue.speech.DubheSpeechSink;
@@ -13,6 +15,7 @@ public final class DubheOutputProcessor {
     private final DubheChatOutputSink chatSink;
     private final DubheReplyTextRepository replyTexts;
     private final DubheSpeechSink speechSink;
+    private final DubhePresenceReplyOutput replyOutput;
 
     public DubheOutputProcessor(
             DubheProtocolAdapter adapter,
@@ -20,7 +23,7 @@ public final class DubheOutputProcessor {
             DubheChatOutputSink chatSink,
             DubheReplyTextRepository replyTexts
     ) {
-        this(adapter, settings, chatSink, replyTexts, DubheSpeechSink.NONE);
+        this(adapter, settings, chatSink, replyTexts, DubheSpeechSink.NONE, null);
     }
 
     public DubheOutputProcessor(
@@ -30,11 +33,19 @@ public final class DubheOutputProcessor {
             DubheReplyTextRepository replyTexts,
             DubheSpeechSink speechSink
     ) {
+        this(adapter, settings, chatSink, replyTexts, speechSink, null);
+    }
+
+    public DubheOutputProcessor(
+            DubheProtocolAdapter adapter, DubheOutputSettings settings, DubheChatOutputSink chatSink,
+            DubheReplyTextRepository replyTexts, DubheSpeechSink speechSink, DubhePresenceReplyOutput replyOutput
+    ) {
         this.adapter = Objects.requireNonNull(adapter, "adapter");
         this.settings = settings == null ? DubheOutputSettings.DEFAULT : settings;
         this.chatSink = chatSink == null ? DubheChatOutputSink.NOOP : chatSink;
         this.replyTexts = Objects.requireNonNull(replyTexts, "replyTexts");
         this.speechSink = speechSink == null ? DubheSpeechSink.NONE : speechSink;
+        this.replyOutput = replyOutput;
     }
 
     /**
@@ -67,6 +78,7 @@ public final class DubheOutputProcessor {
         private final boolean chatLane;
         private final Runnable firstTtsSubmission;
         private final DubheSentenceBuffer ttsBuffer = new DubheSentenceBuffer();
+        private final PresenceReplyPublisher.Stream reply;
         private boolean streamSeen;
         private boolean closed;
 
@@ -75,16 +87,16 @@ public final class DubheOutputProcessor {
             this.context = Objects.requireNonNull(context, "context");
             this.chatLane = chatLane;
             this.firstTtsSubmission = firstTtsSubmission == null ? () -> { } : firstTtsSubmission;
-            if (enabledForChat() && settings.uiEnabled()) {
-                chatSink.begin(context);
-            }
+            reply = chatLane && replyOutput != null ? replyOutput.begin(context) : null;
+            if (enabledForChat() && settings.uiEnabled()) chatSink.begin(context);
         }
 
-        public void append(String text) {
-            if (closed || !enabledForChat() || text == null || text.isEmpty()) {
+        public synchronized void append(String text) {
+            if (closed || !chatLane || text == null || text.isEmpty()) {
                 return;
             }
             streamSeen = true;
+            if (reply != null) reply.append(text);
             if (settings.uiEnabled()) {
                 chatSink.append(context, text);
             }
@@ -93,11 +105,12 @@ public final class DubheOutputProcessor {
             }
         }
 
-        public void complete(String fullText) {
+        public synchronized void complete(String fullText) {
             if (closed) {
                 return;
             }
             closed = true;
+            if (reply != null) reply.complete(fullText);
             if (!enabledForChat()) {
                 return;
             }
@@ -114,23 +127,25 @@ public final class DubheOutputProcessor {
                 ttsBuffer.flush().forEach(this::speak);
                 endTtsSession();
             }
-            if (settings.uiEnabled()) {
-                chatSink.complete(context, text);
-            }
+            if (settings.uiEnabled()) chatSink.complete(context, text);
         }
 
-        public void fail(String reason) {
+        public synchronized void cancel() {
+            if (closed) return;
+            closed = true;
+            ttsBuffer.clear();
+            if (reply != null) reply.close();
+        }
+
+        public synchronized void fail(String reason) {
             if (closed) {
                 return;
             }
-            closed = true;
-            ttsBuffer.clear();
+            cancel();
             if (enabledForChat() && settings.ttsEnabled()) {
                 endTtsSession();
             }
-            if (enabledForChat() && settings.uiEnabled()) {
-                chatSink.fail(context, reason == null ? "" : reason);
-            }
+            if (enabledForChat() && settings.uiEnabled()) chatSink.fail(context, reason == null ? "" : reason);
         }
 
         private boolean enabledForChat() {

@@ -12,6 +12,14 @@ public interface DubheOutputSettings {
         return DubheSpeechUtterance.VoiceProfile.defaults();
     }
 
+    default boolean playerBubbleEnabled() {
+        return false;
+    }
+
+    default boolean partnerBubbleEnabled() {
+        return false;
+    }
+
     default boolean uiEnabled() {
         DubheOutputMode mode = outputMode();
         return mode != null && mode.uiEnabled();

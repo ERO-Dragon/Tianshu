@@ -1,4 +1,8 @@
 {
+  "tianshu.gui.dubhe.option.reply_chat": "将完整回复写入聊天栏",
+  "tianshu.gui.dubhe.option.player_bubble": "玩家发言气泡",
+  "tianshu.gui.dubhe.option.partner_bubble": "伙伴回复气泡",
+  "tianshu.gui.dubhe.output.player": "玩家",
   "tianshu.gui.dubhe.title": "天枢",
   "tianshu.dubhe.participant.display_name": "天枢",
   "tianshu.gui.dubhe.description": "设置天枢的唤醒、对话和回复方式",

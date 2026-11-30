@@ -1,4 +1,8 @@
 {
+  "tianshu.gui.dubhe.option.reply_chat": "Copy completed replies to game chat",
+  "tianshu.gui.dubhe.option.player_bubble": "Show player bubbles",
+  "tianshu.gui.dubhe.option.partner_bubble": "Show partner bubbles",
+  "tianshu.gui.dubhe.output.player": "Player",
   "tianshu.gui.dubhe.title": "Tianshu",
   "tianshu.dubhe.participant.display_name": "Tianshu",
   "tianshu.gui.dubhe.description": "Configure how Tianshu is invoked, converses, and presents replies",

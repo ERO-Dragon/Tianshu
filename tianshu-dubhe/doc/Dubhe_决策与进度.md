@@ -102,6 +102,7 @@
 | P8 | 接入文档、端到端回归；~~对外发布 `dubhe:search`、闭集契约、配额~~ → 已撤销（G66） |
 | P9 | 搜索：本地 Patchouli 手册 + 中文 Wiki + 英文 Wiki、`book` / `wiki` 技能、模组资源端口、`DubheWeb`、`search` 技能包；MC百科被站点挡住，不做 |
 | P10 | 清洁：删掉文本 JSON 工具轮（`DubheToolTurn` / `DubheToolRoundHandler`，主流程早已走 `DubheAgentLoop`）、技能描述符里七个无人读取的字段、`visibility` / `lane` 两个枚举、八处无人调用的公共方法、`allowed-tools` 死字段；同步修正平台改名后的残留注释与文档 |
+| P11 | 屏显：玩家发言与天枢回复各成一个气泡走映迹的回复话题（`PresenceReplyPayload`）。三条通道彼此独立——气泡、朗读、聊天栏各一个开关；气泡不受输出模式影响，朗读/聊天栏仍按原模式。中断走 `CANCEL`，无订阅方时零开销 |
 | 附加 | 宿主工具接代理（G60）、平台公共技能 `player-tools`（G59）、技能包规范（SKILL.md + references） |
 
 ## 4. 剩余

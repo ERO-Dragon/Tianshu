@@ -1,5 +1,9 @@
 package com.rheinmetal.tianshu.dubhe;
 
+import com.rheinmetal.tianshu.dubhe.dialogue.output.DubhePresenceReplyOutput;
+
+import com.rheinmetal.tianshu.presence.PresenceReplyPublisher;
+
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.IOException;
@@ -60,7 +64,6 @@ import com.rheinmetal.tianshu.dubhe.dialogue.turn.DubheTurnOrchestrator;import c
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventAppend;
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventSettings;
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventClass;
-import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventDescriptor;
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventSpeechSink;
 import com.rheinmetal.tianshu.dubhe.shared.event.DubheEventText;
 import com.rheinmetal.tianshu.dubhe.shared.producer.DubheGameEventService;
@@ -407,7 +410,9 @@ public final class DubheModule implements TianshuManagedModule {
         // the same language source as the prompt side (both live in resources, never in Java).
         DubheReplyTextRepository replyTexts = new DubheReplyTextRepository(promptLanguageProvider);
         DubheOutputProcessor outputProcessor = new DubheOutputProcessor(
-                adapter, outputSettings, chatOutputSink, replyTexts, speechSink);
+                adapter, outputSettings, chatOutputSink, replyTexts, speechSink,
+                new DubhePresenceReplyOutput(new PresenceReplyPublisher(adapter.runtimeAccess(), MODULE_ID),
+                        eventTexts::text, outputSettings));
         DubheDelegatePromptRepository delegatePrompts = new DubheDelegatePromptRepository(promptLanguageProvider);
         DubheSkillRegistry skillRegistry = new DubheSkillRegistry();
         // 技能包（SKILL.md + references）：目录里只有元数据，调用时才读正文。

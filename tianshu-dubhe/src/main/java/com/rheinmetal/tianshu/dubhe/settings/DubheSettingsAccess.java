@@ -17,5 +17,11 @@ public interface DubheSettingsAccess {
     void setAxTextInputEnabled(boolean enabled);
 
     void setAxAutonomy(ToolAutonomy autonomy);
+    boolean playerBubbleEnabled();
+    void setPlayerBubbleEnabled(boolean enabled);
+    boolean partnerBubbleEnabled();
+    void setPartnerBubbleEnabled(boolean enabled);
+    boolean replyChatEnabled();
+    void setReplyChatEnabled(boolean enabled);
     void save();
 }

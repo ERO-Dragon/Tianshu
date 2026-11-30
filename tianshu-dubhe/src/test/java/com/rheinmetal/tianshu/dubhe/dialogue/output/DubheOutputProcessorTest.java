@@ -1,5 +1,13 @@
 package com.rheinmetal.tianshu.dubhe.dialogue.output;
 
+import com.rheinmetal.tianshu.presence.payload.PresenceReplyPayload;
+
+import com.rheinmetal.tianshu.presence.PresenceReplyPublisher;
+
+import com.rheinmetal.tianshu.presence.PresenceProtocolAdapter;
+
+import com.rheinmetal.tianshu.api.assembly.TickSignals;
+
 import com.rheinmetal.tianshu.dubhe.DubheProtocolAdapter;
 import com.rheinmetal.tianshu.dubhe.dialogue.bridge.EchoSpeechBridge;
 import com.rheinmetal.tianshu.dubhe.dialogue.speech.DubheSpeechUtterance;
@@ -134,6 +142,36 @@ class DubheOutputProcessorTest {
 
         await(() -> voices.size() == 3);
         assertTrue(voices.stream().allMatch(voice -> voice.equals(new TtsVoiceOptions("ax:voice", 1.2F, 3))));
+    }
+
+    @Test
+    void bubblesUseTheProtocolWhenVoiceAndGameChatAreOff() {
+        ProtocolRuntime runtime = new ProtocolRuntime(Runnable::run);
+        PresenceProtocolAdapter presence = new PresenceProtocolAdapter(runtime);
+        presence.registerOwnedTopics(runtime);
+        List<PresenceReplyPayload> received = new CopyOnWriteArrayList<>();
+        presence.subscribeReplies((packet, ctx) -> received.add((PresenceReplyPayload) packet.payload()));
+        var settings = new DubheOutputSettings() {
+            public DubheOutputMode outputMode() { return DubheOutputMode.DISABLED; }
+            public boolean playerBubbleEnabled() { return true; }
+            public boolean partnerBubbleEnabled() { return true; }
+        };
+        var chat = new RecordingChatSink();
+        var processor = new DubheOutputProcessor(new DubheProtocolAdapter(runtime), settings, chat, REPLY_TEXTS,
+                null, new DubhePresenceReplyOutput(new PresenceReplyPublisher(runtime, DubheProtocolAdapter.MODULE_ID),
+                        key -> "AX", settings));
+        var turn = processor.startTurn(parentEnvelope(), new DubheOutputContext("session", "id", "turn",
+                "player-id", System.currentTimeMillis(), "question", "Player"), true);
+        turn.append("one");
+        turn.append(" two");
+        TickSignals.publish(TickSignals.TICK, System.currentTimeMillis());
+        turn.complete("final answer");
+        await(() -> received.size() == 3);
+        assertEquals(List.of("question", "one two", "final answer"),
+                received.stream().map(PresenceReplyPayload::text).toList());
+        assertEquals(PresenceReplyPayload.Role.PLAYER, received.get(0).message().role());
+        assertEquals(received.get(1).message(), received.get(2).message());
+        assertEquals(0, chat.beginCount);
     }
 
     private static DubheOutputSettings settings(DubheOutputMode mode) {
