@@ -136,6 +136,65 @@ class WeavingBlackBoxChatTest {
     }
 
     @Test
+    void anExplicitTierRejectionEndsTheRequestWithoutResending() throws Exception {
+        var profile = new LlmReasoningProfile(LlmReasoningWire.OPENAI_EFFORT, true, List.of("high"), 0);
+        String error = "{\"error\":{\"param\":\"reasoning_effort\",\"code\":\"unsupported_value\"}}";
+        for (boolean stream : List.of(false, true)) {
+            try (FakeOpenAiEndpoint endpoint = FakeOpenAiEndpoint.start((body, exchange) -> {
+                if (stream) {
+                    FakeOpenAiEndpoint.sse(exchange, "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}",
+                            "data: " + error, "data: [DONE]");
+                } else {
+                    FakeOpenAiEndpoint.json(exchange, 400, error);
+                }
+            }); BlackBoxDriver driver = BlackBoxDriver.start(new BlackBoxConfig(tempDir, endpoint.baseUrl())
+                    .reasoning(profile))) {
+                var response = driver.prompt(payload("rejected", stream, stream ? 1 : 0, false));
+                assertEquals("FAILED", response.result().status());
+                assertEquals("LLM_REASONING_TIER_UNSUPPORTED", response.result().errorCode());
+                assertTrue(response.result().errorMessage().contains("model=test-model tier=" + (stream ? "high" : "off")));
+                assertEquals(stream ? "partial" : "", response.result().text());
+                assertEquals(stream ? "high" : "none", endpoint.onlyRequest().get("reasoning_effort").getAsString());
+                if (stream) {
+                    assertEquals("FAILED", response.orderedChunks().getLast().finishType());
+                }
+            }
+        }
+    }
+
+    @Test
+    void aGatewayCanRejectTheOffSwitchInAJsonEnvelopeWithHttpOk() throws Exception {
+        var profile = new LlmReasoningProfile(LlmReasoningWire.DEEPSEEK_THINKING, true, List.of("high"), 0);
+        try (FakeOpenAiEndpoint endpoint = FakeOpenAiEndpoint.start((body, exchange) -> FakeOpenAiEndpoint.json(
+                exchange, 200, "{\"error\":{\"message\":\"thinking.type is not supported\"}}"));
+             BlackBoxDriver driver = BlackBoxDriver.start(new BlackBoxConfig(tempDir, endpoint.baseUrl())
+                     .reasoning(profile))) {
+            var result = driver.prompt(payload("gateway-error", false, 0, false)).result();
+            assertEquals("LLM_REASONING_TIER_UNSUPPORTED", result.errorCode());
+            assertTrue(result.errorMessage().contains("tier=off"));
+            assertFalse(endpoint.onlyRequest().has("reasoning_effort"));
+        }
+    }
+
+    @Test
+    void unrelatedErrorsKeepTheirOriginalStatusEvenWhenTiersWereRequested() throws Exception {
+        var profile = new LlmReasoningProfile(LlmReasoningWire.OPENAI_EFFORT, true, List.of(), 0);
+        for (int status : List.of(400, 401, 429)) {
+            String param = status == 400 ? "temperature" : "reasoning_effort";
+            try (FakeOpenAiEndpoint endpoint = FakeOpenAiEndpoint.start((body, exchange) ->
+                    FakeOpenAiEndpoint.json(exchange, status, "{\"error\":{\"code\":\"unsupported_value\",\"param\":\""
+                            + param + "\"}}"));
+                 BlackBoxDriver driver = BlackBoxDriver.start(new BlackBoxConfig(tempDir, endpoint.baseUrl())
+                         .reasoning(profile))) {
+                var failure = driver.prompt(payload("failure", false)).result();
+                assertEquals("LLM_INFERENCE_FAILED", failure.errorCode());
+                assertTrue(failure.errorMessage().contains("status=" + status));
+                endpoint.onlyRequest();
+            }
+        }
+    }
+
+    @Test
     void aProviderErrorBecomesAFailedResultWithItsStatus() throws Exception {
         try (FakeOpenAiEndpoint endpoint = FakeOpenAiEndpoint.start((body, exchange) ->
                 FakeOpenAiEndpoint.json(exchange, 401, "{\"error\":{\"message\":\"bad key\"}}"))) {

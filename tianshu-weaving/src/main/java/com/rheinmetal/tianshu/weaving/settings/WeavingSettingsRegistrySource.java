@@ -43,7 +43,6 @@ import com.rheinmetal.tianshu.model.lifecycle.ModelDownloadCallback;
 import com.rheinmetal.tianshu.client.api.text.UiText;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -246,8 +245,8 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
          * on save and are never read back into a widget, so a blank field keeps the stored key.
          */
         private final Map<String, String> pendingApiKeys = new LinkedHashMap<>();
-        /** Ladders staged by the form, keyed by entry id; {@code null} value = inherit the profile. */
-        private final Map<String, LlmReasoningProfile> pendingReasoning = new LinkedHashMap<>();
+        /** Legacy entry-wide ladders migrated into model rows or removed with the entry. */
+        private final Set<String> retiredReasoningIds = new LinkedHashSet<>();
         /** Clear endpoint-specific overrides when the entry is deleted or reassigned. */
         private final Set<String> retiredCompatibilityIds = new LinkedHashSet<>();
         /** Credentials of deleted models, cleared on save so no orphan secret stays behind. */
@@ -393,7 +392,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             pendingApiKeys.remove(entry.id());
             retiredApiKeyIds.add(entry.id());
             // A deleted entry takes its staged ladder with it, so no override outlives the entry.
-            pendingReasoning.put(entry.id(), null);
+            retiredReasoningIds.add(entry.id());
             retiredCompatibilityIds.add(entry.id());
             if (entry.id().equals(activeModelId.get())) {
                 activeModelId.set(next.get(0).id());
@@ -422,19 +421,8 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     : EditorMode.CUSTOM;
             modelEditor = new ModelEditorBuffer(entry.id(), mode, entry.providerId(), entry.displayName(),
                     entry.baseUrl(), entry.models(), entry.activeModelId(), "",
-                    reasoningFor(entry));
+                    retiredReasoningIds.contains(entry.id()) ? null : config.getLlmReasoningProfile(entry.id()));
             refreshSettingsScreen();
-        }
-
-        /** The ladder the entry runs on today: what it stores, or else its provider profile's. */
-        private LlmReasoningProfile reasoningFor(WeavingModelEntry entry) {
-            LlmReasoningProfile stored = pendingReasoning.containsKey(entry.id())
-                    ? pendingReasoning.get(entry.id()) : config.getLlmReasoningProfile(entry.id());
-            if (stored != null) {
-                return stored;
-            }
-            LlmBuiltinProviders.Provider provider = LlmBuiltinProviders.find(entry.providerId());
-            return provider == null ? LlmReasoningProfile.NONE : provider.reasoning();
         }
 
         /** A new entry starts from the shipped default provider; custom API is one switch away. */
@@ -445,7 +433,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             LlmBuiltinProviders.Provider provider = LlmBuiltinProviders.defaultProvider();
             modelEditor = new ModelEditorBuffer(null, EditorMode.BUILTIN, provider.id(), provider.id(),
                     provider.baseUrl(), provider.defaultCatalog(), provider.defaultModelId(), "",
-                    provider.reasoning());
+                    null);
             refreshSettingsScreen();
         }
 
@@ -468,7 +456,9 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
          * provider serves, and which of them it uses, is a decision of its own and lives one level down.
          */
         private void buildEditorActions(ModuleSettingsContext context, ActionTemplate actions) {
-            actions.button("llm.editor.choose_model", llm("action.choose_model"), this::openModelPicker)
+            actions.button("llm.editor.reasoning_levels", llm("action.configure_reasoning"),
+                            this::openReasoningEditor)
+                    .button("llm.editor.choose_model", llm("action.choose_model"), this::openModelPicker)
                     .button("llm.editor.cancel", llm("action.cancel_edit"), this::cancelEditing)
                     .button("llm.editor.save", llm("action.save_provider"), SettingsButtonStyle.PRIMARY,
                             () -> applyEditor(context));
@@ -484,7 +474,26 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             if (editor == null) {
                 return;
             }
-            status.row("llm.editor.active_model", llm("row.active_model"), () -> activeModelLabel(editor));
+            status.row("llm.editor.active_model", llm("row.active_model"), () -> activeModelLabel(editor))
+                    .row("llm.editor.reasoning_summary", llm("option.reasoning_levels"), editor::reasoningSummary);
+        }
+
+        private void openReasoningEditor() {
+            ModelEditorBuffer editor = modelEditor;
+            if (editor == null) {
+                return;
+            }
+            int index = editor.activeRowIndex();
+            if (index < 0) {
+                return;
+            }
+            WeavingModelSpec model = editor.rows.get(index);
+            LlmReasoningProfile preset = editor.presetForModel(model);
+            layerHost.open(LlmReasoningLevelsLayers.of(model.modelId(), editor.reasoningFor(model), preset, profile -> {
+                if (modelEditor == editor && editor.activeRowIndex() == index && editor.rows.get(index) == model) {
+                    editor.rows.set(index, model.withReasoning(profile.equals(preset) ? null : profile));
+                }
+            }));
         }
 
         private UiText activeModelLabel(ModelEditorBuffer editor) {
@@ -530,10 +539,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     // Revealed only while the select is on "custom"; one value, one place to read it.
                     .text("llm.editor.context_window_custom", llm("option.context_window_custom"),
                             editor::customWindowText, editor::setCustomWindowText,
-                            editor::customWindowSelected, editor::customWindowVisible)
-                    .text("llm.editor.reasoning_levels", llm("option.reasoning_levels"),
-                            editor::reasoningLevels, editor::setReasoningLevels,
-                            () -> true, editor::customMode);
+                            editor::customWindowSelected, editor::customWindowVisible);
         }
 
         /**
@@ -652,22 +658,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     baseUrl,
                     catalog.specs(),
                     editor.activeModelId()
-            ), trimmed(editor.apiKey()), reasoningPlan(editor, providerId));
-        }
-
-        /**
-         * The ladder the form describes, or {@code null} when the entry should inherit the shipped
-         * profile: an untouched form never writes an override that just restates the profile.
-         *
-         * <p>A custom endpoint with no levels is stored as an explicit "no control", because that is a
-         * decision the player made — the provider's own default is then left alone instead of having a
-         * guessed ladder applied to it.
-         */
-        private LlmReasoningProfile reasoningPlan(ModelEditorBuffer editor, String providerId) {
-            LlmReasoningProfile ladder = editor.reasoningProfile();
-            LlmBuiltinProviders.Provider profile = LlmBuiltinProviders.find(providerId);
-            LlmReasoningProfile inherited = profile == null ? LlmReasoningProfile.NONE : profile.reasoning();
-            return ladder.equals(inherited) ? null : ladder;
+            ), trimmed(editor.apiKey()));
         }
 
         /**
@@ -696,9 +687,10 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             if (!plan.apiKey().isEmpty()) {
                 pendingApiKeys.put(entry.id(), plan.apiKey());
             }
-            // Null means "inherit the shipped profile", which is a write too: it clears any earlier
-            // override instead of leaving a stale ladder behind.
-            pendingReasoning.put(entry.id(), plan.reasoning());
+            // The catalogue now contains the legacy selection on each original model.
+            if (config.getLlmReasoningProfile(entry.id()) != null) {
+                retiredReasoningIds.add(entry.id());
+            }
             // A closed form has no catalog to pick from, so any window on it ends with the form.
             modelEditor = null;
             modelPicker = null;
@@ -725,8 +717,8 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 if (specs.stream().anyMatch(spec -> spec.modelId().equalsIgnoreCase(modelId))) {
                     return CatalogPlan.rejected(llm("validation.duplicate_model", modelId));
                 }
-                specs.add(new WeavingModelSpec(modelId, trimmed(editor.displayNameAt(index)),
-                        editor.isActiveModelAt(index) ? editor.activeWindowTokens() : editor.windowTokensAt(index)));
+                WeavingModelSpec spec = editor.rows.get(index);
+                specs.add(editor.isActiveModelAt(index) ? spec.withContextWindowTokens(editor.activeWindowTokens()) : spec);
             }
             return CatalogPlan.applied(List.copyOf(specs));
         }
@@ -805,7 +797,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             }
             catalogFetching = false;
             modelPicker = new ModelPickerSession(
-                    new ModelPickerBuffer(editor.rowCopies(), editor.activeModelId()), editor);
+                    new ModelPickerBuffer(editor.rows, editor.activeModelId()), editor);
             layerHost.open(LlmModelPickerLayers.of(modelPicker));
         }
 
@@ -1123,7 +1115,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     || activeModelId.dirty()
                     || !pendingApiKeys.isEmpty()
                     || !retiredApiKeyIds.isEmpty()
-                    || !pendingReasoning.isEmpty()
+                    || !retiredReasoningIds.isEmpty()
                     || !retiredCompatibilityIds.isEmpty();
         }
 
@@ -1229,11 +1221,9 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 transaction.write(() -> config.getLlmApiKey(modelId),
                         value -> config.setLlmApiKey(modelId, value), apiKey);
             }
-            for (Map.Entry<String, LlmReasoningProfile> pending : pendingReasoning.entrySet()) {
-                String entryId = pending.getKey();
-                LlmReasoningProfile profile = pending.getValue();
+            for (String entryId : retiredReasoningIds) {
                 transaction.write(() -> config.getLlmReasoningProfile(entryId),
-                        value -> config.setLlmReasoningProfile(entryId, value), profile);
+                        value -> config.setLlmReasoningProfile(entryId, value), null);
             }
             for (String entryId : retiredCompatibilityIds) {
                 transaction.write(() -> config.getLlmWireCompat(entryId),
@@ -1247,7 +1237,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             pendingGpuLayers = null;
             pendingApiKeys.clear();
             retiredApiKeyIds.clear();
-            pendingReasoning.clear();
+            retiredReasoningIds.clear();
             retiredCompatibilityIds.clear();
             if (moduleService != null) {
                 if (!enabled.get()) {
@@ -1268,7 +1258,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             pendingGpuLayers = null;
             pendingApiKeys.clear();
             retiredApiKeyIds.clear();
-            pendingReasoning.clear();
+            retiredReasoningIds.clear();
             retiredCompatibilityIds.clear();
             modelEditor = null;
             modelPicker = null;
@@ -1552,25 +1542,22 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
          *
          * @param entry   the provider the form would produce, {@code null} when it cannot be applied
          * @param apiKey  credential typed into the form, empty when none was typed
-         * @param reasoning the ladder to store, {@code null} when the entry inherits the profile
          * @param failure why the form cannot be applied, {@code null} when it can
          */
         private record EditorPlan(
                 WeavingModelEntry entry,
                 String apiKey,
-                LlmReasoningProfile reasoning,
                 UiText failure
         ) {
             private static EditorPlan applied(
                     WeavingModelEntry entry,
-                    String apiKey,
-                    LlmReasoningProfile reasoning
+                    String apiKey
             ) {
-                return new EditorPlan(entry, apiKey == null ? "" : apiKey, reasoning, null);
+                return new EditorPlan(entry, apiKey == null ? "" : apiKey, null);
             }
 
             private static EditorPlan rejected(UiText failure) {
-                return new EditorPlan(null, "", null, failure);
+                return new EditorPlan(null, "", failure);
             }
 
             private boolean applicable() {
@@ -1654,7 +1641,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         private String displayName;
         private String baseUrl;
         /** The catalog rows in form order; every edit replaces this list rather than mutating in place. */
-        private List<CatalogRowBuffer> rows;
+        private List<WeavingModelSpec> rows;
         /** The model id this provider would use if the form were applied now. */
         private String activeModelId;
         private String apiKey;
@@ -1662,34 +1649,24 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         private int windowChoice;
         /** The typed window while {@link #windowChoice} is custom; never the source of truth by itself. */
         private String customWindowText;
-        private LlmReasoningProfile baseReasoning;
-        private String reasoningLevels;
+
 
         private ModelEditorBuffer(String entryId, EditorMode mode, String providerId, String displayName,
                                   String baseUrl, List<WeavingModelSpec> models, String activeModelId, String apiKey,
-                                  LlmReasoningProfile reasoning) {
+                                  LlmReasoningProfile legacyReasoning) {
             this.entryId = entryId;
             this.mode = mode == null ? EditorMode.BUILTIN : mode;
             this.providerId = providerId;
             this.displayName = displayName;
             this.baseUrl = baseUrl;
-            this.rows = catalogRowsOf(models);
+            this.rows = new ArrayList<>();
+            for (WeavingModelSpec spec : models) {
+                this.rows.add(spec.reasoning() == null && legacyReasoning != null
+                        ? spec.withReasoning(legacyReasoning) : spec);
+            }
             this.activeModelId = activeModelId;
             this.apiKey = apiKey;
             syncWindowChoice();
-            applyReasoning(reasoning);
-        }
-
-        private static List<CatalogRowBuffer> catalogRowsOf(List<WeavingModelSpec> models) {
-            List<CatalogRowBuffer> buffers = new ArrayList<>();
-            if (models != null) {
-                for (WeavingModelSpec spec : models) {
-                    if (spec != null) {
-                        buffers.add(CatalogRowBuffer.of(spec));
-                    }
-                }
-            }
-            return buffers;
         }
 
         private String entryId() {
@@ -1722,8 +1699,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             if (next == EditorMode.BUILTIN) {
                 LlmBuiltinProviders.Provider provider = LlmBuiltinProviders.find(providerId);
                 applyProvider(provider == null ? LlmBuiltinProviders.defaultProvider() : provider);
-            } else if (entryId == null) {
-                applyReasoning(LlmReasoningProfile.NONE);
             }
         }
 
@@ -1746,41 +1721,39 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             this.displayName = provider.id();
             this.baseUrl = provider.baseUrl();
             // The profile is the definition of a built-in provider, its model catalog included.
-            this.rows = catalogRowsOf(provider.defaultCatalog());
+            this.rows = new ArrayList<>(provider.defaultCatalog());
             this.activeModelId = provider.defaultModelId();
             syncWindowChoice();
-            applyReasoning(provider.reasoning());
         }
 
         // --- reasoning ladder -------------------------------------------------------------------
 
-        private void applyReasoning(LlmReasoningProfile reasoning) {
-            baseReasoning = reasoning;
-            reasoningLevels = String.join(", ", reasoning.levels());
-        }
-
-        private String reasoningLevels() {
-            return reasoningLevels;
-        }
-
-        private void setReasoningLevels(String levels) {
-            this.reasoningLevels = levels;
-        }
-
-        private LlmReasoningProfile reasoningProfile() {
-            List<String> levels = Arrays.stream(trimmed(reasoningLevels).split("[,，]"))
-                    .map(String::trim)
-                    .filter(level -> !level.isEmpty())
-                    .toList();
-            if (levels.equals(baseReasoning.levels())) {
-                return baseReasoning;
+        private int activeRowIndex() {
+            for (int i = 0; i < rows.size(); i++) {
+                if (rows.get(i).modelId().equals(activeModelId)) {
+                    return i;
+                }
             }
-            if (levels.isEmpty()) {
+            return -1;
+        }
+
+        private LlmReasoningProfile presetForModel(WeavingModelSpec model) {
+            if (customMode() && entryId == null) {
                 return LlmReasoningProfile.NONE;
             }
-            LlmReasoningWire wire = baseReasoning.wire() == LlmReasoningWire.NONE
-                    ? LlmReasoningWire.OPENAI_EFFORT : baseReasoning.wire();
-            return new LlmReasoningProfile(wire, baseReasoning.includesNoThinking(), levels, baseReasoning.defaultTier());
+            return LlmBuiltinProviders.reasoningForModel(providerId, trimmed(baseUrl), model.modelId());
+        }
+
+        private LlmReasoningProfile reasoningFor(WeavingModelSpec model) {
+            return model.reasoning() != null ? model.reasoning() : presetForModel(model);
+        }
+
+        private UiText reasoningSummary() {
+            int index = activeRowIndex();
+            LlmReasoningProfile reasoning = index < 0 ? LlmReasoningProfile.NONE : reasoningFor(rows.get(index));
+            return reasoning.hasControl()
+                    ? UiText.join(", ", reasoning.tiers().stream().map(LlmReasoningTier::label).toList())
+                    : llm("reasoning.summary.follow_server");
         }
 
         private String providerId() {
@@ -1813,15 +1786,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             return rows.get(index).modelId();
         }
 
-        private String displayNameAt(int index) {
-            return rows.get(index).displayName();
-        }
-
-        /** Declared window this row stores. The form edits only the model in use. */
-        private int windowTokensAt(int index) {
-            return rows.get(index).windowTokens();
-        }
-
         /** Whether the row at {@code index} is the model the form would put to work. */
         private boolean isActiveModelAt(int index) {
             return index >= 0 && index < rows.size()
@@ -1837,9 +1801,9 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
 
         /** Declared capacity of the model in use as stored in its row; the starting point of the control. */
         private int activeRowWindowTokens() {
-            for (CatalogRowBuffer row : rows) {
+            for (WeavingModelSpec row : rows) {
                 if (trimmed(row.modelId()).equals(activeModelId())) {
-                    return row.windowTokens();
+                    return row.contextWindowTokens();
                 }
             }
             return WeavingContextTiers.defaultWindow();
@@ -1922,18 +1886,13 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             return resolveActiveModelId(activeModelId);
         }
 
-        /** An independent copy of the catalog, which is what the picker edits. */
-        private List<CatalogRowBuffer> rowCopies() {
-            return catalogCopiesOf(rows);
-        }
-
         /**
          * Replaces the whole catalog and the model in use, which is what confirming the picker does. Both
          * arrive from one picker state, so they cannot disagree: the selection is resolved against the new
          * rows here.
          */
-        private void replaceCatalog(List<CatalogRowBuffer> rows, String activeModelId) {
-            this.rows = catalogCopiesOf(rows);
+        private void replaceCatalog(List<WeavingModelSpec> rows, String activeModelId) {
+            this.rows = new ArrayList<>(rows);
             this.activeModelId = resolveActiveModelId(activeModelId);
             syncWindowChoice();
         }
@@ -1941,7 +1900,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         private String resolveActiveModelId(String candidate) {
             String wanted = trimmed(candidate);
             if (!wanted.isEmpty()) {
-                for (CatalogRowBuffer row : rows) {
+                for (WeavingModelSpec row : rows) {
                     if (trimmed(row.modelId()).equals(wanted)) {
                         return wanted;
                     }
@@ -1950,72 +1909,12 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             return rows.isEmpty() ? "" : trimmed(rows.get(0).modelId());
         }
 
-        private static List<CatalogRowBuffer> catalogCopiesOf(List<CatalogRowBuffer> source) {
-            List<CatalogRowBuffer> copies = new ArrayList<>();
-            if (source != null) {
-                for (CatalogRowBuffer row : source) {
-                    if (row != null) {
-                        copies.add(row.copy());
-                    }
-                }
-            }
-            return copies;
-        }
-
         private String apiKey() {
             return apiKey;
         }
 
         private void setApiKey(String apiKey) {
             this.apiKey = apiKey;
-        }
-    }
-
-    /**
-     * One model of the catalog being edited: the provider id, its display name and the declared window it
-     * carries.
-     *
-     * <p>A row is never typed in directly. It is created from a preset, from a provider answer, or from
-     * the id the player typed into the picker, so a row without an id cannot exist and the catalog stays a
-     * list of models instead of a list of blocks to fill in.
-     *
-     * <p>The declared window belongs to the model in use and is edited in the form; every other row
-     * keeps the window it was created with — the shipped profile's, or the one already stored — so the
-     * value only ever moves when the player changes it for the model they are actually using.
-     */
-    private static final class CatalogRowBuffer {
-        private final String modelId;
-        private final String displayName;
-        private final int contextWindowTokens;
-
-        private CatalogRowBuffer(String modelId, String displayName, int contextWindowTokens) {
-            this.modelId = modelId;
-            this.displayName = displayName;
-            this.contextWindowTokens = contextWindowTokens;
-        }
-
-        private static CatalogRowBuffer of(WeavingModelSpec spec) {
-            return new CatalogRowBuffer(spec.modelId(), spec.displayName(), spec.contextWindowTokens());
-        }
-
-        private CatalogRowBuffer copy() {
-            return new CatalogRowBuffer(modelId, displayName, contextWindowTokens);
-        }
-
-        private String modelId() {
-            return modelId == null ? "" : modelId;
-        }
-
-        private String displayName() {
-            return displayName == null ? "" : displayName;
-        }
-
-        private int windowTokens() {
-            return contextWindowTokens;
-        }
-
-        private WeavingModelSpec toSpec() {
-            return new WeavingModelSpec(modelId(), displayName(), contextWindowTokens);
         }
     }
 
@@ -2032,25 +1931,19 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
      * fetched catalog replaces the list with what the provider actually serves.
      */
     private static final class ModelPickerBuffer {
-        private final List<CatalogRowBuffer> rows = new ArrayList<>();
+        private final List<WeavingModelSpec> rows = new ArrayList<>();
         private String selectedModelId;
         private String search;
         private String customModelId;
 
-        private ModelPickerBuffer(List<CatalogRowBuffer> rows, String selectedModelId) {
-            if (rows != null) {
-                for (CatalogRowBuffer row : rows) {
-                    if (row != null) {
-                        this.rows.add(row.copy());
-                    }
-                }
-            }
+        private ModelPickerBuffer(List<WeavingModelSpec> rows, String selectedModelId) {
+            this.rows.addAll(rows);
             this.selectedModelId = trimmed(selectedModelId);
             this.search = "";
             this.customModelId = "";
         }
 
-        private List<CatalogRowBuffer> rows() {
+        private List<WeavingModelSpec> rows() {
             return List.copyOf(rows);
         }
 
@@ -2062,7 +1955,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
          */
         private List<String> modelIds() {
             List<String> ids = new ArrayList<>(rows.size());
-            for (CatalogRowBuffer row : rows) {
+            for (WeavingModelSpec row : rows) {
                 String modelId = trimmed(row.modelId());
                 if (!modelId.isEmpty() && !ids.contains(modelId)) {
                     ids.add(modelId);
@@ -2114,7 +2007,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 return;
             }
             String modelId = trimmed(customModelId);
-            rows.add(CatalogRowBuffer.of(WeavingModelSpec.of(modelId, contextWindowTokens)));
+            rows.add(WeavingModelSpec.of(modelId, contextWindowTokens));
             selectedModelId = modelId;
             customModelId = "";
         }
@@ -2131,16 +2024,16 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             if (modelIds == null || modelIds.isEmpty()) {
                 return;
             }
-            List<CatalogRowBuffer> next = new ArrayList<>(modelIds.size());
+            List<WeavingModelSpec> next = new ArrayList<>(modelIds.size());
             for (String modelId : modelIds) {
                 String id = trimmed(modelId);
                 if (id.isEmpty()) {
                     continue;
                 }
-                CatalogRowBuffer existing = rowFor(id);
+                WeavingModelSpec existing = rowFor(id);
                 next.add(existing == null
-                        ? CatalogRowBuffer.of(WeavingModelSpec.of(id, windowFor.applyAsInt(id)))
-                        : existing.copy());
+                        ? WeavingModelSpec.of(id, windowFor.applyAsInt(id))
+                        : existing);
             }
             if (next.isEmpty()) {
                 return;
@@ -2156,12 +2049,12 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             return rows.isEmpty() ? "" : trimmed(rows.get(0).modelId());
         }
 
-        private CatalogRowBuffer rowFor(String modelId) {
+        private WeavingModelSpec rowFor(String modelId) {
             String wanted = trimmed(modelId);
             if (wanted.isEmpty()) {
                 return null;
             }
-            for (CatalogRowBuffer row : rows) {
+            for (WeavingModelSpec row : rows) {
                 if (trimmed(row.modelId()).equals(wanted)) {
                     return row;
                 }

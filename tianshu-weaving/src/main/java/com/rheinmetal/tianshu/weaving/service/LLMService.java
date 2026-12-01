@@ -41,8 +41,10 @@ public final class LLMService {
     private final LlmServiceMetadata metadata;
     private final LlmReasoningProfile reasoningProfile;
     private final String cacheNamespace;
+    private final Consumer<LlmReasoningTierRejectedException> onTierRejected;
 
     private LLMService(Builder builder) {
+        this.onTierRejected = builder.onTierRejected;
         this.env = Objects.requireNonNull(builder.env, "env");
         this.inferenceClient = Objects.requireNonNull(builder.inferenceClient, "inferenceClient");
         this.embeddingRuntime = Objects.requireNonNull(builder.embeddingRuntime, "embeddingRuntime");
@@ -73,6 +75,9 @@ public final class LLMService {
             );
             publishDialogueDiagnostic("CHAT_COMPLETED", effective, response.text());
             return response;
+        } catch (LlmReasoningTierRejectedException rejected) {
+            notifyTierRejected(rejected);
+            throw rejected;
         } catch (CancellationException cancelled) {
             // Cancellation keeps its type: the caller decides, and the protocol face reports it as
             // CANCELLED rather than as a provider failure.
@@ -108,11 +113,22 @@ public final class LLMService {
                     result == null ? List.of() : result.toolCalls(),
                     result != null && result.truncated()
             );
+        } catch (LlmReasoningTierRejectedException rejected) {
+            notifyTierRejected(rejected);
+            throw rejected;
         } catch (CancellationException cancelled) {
             throw cancelled;
         } catch (Exception exception) {
             env.error("[LLMService] Stream chat failed", exception);
             throw new RuntimeException("LLM stream chat failed: " + safeMessage(exception), exception);
+        }
+    }
+
+    private void notifyTierRejected(LlmReasoningTierRejectedException rejection) {
+        try {
+            onTierRejected.accept(rejection);
+        } catch (RuntimeException failure) {
+            env.warn("[LLM] Tier rejection notice could not be displayed: " + failure.getClass().getSimpleName());
         }
     }
 
@@ -410,6 +426,12 @@ public final class LLMService {
         private EmbeddingRuntime embeddingRuntime;
         private LlmReasoningProfile reasoningProfile = LlmReasoningProfile.NONE;
         private String cacheNamespace = "";
+        private Consumer<LlmReasoningTierRejectedException> onTierRejected = ignored -> { };
+
+        public Builder onTierRejected(Consumer<LlmReasoningTierRejectedException> observer) {
+            this.onTierRejected = Objects.requireNonNull(observer);
+            return this;
+        }
 
         public Builder env(IGameEnvironment env) {
             this.env = env;

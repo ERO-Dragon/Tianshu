@@ -27,9 +27,10 @@ import java.util.regex.Pattern;
  *   <li>{@code @entry|id|displayName|providerId|baseUrl|activeModelId} — one provider.</li>
  *   <li>{@code @model|entryId|modelId|displayName|contextWindowTokens} — one model of that
  *       provider.</li>
+ *   <li>{@code @model-reasoning|entryId|modelId|displayName|contextWindowTokens|profile} — a model with an explicit ladder.</li>
  * </ul>
  *
- * <p>Both kinds start with a tag, and an entry id may not start with {@code @} (see
+ * <p>These lines start with a tag, and an entry id may not start with {@code @} (see
  * {@link #ID_PATTERN}), so a tagged line can never be mistaken for the pre-list format below. The tag
  * is what makes the format forward compatible: a line kind this build does not know is skipped
  * instead of being read as something else.
@@ -60,6 +61,7 @@ public final class LlmModelSettings {
     /** Tag of a provider line; a provider id may not start with it, so no line is ambiguous. */
     private static final String ENTRY_TAG = "@entry";
     /** Tag of a model line. */
+    private static final String PROFILED_MODEL_TAG = "@model-reasoning";
     private static final String MODEL_TAG = "@model";
     /** {@code @entry|id|displayName|providerId|baseUrl|activeModelId}. */
     private static final int ENTRY_FIELD_COUNT = 6;
@@ -301,7 +303,7 @@ public final class LlmModelSettings {
                 if (provider != null) {
                     providers.putIfAbsent(provider.id(), provider);
                 }
-            } else if (MODEL_TAG.equals(tag)) {
+            } else if (MODEL_TAG.equals(tag) || PROFILED_MODEL_TAG.equals(tag)) {
                 ModelLine model = decodeModel(fields);
                 if (model != null) {
                     modelLines.add(model);
@@ -373,7 +375,9 @@ public final class LlmModelSettings {
      * config file keeps its whole catalog instead of losing every model to a format it predates.
      */
     private static ModelLine decodeModel(List<String> fields) {
-        if (fields.size() != MODEL_FIELD_COUNT && fields.size() != LEGACY_MODEL_FIELD_COUNT) {
+        boolean profiled = PROFILED_MODEL_TAG.equals(fields.get(0).trim());
+        if (profiled ? fields.size() != MODEL_FIELD_COUNT + 1
+                : fields.size() != MODEL_FIELD_COUNT && fields.size() != LEGACY_MODEL_FIELD_COUNT) {
             return null;
         }
         String entryId = fields.get(1).trim();
@@ -381,11 +385,12 @@ public final class LlmModelSettings {
         if (!ID_PATTERN.matcher(entryId).matches() || modelId.isEmpty()) {
             return null;
         }
-        Integer window = parseWindow(fields.get(fields.size() - 1));
+        Integer window = parseWindow(fields.get(profiled ? MODEL_FIELD_COUNT - 1 : fields.size() - 1));
         if (window == null) {
             return null;
         }
-        return new ModelLine(entryId, new WeavingModelSpec(modelId, fields.get(3), window));
+        return new ModelLine(entryId, new WeavingModelSpec(modelId, fields.get(3), window,
+                profiled ? LlmReasoningProfile.decode(fields.get(MODEL_FIELD_COUNT)) : null));
     }
 
     private static Integer parseWindow(String raw) {
@@ -406,11 +411,12 @@ public final class LlmModelSettings {
     }
 
     private static String encodeModel(String entryId, WeavingModelSpec spec) {
-        return MODEL_TAG + FIELD_SEPARATOR
+        return (spec.reasoning() == null ? MODEL_TAG : PROFILED_MODEL_TAG) + FIELD_SEPARATOR
                 + escape(entryId) + FIELD_SEPARATOR
                 + escape(spec.modelId()) + FIELD_SEPARATOR
                 + escape(spec.displayName()) + FIELD_SEPARATOR
-                + spec.contextWindowTokens();
+                + spec.contextWindowTokens()
+                + (spec.reasoning() == null ? "" : FIELD_SEPARATOR + escape(spec.reasoning().encode()));
     }
 
     private static Map<String, String> decodeCredentials(List<? extends String> lines) {

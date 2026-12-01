@@ -13,6 +13,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LlmReasoningProfileTest {
 
     @Test
+    void legacyOpenAiOffTierKeepsItsIndexAndCanBeRemovedInTheForm() {
+        LlmReasoningProfile profile = LlmReasoningProfile.decode("OPENAI_EFFORT;0;none,low,high;2");
+        assertTrue(profile.includesNoThinking());
+        assertEquals(3, profile.tierCount());
+        assertEquals("high", profile.levelName(profile.defaultTier()));
+        assertEquals(List.of("low", "high"), profile.levels());
+        assertEquals(LlmReasoningTier.OFF, profile.tiers().get(0));
+        assertEquals(profile, LlmReasoningProfile.decode(profile.encode()));
+
+        LlmReasoningProfile ordinary = profile.withTiers(profile.tiers().subList(1, 3), profile.wire());
+        assertFalse(ordinary.includesNoThinking());
+        assertEquals("low", ordinary.levelName(0));
+        assertTrue(LlmReasoningProfile.NONE.withTiers(List.of(LlmReasoningTier.OFF), profile.wire()).includesNoThinking());
+    }
+
+    @Test
     void tierZeroIsTheNonThinkingSlotAndTheRestAreProviderNames() {
         LlmReasoningProfile profile = new LlmReasoningProfile(
                 LlmReasoningWire.DEEPSEEK_THINKING, true, List.of("low", "high", "max"), 1);

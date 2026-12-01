@@ -2,9 +2,10 @@ package com.rheinmetal.tianshu.weaving.settings;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.ArrayList;
 
 /**
- * The ordered reasoning ladder an endpoint actually offers.
+ * The ordered reasoning tiers configured for a model.
  *
  * <p>A tier is an index, not a vendor word: {@code tier 0} is the non-thinking slot when the
  * endpoint has one, and every following tier is one of the provider's own level names in ascending
@@ -20,6 +21,8 @@ public record LlmReasoningProfile(
         List<String> levels,
         int defaultTier
 ) {
+    public static final String OPENAI_NO_EFFORT = "none";
+
     public static final LlmReasoningProfile NONE = new LlmReasoningProfile(
             LlmReasoningWire.NONE, false, List.of(), 0
     );
@@ -34,9 +37,37 @@ public record LlmReasoningProfile(
         if (wire == LlmReasoningWire.NONE) {
             levels = List.of();
             includesNoThinking = false;
+        } else if (wire == LlmReasoningWire.OPENAI_EFFORT && !includesNoThinking
+                && !levels.isEmpty() && OPENAI_NO_EFFORT.equals(levels.get(0))) {
+            // Legacy profiles stored the off value as the first named tier.
+            includesNoThinking = true;
+            levels = List.copyOf(levels.subList(1, levels.size()));
         }
         int count = (includesNoThinking ? 1 : 0) + levels.size();
         defaultTier = count == 0 ? 0 : Math.max(0, Math.min(defaultTier, count - 1));
+    }
+
+    List<LlmReasoningTier> tiers() {
+        List<LlmReasoningTier> tiers = new ArrayList<>(tierCount());
+        if (includesNoThinking) {
+            tiers.add(LlmReasoningTier.OFF);
+        }
+        levels.forEach(level -> tiers.add(new LlmReasoningTier(level)));
+        return List.copyOf(tiers);
+    }
+
+    LlmReasoningProfile withTiers(List<LlmReasoningTier> selected, LlmReasoningWire format) {
+        if (selected.isEmpty()) {
+            return NONE;
+        }
+        List<LlmReasoningTier> current = tiers();
+        if (current.equals(selected)) {
+            return this;
+        }
+        int previousDefault = current.isEmpty() ? -1 : selected.indexOf(current.get(defaultTier));
+        List<String> names = selected.stream().map(LlmReasoningTier::effort).filter(Objects::nonNull).toList();
+        return new LlmReasoningProfile(format, selected.contains(LlmReasoningTier.OFF), names,
+                Math.max(0, previousDefault));
     }
 
     /** Total selectable tiers, including the non-thinking slot when present. */

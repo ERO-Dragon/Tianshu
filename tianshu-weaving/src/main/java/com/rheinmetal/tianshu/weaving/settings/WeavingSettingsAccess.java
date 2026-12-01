@@ -27,9 +27,8 @@ public interface WeavingSettingsAccess extends WeavingConfiguration {
     void setLlmApiKey(String modelId, String apiKey);
 
     /**
-     * Stores the reasoning ladder of one entry, or removes it when {@code profile} is null so the
-     * shipped provider profile applies again. Like the credential it lives in its own key: a ladder is
-     * endpoint data, not part of the cached model list.
+     * Writes the legacy entry-wide ladder. The editor migrates it into the existing model rows
+     * and clears this key in the same save.
      */
     void setLlmReasoningProfile(String entryId, LlmReasoningProfile profile);
 
@@ -39,7 +38,7 @@ public interface WeavingSettingsAccess extends WeavingConfiguration {
     /**
      * Stores the wire compatibility of one entry, or removes it when {@code compat} is null so the
      * provider profile (or the build default) applies again. Endpoint data, so it lives in its own key
-     * like the credential and the ladder.
+     * like the credential.
      */
     void setLlmWireCompat(String entryId, LlmWireCompat compat);
 
@@ -49,7 +48,7 @@ public interface WeavingSettingsAccess extends WeavingConfiguration {
     /**
      * Stores where one entry's balance is read from, or removes the override when {@code spec} is null
      * so the provider profile applies again. Endpoint data, so it lives in its own key like the
-     * credential, the ladder and the request-field compatibility.
+     * credential and the request-field compatibility.
      */
     void setLlmBalanceSpec(String entryId, LlmBalanceSpec spec);
 

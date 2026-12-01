@@ -53,6 +53,25 @@ class WeavingConfigWireCompatTest {
                 "the shipped provider profile defines the compatibility of an entry that overrides nothing");
     }
 
+    @Test
+    void switchingModelsAfterReloadUsesOnlyTheirOwnTiers() {
+        var off = new LlmReasoningProfile(LlmReasoningWire.OPENAI_EFFORT, true, List.of(), 0);
+        var high = new LlmReasoningProfile(LlmReasoningWire.OPENAI_EFFORT, false, List.of("high"), 0);
+        var relay = new WeavingModelEntry("relay", "relay", "custom", "https://relay.test/v1",
+                List.of(WeavingModelSpec.of("a").withReasoning(off), WeavingModelSpec.of("b").withReasoning(high)),
+                "a");
+        WeavingConfig config = config();
+        config.setLlmModels(List.of(relay));
+        config.save();
+        WeavingConfig loaded = config();
+        assertEquals(off, loaded.getLlmReasoningProfile());
+        loaded.setLlmRemoteModel("b");
+        loaded.save();
+        assertEquals(high, config().getLlmReasoningProfile());
+        loaded.setLlmRemoteModel("new-model");
+        assertEquals(LlmReasoningProfile.NONE, loaded.getLlmReasoningProfile());
+    }
+
     private WeavingConfig config() {
         return new WeavingConfig(
                 new PropertyModuleConfigStore(tempDir.resolve("config.properties"), LogSink.NOOP),

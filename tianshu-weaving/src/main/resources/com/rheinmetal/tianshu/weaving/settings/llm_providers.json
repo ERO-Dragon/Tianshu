@@ -26,8 +26,8 @@
     "defaultModelId": "gpt-5.4",
     "reasoning": {
       "wire": "OPENAI_EFFORT",
-      "includesNoThinking": false,
-      "levels": ["none", "low", "medium", "high", "xhigh"],
+      "includesNoThinking": true,
+      "levels": ["low", "medium", "high", "xhigh"],
       "defaultTier": 2
     },
     "wireCompat": {

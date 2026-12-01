@@ -6,6 +6,7 @@ import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
+import com.rheinmetal.tianshu.weaving.settings.LlmBuiltinProviders;
 import com.rheinmetal.tianshu.weaving.settings.LlmReasoningProfile;
 import com.rheinmetal.tianshu.weaving.settings.LlmReasoningWire;
 import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat;
@@ -167,6 +168,15 @@ class OpenAiCompatibleInferenceClientTest {
 
         JsonObject high = body(OPENAI_REASONING, 2);
         assertEquals("high", high.get("reasoning_effort").getAsString());
+    }
+
+    @Test
+    void openAiOffTierSendsExplicitNoneWhileTheDefaultStillSendsMedium() {
+        LlmReasoningProfile profile = LlmBuiltinProviders.find("openai").reasoning();
+        assertTrue(profile.includesNoThinking());
+        assertEquals("none", body(profile, 0).get("reasoning_effort").getAsString());
+        assertEquals("low", body(profile, 1).get("reasoning_effort").getAsString());
+        assertEquals("medium", body(profile, null).get("reasoning_effort").getAsString());
     }
 
     @Test

@@ -12,13 +12,13 @@ import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 import com.rheinmetal.tianshu.weaving.runtime.LlmHttpTransport;
 import com.rheinmetal.tianshu.weaving.runtime.LlmTokenEstimator;
 import com.rheinmetal.tianshu.weaving.settings.LlmReasoningProfile;
-import com.rheinmetal.tianshu.weaving.settings.LlmReasoningWire;
 import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat;
 import com.rheinmetal.tianshu.weaving.usage.LlmPromptCacheUsage;
 import com.rheinmetal.tianshu.foundry.llm.LlmStreamFinish;
 import com.rheinmetal.tianshu.foundry.llm.LlmTokenUsage;
 import com.rheinmetal.tianshu.foundry.llm.StreamFinishType;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -66,6 +66,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     private static final String COMPLETIONS_PATH = "/chat/completions";
     private static final String STREAM_MEDIA_TYPE = "text/event-stream";
     private static final String REDACTED = "<redacted>";
+    private static final int MAX_ERROR_RESPONSE_BYTES = 8192;
     private static final int MAX_ERROR_BODY_CHARS = 512;
     /** Bound on the provider's own error code; it is provider text, so it is bounded like the body. */
     private static final int MAX_ERROR_CODE_CHARS = 64;
@@ -374,14 +375,21 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
                 }
                 throw new IllegalStateException("REMOTE_LLM_TRANSPORT_FAILED " + describe(failure), failure);
             }
-            try (InputStream body = response.body()) {
+            try (BufferedInputStream body = new BufferedInputStream(response.body())) {
                 stream.attach(body);
                 int status = response.statusCode();
-                if (status < 200 || status >= 300) {
-                    throw new IllegalStateException("REMOTE_LLM_HTTP_STATUS status=" + status + errorDetail(readErrorBody(body)));
+                boolean jsonResponse = response.headers().firstValue("Content-Type").orElse("")
+                        .split(";", 2)[0].trim().equalsIgnoreCase("application/json");
+                // A few gateways return a JSON error envelope with HTTP 200 for a stream request.
+                if (status < 200 || status >= 300 || (jsonResponse && startsWithJsonObject(body))) {
+                    String error = new String(body.readNBytes(MAX_ERROR_RESPONSE_BYTES), StandardCharsets.UTF_8);
+                    if (status == 200 && !isErrorEnvelope(error)) {
+                        throw new IllegalStateException("REMOTE_LLM_EXPECTED_EVENT_STREAM");
+                    }
+                    throw providerFailure(status, error, prompt);
                 }
                 LlmInferenceResult result = readStream(
-                        body, onToken, onThinking, prompt.captureThinkingContent(), stream, cacheSink);
+                        body, onToken, onThinking, prompt, stream, cacheSink);
                 calibrateUsage(prompt.messages(), result);
                 return result;
             } catch (IOException failure) {
@@ -400,7 +408,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             InputStream body,
             Consumer<String> onToken,
             Consumer<String> onThinking,
-            boolean captureThinkingContent,
+            LlmPrompt prompt,
             RemoteStream stream,
             Consumer<LlmPromptCacheUsage> cacheSink
     ) throws IOException {
@@ -426,6 +434,9 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             if (event == null) {
                 continue;
             }
+            if (event.error() != null) {
+                throw providerFailure(200, event.error().toString(), prompt);
+            }
             if (event.done()) {
                 break;
             }
@@ -444,7 +455,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             if (event.cacheMissTokens() != null) {
                 cacheMissTokens = event.cacheMissTokens();
             }
-            if (captureThinkingContent && !event.thinking().isEmpty()) {
+            if (prompt.captureThinkingContent() && !event.thinking().isEmpty()) {
                 thinking.append(event.thinking());
                 if (onThinking != null) {
                     onThinking.accept(event.thinking());
@@ -693,8 +704,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         if (profile == null || !profile.hasControl()) {
             return;
         }
-        int applied = tier == null ? profile.defaultTier() : profile.clampTier(tier);
-        String name = profile.levelName(applied);
+        String name = profile.levelName(tier == null ? profile.defaultTier() : tier);
         switch (profile.wire()) {
             case DEEPSEEK_THINKING -> {
                 JsonObject thinking = new JsonObject();
@@ -704,11 +714,8 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
                     root.addProperty("reasoning_effort", name);
                 }
             }
-            case OPENAI_EFFORT -> {
-                if (name != null) {
-                    root.addProperty("reasoning_effort", name);
-                }
-            }
+            case OPENAI_EFFORT -> root.addProperty("reasoning_effort",
+                    name == null ? LlmReasoningProfile.OPENAI_NO_EFFORT : name);
             default -> {
                 // NONE: no reasoning field exists.
             }
@@ -933,14 +940,42 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         return text == null ? "" : text.trim();
     }
 
-    private static String readErrorBody(InputStream body) {
+    private static boolean isErrorEnvelope(String body) {
         try {
-            byte[] buffer = new byte[MAX_ERROR_BODY_CHARS];
-            int read = body.read(buffer);
-            return read <= 0 ? "" : new String(buffer, 0, read, StandardCharsets.UTF_8);
-        } catch (IOException unreadable) {
-            return "";
+            JsonElement value = JsonParser.parseString(body);
+            return value.isJsonObject() && value.getAsJsonObject().has("error")
+                    && !value.getAsJsonObject().get("error").isJsonNull();
+        } catch (com.google.gson.JsonParseException malformed) {
+            return false;
         }
+    }
+
+    private static boolean startsWithJsonObject(BufferedInputStream body) throws IOException {
+        // Some relays label valid SSE as JSON. Peek without consuming the first frame.
+        body.mark(MAX_ERROR_RESPONSE_BYTES);
+        int first = -1;
+        for (int i = 0; i < MAX_ERROR_RESPONSE_BYTES; i++) {
+            first = body.read();
+            if (first == -1 || !Character.isWhitespace(first)) {
+                break;
+            }
+        }
+        body.reset();
+        return first == '{';
+    }
+
+    private RuntimeException providerFailure(int status, String body, LlmPrompt prompt) {
+        if ((status == 200 || status == 400 || status == 422) && reasoningProfile.hasControl()) {
+            JsonObject sent = new JsonObject();
+            applyReasoning(sent, reasoningProfile, prompt.reasoningTier());
+            if (OpenAiReasoningRejection.matches(body, sent)) {
+                String level = reasoningProfile.levelName(prompt.reasoningTier() == null
+                        ? reasoningProfile.defaultTier() : prompt.reasoningTier());
+                return new LlmReasoningTierRejectedException(scrub(model), level == null ? "off" : scrub(level));
+            }
+        }
+        String failure = status == 200 ? "REMOTE_LLM_STREAM_FAILED" : "REMOTE_LLM_HTTP_STATUS status=" + status;
+        return new IllegalStateException(failure + errorDetail(body));
     }
 
     private static void notifyFinish(Consumer<LlmStreamFinish> onFinish, LlmInferenceResult result, Throwable failure) {

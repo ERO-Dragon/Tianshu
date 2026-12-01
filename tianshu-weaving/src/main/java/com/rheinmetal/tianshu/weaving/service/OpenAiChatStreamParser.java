@@ -52,7 +52,8 @@ final class OpenAiChatStreamParser {
             Integer completionTokens,
             Integer cacheHitTokens,
             Integer cacheMissTokens,
-            String finishReason
+            String finishReason,
+            JsonObject error
     ) {
         Event {
             text = text == null ? "" : text;
@@ -62,7 +63,7 @@ final class OpenAiChatStreamParser {
         }
 
         static Event endOfStream() {
-            return new Event("", "", List.of(), true, null, null, null, null, "");
+            return new Event("", "", List.of(), true, null, null, null, null, "", null);
         }
     }
 
@@ -107,6 +108,9 @@ final class OpenAiChatStreamParser {
         if (frame == null) {
             return null;
         }
+        if (frame.has("error") && !frame.get("error").isJsonNull()) {
+            return new Event("", "", List.of(), false, null, null, null, null, "", frame);
+        }
         JsonObject usage = usageObject(frame);
         Integer promptTokens = intField(usage, "prompt_tokens");
         Integer cacheHitTokens = firstNonNull(
@@ -130,7 +134,8 @@ final class OpenAiChatStreamParser {
                 intField(usage, "completion_tokens"),
                 cacheHitTokens,
                 cacheMissTokens,
-                choiceField(frame, "finish_reason")
+                choiceField(frame, "finish_reason"),
+                null
         );
     }
 

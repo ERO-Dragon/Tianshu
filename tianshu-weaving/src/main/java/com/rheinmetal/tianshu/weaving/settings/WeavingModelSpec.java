@@ -17,13 +17,23 @@ package com.rheinmetal.tianshu.weaving.settings;
  *
  * @param modelId             provider-side model id sent in the request body; never translated
  * @param displayName         name the settings page shows; defaults to the model id
+ * @param reasoning           model-specific ladder, or null to inherit
  * @param contextWindowTokens declared context window, in tokens
  */
 public record WeavingModelSpec(
         String modelId,
         String displayName,
-        int contextWindowTokens
+        int contextWindowTokens,
+        LlmReasoningProfile reasoning
 ) {
+    public WeavingModelSpec(String modelId, String displayName, int contextWindowTokens) {
+        this(modelId, displayName, contextWindowTokens, null);
+    }
+
+    public WeavingModelSpec withReasoning(LlmReasoningProfile profile) {
+        return new WeavingModelSpec(modelId, displayName, contextWindowTokens, profile);
+    }
+
     public WeavingModelSpec {
         modelId = requireText(modelId, WeavingConfiguration.DEFAULT_LLM_REMOTE_MODEL);
         displayName = requireText(displayName, modelId);
@@ -44,17 +54,18 @@ public record WeavingModelSpec(
 
     /** Same model under another provider id. */
     public WeavingModelSpec withModelId(String modelId) {
-        return new WeavingModelSpec(modelId, displayName, contextWindowTokens);
+        String next = requireText(modelId, WeavingConfiguration.DEFAULT_LLM_REMOTE_MODEL);
+        return this.modelId.equals(next) ? this : new WeavingModelSpec(next, displayName, contextWindowTokens);
     }
 
     /** Same model labelled differently in the settings page. */
     public WeavingModelSpec withDisplayName(String displayName) {
-        return new WeavingModelSpec(modelId, displayName, contextWindowTokens);
+        return new WeavingModelSpec(modelId, displayName, contextWindowTokens, reasoning);
     }
 
     /** Same model declaring a different context window. */
     public WeavingModelSpec withContextWindowTokens(int contextWindowTokens) {
-        return new WeavingModelSpec(modelId, displayName, contextWindowTokens);
+        return new WeavingModelSpec(modelId, displayName, contextWindowTokens, reasoning);
     }
 
     private static String requireText(String value, String fallback) {

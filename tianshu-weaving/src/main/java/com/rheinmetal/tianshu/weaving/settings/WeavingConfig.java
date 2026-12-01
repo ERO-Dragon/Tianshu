@@ -233,12 +233,14 @@ public final class WeavingConfig implements WeavingConfiguration, WeavingSetting
 
     @Override
     public LlmReasoningProfile getLlmReasoningProfile() {
-        LlmReasoningProfile configured = getLlmReasoningProfile(getLlmActiveModelId());
-        if (configured != null) {
-            return configured;
+        WeavingModelEntry entry = modelSettings().activeModel();
+        LlmReasoningProfile modelProfile = entry.activeModel().reasoning();
+        if (modelProfile != null) {
+            return modelProfile;
         }
-        LlmBuiltinProviders.Provider provider = LlmBuiltinProviders.find(getLlmProviderId());
-        return provider == null ? LlmReasoningProfile.NONE : provider.reasoning();
+        LlmReasoningProfile legacy = getLlmReasoningProfile(entry.id());
+        return legacy != null ? legacy
+                : LlmBuiltinProviders.reasoningForModel(entry.providerId(), entry.baseUrl(), entry.modelId());
     }
 
     /** The ladder explicitly configured for one entry, or {@code null} when it inherits the profile. */

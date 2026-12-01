@@ -289,27 +289,74 @@ final class LlmProviderEditorPanelTest {
     }
 
     @Test
-    void newCustomProviderUsesOnlyItsTypedLevels() throws Exception {
+    void newCustomProviderUsesOnlyItsCheckedLevels() throws Exception {
         try (Harness harness = new Harness(gameDirectory)) {
             harness.footerAction("llm.providers.add.button").action().run();
             SettingsTemplateModel.SelectEntry<?> mode = (SettingsTemplateModel.SelectEntry<?>) harness.editor()
                     .options().stream().filter(option -> option.id().equals("llm.editor.mode")).findFirst().orElseThrow();
             harness.setEditorSelect(mode.id(), mode.values().get(1));
             harness.typeEditorText("llm.editor.base_url", "https://relay.example.test/v1");
-            harness.typeEditorText("llm.editor.reasoning_levels", "low， high");
+            harness.chooseTiers(true, "effort.low", "effort.high");
             harness.runEditorAction("llm.editor.save");
             harness.runProviderAction(1, "llm.provider.edit");
             assertTrue(harness.session().save().success());
             String id = harness.access().getLlmModels().get(1).id();
             assertEquals(new LlmReasoningProfile(LlmReasoningWire.OPENAI_EFFORT, false, List.of("low", "high"), 0),
-                    harness.access().getLlmReasoningProfile(id));
+                    harness.access().getLlmModels().get(1).activeModel().reasoning());
             assertNull(harness.access().getLlmBalanceSpec(id));
             assertNull(harness.access().getLlmWireCompat(id));
 
             harness.runProviderAction(1, "llm.provider.edit");
-            harness.typeEditorText("llm.editor.reasoning_levels", "");
+            harness.chooseTiers(false, "off");
+            harness.chooseTiers(true);
             assertTrue(harness.session().save().success());
-            assertNull(harness.access().getLlmReasoningProfile(id));
+            assertNull(harness.access().getLlmModels().get(1).activeModel().reasoning());
+        }
+    }
+
+    @Test
+    void aLegacyLadderMigratesOnlyToExistingModelsAndEachSelectionIsIndependent() throws Exception {
+        var old = new LlmReasoningProfile(LlmReasoningWire.OPENAI_EFFORT, true, List.of(), 0);
+        try (Harness harness = new Harness(gameDirectory, access -> {
+            access.seedProviders(List.of(new WeavingModelEntry("relay", "relay", "custom", "https://relay.test/v1",
+                    List.of(WeavingModelSpec.of("alpha"), WeavingModelSpec.of("beta")), "alpha")));
+            access.setLlmReasoningProfile("relay", old);
+        })) {
+            harness.runProviderAction("llm.provider.edit");
+            var picker = harness.openPickerLayer();
+            picker.select("beta");
+            picker.click(LlmModelPickerLayers.ACTION_CONFIRM);
+            harness.chooseTiers(true, "effort.high");
+            picker = harness.openPickerLayer();
+            picker.addCustomModel("gamma");
+            picker.click(LlmModelPickerLayers.ACTION_CONFIRM);
+            assertTrue(harness.session().save().success());
+
+            List<WeavingModelSpec> saved = harness.firstProvider().models();
+            assertEquals(old, saved.get(0).reasoning());
+            assertEquals(List.of("high"), saved.get(1).reasoning().levels());
+            assertFalse(saved.get(1).reasoning().includesNoThinking());
+            assertNull(saved.get(2).reasoning());
+            assertNull(harness.access().getLlmReasoningProfile("relay"));
+        }
+    }
+
+    @Test
+    void reopeningThePickerRetainsConfirmedTiersAndDiscardsCancelledChanges() throws Exception {
+        try (Harness harness = new Harness(gameDirectory)) {
+            harness.runProviderAction("llm.provider.edit");
+            harness.chooseTiers(true, "off", "effort.low");
+            harness.chooseTiers(false, "effort.high");
+            harness.runEditorAction("llm.editor.reasoning_levels");
+            var layer = harness.layerHost().layer();
+            var checks = layer.element(LlmReasoningLevelsLayers.TIERS, SettingsLayerElement.Checks.class);
+            assertEquals(List.of("off", "effort.low"), checks.options().stream()
+                    .filter(SettingsLayerElement.Check::isSelected).map(SettingsLayerElement.Check::id).toList());
+            layer.onClosed().run();
+            assertTrue(harness.session().save().success());
+            LlmReasoningProfile saved = harness.firstProvider().activeModel().reasoning();
+            assertTrue(saved.includesNoThinking());
+            assertEquals(List.of("low"), saved.levels());
         }
     }
 
@@ -330,10 +377,10 @@ final class LlmProviderEditorPanelTest {
     void theFormWritesTheModelCapacityAndACustomLadder() throws Exception {
         try (Harness harness = new Harness(gameDirectory, access -> access.seedProviders(List.of(
                 new WeavingModelEntry("alpha", "alpha", "deepseek", "https://api.deepseek.com/v1",
-                        List.of(new WeavingModelSpec("model-alpha", "model-alpha", 102_400)), "model-alpha"))))) {
+                        List.of(new WeavingModelSpec("deepseek-flash", "deepseek-flash", 51_200)), "deepseek-flash"))))) {
             harness.runProviderAction(0, "llm.provider.edit");
             harness.setEditorSelect("llm.editor.context_window", Integer.valueOf(204_800));
-            harness.typeEditorText("llm.editor.reasoning_levels", "minimal, standard, deep");
+            harness.chooseTiers(true, "off", "effort.max");
 
             SettingsSaveResult saved = harness.session().save();
             assertTrue(saved.success(), () -> "the page save failed: " + saved.message().value());
@@ -342,11 +389,11 @@ final class LlmProviderEditorPanelTest {
             assertEquals(204_800, alpha.activeModel().contextWindowTokens(),
                     "the capacity chosen in the form belongs to the model in use");
 
-            LlmReasoningProfile ladder = harness.access().getLlmReasoningProfile("alpha");
-            assertNotNull(ladder, "a ladder that differs from the shipped profile is stored on the entry");
+            LlmReasoningProfile ladder = harness.firstProvider().activeModel().reasoning();
+            assertNotNull(ladder, "a ladder that differs from the shipped profile is stored on the model");
             assertEquals(LlmReasoningWire.DEEPSEEK_THINKING, ladder.wire());
             assertTrue(ladder.includesNoThinking());
-            assertEquals(List.of("minimal", "standard", "deep"), ladder.levels());
+            assertEquals(List.of("max"), ladder.levels());
         }
     }
 
@@ -354,12 +401,12 @@ final class LlmProviderEditorPanelTest {
     void anUntouchedFormStoresNoLadderOverride() throws Exception {
         try (Harness harness = new Harness(gameDirectory, access -> access.seedProviders(List.of(
                 new WeavingModelEntry("alpha", "alpha", "deepseek", "https://api.deepseek.com/v1",
-                        List.of(new WeavingModelSpec("model-alpha", "model-alpha", 102_400)), "model-alpha"))))) {
+                        List.of(new WeavingModelSpec("deepseek-flash", "deepseek-flash", 102_400)), "deepseek-flash"))))) {
             harness.runProviderAction(0, "llm.provider.edit");
             harness.typeEditorText("llm.editor.api_key", TYPED_KEY);
 
             assertTrue(harness.session().save().success());
-            assertNull(harness.access().getLlmReasoningProfile("alpha"),
+            assertNull(harness.firstProvider().activeModel().reasoning(),
                     "inheriting the profile means no override is written");
         }
     }
@@ -374,7 +421,7 @@ final class LlmProviderEditorPanelTest {
                     .toList();
             assertEquals(List.of("llm.editor.mode", "llm.editor.provider", "llm.editor.name",
                             "llm.editor.base_url", "llm.editor.api_key", "llm.editor.context_window",
-                            "llm.editor.context_window_custom", "llm.editor.reasoning_levels"), optionIds,
+                            "llm.editor.context_window_custom"), optionIds,
                     "the editor exposes the connection, model capacity and reasoning levels: " + optionIds);
 
             List<String> actionIds = harness.editor().actions().stream()
@@ -959,6 +1006,26 @@ final class LlmProviderEditorPanelTest {
                 }
             }
             fail("the provider card has no action " + actionId);
+        }
+
+        private void chooseTiers(boolean confirm, String... ids) {
+            runEditorAction("llm.editor.reasoning_levels");
+            SettingsLayerModel layer = layerHost.layer();
+            List<String> checked = List.of(ids);
+            var choices = layer.element(LlmReasoningLevelsLayers.TIERS, SettingsLayerElement.Checks.class);
+            List<String> options = choices.options().stream().map(SettingsLayerElement.Check::id).toList();
+            assertEquals(List.of("off", "effort.low", "effort.medium", "effort.high", "effort.xhigh"),
+                    options.subList(0, 5));
+            assertTrue(options.containsAll(checked));
+            for (var choice : choices.options()) {
+                choice.setSelected().accept(checked.contains(choice.id()));
+            }
+            var actions = layer.element(LlmReasoningLevelsLayers.ACTIONS, SettingsLayerElement.Actions.class);
+            String id = confirm ? LlmReasoningLevelsLayers.ACTION_CONFIRM : LlmReasoningLevelsLayers.ACTION_CANCEL;
+            var action = actions.actions().stream().filter(button -> button.id().equals(id)).findFirst().orElseThrow();
+            assertTrue(action.closesLayer());
+            action.run().run();
+            layer.onClosed().run();
         }
 
         private void runEditorAction(String actionId) {

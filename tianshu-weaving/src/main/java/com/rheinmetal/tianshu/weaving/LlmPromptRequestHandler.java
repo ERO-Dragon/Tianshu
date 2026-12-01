@@ -7,6 +7,7 @@ import com.rheinmetal.tianshu.weaving.service.LLMService;
 import com.rheinmetal.tianshu.weaving.service.LlmPrompt;
 import com.rheinmetal.tianshu.weaving.service.LlmPromptFactory;
 import com.rheinmetal.tianshu.weaving.service.LlmRequestRejectedException;
+import com.rheinmetal.tianshu.weaving.service.LlmReasoningTierRejectedException;
 import com.rheinmetal.tianshu.weaving.usage.LlmPromptCacheUsage;
 import com.rheinmetal.tianshu.weaving.usage.LlmUsageLedger;
 import com.rheinmetal.tianshu.protocol.TianshuEnvelope;
@@ -116,10 +117,10 @@ final class LlmPromptRequestHandler {
             }
             adapter.respondLLMPromptResult(envelope, LLMPromptResultPayload.failed(
                     payload.requestId(),
-                    "LLM_INFERENCE_FAILED",
+                    inferenceCode(cause),
                     failureMessage(cause)
             ));
-            fail(context, envelope, "LLM_INFERENCE_FAILED", failureMessage(cause), cause);
+            fail(context, envelope, inferenceCode(cause), failureMessage(cause), cause);
         }
     }
 
@@ -178,13 +179,13 @@ final class LlmPromptRequestHandler {
             }
             adapter.respondLLMPromptResult(envelope, LLMPromptResultPayload.failed(
                     payload.requestId(),
-                    "LLM_INFERENCE_FAILED",
+                    inferenceCode(cause),
                     failureMessage(cause),
                     terminal.visibleText(),
                     terminal.thinkingContent(),
                     LLMPromptResultPayload.TokenUsagePayload.empty()
             ));
-            fail(context, envelope, "LLM_INFERENCE_FAILED", failureMessage(cause), cause);
+            fail(context, envelope, inferenceCode(cause), failureMessage(cause), cause);
         }
     }
 
@@ -268,6 +269,11 @@ final class LlmPromptRequestHandler {
         return "LLM_REQUEST_CANCELLED";
     }
 
+    private static String inferenceCode(Throwable failure) {
+        return failure instanceof LlmReasoningTierRejectedException
+                ? LlmReasoningTierRejectedException.CODE : "LLM_INFERENCE_FAILED";
+    }
+
     private static String failureMessage(Throwable throwable) {
         if (throwable == null) {
             return null;
@@ -296,7 +302,7 @@ final class LlmPromptRequestHandler {
         if ("FAILED".equals(type)) {
             return LLMPromptResultPayload.failed(
                     requestId,
-                    "LLM_INFERENCE_FAILED",
+                    inferenceCode(finish.error()),
                     failureMessage(finish.error()),
                     terminal.visibleText(),
                     terminal.thinkingContent(),

@@ -1,8 +1,7 @@
 package com.rheinmetal.tianshu.weaving;
 
-import com.rheinmetal.tianshu.weaving.LlmProtocolAdapter;
-
 import com.rheinmetal.tianshu.api.assembly.ClientPorts;
+import com.rheinmetal.tianshu.client.api.text.UiText;
 import com.rheinmetal.tianshu.client.host.DiagnosticChatNotice;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleAssemblyContext;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleProvider;
@@ -41,11 +40,13 @@ public final class WeavingModuleProvider implements TianshuModuleProvider {
                 "tianshu.chat.progress.llm.reply", List.of(List.of("input"), List.of("output"))));
         WeavingConfig config = config(ports);
 
-        registrar.addModule(new LlmModuleInstaller(
+        registrar.addModule(new LlmModuleInstaller(() -> new LlmModule(
                 context.env(),
                 config,
                 context.moduleRuntime(),
-                ports.modelLoadQueue()));
+                ports.modelLoadQueue(),
+                rejection -> ports.scheduler().execute(() -> ports.presentation().chat(UiText.key(
+                        "tianshu.gui.llm.reasoning.rejected", rejection.model(), rejection.tier()))))));
     }
 
     @Override

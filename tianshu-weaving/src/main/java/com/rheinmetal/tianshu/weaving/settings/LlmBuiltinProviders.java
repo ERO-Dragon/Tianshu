@@ -90,6 +90,15 @@ public final class LlmBuiltinProviders {
         return null;
     }
 
+    static LlmReasoningProfile reasoningForModel(String providerId, String baseUrl, String modelId) {
+        Provider provider = find(providerId);
+        if (provider != null && provider.baseUrl().equals(baseUrl)
+                && provider.defaultCatalog().stream().anyMatch(model -> model.modelId().equals(modelId))) {
+            return provider.reasoning();
+        }
+        return LlmReasoningProfile.NONE;
+    }
+
     /** Whether this build ships a profile for the id. */
     public static boolean isBuiltin(String providerId) {
         return find(providerId) != null;

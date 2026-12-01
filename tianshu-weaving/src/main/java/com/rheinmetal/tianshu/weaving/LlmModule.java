@@ -19,6 +19,7 @@ import com.rheinmetal.tianshu.weaving.runtime.LlmRuntimeState;
 import com.rheinmetal.tianshu.weaving.service.EmbeddingLoadReport;
 import com.rheinmetal.tianshu.weaving.service.EmbeddingRuntime;
 import com.rheinmetal.tianshu.weaving.service.LLMService;
+import com.rheinmetal.tianshu.weaving.service.LlmReasoningTierRejectedException;
 import com.rheinmetal.tianshu.weaving.service.LlmPromptFactory;
 import com.rheinmetal.tianshu.weaving.service.LlmRagStorageService;
 import com.rheinmetal.tianshu.weaving.service.LlmTimeoutScheduler;
@@ -41,6 +42,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 public final class LlmModule implements TianshuManagedModule {
     private static final List<RuntimeCapability> PROVIDED_CAPABILITIES = List.of(
@@ -104,6 +106,7 @@ public final class LlmModule implements TianshuManagedModule {
     private boolean destroyed;
     /** Process-wide serial gate for native model loads; null keeps this module self-contained. */
     private final NativeModelLoadQueue loadQueue;
+    private final Consumer<LlmReasoningTierRejectedException> onTierRejected;
     private final AtomicLong lifecycleGeneration = new AtomicLong();
     private volatile ProtocolTaskHandle delayedAutoLoad;
     /** Retries already scheduled for the current start failure; reset when the lane comes up. */
@@ -120,6 +123,12 @@ public final class LlmModule implements TianshuManagedModule {
 
     public LlmModule(IGameEnvironment env, WeavingConfiguration config, ModuleRuntimeAccess runtime,
                      NativeModelLoadQueue loadQueue) {
+        this(env, config, runtime, loadQueue, ignored -> { });
+    }
+
+    LlmModule(IGameEnvironment env, WeavingConfiguration config, ModuleRuntimeAccess runtime,
+              NativeModelLoadQueue loadQueue, Consumer<LlmReasoningTierRejectedException> onTierRejected) {
+        this.onTierRejected = onTierRejected;
         this.env = env;
         this.config = config;
         this.runtime = runtime;
@@ -468,6 +477,7 @@ public final class LlmModule implements TianshuManagedModule {
                     .env(env)
                     .config(config)
                     .inferenceClient(client)
+                    .onTierRejected(onTierRejected)
                     .embeddingRuntime(embeddingRuntime)
                     .reasoningProfile(resolveReasoningProfile())
                     .cacheNamespace(ragCacheLayout.cacheNamespace())
