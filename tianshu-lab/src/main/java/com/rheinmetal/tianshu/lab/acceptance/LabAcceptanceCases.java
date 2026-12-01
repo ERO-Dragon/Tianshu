@@ -179,6 +179,16 @@ public final class LabAcceptanceCases {
         // file because these cases talk to another module's topics and participants.
         cases.addAll(DialogueAcceptanceCases.all());
         cases.addAll(List.of(PresenceAcceptanceCase.values()));
+        // Weaving's rows. The class is compiled against weaving's published contract, so an installation
+        // without that jar cannot even load it; the bench then reports the rows as skipped instead of
+        // failing to start.
+        try {
+            cases.addAll(WeavingAcceptanceCases.all());
+        } catch (LinkageError absent) {
+            cases.add(AcceptanceCase.of("W-ENV-01", "the weaving acceptance rows need the weaving jar",
+                    () -> AcceptanceOutcome.skip("W-ENV-01", "the weaving acceptance rows need the weaving jar",
+                            "tianshu_weaving is not installed on this side")));
+        }
         cases.add(deliberateFailure());
         return List.copyOf(cases);
     }
@@ -1333,8 +1343,7 @@ public final class LabAcceptanceCases {
             try (DownloadFixtures.ScriptedServer server = new DownloadFixtures.ScriptedServer()) {
                 server.enqueue("wrong-content");
                 ModelDownloadHttpClient client = new ModelDownloadHttpClient(
-                        new DownloadFixtures.StubEnvironment(target.getParent()),
-                        DownloadFixtures.loopbackPolicy());
+                        new DownloadFixtures.StubEnvironment(target.getParent()));
                 boolean refused = false;
                 try {
                     client.download(List.of(server.uri()), target, retryPolicy(1), () -> {
@@ -1378,8 +1387,7 @@ public final class LabAcceptanceCases {
                 server.enqueue("wrong-content");
                 server.enqueue("model-content");
                 ModelDownloadHttpClient client = new ModelDownloadHttpClient(
-                        new DownloadFixtures.StubEnvironment(target.getParent()),
-                        DownloadFixtures.loopbackPolicy());
+                        new DownloadFixtures.StubEnvironment(target.getParent()));
                 boolean installed = false;
                 try {
                     client.download(List.of(server.uri()), target, retryPolicy(2), () -> {

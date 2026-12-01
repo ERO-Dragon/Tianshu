@@ -42,6 +42,15 @@ Development-only dialogue participants for exercising Intake's arbitration.
     side="CLIENT"
 
 [[dependencies.tianshu_lab]]
+    modId="tianshu_weaving"
+    # Optional for the same reason as intake: without it the W-* acceptance rows skip instead of
+    # taking the bench down.
+    type="optional"
+    versionRange="${tianshu_host_version_range}"
+    ordering="AFTER"
+    side="CLIENT"
+
+[[dependencies.tianshu_lab]]
     modId="tianshu_foundry"
     type="required"
     versionRange="${tianshu_foundry_version_range}"

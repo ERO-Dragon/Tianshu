@@ -126,6 +126,18 @@ class AcceptanceRunnerTest {
                 "ACC-IR-1", "ACC-IR-2", "ACC-IR-3", "ACC-IR-4", "ACC-IR-5",
                 "ACC-DLG-1", "ACC-DLG-2", "ACC-DLG-3", "ACC-DLG-4", "ACC-DLG-5", "ACC-DLG-6",
                 "ACC-PRS-1", "ACC-PRS-2", "ACC-PRS-3", "ACC-PRS-4", "ACC-PRS-5", "ACC-PRS-6",
+                // Named by weaving's in-game acceptance plan.
+                "W-ENV-01", "W-ENV-02", "W-ENV-03",
+                "W-REQ-01", "W-REQ-02", "W-REQ-03", "W-REQ-04", "W-REQ-05", "W-REQ-06",
+                "W-REQ-07", "W-REQ-08", "W-REQ-09", "W-REQ-10", "W-REQ-11", "W-REQ-12", "W-REQ-13",
+                "W-RAG-01", "W-RAG-02", "W-RAG-03", "W-RAG-04", "W-RAG-05", "W-RAG-06", "W-RAG-07",
+                "W-RAG-08", "W-RAG-09", "W-RAG-10", "W-RAG-11", "W-RAG-12", "W-RAG-13", "W-RAG-14",
+                "W-RAG-15", "W-RAG-16",
+                "W-PRI-01", "W-PRI-02", "W-PRI-03", "W-PRI-04", "W-PRI-05", "W-PRI-06",
+                "W-SVC-01", "W-SVC-02", "W-SVC-03", "W-SVC-04", "W-SVC-05", "W-SVC-06", "W-SVC-07",
+                "W-SVC-08",
+                "W-LIFE-01", "W-LIFE-02", "W-LIFE-03", "W-LIFE-04", "W-LIFE-05", "W-LIFE-06",
+                "W-LIFE-07", "W-LIFE-08",
                 AcceptanceReport.SELF_CHECK_ID);
         List<String> actual = AcceptanceRunner.standard().cases().stream().map(AcceptanceCase::id).toList();
 

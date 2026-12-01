@@ -17,5 +17,8 @@
     "java": ">=21",
     "fabric-networking-api-v1": "*",
     "tianshu_ferry": "*"
+  },
+  "suggests": {
+    "tianshu_weaving": "*"
   }
 }

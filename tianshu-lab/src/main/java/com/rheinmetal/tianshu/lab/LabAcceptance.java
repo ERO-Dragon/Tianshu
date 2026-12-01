@@ -71,8 +71,8 @@ public final class LabAcceptance {
             return;
         }
         try {
-            report = "running… (0/" + AcceptanceRunner.standard().size() + ")";
-            AcceptanceRunner runner = AcceptanceRunner.standard();
+            AcceptanceRunner runner = filteredRunner();
+            report = "running… (0/" + runner.size() + ")";
             java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
             AcceptanceReport result = runner.runAll(outcome -> report =
                     "running… (" + done.incrementAndGet() + "/" + runner.size() + ") "
@@ -146,6 +146,28 @@ public final class LabAcceptance {
             // Diagnostics is observability; a broken sink must not hide the UI result.
         }
         LOGGER.log(System.Logger.Level.INFO, "acceptance run:\n{0}", report);
+    }
+
+    /**
+     * The suite, optionally narrowed to the ids named by {@code tianshu.lab.acceptance.cases}.
+     *
+     * <p>Targeted re-runs are how a case that needs its own configuration — a rejected key, no vector
+     * model, a second process after a restart — is checked without replaying the whole bench. The
+     * unfiltered run stays the default, so a normal press still covers everything.</p>
+     */
+    private static AcceptanceRunner filteredRunner() {
+        AcceptanceRunner standard = AcceptanceRunner.standard();
+        String only = System.getProperty("tianshu.lab.acceptance.cases", "");
+        if (only == null || only.isBlank()) {
+            return standard;
+        }
+        java.util.Set<String> ids = java.util.Arrays.stream(only.split(","))
+                .map(String::trim)
+                .filter(id -> !id.isEmpty())
+                .collect(java.util.stream.Collectors.toSet());
+        return new AcceptanceRunner(standard.cases().stream()
+                .filter(one -> ids.contains(one.id()))
+                .toList());
     }
 
     private static Path write(AcceptanceReport result) {

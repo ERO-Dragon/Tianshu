@@ -181,6 +181,19 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
         adapter.subscribeWorldEvents();
         PresenceAcceptanceCase.bind(texts, gameContext != null && TianshuRuntimePorts.find(InstalledMods.class)
                 .orElseGet(InstalledMods::none).isLoaded("tianshu_presence") ? new LabPresenceProbe(runtime) : null);
+        // Weaving's probe is bound only when its jar is loaded: the class is compiled against the module's
+        // published contract, and an installation without it must leave the W cases skipping rather than
+        // fail the bench at start-up.
+        try {
+            boolean weavingInstalled = TianshuRuntimePorts.find(InstalledMods.class)
+                    .orElseGet(InstalledMods::none).isLoaded("tianshu_weaving");
+            com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(
+                    weavingInstalled ? new com.rheinmetal.tianshu.lab.bridge.weaving.LabWeavingProbe(runtime, services) : null);
+        } catch (LinkageError absent) {
+            com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(null);
+        }
+        // The controlled upstream for the two fault rows; it only binds a port when the run names a mode.
+        com.rheinmetal.tianshu.lab.acceptance.LabAcceptanceFixture.startIfRequested();
         // Intake's two broadcast topics plus the utterance path, handed to the acceptance cases as one probe. Lazy
         // subscription: Intake may register its topics after this module does.
         LabIntakeWatch.install(adapter, this, this::intakeControl, this::deliveriesOf);
@@ -424,6 +437,12 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
     public void destroy() {
         AcceptanceEnvironment.clear();
         PresenceAcceptanceCase.bind(ClientTextProvider.NOOP, null);
+        try {
+            com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(null);
+        } catch (LinkageError absent) {
+            // Weaving was never on this classpath; nothing was bound either.
+        }
+        com.rheinmetal.tianshu.lab.acceptance.LabAcceptanceFixture.stop();
         LabIntakeWatch.clear();
         sessionId = "";
         ownerParticipantId = "";
