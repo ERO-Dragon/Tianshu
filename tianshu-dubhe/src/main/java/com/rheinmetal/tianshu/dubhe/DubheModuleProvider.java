@@ -11,6 +11,7 @@ import com.rheinmetal.tianshu.client.host.DiagnosticChatNotice;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleAssemblyContext;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleProvider;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleRegistrar;
+import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleSettingsRegistrar;
 import com.rheinmetal.tianshu.dubhe.dialogue.output.DubheChatOutput;
 import com.rheinmetal.tianshu.dubhe.dialogue.system.DubhePromptLanguageProvider;
 import com.rheinmetal.tianshu.dubhe.shared.producer.ModGameEventTexts;
@@ -50,9 +51,7 @@ public final class DubheModuleProvider implements TianshuModuleProvider {
         ports.uiHost().setTextInputLabels(
                 UiText.key("tianshu.gui.dubhe.text_input.title"),
                 UiText.key("tianshu.gui.dubhe.text_input.hint"));
-        DubheConfig config = new DubheConfig(
-                ports.configStores().forModule(DubheModule.MODULE_ID),
-                ports.configStores().moduleDirectory());
+        DubheConfig config = config(ports);
 
         WorldFactsSource worldFacts = TianshuRuntimePorts.find(WorldFactsSource.class)
                 .orElse(() -> WorldFacts.UNKNOWN);
@@ -83,6 +82,21 @@ public final class DubheModuleProvider implements TianshuModuleProvider {
                 speechBridge,
                 texts
         ));
+    }
+
+    @Override
+    public void contributeSettings(TianshuModuleSettingsRegistrar registrar) {
+        if (context == null || !context.hasClientPorts()) {
+            return;
+        }
+        ClientPorts ports = context.clientPorts();
+        DubheConfig config = config(ports);
         registrar.addSettings(new DubheSettingsRegistrySource(context.services(), config));
+    }
+
+    private static DubheConfig config(ClientPorts ports) {
+        return new DubheConfig(
+                ports.configStores().forModule(DubheModule.MODULE_ID),
+                ports.configStores().moduleDirectory());
     }
 }
