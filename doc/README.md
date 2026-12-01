@@ -30,7 +30,7 @@
 
 | 模块 | 工作区 | 文档入口 |
 |---|---|---|
-| 听澜（语音输入） | `Tianshu-intake` | `tianshu-intake/doc/ASR_协议中心使用文档.md`、`tianshu-intake/doc/ASR_模块架构说明.md`、`tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md`、`tianshu-intake/doc/repair/IR_协议中心使用文档.md`、`tianshu-intake/doc/听澜游戏内测试说明.md` |
+| 听澜（语音输入） | `Tianshu-intake` | `tianshu-intake/doc/ASR_协议中心使用文档.md`、`tianshu-intake/doc/ASR_模块架构说明.md`、`tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md`、`tianshu-intake/doc/repair/IR_协议中心使用文档.md`、`tianshu-intake/doc/听澜游戏内测试说明.md`、`tianshu-intake/doc/听澜验收.md` |
 | 回响（语音输出） | `Tianshu-echo` | `tianshu-echo/doc/TTS_协议中心使用文档.md`、`tianshu-echo/doc/TTS_模块架构说明.md`、`tianshu-echo/doc/TTS_云端后端接入计划.md`、`tianshu-echo/doc/TTS_低开销模型选型调研.md` |
 | 织言（云端对话） | `Tianshu-weaving` | `tianshu-weaving/doc/LLM接口设计.md`、`tianshu-weaving/doc/libs接口设计.md`、`tianshu-weaving/doc/黑盒测试.md` |
 | 天枢（对话助手） | `Tianshu-dubhe` | `tianshu-dubhe/doc/Dubhe_文档索引.md`（运行架构 / 事件系统 / 上下文编排 / 记忆策略 / Agent 与技能 / 搜索 / 对外接口） |
