@@ -11,6 +11,7 @@ import java.util.Map;
 
 /** All positions are logical GUI pixels. Streaming never participates in horizontal sizing. */
 final class ReplyBubbleRenderer {
+    static final long ENTER_MS = 200;
     private final PresenceHudSettings settings;
     private final Map<ReplyFeed.Key, Layout> layouts = new HashMap<>();
     private long frame;
@@ -57,20 +58,28 @@ final class ReplyBubbleRenderer {
             int count = Math.min(layout.lines.size(), (int) ((height - 2 * padY + .001f) / line));
             float h = 2 * padY + count * line;
             if (count == 0 || bottom - h < top - .001f) break;
-            float fade = entry.complete()
+            float remaining = 1f - clamp01((now - entry.receivedAt()) / (float) ENTER_MS);
+            float slide = remaining * remaining * remaining;
+            float exitOpacity = entry.complete()
                     ? clamp01(1f - (now - entry.updatedAt() - hold) / (float) ReplyFeed.FADE_MS) : 1f;
+            float fade = (1f - slide) * exitOpacity;
+            float slotBottom = bottom;
+            bottom -= h + 6 * size;
             if (fade * 255 <= 3) continue;
             boolean compact = entry.message().role() == Role.PLAYER && !entry.streamed() && layout.lines.size() == 1;
             float left = compact ? right - 2 * padX - layout.authorSpace - layout.tailWidth : right - width;
-            float y = bottom - h + padY;
+            // Reveal from the slot's lower edge. Its padding contains the entire text and icon during entry.
+            float offset = slide * padY;
+            float bubbleTop = slotBottom - h + offset;
+            float y = bubbleTop + padY;
             int background = color(0x111c2a, percent(fade, ReplyOption.OPACITY));
-            if ((background >>> 24) != 0) plate(surface, left, bottom - h, right, bottom, size * 8, background);
+            if ((background >>> 24) != 0) plate(surface, left, bubbleTop, right, slotBottom, size * 8, background);
             for (int n = layout.lines.size() - count; n < layout.lines.size(); n++) {
                 draw(surface, layout.lines.get(n), left + padX, y, color(0xf1f7ff, fade), scale);
                 y += line;
             }
             float end = right - padX;
-            float authorY = bottom - padY - line;
+            float authorY = slotBottom - padY - line + offset;
             if (layout.iconSize > 0) {
                 float half = layout.iconSize / 2;
                 float cy = authorY + line / 2;
@@ -91,7 +100,6 @@ final class ReplyBubbleRenderer {
             }
             int tint = entry.message().role() == Role.PLAYER ? 0xcde6ac : 0xb6edee;
             draw(surface, layout.name, end - layout.nameWidth, authorY, color(tint, fade), layout.nameScale);
-            bottom -= h + 6 * size;
         }
         if (layouts.size() > measured) layouts.values().removeIf(layout -> layout.frame != frame);
     }

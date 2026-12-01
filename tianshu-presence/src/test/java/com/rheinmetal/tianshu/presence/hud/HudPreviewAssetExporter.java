@@ -160,6 +160,10 @@ public final class HudPreviewAssetExporter {
             replyBounds.put(option.key, List.of(option.min, option.max, option.initial));
         }
         model.put("replyBounds", replyBounds);
+        Map<String, Object> replyMotion = new LinkedHashMap<>();
+        replyMotion.put("enterMs", ReplyBubbleRenderer.ENTER_MS);
+        replyMotion.put("fadeMs", ReplyFeed.FADE_MS);
+        model.put("replyMotion", replyMotion);
         model.put("constants", constants());
         return json(model);
     }

@@ -85,7 +85,7 @@
     };
 
     let renderMs = 0;
-    const replies = window.createReplyPreview(() => renderMs, model.replyBounds);
+    const replies = window.createReplyPreview(() => renderMs, model.replyBounds, model.replyMotion);
     let wallMs = 0;
     let lastFrameTime = 0;
     let autoCycleAt = 0;

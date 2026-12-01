@@ -1,5 +1,5 @@
 // The preview clock drives simulated chunks, reading time and fading together.
-window.createReplyPreview = function (clock, bounds) {
+window.createReplyPreview = function (clock, bounds, motion) {
     'use strict';
     const byId = id => document.getElementById(id);
     const area = byId('reply-area');
@@ -135,7 +135,7 @@ window.createReplyPreview = function (clock, bounds) {
         let changed = false;
         for (let i = messages.length - 1; i >= 0; i--) {
             const item = messages[i];
-            const fade = (now - item.completed - holdMillis) / 320;
+            const fade = (now - item.completed - holdMillis) / motion.fadeMs;
             if (fade >= 1) {
                 item.node.remove();
                 messages.splice(i, 1);
@@ -148,7 +148,17 @@ window.createReplyPreview = function (clock, bounds) {
                 item.shown = count;
                 changed = true;
             }
-            if (fade > 0 || item.node.style.opacity) item.node.style.opacity = fade > 0 ? String(1 - fade) : '';
+            const remaining = 1 - Math.min(1, Math.max(0, (now - item.started) / motion.enterMs));
+            const slide = remaining ** 3;
+            const style = item.node.style;
+            if (slide > 0 || fade > 0 || style.opacity) {
+                style.opacity = slide > 0 || fade > 0 ? String((1 - slide) * (1 - Math.max(0, fade))) : '';
+            }
+            if (slide > 0 || style.transform) {
+                const offset = (slide * 6 * displayUnit * bubbleScale) + 'px';
+                style.transform = slide > 0 ? 'translateY(' + offset + ')' : '';
+                style.clipPath = slide > 0 ? 'inset(0 0 ' + offset + ' 0 round var(--bubble-radius) var(--bubble-radius) 0 var(--bubble-radius))' : '';
+            }
         }
         if (changed) fit();
     }

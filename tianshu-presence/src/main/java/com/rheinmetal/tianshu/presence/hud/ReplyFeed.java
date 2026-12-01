@@ -14,7 +14,8 @@ public final class ReplyFeed {
     static final long FADE_MS = 320;
     static final long STREAM_TIMEOUT_MS = 30_000;
     record Key(String source, String turn, String id, PresenceReplyPayload.Role role) {}
-    record Entry(Key key, Message message, String text, long sequence, boolean complete, boolean streamed, long updatedAt) {}
+    record Entry(Key key, Message message, String text, long sequence, boolean complete, boolean streamed,
+                 long receivedAt, long updatedAt) {}
 
     private final LinkedHashSet<Key> retired = new LinkedHashSet<>();
     private final LinkedHashMap<Key, Entry> active = new LinkedHashMap<>();
@@ -58,7 +59,7 @@ public final class ReplyFeed {
             }
             if (text.isEmpty()) return;
             Entry entry = new Entry(key, previous == null ? message : previous.message, text, update.sequence(), complete,
-                    !complete || previous != null && previous.streamed, now);
+                    !complete || previous != null && previous.streamed, previous == null ? now : previous.receivedAt, now);
             active.put(key, entry);
             nextExpiry = Math.min(nextExpiry, expiresAt(entry, lastHold));
         }
