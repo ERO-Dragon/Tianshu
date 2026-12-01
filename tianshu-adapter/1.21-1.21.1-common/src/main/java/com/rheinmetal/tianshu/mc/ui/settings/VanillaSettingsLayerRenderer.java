@@ -10,6 +10,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
@@ -68,6 +69,7 @@ final class VanillaSettingsLayerRenderer {
     private final List<StatusRow> statuses = new ArrayList<>();
     private int visibleRows = VISIBLE_ROWS;
     private int listOffset;
+    private final List<Checkbox> checkboxes = new ArrayList<>();
     private SettingsLayerElement.List list;
     private EditBox initialFocus;
     private List<String> rowIds = List.of();
@@ -94,14 +96,24 @@ final class VanillaSettingsLayerRenderer {
     void build(SettingsLayerModel layer, Font font, int screenWidth, int screenHeight) {
         panelWidth = Math.max(1, Math.min(MAX_PANEL_WIDTH, screenWidth - 2 * PANEL_MARGIN));
         contentWidth = panelWidth - 2 * SettingsLayoutMetrics.SECTION_PADDING;
+        // Lists and check groups share the scrollable row viewport.
+        boolean hasRows = false;
+        for (SettingsLayerElement element : layer.elements()) {
+            if (element instanceof SettingsLayerElement.List) {
+                hasRows = true;
+            } else if (element instanceof SettingsLayerElement.Checks checks) {
+                visibleRows = Math.min(VISIBLE_ROWS, checks.options().size());
+                hasRows = visibleRows > 0;
+            }
+        }
         int height = SettingsLayoutMetrics.SECTION_PADDING * 2
                 + font.lineHeight + SettingsLayoutMetrics.SECTION_GAP;
         for (SettingsLayerElement element : layer.elements()) {
             height += heightOf(element, font) + SettingsLayoutMetrics.ROW_GAP;
         }
-        if (layer.elements().stream().anyMatch(SettingsLayerElement.List.class::isInstance)) {
+        if (hasRows) {
             int fixedHeight = height - visibleRows * ROW_HEIGHT;
-            visibleRows = Math.clamp((screenHeight - 2 * PANEL_MARGIN - fixedHeight) / ROW_HEIGHT, 1, VISIBLE_ROWS);
+            visibleRows = Math.clamp((screenHeight - 2 * PANEL_MARGIN - fixedHeight) / ROW_HEIGHT, 1, visibleRows);
             height = fixedHeight + visibleRows * ROW_HEIGHT;
         }
         panelHeight = height;
@@ -147,18 +159,20 @@ final class VanillaSettingsLayerRenderer {
         graphics.drawCenteredString(font, UiTexts.toComponent(layer.title()),
                 panelX + panelWidth / 2, panelY + SettingsLayoutMetrics.SECTION_PADDING, TITLE_COLOR);
         renderRows(graphics, font, mouseX, mouseY);
+        scrollbar().draw(graphics);
         renderEmptyHint(graphics, font);
         renderStatus(graphics, font);
     }
 
     /** A click on a row selects it; every other click belongs to the screen's widget pass. */
     boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button != 0 || list == null || !insideList(mouseX, mouseY)) {
+        if (button != 0 || !insideList(mouseX, mouseY)) {
             return false;
         }
         SettingsScrollbar bar = scrollbar();
         if (scrollbarDrag.press(bar, mouseX, mouseY, this::setListOffset)) return true;
         if (mouseX >= bar.contentRight()) return true;
+        if (list == null) return false; // Checkbox widgets handle their own clicks.
         int index = (int) ((mouseY - listTop) / ROW_HEIGHT) + listOffset;
         if (index < 0 || index >= rowIds.size()) {
             return false;
@@ -169,7 +183,7 @@ final class VanillaSettingsLayerRenderer {
 
     /** The wheel scrolls the list window only while the pointer is over it. */
     boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-        if (list == null || !insideList(mouseX, mouseY)) {
+        if (!insideList(mouseX, mouseY)) {
             return false;
         }
         setListOffset(listOffset - (int) Math.signum(scrollY));
@@ -177,10 +191,27 @@ final class VanillaSettingsLayerRenderer {
     }
 
     private void setListOffset(int offset) {
-        int next = Math.clamp(offset, 0, Math.max(0, rowIds.size() - visibleRows));
+        int next = Math.clamp(offset, 0, Math.max(0, rowCount() - visibleRows));
         if (next != listOffset) {
             listOffset = next;
-            rows = rowWidgets();
+            if (checkboxes.isEmpty()) {
+                rows = rowWidgets();
+            } else {
+                positionCheckboxes();
+            }
+        }
+    }
+
+    private int rowCount() {
+        return checkboxes.isEmpty() ? rowIds.size() : checkboxes.size();
+    }
+
+    private void positionCheckboxes() {
+        for (int i = 0; i < checkboxes.size(); i++) {
+            Checkbox checkbox = checkboxes.get(i);
+            int row = i - listOffset;
+            checkbox.visible = row >= 0 && row < visibleRows;
+            checkbox.setY(listTop + row * ROW_HEIGHT);
         }
     }
 
@@ -207,6 +238,9 @@ final class VanillaSettingsLayerRenderer {
                         + SettingsLayoutMetrics.CONTROL_HEIGHT + SettingsLayoutMetrics.ROW_GAP;
             }
             return height;
+        }
+        if (element instanceof SettingsLayerElement.Checks) {
+            return font.lineHeight + SettingsLayoutMetrics.ROW_GAP + visibleRows * ROW_HEIGHT;
         }
         if (element instanceof SettingsLayerElement.Actions actions) {
             return actionRows(actions) * SettingsLayoutMetrics.CONTROL_HEIGHT
@@ -272,6 +306,23 @@ final class VanillaSettingsLayerRenderer {
                 x += ACTION_WIDTH + SettingsLayoutMetrics.GAP;
             }
             return cursor + SettingsLayoutMetrics.CONTROL_HEIGHT;
+        }
+        if (element instanceof SettingsLayerElement.Checks checks) {
+            addLabel(checks.title(), cursorY);
+            listTop = cursorY + font.lineHeight + SettingsLayoutMetrics.ROW_GAP;
+            listHeight = visibleRows * ROW_HEIGHT;
+            for (SettingsLayerElement.Check option : checks.options()) {
+                Checkbox checkbox = Checkbox.builder(UiTexts.toComponent(option.label()), font)
+                        .pos(contentX, listTop)
+                        .maxWidth(Math.max(1, scrollbar().contentRight() - contentX))
+                        .selected(option.isSelected())
+                        .onValueChange((changed, selected) -> option.setSelected().accept(selected))
+                        .build();
+                checkboxes.add(checkbox);
+                widgetSink.accept(checkbox);
+            }
+            positionCheckboxes();
+            return listTop + listHeight;
         }
         if (element instanceof SettingsLayerElement.Status status) {
             statuses.add(new StatusRow(status, cursorY));
@@ -370,12 +421,11 @@ final class VanillaSettingsLayerRenderer {
         } finally {
             graphics.disableScissor();
         }
-        scrollbar().draw(graphics);
     }
 
     private SettingsScrollbar scrollbar() {
         return new SettingsScrollbar(contentX + contentWidth, listTop, listHeight,
-                new ScrollState(listOffset, rowIds.size(), visibleRows));
+                new ScrollState(listOffset, rowCount(), visibleRows));
     }
 
     private void renderEmptyHint(GuiGraphics graphics, Font font) {
