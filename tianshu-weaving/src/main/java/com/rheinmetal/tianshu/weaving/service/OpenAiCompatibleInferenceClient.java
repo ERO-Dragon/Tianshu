@@ -289,7 +289,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             }
         });
         Consumer<String> tokenSink = sink(onToken);
-        Consumer<String> thinkingSink = prompt.captureThinkingContent() ? sink(onThinking) : null;
+        Consumer<String> thinkingSink = sink(onThinking);
         // Armed before the exchange starts: the request timeout covers the wait for a response head, not a
         // body that stops mid-stream, so without this a stalled provider holds the reader and its socket.
         LlmTimeoutScheduler.Handle deadline = armDeadline(stream);
@@ -380,7 +380,8 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
                 if (status < 200 || status >= 300) {
                     throw new IllegalStateException("REMOTE_LLM_HTTP_STATUS status=" + status + errorDetail(readErrorBody(body)));
                 }
-                LlmInferenceResult result = readStream(body, onToken, onThinking, stream, cacheSink);
+                LlmInferenceResult result = readStream(
+                        body, onToken, onThinking, prompt.captureThinkingContent(), stream, cacheSink);
                 calibrateUsage(prompt.messages(), result);
                 return result;
             } catch (IOException failure) {
@@ -399,6 +400,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             InputStream body,
             Consumer<String> onToken,
             Consumer<String> onThinking,
+            boolean captureThinkingContent,
             RemoteStream stream,
             Consumer<LlmPromptCacheUsage> cacheSink
     ) throws IOException {
@@ -442,7 +444,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             if (event.cacheMissTokens() != null) {
                 cacheMissTokens = event.cacheMissTokens();
             }
-            if (!event.thinking().isEmpty()) {
+            if (captureThinkingContent && !event.thinking().isEmpty()) {
                 thinking.append(event.thinking());
                 if (onThinking != null) {
                     onThinking.accept(event.thinking());

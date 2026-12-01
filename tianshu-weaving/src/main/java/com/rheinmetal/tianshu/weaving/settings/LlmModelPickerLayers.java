@@ -80,7 +80,7 @@ public final class LlmModelPickerLayers {
                 ACTIONS,
                 SettingsLayerElements.action(ACTION_FETCH,
                         UiText.key("tianshu.gui.llm.action.fetch_models"),
-                        () -> !session.fetching(),
+                        session::canFetchModels,
                         session::fetchModels),
                 SettingsLayerElements.action(ACTION_ADD_CUSTOM,
                         UiText.key("tianshu.gui.llm.action.add_custom_model"),

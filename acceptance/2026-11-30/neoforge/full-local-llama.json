@@ -1,0 +1,1110 @@
+{
+  "startedAt": "2026-11-30T15:37:40.418807100Z",
+  "selfCheckHeld": true,
+  "accepted": false,
+  "cases": [
+    {
+      "id": "ACC-EXP-1",
+      "title": "the tool catalogue and the capability table list the same tools",
+      "status": "PASS",
+      "detail": "53 tools, both views agree"
+    },
+    {
+      "id": "ACC-EXP-2",
+      "title": "a switched-off tool stays listed as disabled and its call reports DISABLED",
+      "status": "PASS",
+      "detail": "listed with enabled=false in both views; the call returned DISABLED"
+    },
+    {
+      "id": "ACC-EXP-3",
+      "title": "a FULL-tier tool is invisible to a conservative caller and visible to a FULL one",
+      "status": "PASS",
+      "detail": "conservative caller: absent; FULL caller: present"
+    },
+    {
+      "id": "ACC-EXP-4",
+      "title": "server rows reach a client caller exactly when the server channel is available",
+      "status": "PASS",
+      "detail": "channel available=true, server rows offered=44"
+    },
+    {
+      "id": "ACC-ARG-1",
+      "title": "a strict schema makes the validator refuse an undeclared field and name it",
+      "status": "PASS",
+      "detail": "INVALID_ARGS naming bogus"
+    },
+    {
+      "id": "ACC-ARG-2",
+      "title": "an unknown capability and a tool id are refused with different codes",
+      "status": "PASS",
+      "detail": "unknown id -> UNKNOWN_TOOL; tool id -> INVALID_ARGS"
+    },
+    {
+      "id": "ACC-ARG-3",
+      "title": "every published tool schema declares how it treats undeclared fields",
+      "status": "PASS",
+      "detail": "67 schemas all declare their strictness"
+    },
+    {
+      "id": "ACC-AGT-4",
+      "title": "the session contract names every tool the session itself lists",
+      "status": "PASS",
+      "detail": "53 tools all named in the contract"
+    },
+    {
+      "id": "ACC-CAT-2",
+      "title": "a snapshot taken before a change keeps its own rows and revision",
+      "status": "PASS",
+      "detail": "revision 79 kept 73 rows"
+    },
+    {
+      "id": "ACC-EXP-5",
+      "title": "the read tool answers a listing when it is called without an id",
+      "status": "PASS",
+      "detail": "2128 characters of listing"
+    },
+    {
+      "id": "ACC-DIAG-2",
+      "title": "a throwing change listener does not stop the listener registered after it",
+      "status": "PASS",
+      "detail": "the later listener was told 1 time(s) despite the throw"
+    },
+    {
+      "id": "ACC-CAP-3",
+      "title": "invoking an unregistered capability answers UNKNOWN_CAPABILITY, not a throw",
+      "status": "PASS",
+      "detail": "UNKNOWN_CAPABILITY envelope"
+    },
+    {
+      "id": "ACC-CAP-4",
+      "title": "a provider that fails is reported as a failed envelope",
+      "status": "PASS",
+      "detail": "failed envelope with code FAILED"
+    },
+    {
+      "id": "ACC-EXP-6",
+      "title": "every registered tool id round-trips through the shared id grammar",
+      "status": "PASS",
+      "detail": "67 ids round-trip"
+    },
+    {
+      "id": "ACC-EXP-7",
+      "title": "every tool row has a description and a provider a consumer can show",
+      "status": "PASS",
+      "detail": "67 rows are renderable"
+    },
+    {
+      "id": "ACC-CAT-3",
+      "title": "switching a tool off and on again reaches the change listeners",
+      "status": "PASS",
+      "detail": "2 UPDATED events delivered"
+    },
+    {
+      "id": "ACC-EXP-8",
+      "title": "a wider autonomy tier only ever adds tools, never removes them",
+      "status": "PASS",
+      "detail": "read-only 42 ⊆ conservative 53 ⊆ full 68"
+    },
+    {
+      "id": "ACC-EXP-9",
+      "title": "two consecutive reads of the table agree and change nothing",
+      "status": "PASS",
+      "detail": "53 ids stable across two reads, revision 87"
+    },
+    {
+      "id": "ACC-DIAG-3",
+      "title": "a null diagnostic attribute value is normalised to an empty string",
+      "status": "PASS",
+      "detail": "null became \"\", the other value was kept"
+    },
+    {
+      "id": "ACC-CAP-5",
+      "title": "a skill, a resource and a prompt all resolve, and prompt arguments change the text",
+      "status": "PASS",
+      "detail": "skill 413c, resource 189c, prompt varies with its argument"
+    },
+    {
+      "id": "ACC-CAT-4",
+      "title": "registering one capability id twice is refused and the first row survives",
+      "status": "PASS",
+      "detail": "second registration refused, first handler intact"
+    },
+    {
+      "id": "ACC-EXP-10",
+      "title": "a failed envelope yields no text for a consumer",
+      "status": "PASS",
+      "detail": "empty text, as declared"
+    },
+    {
+      "id": "ACC-DIAG-4",
+      "title": "a diagnostic event without a severity is refused at construction",
+      "status": "PASS",
+      "detail": "construction refused it"
+    },
+    {
+      "id": "ACC-BDY-1",
+      "title": "every body tool is registered, documented and answers an envelope when called empty",
+      "status": "PASS",
+      "detail": "28 tools registered, documented, and every call answered an envelope"
+    },
+    {
+      "id": "ACC-PRT-1",
+      "title": "a module task runs on its lane, and a throwing task does not poison the lane",
+      "status": "PASS",
+      "detail": "first task ran; the lane still ran one after a failure"
+    },
+    {
+      "id": "ACC-HOST-1",
+      "title": "the host runs an outside module's register and start once, in that order, to the end",
+      "status": "PASS",
+      "detail": "register=1 (finished), start=1, register first"
+    },
+    {
+      "id": "ACC-PRO-1",
+      "title": "a module's capability is registered under its id and a command to it is delivered",
+      "status": "PASS",
+      "detail": "registered under module.lab, delivered 1 command(s)"
+    },
+    {
+      "id": "ACC-PRO-2",
+      "title": "a capability belongs to one module: a second declarer is refused, the first keeps working",
+      "status": "PASS",
+      "detail": "duplicate refused (capability LAB.ACCEPTANCE.SHARED is already declared by module.lab), the owner still received it"
+    },
+    {
+      "id": "ACC-PRO-3",
+      "title": "a topic is registered once and an event reaches every subscriber",
+      "status": "PASS",
+      "detail": "one event, both subscribers: 1/1"
+    },
+    {
+      "id": "ACC-BDY-2",
+      "title": "a body tool refuses a block position outside the world border",
+      "status": "PASS",
+      "detail": "minecraft:entity.look refused the coordinate as INVALID_ARGS"
+    },
+    {
+      "id": "ACC-MDL-1",
+      "title": "a body that fails verification is not promoted and leaves nothing behind",
+      "status": "PASS",
+      "detail": "refused, nothing promoted, no temporary left"
+    },
+    {
+      "id": "ACC-MDL-2",
+      "title": "a corrupt body is retried inside the attempt loop and the good bytes are installed",
+      "status": "PASS",
+      "detail": "two responses served, the second one installed"
+    },
+    {
+      "id": "ACC-GAME-1",
+      "title": "with a world loaded the game context names the player and fills every capture",
+      "status": "PASS",
+      "detail": "player 380df991-f603-344c-a090-369bad2a924a, all captures present, 1 inventory slots"
+    },
+    {
+      "id": "ACC-GAME-2",
+      "title": "every game-context capture answers without throwing",
+      "status": "PASS",
+      "detail": "all 11 captures answered"
+    },
+    {
+      "id": "ACC-BDY-3",
+      "title": "a player commands the body it owns through the wire, and the command reaches the port",
+      "status": "PASS",
+      "detail": "the owner's look reached the body port"
+    },
+    {
+      "id": "ACC-BDY-7",
+      "title": "another module cannot drive a body it does not own",
+      "status": "PASS",
+      "detail": "the owner drives e581ef8a-26db-426f-b349-76fe751e3096 and an unrelated module gets body.controller.mismatch"
+    },
+    {
+      "id": "ACC-ENT-2",
+      "title": "a module spawns a body of the type it declared and releases it again",
+      "status": "PASS",
+      "detail": "spawned a declared type, refused a foreign release, released its own"
+    },
+    {
+      "id": "ACC-ENT-3",
+      "title": "a module moves the body it declared through the motion port",
+      "status": "PASS",
+      "detail": "DONE after travelling 2.0 blocks"
+    },
+    {
+      "id": "ACC-BDY-4",
+      "title": "a body tool refuses a body that was never registered, and no port runs",
+      "status": "PASS",
+      "detail": "refused with NO_PERMISSION, and the registered body's port never ran"
+    },
+    {
+      "id": "ACC-ENT-1",
+      "title": "the adapter takes the body-type declarations during the registration pass",
+      "status": "PASS",
+      "detail": "the bench's own declaration was read from its jar and registered (1 taken)"
+    },
+    {
+      "id": "ACC-ACT-1",
+      "title": "a cheat-grade action reaches the server and comes back executed",
+      "status": "SKIP",
+      "detail": "the action was refused as NO_PERMISSION: tool minecraft:server.xp needs an operator"
+    },
+    {
+      "id": "ACC-ACT-2",
+      "title": "an action whose server switch is off is refused by the server",
+      "status": "SKIP",
+      "detail": "the action was refused as NO_PERMISSION: tool minecraft:server.teleport needs an operator"
+    },
+    {
+      "id": "ACC-ACT-3",
+      "title": "an action with an unusable argument is refused as INVALID_ARGS",
+      "status": "SKIP",
+      "detail": "the action was refused as NO_PERMISSION: tool minecraft:server.setblock needs an operator"
+    },
+    {
+      "id": "ACC-ALL-1",
+      "title": "every registered tool answers an envelope, with no throw and no hang",
+      "status": "PASS",
+      "detail": "67 tools answered (9 executed, 58 refused): [minecraft:block.inspect, minecraft:block.interact, minecraft:block.machine, minecraft:capability.read, minecraft:client.audio.list, minecraft:client.audio.set, minecraft:client.pack.list, minecraft:client.pack.set, minecraft:command.run, minecraft:container.inspect, minecraft:container.transfer, minecraft:craft.available, minecraft:craft.recipe, minecraft:entity.attack, minecraft:entity.block.inspect, minecraft:entity.command.run, minecraft:entity.craft, minecraft:entity.craft.available, minecraft:entity.drop, minecraft:entity.equip, minecraft:entity.give, minecraft:entity.inspect, minecraft:entity.interact, minecraft:entity.inventory, minecraft:entity.item.inspect, minecraft:entity.item.use, minecraft:entity.list, minecraft:entity.look, minecraft:entity.machine, minecraft:entity.mine, minecraft:entity.move, minecraft:entity.pickup, minecraft:entity.place, minecraft:entity.place.line, minecraft:entity.scan, minecraft:entity.sequence, minecraft:entity.status, minecraft:entity.transfer, minecraft:entity.use, minecraft:entity.world.info, minecraft:entity.world.locate, minecraft:entity.world.survey, minecraft:inventory.inspect, minecraft:item.inspect, minecraft:loot.query, minecraft:recipe.query, minecraft:server.broadcast, minecraft:server.difficulty, minecraft:server.effect, minecraft:server.enchant, minecraft:server.gamemode, minecraft:server.gamerule, minecraft:server.give, minecraft:server.kill, minecraft:server.say, minecraft:server.setblock, minecraft:server.spawn_entity, minecraft:server.teleport, minecraft:server.time, minecraft:server.weather, minecraft:server.xp, minecraft:tag.query, minecraft:world.info, minecraft:world.locate, minecraft:world.survey, tianshu_lab:release_body, tianshu_lab:summon_body]"
+    },
+    {
+      "id": "ACC-USE-1",
+      "title": "offered tools meet their individual example assertions",
+      "status": "FAIL",
+      "detail": "1 tool(s) did not do their job: [tianshu_lab:workflow.replant_oak -> entity.block.inspect at -3,66,25 answered FAILED the block is out of reach [scene feet=-1,63,20 hole=-1,62,21 hole2=0,62,21 mine=-2,62,21 ground=minecraft:grass_block carried=minecraft:dirt]]; exercised=44 skipped=23 noExample=0 notPartOfTheSurface=1"
+    },
+    {
+      "id": "ACC-ACT-5",
+      "title": "each server action follows its own switch and no other",
+      "status": "PASS",
+      "detail": "14 switches, each open only its own action"
+    },
+    {
+      "id": "ACC-BDY-8",
+      "title": "a module's body is still there after the world is saved and reloaded",
+      "status": "SKIP",
+      "detail": "a save and reload is a two-run procedure: run with =persist, save the world, then run with =persist-check"
+    },
+    {
+      "id": "ACC-XEN-1",
+      "title": "a body the server creates is visible to the client through the tool channel",
+      "status": "PASS",
+      "detail": "created d221c6fa-84da-4086-8224-e70f9199869f on the authoritative side, saw it through entity.list, and it was gone again after the release"
+    },
+    {
+      "id": "ACC-QRY-1",
+      "title": "recipe, loot and tag lookups answer a real id",
+      "status": "PASS",
+      "detail": "recipe, loot and tag each resolved a real id"
+    },
+    {
+      "id": "ACC-INS-1",
+      "title": "the player and a body read the same block identically",
+      "status": "PASS",
+      "detail": "both sides read minecraft:water at -2,62,20"
+    },
+    {
+      "id": "ACC-INS-2",
+      "title": "world.info and inventory.inspect describe the live session",
+      "status": "PASS",
+      "detail": "world minecraft:overworld (clear), inventory with 2 reported slots"
+    },
+    {
+      "id": "ACC-INS-3",
+      "title": "an item is read by the slot it sits in",
+      "status": "PASS",
+      "detail": "slot 0 reads back as minecraft:nether_star"
+    },
+    {
+      "id": "ACC-ENT-4",
+      "title": "status, inventory and scan answer for a body the module owns",
+      "status": "PASS",
+      "detail": "status names 8426d6dd-df44-4859-a1c2-13fa9d199fa4 in minecraft:overworld, inventory and scan both answered"
+    },
+    {
+      "id": "ACC-LOC-1",
+      "title": "the client lists the packs and sounds it loaded",
+      "status": "PASS",
+      "detail": "11 packs listed, audio list answered"
+    },
+    {
+      "id": "ACC-XEN-4",
+      "title": "several bodies at once are all reachable and all released",
+      "status": "PASS",
+      "detail": "8 bodies created, all listed, all released"
+    },
+    {
+      "id": "ACC-XEN-2",
+      "title": "an agent in a player's session drives a body across the wire",
+      "status": "PASS",
+      "detail": "the agent drove body 49b7fe35-efa8-4c77-92d5-fc7078844619 over the wire and both sides read minecraft:water"
+    },
+    {
+      "id": "ACC-ACT-4",
+      "title": "every server action either runs or is refused by its own gate",
+      "status": "SKIP",
+      "detail": "the server ceiling is CONSERVATIVE, so no cheat-grade action can be attempted"
+    },
+    {
+      "id": "ACC-CNR-1",
+      "title": "the open container comes back as a value, container or not",
+      "status": "PASS",
+      "detail": "open=false entries=0"
+    },
+    {
+      "id": "ACC-GIV-1",
+      "title": "a hand-over without a receiver is refused as INVALID_ARGS",
+      "status": "PASS",
+      "detail": "the missing receiver is refused before anything moves"
+    },
+    {
+      "id": "ACC-PLC-1",
+      "title": "a placement line refuses an unknown direction as INVALID_ARGS",
+      "status": "PASS",
+      "detail": "the unknown direction is refused before any block is placed"
+    },
+    {
+      "id": "ACC-CAT-1",
+      "title": "registering and removing a capability moves the revision and notifies listeners",
+      "status": "PASS",
+      "detail": "revision 125 -> 126 -> 127; events [ADDED, REMOVED]"
+    },
+    {
+      "id": "ACC-AGT-1",
+      "title": "the agent session discovers, calls and reads through the live registry",
+      "status": "PASS",
+      "detail": "discovered, called and read through one session"
+    },
+    {
+      "id": "ACC-AGT-2",
+      "title": "the session contract names the protocol and the in-flight limit",
+      "status": "PASS",
+      "detail": "protocol=tianshu.agent/1 maxInFlightPerCaller=8, probe listed"
+    },
+    {
+      "id": "ACC-AGT-3",
+      "title": "a session stops notifying a change listener after it unsubscribes",
+      "status": "PASS",
+      "detail": "first change delivered, nothing delivered after unsubscribe"
+    },
+    {
+      "id": "ACC-CAP-1",
+      "title": "a capability that never answers is cut off by the five-second budget",
+      "status": "PASS",
+      "detail": "returned code TIMEOUT after 5001 ms"
+    },
+    {
+      "id": "ACC-CAP-2",
+      "title": "the read tool hands the requested page to the provider",
+      "status": "PASS",
+      "detail": "page 1 and page 2 both reached the provider"
+    },
+    {
+      "id": "ACC-DIAG-1",
+      "title": "a diagnostic event refuses a blank identity and keeps its attributes",
+      "status": "PASS",
+      "detail": "attributes kept; blank code and blank key refused"
+    },
+    {
+      "id": "ACC-SET-1",
+      "title": "a settings session refuses to build without a persist step, naming the module",
+      "status": "PASS",
+      "detail": "refused without persist and accepted with one"
+    },
+    {
+      "id": "ACC-IR-1",
+      "title": "both objects in the utterance resolve in mention order",
+      "status": "PASS",
+      "detail": "matched diamond and chest, spoken=箱子 resolved to minecraft:chest, text kept as 把钻石放进箱子"
+    },
+    {
+      "id": "ACC-IR-2",
+      "title": "the bench's wake word is reported as a wake-kind module match",
+      "status": "PASS",
+      "detail": "spoken=伽马 matched registered=伽马 as wake"
+    },
+    {
+      "id": "ACC-IR-3",
+      "title": "a sentence with nothing to match carries no evidence",
+      "status": "PASS",
+      "detail": "repaired text kept, no module or object evidence"
+    },
+    {
+      "id": "ACC-IR-4",
+      "title": "an English two-word alias resolves to its registry id",
+      "status": "PASS",
+      "detail": "spoken=diamond sword resolved to minecraft:diamond_sword"
+    },
+    {
+      "id": "ACC-IR-5",
+      "title": "a word that merely starts with an English alias does not resolve",
+      "status": "PASS",
+      "detail": "chestnut stayed unmatched, text kept as chestnut"
+    },
+    {
+      "id": "ACC-DLG-1",
+      "title": "a wake word claims the turn for the participant that registered it",
+      "status": "PASS",
+      "detail": "owner=gamma reason=HARD_CLAIM state=CLAIMED"
+    },
+    {
+      "id": "ACC-DLG-2",
+      "title": "a turn nobody claims is never handed to a bench participant",
+      "status": "PASS",
+      "detail": "resolved as CONVERSATION_REJECTED reason=NO_OWNER owner="
+    },
+    {
+      "id": "ACC-DLG-3",
+      "title": "a live lease keeps a turn the participant no longer claims",
+      "status": "PASS",
+      "detail": "owner=gamma reason=LEASE_CONTINUED"
+    },
+    {
+      "id": "ACC-DLG-4",
+      "title": "only the winner's capability receives the body",
+      "status": "PASS",
+      "detail": "gamma 4 -> 5, beta stayed 0"
+    },
+    {
+      "id": "ACC-DLG-5",
+      "title": "the owner can extend the processing window and release the session",
+      "status": "PASS",
+      "detail": "session 535ec8fd-8659-4ca8-adae-8a1e304632f6 extended while claimed, then released once"
+    },
+    {
+      "id": "ACC-DLG-6",
+      "title": "an English wake word claims the turn for the participant that registered it",
+      "status": "PASS",
+      "detail": "owner=gamma reason=HARD_CLAIM"
+    },
+    {
+      "id": "ACC-PRS-1",
+      "title": "映迹按请求返回上下文事实",
+      "status": "SKIP",
+      "detail": "请手持物品并带有状态效果，供六组事实完整核验。 single=[presence.world.environment, presence.player.equipment, presence.interaction.context, presence.player.status, presence.player.inventory], all=[presence.world.environment, presence.player.equipment, presence.interaction.context, presence.player.status, presence.player.inventory]"
+    },
+    {
+      "id": "ACC-PRS-2",
+      "title": "第三方活动的开始与结束",
+      "status": "PASS",
+      "detail": "PRESENCE.ACTIVITY"
+    },
+    {
+      "id": "ACC-PRS-3",
+      "title": "交互广播与当前玩家一致",
+      "status": "PASS",
+      "detail": "PRESENCE.INTERACTION_CONTEXT"
+    },
+    {
+      "id": "ACC-PRS-4",
+      "title": "同一窗口的事件分组与计数",
+      "status": "PASS",
+      "detail": "groups=2, total=3"
+    },
+    {
+      "id": "ACC-PRS-5",
+      "title": "伙伴标记与本轮赢家和租期一致",
+      "status": "PASS",
+      "detail": "gamma minecraft:textures/item/bell.png 10000ms"
+    },
+    {
+      "id": "ACC-PRS-6",
+      "title": "对话气泡的流式投递、完成与撤回",
+      "status": "PASS",
+      "detail": "source=module.lab, turn=cfece69e-d531-4f42-b9ac-0706d1983b45, chunks=17, PLAYER/COMPLETE, PARTNER/APPEND+COMPLETE, PARTNER/APPEND+CANCEL"
+    },
+    {
+      "id": "W-ENV-01",
+      "title": "the three capabilities accept REQUEST and COMMAND, and the centre rejects a bad payload",
+      "status": "PASS",
+      "detail": "6/6 deliveries answered from module.llm with matching parent ids; a mismatched payload type was refused by the centre and the lane recovered"
+    },
+    {
+      "id": "W-ENV-02",
+      "title": "each capability answers with its own response type, correlated to the request",
+      "status": "PASS",
+      "detail": "blocking -> LLM_PROMPT_RESULT, streaming -> 7 chunk(s) + terminal frame + result, cache -> LLM_CACHE_MANAGE_RESULT, primitive -> LLM_PRIMITIVE_RESULT; all correlated to their request envelope and requestId"
+    },
+    {
+      "id": "W-ENV-03",
+      "title": "weaving publishes its lifecycle notices on MODULE.STATUS",
+      "status": "PASS",
+      "detail": "stop/start observed 5 notice(s) [runtime.lifecycle, runtime.lifecycle, runtime.starting, runtime.ready, runtime.lifecycle]; presence installed"
+    },
+    {
+      "id": "W-REQ-01",
+      "title": "a blocking prompt completes with the same requestId, text and readable usage",
+      "status": "PASS",
+      "detail": "COMPLETED, text=8 chars, usage prompt=18 output=6 total=24"
+    },
+    {
+      "id": "W-REQ-02",
+      "title": "a streaming prompt returns index-ordered chunks, a terminal frame and a terminal result",
+      "status": "PASS",
+      "detail": "6 chunk(s) with monotonic index, terminal frame COMPLETED, joined text matches the result (8 chars)"
+    },
+    {
+      "id": "W-REQ-03",
+      "title": "thinking content travels on its own channel and never enters the visible text",
+      "status": "SKIP",
+      "detail": "N/A: the model produced no independent reasoning; the isolation contract is covered by the deterministic fixture. Capture-off still returned text with no thinking"
+    },
+    {
+      "id": "W-REQ-04",
+      "title": "legal sampling values are accepted and out-of-range values are dropped before sending",
+      "status": "PASS",
+      "detail": "legal values accepted (temperature=0.7 topP=0.9); out-of-range values dropped at the contract (3.0/-0.5/9.0/-9.0 -> null)"
+    },
+    {
+      "id": "W-REQ-05",
+      "title": "the reasoning ladder reported by STATUS accepts its own tiers",
+      "status": "PASS",
+      "detail": "count=4 default=1 noThinkingSlot=true levels=[low, high, max]; tier 0 and the top tier both completed"
+    },
+    {
+      "id": "W-REQ-06",
+      "title": "a provider length stop is reported as COMPLETED with truncated=true",
+      "status": "PASS",
+      "detail": "COMPLETED with truncated=true, kept 26 chars"
+    },
+    {
+      "id": "W-REQ-07",
+      "title": "a tool catalogue is transported and the answer stays usable",
+      "status": "PASS",
+      "detail": "the catalogue was transported and the request completed; the model asked for none. Frame assembly and replay are covered by the deterministic fixture"
+    },
+    {
+      "id": "W-REQ-09",
+      "title": "a rejected credential is reported without leaking it",
+      "status": "SKIP",
+      "detail": "needs a controlled or rejected endpoint; the deterministic black-box fixtures cover this branch"
+    },
+    {
+      "id": "W-REQ-10",
+      "title": "cancelling a blocking request ends it as CANCELLED",
+      "status": "PASS",
+      "detail": "terminal CANCELLED after 13 ms; kept 0 chars of the prefix"
+    },
+    {
+      "id": "W-REQ-11",
+      "title": "cancelling a streaming request ends frame and result as CANCELLED",
+      "status": "PASS",
+      "detail": "terminal frame CANCELLED and terminal result CANCELLED; the stream stopped producing chunks"
+    },
+    {
+      "id": "W-REQ-12",
+      "title": "an unanswered provider becomes a timeout failure",
+      "status": "SKIP",
+      "detail": "needs an endpoint that accepts and then goes silent; the deterministic fixture covers it (the real server cannot be made silent from inside the game)"
+    },
+    {
+      "id": "W-REQ-13",
+      "title": "concurrent requests keep their own text, usage and terminal state",
+      "status": "PASS",
+      "detail": "4 mixed requests each completed with its own requestId, text and terminal state"
+    },
+    {
+      "id": "W-RAG-01",
+      "title": "a library registers, updates and is discoverable by uid, modid and tags",
+      "status": "PASS",
+      "detail": "uid/modid/visibility/tags read back; re-register updated the metadata without a duplicate row"
+    },
+    {
+      "id": "W-RAG-02",
+      "title": "an entry upserts with and without a vector, following embedding availability",
+      "status": "PASS",
+      "detail": "wrote with a 1024-dimension vector and retrieved it"
+    },
+    {
+      "id": "W-RAG-03",
+      "title": "PATCH updates only the named fields and keeps the others",
+      "status": "PASS",
+      "detail": "content-only PATCH took effect; patching an unknown entry answered success=true exists=true without throwing"
+    },
+    {
+      "id": "W-RAG-04",
+      "title": "DELETE removes the hit and repeating it stays a success without the entry",
+      "status": "PASS",
+      "detail": "the deleted entry no longer matches; repeating DELETE answers success with exists=false"
+    },
+    {
+      "id": "W-RAG-05",
+      "title": "CLEAR_UID empties one library and leaves the others alone",
+      "status": "PASS",
+      "detail": "the cleared uid has no hits and the neighbouring uid still matches"
+    },
+    {
+      "id": "W-RAG-06",
+      "title": "UNREGISTER_LIBRARY removes the library from shared discovery",
+      "status": "PASS",
+      "detail": "the library was found by modid before unregistering and no longer is"
+    },
+    {
+      "id": "W-RAG-07",
+      "title": "QUERY_UID distinguishes an empty uid from an unregistered one",
+      "status": "PASS",
+      "detail": "empty uid exists=false, registered-but-empty false, registered-with-entry true, unknown false; registration metadata stays readable"
+    },
+    {
+      "id": "W-RAG-08",
+      "title": "SEARCH_UID orders by score, honours topK and answers an empty query with nothing",
+      "status": "PASS",
+      "detail": "matching entry returned, topK=1 capped the list, scores stayed descending, empty query returned nothing"
+    },
+    {
+      "id": "W-RAG-09",
+      "title": "SEARCH_MODID finds shared libraries and never a private one",
+      "status": "PASS",
+      "detail": "the shared library answered and the private library never appeared"
+    },
+    {
+      "id": "W-RAG-10",
+      "title": "SEARCH_TAGS respects tag intersection, visibility and privacy",
+      "status": "PASS",
+      "detail": "only the shared library carrying the tag answered"
+    },
+    {
+      "id": "W-RAG-11",
+      "title": "SEARCH_INLINE_CONTENTS answers without registering or persisting anything",
+      "status": "PASS",
+      "detail": "the inline contents were searched; the uid used for the check stayed unregistered with no entries"
+    },
+    {
+      "id": "W-RAG-12",
+      "title": "vector search and its lexical fallback both answer, and a bad vector does not poison the store",
+      "status": "PASS",
+      "detail": "vector lane available; a NaN/infinite vector did not crash the store and the next search still matched. controlledResult=true"
+    },
+    {
+      "id": "W-RAG-13",
+      "title": "out-of-range input gets a controlled failure and leaves no partial write",
+      "status": "PASS",
+      "detail": "missing uid, unknown action, extreme topK, oversized content and an empty vector all came back as results; the module still answers"
+    },
+    {
+      "id": "W-RAG-14",
+      "title": "an entry survives a restart and a damaged file does not take the library with it",
+      "status": "SKIP",
+      "detail": "needs a process restart between two runs: write in run 1, quit the client, run again and search. The probe cannot restart the JVM it runs in"
+    },
+    {
+      "id": "W-RAG-15",
+      "title": "parallel reads and writes on separate uids all finish without cross-talk",
+      "status": "PASS",
+      "detail": "8 parallel operations all finished and the library still answers"
+    },
+    {
+      "id": "W-RAG-16",
+      "title": "a shared search over two libraries generates the query vector once",
+      "status": "SKIP",
+      "detail": "needs a counting embedding service to observe how many query vectors a shared search generates; weaving exposes no counter to a consumer"
+    },
+    {
+      "id": "W-PRI-01",
+      "title": "TOKEN_COUNT answers for text, messages, both and neither",
+      "status": "PASS",
+      "detail": "text/messages/both/empty all answered non-negative counts (24/19/30/3)"
+    },
+    {
+      "id": "W-PRI-02",
+      "title": "EMBED answers one text with the vector length it declares",
+      "status": "PASS",
+      "detail": "dimension=1024 matches the vector length; model=bge-m3 namespace=5c13d660:ad1501b2"
+    },
+    {
+      "id": "W-PRI-03",
+      "title": "EMBED batch keeps order and the two field switches stay independent",
+      "status": "PASS",
+      "detail": "3 texts kept their order; the vector switch and the details switch acted independently; dimension was always reported"
+    },
+    {
+      "id": "W-PRI-04",
+      "title": "EMBED without a vector model reports LLM_EMBEDDING_UNAVAILABLE",
+      "status": "SKIP",
+      "detail": "a vector lane is loaded, so the unavailable branch cannot be produced here"
+    },
+    {
+      "id": "W-PRI-05",
+      "title": "STATUS reports readiness, budget, embedding and the reasoning ladder",
+      "status": "PASS",
+      "detail": "ready=true embedding=true/1024 context=4096 budget=0 tiers=4 levels=3; after unload ready=false=true"
+    },
+    {
+      "id": "W-PRI-06",
+      "title": "an unknown query type is a business failure, not a stuck envelope",
+      "status": "PASS",
+      "detail": "UNKNOWN_QUERY_TYPE business failure; the next query still completed"
+    },
+    {
+      "id": "W-SVC-01",
+      "title": "LlmModuleService loads, unloads and reports its snapshot",
+      "status": "PASS",
+      "detail": "running=true -> stopped=STOPPED -> running again; the snapshot follows the state and carries no failure text"
+    },
+    {
+      "id": "W-SVC-02",
+      "title": "the usage ledger counts a served request per sourceId",
+      "status": "PASS",
+      "detail": "requests 19 -> 20, input 408 -> 426, output 277 -> 283"
+    },
+    {
+      "id": "W-SVC-03",
+      "title": "the account key hides the credential and the account snapshot is a state",
+      "status": "PASS",
+      "detail": "key=LlmAccountKey[providerId=http://127.0.0.1:18089/v1, apiKeyId=dec90dfe52a6] state=UNWIRED currency=; no credential-shaped text"
+    },
+    {
+      "id": "W-SVC-04",
+      "title": "a model-list request answers exactly once, even when it fails",
+      "status": "PASS",
+      "detail": "one answer for one request (a blank key is expected to fail against the acceptance endpoint, which is exactly the failure shape being checked)"
+    },
+    {
+      "id": "W-SVC-05",
+      "title": "the embedding model is resolvable, installable and refreshable asynchronously",
+      "status": "PASS",
+      "detail": "bge-m3 resolvable, installed=true; the asynchronous refresh completed and agreed"
+    },
+    {
+      "id": "W-SVC-06",
+      "title": "download state is idle and stop() is safe when nothing is downloading",
+      "status": "PASS",
+      "detail": "no download is running and repeated stop() left an idle snapshot"
+    },
+    {
+      "id": "W-SVC-07",
+      "title": "LLMService chats and streams through the registry instance",
+      "status": "PASS",
+      "detail": "chat returned 1 chars; chatStream returned 1 chars with finish COMPLETED"
+    },
+    {
+      "id": "W-SVC-08",
+      "title": "LLMService answers the primitive responses the protocol answers",
+      "status": "PASS",
+      "detail": "token count 12 agrees with the protocol answer; snapshot ready=true; embed status=COMPLETED"
+    },
+    {
+      "id": "W-REQ-08",
+      "title": "an empty message list and a stopped lane are refused with their own codes",
+      "status": "PASS",
+      "detail": "empty messages -> LLM_EMPTY_MESSAGES; stopped lane -> LLM_SERVICE_NOT_READY; the lane came back up"
+    },
+    {
+      "id": "W-LIFE-01",
+      "title": "three capabilities and three services are present, and the runtime service withdraws on stop",
+      "status": "PASS",
+      "detail": "3/3 capabilities declared, LlmModuleService and LlmModelService present, LLMService withdrawn on stop and restored on start=true"
+    },
+    {
+      "id": "W-LIFE-02",
+      "title": "repeated stop and start keeps the lane answering",
+      "status": "PASS",
+      "detail": "two stop/start cycles, then a prompt completed"
+    },
+    {
+      "id": "W-LIFE-03",
+      "title": "a stopped endpoint fails the request and a restored one succeeds again",
+      "status": "SKIP",
+      "detail": "stopping the provider from inside the client is out of scope for a probe; the recovery path is covered by the deterministic fixture"
+    },
+    {
+      "id": "W-LIFE-04",
+      "title": "no credential appears in status, snapshot or service text",
+      "status": "PASS",
+      "detail": "status, snapshot, account and usage text carry no key or authorization header"
+    },
+    {
+      "id": "W-LIFE-05",
+      "title": "weaving's own worker threads are gone after the lane stops",
+      "status": "PASS",
+      "detail": "weaving-owned threads went 1 -> 0 after the lane stopped"
+    },
+    {
+      "id": "W-LIFE-06",
+      "title": "requests and refreshes do not block the game thread",
+      "status": "SKIP",
+      "detail": "observing frame and input latency needs a person at the client; the probe works on the acceptance worker and cannot judge the render thread"
+    },
+    {
+      "id": "W-LIFE-07",
+      "title": "memory is recorded before, during and after a request",
+      "status": "PASS",
+      "detail": "used heap 1128 MB -> 472 MB around one request; no threshold was agreed, so this is a record only"
+    },
+    {
+      "id": "W-LIFE-08",
+      "title": "each loader is checked separately and no result is inherited",
+      "status": "SKIP",
+      "detail": "each loader must be run and reported separately; a single run cannot inherit the other loader's result"
+    },
+    {
+      "id": "SELF-CHECK-1",
+      "title": "the bench can detect a failure: this case must fail",
+      "status": "FAIL",
+      "detail": "deliberate failure; a PASS here means the runner cannot tell a broken case from a working one"
+    }
+  ],
+  "uncovered": [
+    {
+      "area": "concurrency quota (BUSY)",
+      "reason": "the per-caller limit lives in the tool channel; a direct call never passes through it",
+      "coveredBy": "ConnectionToolChannelTest / ServerToolDispatchTest"
+    },
+    {
+      "area": "cancellation (CANCELLED)",
+      "reason": "cancelling a call is a channel operation; there is no channel between two local calls",
+      "coveredBy": "ConnectionToolChannelTest / ServerToolDispatchTest"
+    },
+    {
+      "area": "envelope expiry (EXPIRED)",
+      "reason": "needs a running ProtocolRuntime with an envelope queued past its deadline",
+      "coveredBy": "ProtocolDeadlineAndDepthTest"
+    },
+    {
+      "area": "body slot handover",
+      "reason": "needs a live body in a loaded world plus a blocked step",
+      "coveredBy": "BodyOperationsTest / BodyFollowToolTest"
+    },
+    {
+      "area": "speech capture: microphone, audio pipeline, device switching, TTS playback",
+      "reason": "an ear judges these and a headless bench has no capture device; the dialogue cases drive repair and arbitration through Intake's injected turn, which is not the capture path",
+      "coveredBy": "Tianshu-intake/tianshu-intake/doc/听澜验收.md cases ASR-1..ASR-6; the echo module's own acceptance"
+    }
+  ],
+  "covered": [
+    {
+      "area": "weaving: protocol, RAG and services",
+      "cases": [
+        "W-ENV-01",
+        "W-ENV-02",
+        "W-ENV-03",
+        "W-REQ-01",
+        "W-REQ-02",
+        "W-REQ-03",
+        "W-REQ-04",
+        "W-REQ-05",
+        "W-REQ-06",
+        "W-REQ-07",
+        "W-REQ-08",
+        "W-REQ-09",
+        "W-REQ-10",
+        "W-REQ-11",
+        "W-REQ-12",
+        "W-REQ-13",
+        "W-RAG-01",
+        "W-RAG-02",
+        "W-RAG-03",
+        "W-RAG-04",
+        "W-RAG-05",
+        "W-RAG-06",
+        "W-RAG-07",
+        "W-RAG-08",
+        "W-RAG-09",
+        "W-RAG-10",
+        "W-RAG-11",
+        "W-RAG-12",
+        "W-RAG-13",
+        "W-RAG-14",
+        "W-RAG-15",
+        "W-RAG-16",
+        "W-PRI-01",
+        "W-PRI-02",
+        "W-PRI-03",
+        "W-PRI-04",
+        "W-PRI-05",
+        "W-PRI-06",
+        "W-SVC-01",
+        "W-SVC-02",
+        "W-SVC-03",
+        "W-SVC-04",
+        "W-SVC-05",
+        "W-SVC-06",
+        "W-SVC-07",
+        "W-SVC-08",
+        "W-LIFE-01",
+        "W-LIFE-02",
+        "W-LIFE-03",
+        "W-LIFE-04",
+        "W-LIFE-05",
+        "W-LIFE-06",
+        "W-LIFE-07",
+        "W-LIFE-08"
+      ]
+    },
+    {
+      "area": "tool registry and invocation",
+      "cases": [
+        "ACC-EXP-1",
+        "ACC-EXP-2",
+        "ACC-EXP-3",
+        "ACC-EXP-8",
+        "ACC-EXP-9"
+      ]
+    },
+    {
+      "area": "tool argument contract",
+      "cases": [
+        "ACC-ARG-1",
+        "ACC-ARG-2",
+        "ACC-ARG-3"
+      ]
+    },
+    {
+      "area": "capability table",
+      "cases": [
+        "ACC-CAT-1",
+        "ACC-CAT-2",
+        "ACC-CAT-3",
+        "ACC-CAT-4",
+        "ACC-CAP-1",
+        "ACC-CAP-2",
+        "ACC-CAP-3",
+        "ACC-CAP-4",
+        "ACC-CAP-5",
+        "ACC-ALL-1",
+        "ACC-ACT-5",
+        "ACC-EXP-4",
+        "ACC-EXP-5",
+        "ACC-EXP-6",
+        "ACC-EXP-7",
+        "ACC-EXP-10"
+      ]
+    },
+    {
+      "area": "agent facade",
+      "cases": [
+        "ACC-AGT-1",
+        "ACC-AGT-2",
+        "ACC-AGT-3",
+        "ACC-AGT-4"
+      ]
+    },
+    {
+      "area": "settings session",
+      "cases": [
+        "ACC-SET-1"
+      ]
+    },
+    {
+      "area": "body tools",
+      "cases": [
+        "ACC-BDY-1",
+        "ACC-BDY-2",
+        "ACC-BDY-3",
+        "ACC-BDY-4",
+        "ACC-BDY-7",
+        "ACC-BDY-8",
+        "ACC-XEN-1",
+        "ACC-XEN-2",
+        "ACC-XEN-4",
+        "ACC-INS-1",
+        "ACC-ENT-1",
+        "ACC-ENT-2",
+        "ACC-ENT-3",
+        "ACC-ENT-4"
+      ]
+    },
+    {
+      "area": "world queries",
+      "cases": [
+        "ACC-QRY-1",
+        "ACC-INS-2",
+        "ACC-INS-3",
+        "ACC-LOC-1"
+      ]
+    },
+    {
+      "area": "module execution lane",
+      "cases": [
+        "ACC-PRT-1"
+      ]
+    },
+    {
+      "area": "module host",
+      "cases": [
+        "ACC-HOST-1"
+      ]
+    },
+    {
+      "area": "protocol centre",
+      "cases": [
+        "ACC-PRO-1",
+        "ACC-PRO-2",
+        "ACC-PRO-3"
+      ]
+    },
+    {
+      "area": "server actions (cheat tier)",
+      "cases": [
+        "ACC-ACT-1",
+        "ACC-ACT-2",
+        "ACC-ACT-3",
+        "ACC-ACT-4"
+      ]
+    },
+    {
+      "area": "container reading, hand-overs and placement lines",
+      "cases": [
+        "ACC-CNR-1",
+        "ACC-GIV-1",
+        "ACC-PLC-1"
+      ]
+    },
+    {
+      "area": "live tool examples",
+      "cases": [
+        "ACC-USE-1"
+      ]
+    },
+    {
+      "area": "model download verification",
+      "cases": [
+        "ACC-MDL-1",
+        "ACC-MDL-2"
+      ]
+    },
+    {
+      "area": "game context (needs a world)",
+      "cases": [
+        "ACC-GAME-1",
+        "ACC-GAME-2"
+      ]
+    },
+    {
+      "area": "diagnostics",
+      "cases": [
+        "ACC-DIAG-1",
+        "ACC-DIAG-2",
+        "ACC-DIAG-3",
+        "ACC-DIAG-4"
+      ]
+    },
+    {
+      "area": "dialogue repair and arbitration (through Intake's injected turn)",
+      "cases": [
+        "ACC-IR-1",
+        "ACC-IR-2",
+        "ACC-IR-3",
+        "ACC-IR-4",
+        "ACC-IR-5",
+        "ACC-DLG-1",
+        "ACC-DLG-2",
+        "ACC-DLG-3",
+        "ACC-DLG-4",
+        "ACC-DLG-5",
+        "ACC-DLG-6"
+      ]
+    },
+    {
+      "area": "PRESENCE",
+      "cases": [
+        "ACC-PRS-1",
+        "ACC-PRS-2",
+        "ACC-PRS-3",
+        "ACC-PRS-4",
+        "ACC-PRS-5",
+        "ACC-PRS-6"
+      ]
+    }
+  ]
+}

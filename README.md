@@ -38,4 +38,4 @@ This mod is open source under the GNU Lesser General Public License v3.0 (© 202
 - BGE-M3 — BAAI, MIT
 - llama.cpp — MIT
 
-More: [LLM protocol design](tianshu-weaving/doc/LLM接口设计.md) · [black-box test record](tianshu-weaving/doc/黑盒测试.md)
+More: [LLM protocol design](tianshu-weaving/doc/LLM接口设计.md) · [in-game acceptance plan](tianshu-weaving/doc/织言实机验收方案.md)

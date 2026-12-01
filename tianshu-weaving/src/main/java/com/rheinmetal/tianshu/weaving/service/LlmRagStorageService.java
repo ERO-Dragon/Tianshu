@@ -55,6 +55,10 @@ public final class LlmRagStorageService {
     }
 
     public RagWriteResult upsert(String uid, String entryId, String content, float[] vector) {
+        String validationError = RagEntryLimits.validationError(entryId, content, true);
+        if (validationError != null) {
+            return RagWriteResult.failure(validationError);
+        }
         if (requiresEmbedding(content, vector) && !embeddingAvailable()) {
             return RagWriteResult.failure("EMBEDDING_NOT_READY");
         }
@@ -70,6 +74,10 @@ public final class LlmRagStorageService {
             boolean updateContent,
             boolean updateVector
     ) {
+        String validationError = RagEntryLimits.validationError(entryId, content, updateContent);
+        if (validationError != null) {
+            return RagWriteResult.failure(validationError);
+        }
         if (updateVector && requiresEmbedding(content, vector) && !embeddingAvailable()) {
             return RagWriteResult.failure("EMBEDDING_NOT_READY");
         }
@@ -167,8 +175,13 @@ public final class LlmRagStorageService {
             return List.of();
         }
         List<LibrarySearchResult> results = new ArrayList<>();
+        // One query vector for the whole shared search. Computing it inside the loop made a lookup over
+        // six libraries pay six embeddings for the same text (measured: 3 libraries, 3 embeddings).
+        float[] queryVector = embeddingAvailable() ? embedQueryVector(queryText) : null;
         for (RagLibraryRegistry.RagLibraryMeta library : candidates) {
-            List<RagCacheManager.RagEntrySearchResult> entries = searchEntries(library.uid(), queryText, topK, threshold);
+            List<RagCacheManager.RagEntrySearchResult> entries = queryVector == null
+                    ? searchEntries(library.uid(), queryText, topK, threshold)
+                    : cache.searchEntries(library.uid(), queryText, queryVector, topK, threshold);
             if (!entries.isEmpty()) {
                 results.add(new LibrarySearchResult(library.uid(), library, entries));
             }

@@ -28,12 +28,15 @@ class WeavingBlackBoxChatTest {
     @Test
     void aBlockingRequestReturnsTheProviderAnswerOverARealSocket() throws Exception {
         try (FakeOpenAiEndpoint endpoint = FakeOpenAiEndpoint.start((body, exchange) ->
-                FakeOpenAiEndpoint.sse(exchange, completion("Hello", 12, 3, "reasoning_content", "")))) {
+                FakeOpenAiEndpoint.sse(exchange,
+                        completion("Hello", 12, 3, "reasoning_content", "private thought")))) {
             try (BlackBoxDriver driver = BlackBoxDriver.start(new BlackBoxConfig(tempDir, endpoint.baseUrl()))) {
                 BlackBoxDriver.Response response = driver.prompt(payload("req-blocking", false));
 
                 assertEquals("COMPLETED", response.result().status());
                 assertEquals("Hello", response.result().text());
+                assertEquals("", response.result().thinkingContent(),
+                        "a request that does not capture reasoning leaves the field empty");
                 assertEquals(12, response.result().usage().promptTokens());
                 assertEquals(3, response.result().usage().completionTokens());
                 assertTrue(response.chunks().isEmpty(), "a blocking request publishes no chunks");
@@ -106,7 +109,7 @@ class WeavingBlackBoxChatTest {
         try (FakeOpenAiEndpoint endpoint = FakeOpenAiEndpoint.start((body, exchange) ->
                 FakeOpenAiEndpoint.sse(exchange, completion("answer", 4, 2, "reasoning", "because")))) {
             try (BlackBoxDriver driver = BlackBoxDriver.start(new BlackBoxConfig(tempDir, endpoint.baseUrl()))) {
-                LLMPromptResultPayload result = driver.prompt(payload("req-reasoning", false)).result();
+                LLMPromptResultPayload result = driver.prompt(payload("req-reasoning", false, 0, true)).result();
 
                 assertEquals("answer", result.text());
                 assertEquals("because", result.thinkingContent(),

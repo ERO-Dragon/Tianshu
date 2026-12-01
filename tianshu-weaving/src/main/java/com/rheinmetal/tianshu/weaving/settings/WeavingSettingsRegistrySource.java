@@ -43,6 +43,7 @@ import com.rheinmetal.tianshu.model.lifecycle.ModelDownloadCallback;
 import com.rheinmetal.tianshu.client.api.text.UiText;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -97,13 +98,9 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         if (registry == null || context == null || services == null || config == null) {
             return;
         }
-        // The inference module owns this page; without it the page must disappear rather than throw.
-        if (services.findService(LlmModuleService.class).isEmpty()) {
-            return;
-        }
         register(registry, context,
-                services.requireService(LlmModuleService.class),
-                services.requireService(LlmModelService.class));
+                services.findService(LlmModuleService.class).orElse(null),
+                services.findService(LlmModelService.class).orElse(null));
     }
 
     /**
@@ -134,6 +131,10 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
      */
     private void buildPanel(ModuleSettingsPanel panel, ModuleSettingsContext context, LlmSettingsDraft draft) {
         panel.enable("llm.enabled", llm("enabled"), draft.enabled);
+        if (draft.moduleService == null) {
+            buildLeftColumn(panel, context, draft);
+            return;
+        }
         panel.columns("llm.panel.layout", 0.45D, 0.55D, columns -> columns
                 .column(0, left -> buildLeftColumn(left, context, draft))
                 .column(1, right -> buildStatsColumn(right, draft)));
@@ -155,15 +156,15 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
     private void buildEmbeddingSection(ModuleSettingsPanel panel, ModuleSettingsContext context, LlmSettingsDraft draft) {
         panel.compound("llm.embedding", llm("section.embedding"), draft.enabled::get,
                 options -> { },
-                actions -> actions
-                        .button("llm.embedding.download", draft.embeddingActionLabel(),
+                actions -> {
+                    if (draft.modelService != null) {
+                        actions.button("llm.embedding.download", draft.embeddingActionLabel(),
                                 SettingsButtonStyle.PRIMARY, () -> draft.downloadEmbeddingModel(context),
-                                draft::canDownloadEmbeddingModel)
-                        // The position is a preference, so it is always switchable while the module is on;
-                        // switching never starts a download and never blocks the page.
-                        .button("llm.embedding.position", draft.embeddingPositionLabel(),
-                                () -> draft.toggleEmbeddingPosition(context), draft.enabled::get),
-                draft::buildEmbeddingStatus);
+                                draft::canDownloadEmbeddingModel);
+                    }
+                    actions.button("llm.embedding.position", draft.embeddingPositionLabel(),
+                            () -> draft.toggleEmbeddingPosition(context), draft.enabled::get);
+                }, draft.modelService == null ? null : draft::buildEmbeddingStatus);
     }
 
     /**
@@ -247,10 +248,8 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         private final Map<String, String> pendingApiKeys = new LinkedHashMap<>();
         /** Ladders staged by the form, keyed by entry id; {@code null} value = inherit the profile. */
         private final Map<String, LlmReasoningProfile> pendingReasoning = new LinkedHashMap<>();
-        /** Wire compatibility staged by the form, keyed by entry id; {@code null} value = inherit it. */
-        private final Map<String, LlmWireCompat> pendingWireCompat = new LinkedHashMap<>();
-        /** Where an entry's balance is read from; a {@code null} value means "inherit the provider profile". */
-        private final Map<String, LlmBalanceSpec> pendingBalance = new LinkedHashMap<>();
+        /** Clear endpoint-specific overrides when the entry is deleted or reassigned. */
+        private final Set<String> retiredCompatibilityIds = new LinkedHashSet<>();
         /** Credentials of deleted models, cleared on save so no orphan secret stays behind. */
         private final Set<String> retiredApiKeyIds = new LinkedHashSet<>();
         private final AtomicBoolean downloadRefreshQueued = new AtomicBoolean(false);
@@ -274,18 +273,20 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             this.moduleService = moduleService;
             this.modelService = modelService;
             this.layerHost = layerHost;
-            this.availabilitySnapshot = modelService.modelAvailability();
             this.enabled = new MutableSettingsValue<>(config::isLlmEnabled, config::setLlmEnabled);
             this.models = new MutableSettingsValue<>(config::getLlmModels, config::setLlmModels,
                     value -> value != null && !value.isEmpty());
             this.activeModelId = new MutableSettingsValue<>(config::getLlmActiveModelId, config::setLlmActiveModelId, Objects::nonNull);
-            modelService.refreshModelAvailabilityAsync(() -> runOnClient(() -> {
+            if (modelService != null) {
                 availabilitySnapshot = modelService.modelAvailability();
-                refreshSettingsScreen();
-            }));
-            // The balance is a provider answer, so the page asks for it once when it is built; the answer
-            // repaints the row when it lands instead of leaving the player with a stale figure.
-            moduleService.refreshAccount(this::requestUsageRefresh);
+                modelService.refreshModelAvailabilityAsync(() -> runOnClient(() -> {
+                    availabilitySnapshot = modelService.modelAvailability();
+                    refreshSettingsScreen();
+                }));
+            }
+            if (moduleService != null) {
+                moduleService.refreshAccount(this::requestUsageRefresh);
+            }
         }
 
         // ---------------------------------------------------------------- model cards
@@ -393,8 +394,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             retiredApiKeyIds.add(entry.id());
             // A deleted entry takes its staged ladder with it, so no override outlives the entry.
             pendingReasoning.put(entry.id(), null);
-            pendingWireCompat.put(entry.id(), null);
-            pendingBalance.put(entry.id(), null);
+            retiredCompatibilityIds.add(entry.id());
             if (entry.id().equals(activeModelId.get())) {
                 activeModelId.set(next.get(0).id());
             }
@@ -422,38 +422,19 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     : EditorMode.CUSTOM;
             modelEditor = new ModelEditorBuffer(entry.id(), mode, entry.providerId(), entry.displayName(),
                     entry.baseUrl(), entry.models(), entry.activeModelId(), "",
-                    reasoningFor(entry), wireCompatFor(entry), balanceFor(entry));
+                    reasoningFor(entry));
             refreshSettingsScreen();
         }
 
         /** The ladder the entry runs on today: what it stores, or else its provider profile's. */
         private LlmReasoningProfile reasoningFor(WeavingModelEntry entry) {
-            LlmReasoningProfile stored = config.getLlmReasoningProfile(entry.id());
+            LlmReasoningProfile stored = pendingReasoning.containsKey(entry.id())
+                    ? pendingReasoning.get(entry.id()) : config.getLlmReasoningProfile(entry.id());
             if (stored != null) {
                 return stored;
             }
             LlmBuiltinProviders.Provider provider = LlmBuiltinProviders.find(entry.providerId());
             return provider == null ? LlmReasoningProfile.NONE : provider.reasoning();
-        }
-
-        /** The optional request fields the entry accepts today: its override, else its provider's. */
-        private LlmWireCompat wireCompatFor(WeavingModelEntry entry) {
-            LlmWireCompat stored = config.getLlmWireCompat(entry.id());
-            if (stored != null) {
-                return stored;
-            }
-            LlmBuiltinProviders.Provider provider = LlmBuiltinProviders.find(entry.providerId());
-            return provider == null ? LlmWireCompat.DEFAULT : provider.wireCompat();
-        }
-
-        /** Where the entry's balance is read from today: its override, else its provider's. */
-        private LlmBalanceSpec balanceFor(WeavingModelEntry entry) {
-            LlmBalanceSpec stored = config.getLlmBalanceSpec(entry.id());
-            if (stored != null) {
-                return stored;
-            }
-            LlmBuiltinProviders.Provider provider = LlmBuiltinProviders.find(entry.providerId());
-            return provider == null ? LlmBalanceSpec.NONE : provider.balance();
         }
 
         /** A new entry starts from the shipped default provider; custom API is one switch away. */
@@ -464,7 +445,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             LlmBuiltinProviders.Provider provider = LlmBuiltinProviders.defaultProvider();
             modelEditor = new ModelEditorBuffer(null, EditorMode.BUILTIN, provider.id(), provider.id(),
                     provider.baseUrl(), provider.defaultCatalog(), provider.defaultModelId(), "",
-                    provider.reasoning(), provider.wireCompat(), provider.balance());
+                    provider.reasoning());
             refreshSettingsScreen();
         }
 
@@ -538,6 +519,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                             editor::displayName, editor::setDisplayName, () -> true, editor::customMode)
                     .text("llm.editor.base_url", llm("option.remote_base_url"),
                             editor::baseUrl, editor::setBaseUrl, () -> true, editor::customMode)
+                    .text("llm.editor.api_key", apiKeyLabel, editor::apiKey, editor::setApiKey)
                     // Capacity of the model in use. Hidden in built-in mode because the shipped profile
                     // defines that entry entirely: a different window is a custom configuration, and
                     // switching to custom API is how the player says so.
@@ -549,45 +531,9 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     .text("llm.editor.context_window_custom", llm("option.context_window_custom"),
                             editor::customWindowText, editor::setCustomWindowText,
                             editor::customWindowSelected, editor::customWindowVisible)
-                    // Reasoning ladder of a custom endpoint. The shipped profiles already carry theirs,
-                    // and a built-in entry is defined by its profile, so this belongs to custom mode.
-                    .select("llm.editor.reasoning_wire", llm("option.reasoning_wire"),
-                            List.of(LlmReasoningWire.values()), editor::reasoningWire,
-                            this::reasoningWireLabel, editor::setReasoningWire,
-                            () -> true, editor::customMode)
-                    .select("llm.editor.reasoning_no_thinking", llm("option.reasoning_no_thinking"),
-                            List.of(Boolean.TRUE, Boolean.FALSE),
-                            editor::reasoningIncludesNoThinking,
-                            this::booleanOptionLabel,
-                            editor::setReasoningIncludesNoThinking,
-                            editor::reasoningHasControl, editor::customMode)
                     .text("llm.editor.reasoning_levels", llm("option.reasoning_levels"),
                             editor::reasoningLevels, editor::setReasoningLevels,
-                            editor::reasoningHasControl, editor::customMode)
-                    // Two optional request fields relays disagree on. Custom mode because a shipped
-                    // profile defines them; a gateway that rejects either is by definition custom.
-                    .select("llm.editor.stream_usage", llm("option.stream_usage"),
-                            List.of(Boolean.TRUE, Boolean.FALSE),
-                            editor::includeStreamUsage, this::streamUsageLabel,
-                            editor::setIncludeStreamUsage, () -> true, editor::customMode)
-                    .select("llm.editor.max_tokens_field", llm("option.max_tokens_field"),
-                            List.of(LlmWireCompat.MaxTokensField.values()),
-                            editor::maxTokensField, this::maxTokensFieldLabel,
-                            editor::setMaxTokensField, () -> true, editor::customMode)
-                    // Where a custom endpoint's balance is read from. The shipped profiles carry their
-                    // provider's documented endpoint, so a relay that answers one of those shapes names
-                    // it here instead of the balance row staying "unknown" for want of an endpoint.
-                    .select("llm.editor.balance_wire", llm("option.balance_wire"),
-                            List.of(LlmBalanceSpec.BalanceWire.values()),
-                            editor::balanceWire, this::balanceWireLabel,
-                            editor::setBalanceWire, () -> true, editor::customMode)
-                    // Only meaningful once a shape is chosen; the shape's documented path is the default.
-                    .text("llm.editor.balance_path", llm("option.balance_path"),
-                            editor::balancePath, editor::setBalancePath,
-                            editor::balanceHasQuery, editor::customMode)
-                    // Last and write-only. The widget is always empty: only the fact that a credential is
-                    // stored is read back, so a blank field keeps the key and a typed value replaces it.
-                    .text("llm.editor.api_key", apiKeyLabel, editor::apiKey, editor::setApiKey);
+                            () -> true, editor::customMode);
         }
 
         /**
@@ -609,40 +555,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 return llm("option.context_window.custom");
             }
             return LlmUsageValueFormat.tokens(choice);
-        }
-
-        private UiText reasoningWireLabel(LlmReasoningWire wire) {
-            return switch (wire == null ? LlmReasoningWire.NONE : wire) {
-                case NONE -> llm("option.reasoning_wire.none");
-                case OPENAI_EFFORT -> llm("option.reasoning_wire.openai");
-                case DEEPSEEK_THINKING -> llm("option.reasoning_wire.deepseek");
-            };
-        }
-
-        private UiText booleanOptionLabel(Boolean value) {
-            return Boolean.TRUE.equals(value) ? common("yes") : common("no");
-        }
-
-        private UiText streamUsageLabel(Boolean include) {
-            return Boolean.TRUE.equals(include)
-                    ? llm("option.stream_usage.include")
-                    : llm("option.stream_usage.omit");
-        }
-
-        private UiText maxTokensFieldLabel(LlmWireCompat.MaxTokensField field) {
-            return switch (field == null ? LlmWireCompat.MaxTokensField.MAX_TOKENS : field) {
-                case MAX_TOKENS -> llm("option.max_tokens_field.max_tokens");
-                case MAX_COMPLETION_TOKENS -> llm("option.max_tokens_field.max_completion_tokens");
-            };
-        }
-
-        private UiText balanceWireLabel(LlmBalanceSpec.BalanceWire wire) {
-            return switch (wire == null ? LlmBalanceSpec.BalanceWire.NONE : wire) {
-                case NONE -> llm("option.balance_wire.none");
-                case DEEPSEEK -> llm("option.balance_wire.deepseek");
-                case MOONSHOT -> llm("option.balance_wire.moonshot");
-                case OPENAI_BILLING -> llm("option.balance_wire.openai_billing");
-            };
         }
 
         private UiText providerOptionLabel(String providerId) {
@@ -733,12 +645,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             if (!catalog.applicable()) {
                 return EditorPlan.rejected(catalog.failure());
             }
-            // Only the override is validated: an inherited spec is valid by construction, and the
-            // stored document keeps the path as it was written, so a half-typed path cannot land.
-            LlmBalanceSpec balance = balancePlan(editor, providerId);
-            if (balance != null && !LlmBalanceSpec.isValidPath(balance.path())) {
-                return EditorPlan.rejected(llm("validation.balance_path"));
-            }
             return EditorPlan.applied(new WeavingModelEntry(
                     editor.entryId() == null ? nextModelId() : editor.entryId(),
                     displayName,
@@ -746,19 +652,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     baseUrl,
                     catalog.specs(),
                     editor.activeModelId()
-            ), trimmed(editor.apiKey()), reasoningPlan(editor, providerId), wireCompatPlan(editor, providerId),
-                    balance);
-        }
-
-        /**
-         * Where the form says the balance is read from, or {@code null} when the entry should inherit
-         * its provider profile: an untouched form never writes an override that restates the profile.
-         */
-        private LlmBalanceSpec balancePlan(ModelEditorBuffer editor, String providerId) {
-            LlmBalanceSpec spec = editor.balanceSpec();
-            LlmBuiltinProviders.Provider profile = LlmBuiltinProviders.find(providerId);
-            LlmBalanceSpec inherited = profile == null ? LlmBalanceSpec.NONE : profile.balance();
-            return spec.equals(inherited) ? null : spec;
+            ), trimmed(editor.apiKey()), reasoningPlan(editor, providerId));
         }
 
         /**
@@ -777,17 +671,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         }
 
         /**
-         * The compatibility the form describes, or {@code null} when the entry should inherit it: an
-         * untouched form never writes an override that just restates the provider's defaults.
-         */
-        private LlmWireCompat wireCompatPlan(ModelEditorBuffer editor, String providerId) {
-            LlmWireCompat compat = editor.wireCompat();
-            LlmBuiltinProviders.Provider profile = LlmBuiltinProviders.find(providerId);
-            LlmWireCompat inherited = profile == null ? LlmWireCompat.DEFAULT : profile.wireCompat();
-            return compat.equals(inherited) ? null : compat;
-        }
-
-        /**
          * Writes a plan into the draft and closes the form. The only place an editor buffer becomes
          * draft state, so the two save paths cannot apply it differently.
          */
@@ -797,6 +680,9 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             boolean replaced = false;
             for (int index = 0; index < next.size(); index++) {
                 if (next.get(index).id().equals(entry.id())) {
+                    if (!next.get(index).providerId().equals(entry.providerId())) {
+                        retiredCompatibilityIds.add(entry.id());
+                    }
                     next.set(index, entry);
                     replaced = true;
                     break;
@@ -813,8 +699,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             // Null means "inherit the shipped profile", which is a write too: it clears any earlier
             // override instead of leaving a stale ladder behind.
             pendingReasoning.put(entry.id(), plan.reasoning());
-            pendingWireCompat.put(entry.id(), plan.wireCompat());
-            pendingBalance.put(entry.id(), plan.balance());
             // A closed form has no catalog to pick from, so any window on it ends with the form.
             modelEditor = null;
             modelPicker = null;
@@ -993,13 +877,13 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             }
 
             @Override
-            public boolean fetching() {
-                return catalogFetching;
+            public boolean canFetchModels() {
+                return moduleService != null && !catalogFetching;
             }
 
             @Override
             public void fetchModels() {
-                if (catalogFetching) {
+                if (!canFetchModels()) {
                     return;
                 }
                 catalogFetching = true;
@@ -1240,8 +1124,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     || !pendingApiKeys.isEmpty()
                     || !retiredApiKeyIds.isEmpty()
                     || !pendingReasoning.isEmpty()
-                    || !pendingWireCompat.isEmpty()
-                    || !pendingBalance.isEmpty();
+                    || !retiredCompatibilityIds.isEmpty();
         }
 
         @Override
@@ -1322,12 +1205,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 commitEditor(pendingPlan);
             }
             // Read after the commit: a provider the form just added is part of this save.
-            boolean cloudSettingsChanged = models.dirty()
-                    || activeModelId.dirty()
-                    || !pendingApiKeys.isEmpty()
-                    || !retiredApiKeyIds.isEmpty()
-                    || !pendingReasoning.isEmpty()
-                    || !pendingWireCompat.isEmpty();
+            boolean cloudSettingsChanged = cloudSettingsDirty();
             // Only a staged position is written. A save that never touched the button must not rewrite the
             // key from whatever this page happened to read first, which is what turned a stale page into a
             // stale file. The value is read before the transaction writes, so this is the change about to be
@@ -1357,17 +1235,11 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 transaction.write(() -> config.getLlmReasoningProfile(entryId),
                         value -> config.setLlmReasoningProfile(entryId, value), profile);
             }
-            for (Map.Entry<String, LlmWireCompat> pending : pendingWireCompat.entrySet()) {
-                String entryId = pending.getKey();
-                LlmWireCompat compat = pending.getValue();
+            for (String entryId : retiredCompatibilityIds) {
                 transaction.write(() -> config.getLlmWireCompat(entryId),
-                        value -> config.setLlmWireCompat(entryId, value), compat);
-            }
-            for (Map.Entry<String, LlmBalanceSpec> pending : pendingBalance.entrySet()) {
-                String entryId = pending.getKey();
-                LlmBalanceSpec spec = pending.getValue();
+                        value -> config.setLlmWireCompat(entryId, value), null);
                 transaction.write(() -> config.getLlmBalanceSpec(entryId),
-                        value -> config.setLlmBalanceSpec(entryId, value), spec);
+                        value -> config.setLlmBalanceSpec(entryId, value), null);
             }
             transaction.commit(config::save);
             // Accepted only after persistence succeeded: a failed save keeps the staged position so the
@@ -1376,12 +1248,13 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             pendingApiKeys.clear();
             retiredApiKeyIds.clear();
             pendingReasoning.clear();
-            pendingWireCompat.clear();
-            pendingBalance.clear();
-            if (!enabled.get()) {
-                moduleService.unload();
-            } else if (cloudSettingsChanged || embeddingPositionChanged) {
-                restartRunningRemoteRuntime();
+            retiredCompatibilityIds.clear();
+            if (moduleService != null) {
+                if (!enabled.get()) {
+                    moduleService.unload();
+                } else if (cloudSettingsChanged || embeddingPositionChanged) {
+                    restartRunningRemoteRuntime();
+                }
             }
             // The restart above is this page's own doing, so the save reports no pending one to the host.
             return SettingsSaveResult.success(llm("message.saved"), true, false, false);
@@ -1396,8 +1269,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             pendingApiKeys.clear();
             retiredApiKeyIds.clear();
             pendingReasoning.clear();
-            pendingWireCompat.clear();
-            pendingBalance.clear();
+            retiredCompatibilityIds.clear();
             modelEditor = null;
             modelPicker = null;
             catalogFetching = false;
@@ -1681,30 +1553,24 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
          * @param entry   the provider the form would produce, {@code null} when it cannot be applied
          * @param apiKey  credential typed into the form, empty when none was typed
          * @param reasoning the ladder to store, {@code null} when the entry inherits the profile
-         * @param wireCompat the compatibility to store, {@code null} when the entry inherits it
-         * @param balance where this entry's balance is read from, {@code null} when the entry inherits it
          * @param failure why the form cannot be applied, {@code null} when it can
          */
         private record EditorPlan(
                 WeavingModelEntry entry,
                 String apiKey,
                 LlmReasoningProfile reasoning,
-                LlmWireCompat wireCompat,
-                LlmBalanceSpec balance,
                 UiText failure
         ) {
             private static EditorPlan applied(
                     WeavingModelEntry entry,
                     String apiKey,
-                    LlmReasoningProfile reasoning,
-                    LlmWireCompat wireCompat,
-                    LlmBalanceSpec balance
+                    LlmReasoningProfile reasoning
             ) {
-                return new EditorPlan(entry, apiKey == null ? "" : apiKey, reasoning, wireCompat, balance, null);
+                return new EditorPlan(entry, apiKey == null ? "" : apiKey, reasoning, null);
             }
 
             private static EditorPlan rejected(UiText failure) {
-                return new EditorPlan(null, "", null, null, null, failure);
+                return new EditorPlan(null, "", null, failure);
             }
 
             private boolean applicable() {
@@ -1796,21 +1662,12 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         private int windowChoice;
         /** The typed window while {@link #windowChoice} is custom; never the source of truth by itself. */
         private String customWindowText;
-        /** Reasoning ladder as the form shows it; {@link LlmReasoningWire#NONE} means no control. */
-        private LlmReasoningWire reasoningWire;
-        private boolean reasoningIncludesNoThinking;
+        private LlmReasoningProfile baseReasoning;
         private String reasoningLevels;
-        private int reasoningDefaultTier;
-        /** Optional request fields as the form shows them. */
-        private boolean includeStreamUsage;
-        private LlmWireCompat.MaxTokensField maxTokensField;
-        /** Where this entry's balance is read from, as the form shows it. */
-        private LlmBalanceSpec.BalanceWire balanceWire;
-        private String balancePath;
 
         private ModelEditorBuffer(String entryId, EditorMode mode, String providerId, String displayName,
                                   String baseUrl, List<WeavingModelSpec> models, String activeModelId, String apiKey,
-                                  LlmReasoningProfile reasoning, LlmWireCompat wireCompat, LlmBalanceSpec balance) {
+                                  LlmReasoningProfile reasoning) {
             this.entryId = entryId;
             this.mode = mode == null ? EditorMode.BUILTIN : mode;
             this.providerId = providerId;
@@ -1821,8 +1678,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             this.apiKey = apiKey;
             syncWindowChoice();
             applyReasoning(reasoning);
-            applyWireCompat(wireCompat);
-            applyBalance(balance);
         }
 
         private static List<CatalogRowBuffer> catalogRowsOf(List<WeavingModelSpec> models) {
@@ -1867,6 +1722,8 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             if (next == EditorMode.BUILTIN) {
                 LlmBuiltinProviders.Provider provider = LlmBuiltinProviders.find(providerId);
                 applyProvider(provider == null ? LlmBuiltinProviders.defaultProvider() : provider);
+            } else if (entryId == null) {
+                applyReasoning(LlmReasoningProfile.NONE);
             }
         }
 
@@ -1893,34 +1750,13 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             this.activeModelId = provider.defaultModelId();
             syncWindowChoice();
             applyReasoning(provider.reasoning());
-            applyWireCompat(provider.wireCompat());
-            applyBalance(provider.balance());
         }
 
         // --- reasoning ladder -------------------------------------------------------------------
 
         private void applyReasoning(LlmReasoningProfile reasoning) {
-            LlmReasoningProfile effective = reasoning == null ? LlmReasoningProfile.NONE : reasoning;
-            this.reasoningWire = effective.wire();
-            this.reasoningIncludesNoThinking = effective.includesNoThinking();
-            this.reasoningLevels = String.join(", ", effective.levels());
-            this.reasoningDefaultTier = effective.defaultTier();
-        }
-
-        private LlmReasoningWire reasoningWire() {
-            return reasoningWire;
-        }
-
-        private void setReasoningWire(LlmReasoningWire wire) {
-            this.reasoningWire = wire == null ? LlmReasoningWire.NONE : wire;
-        }
-
-        private boolean reasoningIncludesNoThinking() {
-            return reasoningIncludesNoThinking;
-        }
-
-        private void setReasoningIncludesNoThinking(boolean includesNoThinking) {
-            this.reasoningIncludesNoThinking = includesNoThinking;
+            baseReasoning = reasoning;
+            reasoningLevels = String.join(", ", reasoning.levels());
         }
 
         private String reasoningLevels() {
@@ -1931,87 +1767,20 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             this.reasoningLevels = levels;
         }
 
-        private boolean reasoningHasControl() {
-            return reasoningWire != LlmReasoningWire.NONE;
-        }
-
-        /** The ladder the form currently describes, in the shape the configuration stores. */
         private LlmReasoningProfile reasoningProfile() {
-            if (!reasoningHasControl()) {
+            List<String> levels = Arrays.stream(trimmed(reasoningLevels).split("[,，]"))
+                    .map(String::trim)
+                    .filter(level -> !level.isEmpty())
+                    .toList();
+            if (levels.equals(baseReasoning.levels())) {
+                return baseReasoning;
+            }
+            if (levels.isEmpty()) {
                 return LlmReasoningProfile.NONE;
             }
-            List<String> levels = new ArrayList<>();
-            for (String level : reasoningLevels == null ? new String[0] : reasoningLevels.split(",")) {
-                String trimmedLevel = trimmed(level);
-                if (!trimmedLevel.isEmpty()) {
-                    levels.add(trimmedLevel);
-                }
-            }
-            return new LlmReasoningProfile(reasoningWire, reasoningIncludesNoThinking, levels, reasoningDefaultTier);
-        }
-
-        // --- wire compatibility -----------------------------------------------------------------
-
-        private void applyWireCompat(LlmWireCompat compat) {
-            LlmWireCompat effective = compat == null ? LlmWireCompat.DEFAULT : compat;
-            this.includeStreamUsage = effective.includeStreamUsage();
-            this.maxTokensField = effective.maxTokensField();
-        }
-
-        private boolean includeStreamUsage() {
-            return includeStreamUsage;
-        }
-
-        private void setIncludeStreamUsage(boolean includeStreamUsage) {
-            this.includeStreamUsage = includeStreamUsage;
-        }
-
-        private LlmWireCompat.MaxTokensField maxTokensField() {
-            return maxTokensField;
-        }
-
-        private void setMaxTokensField(LlmWireCompat.MaxTokensField maxTokensField) {
-            this.maxTokensField = maxTokensField == null
-                    ? LlmWireCompat.MaxTokensField.MAX_TOKENS
-                    : maxTokensField;
-        }
-
-        private LlmWireCompat wireCompat() {
-            return new LlmWireCompat(includeStreamUsage, maxTokensField);
-        }
-
-        // --- balance endpoint -------------------------------------------------------------------
-
-        private void applyBalance(LlmBalanceSpec balance) {
-            LlmBalanceSpec effective = balance == null ? LlmBalanceSpec.NONE : balance;
-            this.balanceWire = effective.wire();
-            this.balancePath = effective.path();
-        }
-
-        private LlmBalanceSpec.BalanceWire balanceWire() {
-            return balanceWire;
-        }
-
-        private void setBalanceWire(LlmBalanceSpec.BalanceWire balanceWire) {
-            this.balanceWire = balanceWire == null ? LlmBalanceSpec.BalanceWire.NONE : balanceWire;
-        }
-
-        private String balancePath() {
-            return balancePath;
-        }
-
-        private void setBalancePath(String balancePath) {
-            this.balancePath = balancePath;
-        }
-
-        /** Whether a shape is selected at all; the path row is meaningless without one. */
-        private boolean balanceHasQuery() {
-            return balanceWire != LlmBalanceSpec.BalanceWire.NONE;
-        }
-
-        /** The endpoint the form describes, in the shape the configuration stores. */
-        private LlmBalanceSpec balanceSpec() {
-            return new LlmBalanceSpec(balanceWire, balanceHasQuery() ? balancePath : "");
+            LlmReasoningWire wire = baseReasoning.wire() == LlmReasoningWire.NONE
+                    ? LlmReasoningWire.OPENAI_EFFORT : baseReasoning.wire();
+            return new LlmReasoningProfile(wire, baseReasoning.includesNoThinking(), levels, baseReasoning.defaultTier());
         }
 
         private String providerId() {

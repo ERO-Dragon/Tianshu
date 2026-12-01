@@ -1,0 +1,276 @@
+{
+  "startedAt": "2026-11-30T16:13:02.532080300Z",
+  "selfCheckHeld": false,
+  "accepted": false,
+  "cases": [
+    {
+      "id": "W-RAG-14",
+      "title": "an entry survives a restart and a damaged file does not take the library with it",
+      "status": "PASS",
+      "detail": "wrote entry restart-entry under uid labacc.restart (phase=write); quit the client and run again with phase=check"
+    }
+  ],
+  "uncovered": [
+    {
+      "area": "concurrency quota (BUSY)",
+      "reason": "the per-caller limit lives in the tool channel; a direct call never passes through it",
+      "coveredBy": "ConnectionToolChannelTest / ServerToolDispatchTest"
+    },
+    {
+      "area": "cancellation (CANCELLED)",
+      "reason": "cancelling a call is a channel operation; there is no channel between two local calls",
+      "coveredBy": "ConnectionToolChannelTest / ServerToolDispatchTest"
+    },
+    {
+      "area": "envelope expiry (EXPIRED)",
+      "reason": "needs a running ProtocolRuntime with an envelope queued past its deadline",
+      "coveredBy": "ProtocolDeadlineAndDepthTest"
+    },
+    {
+      "area": "body slot handover",
+      "reason": "needs a live body in a loaded world plus a blocked step",
+      "coveredBy": "BodyOperationsTest / BodyFollowToolTest"
+    },
+    {
+      "area": "speech capture: microphone, audio pipeline, device switching, TTS playback",
+      "reason": "an ear judges these and a headless bench has no capture device; the dialogue cases drive repair and arbitration through Intake's injected turn, which is not the capture path",
+      "coveredBy": "Tianshu-intake/tianshu-intake/doc/听澜验收.md cases ASR-1..ASR-6; the echo module's own acceptance"
+    }
+  ],
+  "covered": [
+    {
+      "area": "weaving: protocol, RAG and services",
+      "cases": [
+        "W-ENV-01",
+        "W-ENV-02",
+        "W-ENV-03",
+        "W-REQ-01",
+        "W-REQ-02",
+        "W-REQ-03",
+        "W-REQ-04",
+        "W-REQ-05",
+        "W-REQ-06",
+        "W-REQ-07",
+        "W-REQ-08",
+        "W-REQ-09",
+        "W-REQ-10",
+        "W-REQ-11",
+        "W-REQ-12",
+        "W-REQ-13",
+        "W-RAG-01",
+        "W-RAG-02",
+        "W-RAG-03",
+        "W-RAG-04",
+        "W-RAG-05",
+        "W-RAG-06",
+        "W-RAG-07",
+        "W-RAG-08",
+        "W-RAG-09",
+        "W-RAG-10",
+        "W-RAG-11",
+        "W-RAG-12",
+        "W-RAG-13",
+        "W-RAG-14",
+        "W-RAG-15",
+        "W-RAG-16",
+        "W-PRI-01",
+        "W-PRI-02",
+        "W-PRI-03",
+        "W-PRI-04",
+        "W-PRI-05",
+        "W-PRI-06",
+        "W-SVC-01",
+        "W-SVC-02",
+        "W-SVC-03",
+        "W-SVC-04",
+        "W-SVC-05",
+        "W-SVC-06",
+        "W-SVC-07",
+        "W-SVC-08",
+        "W-LIFE-01",
+        "W-LIFE-02",
+        "W-LIFE-03",
+        "W-LIFE-04",
+        "W-LIFE-05",
+        "W-LIFE-06",
+        "W-LIFE-07",
+        "W-LIFE-08"
+      ]
+    },
+    {
+      "area": "tool registry and invocation",
+      "cases": [
+        "ACC-EXP-1",
+        "ACC-EXP-2",
+        "ACC-EXP-3",
+        "ACC-EXP-8",
+        "ACC-EXP-9"
+      ]
+    },
+    {
+      "area": "tool argument contract",
+      "cases": [
+        "ACC-ARG-1",
+        "ACC-ARG-2",
+        "ACC-ARG-3"
+      ]
+    },
+    {
+      "area": "capability table",
+      "cases": [
+        "ACC-CAT-1",
+        "ACC-CAT-2",
+        "ACC-CAT-3",
+        "ACC-CAT-4",
+        "ACC-CAP-1",
+        "ACC-CAP-2",
+        "ACC-CAP-3",
+        "ACC-CAP-4",
+        "ACC-CAP-5",
+        "ACC-ALL-1",
+        "ACC-ACT-5",
+        "ACC-EXP-4",
+        "ACC-EXP-5",
+        "ACC-EXP-6",
+        "ACC-EXP-7",
+        "ACC-EXP-10"
+      ]
+    },
+    {
+      "area": "agent facade",
+      "cases": [
+        "ACC-AGT-1",
+        "ACC-AGT-2",
+        "ACC-AGT-3",
+        "ACC-AGT-4"
+      ]
+    },
+    {
+      "area": "settings session",
+      "cases": [
+        "ACC-SET-1"
+      ]
+    },
+    {
+      "area": "body tools",
+      "cases": [
+        "ACC-BDY-1",
+        "ACC-BDY-2",
+        "ACC-BDY-3",
+        "ACC-BDY-4",
+        "ACC-BDY-7",
+        "ACC-BDY-8",
+        "ACC-XEN-1",
+        "ACC-XEN-2",
+        "ACC-XEN-4",
+        "ACC-INS-1",
+        "ACC-ENT-1",
+        "ACC-ENT-2",
+        "ACC-ENT-3",
+        "ACC-ENT-4"
+      ]
+    },
+    {
+      "area": "world queries",
+      "cases": [
+        "ACC-QRY-1",
+        "ACC-INS-2",
+        "ACC-INS-3",
+        "ACC-LOC-1"
+      ]
+    },
+    {
+      "area": "module execution lane",
+      "cases": [
+        "ACC-PRT-1"
+      ]
+    },
+    {
+      "area": "module host",
+      "cases": [
+        "ACC-HOST-1"
+      ]
+    },
+    {
+      "area": "protocol centre",
+      "cases": [
+        "ACC-PRO-1",
+        "ACC-PRO-2",
+        "ACC-PRO-3"
+      ]
+    },
+    {
+      "area": "server actions (cheat tier)",
+      "cases": [
+        "ACC-ACT-1",
+        "ACC-ACT-2",
+        "ACC-ACT-3",
+        "ACC-ACT-4"
+      ]
+    },
+    {
+      "area": "container reading, hand-overs and placement lines",
+      "cases": [
+        "ACC-CNR-1",
+        "ACC-GIV-1",
+        "ACC-PLC-1"
+      ]
+    },
+    {
+      "area": "live tool examples",
+      "cases": [
+        "ACC-USE-1"
+      ]
+    },
+    {
+      "area": "model download verification",
+      "cases": [
+        "ACC-MDL-1",
+        "ACC-MDL-2"
+      ]
+    },
+    {
+      "area": "game context (needs a world)",
+      "cases": [
+        "ACC-GAME-1",
+        "ACC-GAME-2"
+      ]
+    },
+    {
+      "area": "diagnostics",
+      "cases": [
+        "ACC-DIAG-1",
+        "ACC-DIAG-2",
+        "ACC-DIAG-3",
+        "ACC-DIAG-4"
+      ]
+    },
+    {
+      "area": "dialogue repair and arbitration (through Intake's injected turn)",
+      "cases": [
+        "ACC-IR-1",
+        "ACC-IR-2",
+        "ACC-IR-3",
+        "ACC-IR-4",
+        "ACC-IR-5",
+        "ACC-DLG-1",
+        "ACC-DLG-2",
+        "ACC-DLG-3",
+        "ACC-DLG-4",
+        "ACC-DLG-5",
+        "ACC-DLG-6"
+      ]
+    },
+    {
+      "area": "PRESENCE",
+      "cases": [
+        "ACC-PRS-1",
+        "ACC-PRS-2",
+        "ACC-PRS-3",
+        "ACC-PRS-4",
+        "ACC-PRS-5",
+        "ACC-PRS-6"
+      ]
+    }
+  ]
+}

@@ -273,22 +273,43 @@ final class LlmProviderEditorPanelTest {
     }
 
     @Test
-    void theEditorWritesTheWireCompatibilityOfACustomEndpoint() throws Exception {
-        try (Harness harness = new Harness(gameDirectory, access -> access.seedProviders(List.of(
-                new WeavingModelEntry("alpha", "alpha", "deepseek", "https://relay.example.test/v1",
-                        List.of(new WeavingModelSpec("model-alpha", "model-alpha", 102_400)), "model-alpha"))))) {
-            harness.runProviderAction(0, "llm.provider.edit");
-            harness.setEditorSelect("llm.editor.stream_usage", Boolean.FALSE);
-            harness.setEditorSelect("llm.editor.max_tokens_field",
-                    LlmWireCompat.MaxTokensField.MAX_COMPLETION_TOKENS);
+    void editingKeepsStoredEndpointCompatibilityAndBalance() throws Exception {
+        try (Harness harness = new Harness(gameDirectory)) {
+            String id = harness.firstProvider().id();
+            LlmWireCompat compat = new LlmWireCompat(false, LlmWireCompat.MaxTokensField.MAX_COMPLETION_TOKENS);
+            LlmBalanceSpec balance = new LlmBalanceSpec(LlmBalanceSpec.BalanceWire.MOONSHOT, "/balance");
+            harness.access().setLlmWireCompat(id, compat);
+            harness.access().setLlmBalanceSpec(id, balance);
+            harness.runProviderAction("llm.provider.edit");
+            harness.typeEditorText("llm.editor.api_key", TYPED_KEY);
+            assertTrue(harness.session().save().success());
+            assertEquals(compat, harness.access().getLlmWireCompat(id));
+            assertEquals(balance, harness.access().getLlmBalanceSpec(id));
+        }
+    }
 
-            SettingsSaveResult saved = harness.session().save();
-            assertTrue(saved.success(), () -> "the page save failed: " + saved.message().value());
+    @Test
+    void newCustomProviderUsesOnlyItsTypedLevels() throws Exception {
+        try (Harness harness = new Harness(gameDirectory)) {
+            harness.footerAction("llm.providers.add.button").action().run();
+            SettingsTemplateModel.SelectEntry<?> mode = (SettingsTemplateModel.SelectEntry<?>) harness.editor()
+                    .options().stream().filter(option -> option.id().equals("llm.editor.mode")).findFirst().orElseThrow();
+            harness.setEditorSelect(mode.id(), mode.values().get(1));
+            harness.typeEditorText("llm.editor.base_url", "https://relay.example.test/v1");
+            harness.typeEditorText("llm.editor.reasoning_levels", "low， high");
+            harness.runEditorAction("llm.editor.save");
+            harness.runProviderAction(1, "llm.provider.edit");
+            assertTrue(harness.session().save().success());
+            String id = harness.access().getLlmModels().get(1).id();
+            assertEquals(new LlmReasoningProfile(LlmReasoningWire.OPENAI_EFFORT, false, List.of("low", "high"), 0),
+                    harness.access().getLlmReasoningProfile(id));
+            assertNull(harness.access().getLlmBalanceSpec(id));
+            assertNull(harness.access().getLlmWireCompat(id));
 
-            LlmWireCompat stored = harness.access().getLlmWireCompat("alpha");
-            assertNotNull(stored, "a value that differs from the provider default is stored on the entry");
-            assertFalse(stored.includeStreamUsage());
-            assertEquals(LlmWireCompat.MaxTokensField.MAX_COMPLETION_TOKENS, stored.maxTokensField());
+            harness.runProviderAction(1, "llm.provider.edit");
+            harness.typeEditorText("llm.editor.reasoning_levels", "");
+            assertTrue(harness.session().save().success());
+            assertNull(harness.access().getLlmReasoningProfile(id));
         }
     }
 
@@ -312,7 +333,6 @@ final class LlmProviderEditorPanelTest {
                         List.of(new WeavingModelSpec("model-alpha", "model-alpha", 102_400)), "model-alpha"))))) {
             harness.runProviderAction(0, "llm.provider.edit");
             harness.setEditorSelect("llm.editor.context_window", Integer.valueOf(204_800));
-            harness.setEditorSelect("llm.editor.reasoning_wire", LlmReasoningWire.OPENAI_EFFORT);
             harness.typeEditorText("llm.editor.reasoning_levels", "minimal, standard, deep");
 
             SettingsSaveResult saved = harness.session().save();
@@ -324,7 +344,8 @@ final class LlmProviderEditorPanelTest {
 
             LlmReasoningProfile ladder = harness.access().getLlmReasoningProfile("alpha");
             assertNotNull(ladder, "a ladder that differs from the shipped profile is stored on the entry");
-            assertEquals(LlmReasoningWire.OPENAI_EFFORT, ladder.wire());
+            assertEquals(LlmReasoningWire.DEEPSEEK_THINKING, ladder.wire());
+            assertTrue(ladder.includesNoThinking());
             assertEquals(List.of("minimal", "standard", "deep"), ladder.levels());
         }
     }
@@ -352,14 +373,9 @@ final class LlmProviderEditorPanelTest {
                     .map(SettingsTemplateModel.OptionEntry::id)
                     .toList();
             assertEquals(List.of("llm.editor.mode", "llm.editor.provider", "llm.editor.name",
-                            "llm.editor.base_url", "llm.editor.context_window",
-                            "llm.editor.context_window_custom",
-                            "llm.editor.reasoning_wire", "llm.editor.reasoning_no_thinking",
-                            "llm.editor.reasoning_levels", "llm.editor.stream_usage",
-                            "llm.editor.max_tokens_field", "llm.editor.balance_wire",
-                            "llm.editor.balance_path", "llm.editor.api_key"), optionIds,
-                    "the editor holds the endpoint form, the model's own capacity, ladder, wire compatibility "
-                            + "and the balance endpoint: " + optionIds);
+                            "llm.editor.base_url", "llm.editor.api_key", "llm.editor.context_window",
+                            "llm.editor.context_window_custom", "llm.editor.reasoning_levels"), optionIds,
+                    "the editor exposes the connection, model capacity and reasoning levels: " + optionIds);
 
             List<String> actionIds = harness.editor().actions().stream()
                     .map(SettingsTemplateModel.ActionEntry::id)
@@ -1030,6 +1046,7 @@ final class LlmProviderEditorPanelTest {
             assertNotNull(editor, "no editor section to type into");
             for (SettingsTemplateModel.OptionEntry option : editor.options()) {
                 if (option.id().equals(optionId) && option instanceof SettingsTemplateModel.TextEntry text) {
+                    assertTrue(text.visible().getAsBoolean(), () -> optionId + " is hidden");
                     text.setter().accept(value);
                     return;
                 }
@@ -1043,6 +1060,7 @@ final class LlmProviderEditorPanelTest {
             assertNotNull(editor, "no editor section to select in");
             for (SettingsTemplateModel.OptionEntry option : editor.options()) {
                 if (option.id().equals(optionId) && option instanceof SettingsTemplateModel.SelectEntry<?> select) {
+                    assertTrue(select.visible().getAsBoolean(), () -> optionId + " is hidden");
                     ((SettingsTemplateModel.SelectEntry<Object>) select).setter().accept(value);
                     return;
                 }

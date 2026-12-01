@@ -701,7 +701,6 @@ public final class LlmModule implements TianshuManagedModule {
             }
             engineProvider.stop();
             embeddingRuntime.bind(null);
-            ragStorageService.shutdown();
             if (moduleService != null) {
                 moduleService.markStopped();
             }
@@ -712,6 +711,9 @@ public final class LlmModule implements TianshuManagedModule {
                 disableCapabilities();
             }
         }
+        // Flushing can serialize every dirty library and touch the filesystem. Keep it outside the
+        // lifecycle lock so a slow disk cannot hold up another lifecycle transition.
+        ragStorageService.shutdown();
         if (lifecycleActive) {
             lifecycleActive = false;
             publishModuleStatus(ModuleStatuses.lifecycleStopped(moduleId(), lifecycleStatusGeneration));

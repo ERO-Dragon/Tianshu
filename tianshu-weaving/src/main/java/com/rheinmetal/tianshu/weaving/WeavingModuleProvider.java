@@ -7,6 +7,7 @@ import com.rheinmetal.tianshu.client.host.DiagnosticChatNotice;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleAssemblyContext;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleProvider;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleRegistrar;
+import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleSettingsRegistrar;
 import com.rheinmetal.tianshu.weaving.settings.WeavingConfig;
 import com.rheinmetal.tianshu.weaving.settings.WeavingSettingsRegistrySource;
 
@@ -38,21 +39,34 @@ public final class WeavingModuleProvider implements TianshuModuleProvider {
                 "tianshu.chat.progress.llm.reply", List.of(List.of("input"), List.of("output"))));
         ports.diagnosticChat().register("STREAM_COMPLETED", new DiagnosticChatNotice(
                 "tianshu.chat.progress.llm.reply", List.of(List.of("input"), List.of("output"))));
-        WeavingConfig config = new WeavingConfig(
-                ports.configStores().forModule(LlmProtocolAdapter.MODULE_ID),
-                ports.configStores().moduleDirectory(),
-                ports.texts()::currentLanguage);
+        WeavingConfig config = config(ports);
 
         registrar.addModule(new LlmModuleInstaller(
                 context.env(),
                 config,
                 context.moduleRuntime(),
                 ports.modelLoadQueue()));
+    }
+
+    @Override
+    public void contributeSettings(TianshuModuleSettingsRegistrar registrar) {
+        if (context == null || !context.hasClientPorts()) {
+            return;
+        }
+        ClientPorts ports = context.clientPorts();
+        WeavingConfig config = config(ports);
         registrar.addSettings(new WeavingSettingsRegistrySource(
                 context.services(),
                 config,
                 ports.scheduler(),
                 ports.uiHost(),
                 ports.settingsLayers()));
+    }
+
+    private static WeavingConfig config(ClientPorts ports) {
+        return new WeavingConfig(
+                ports.configStores().forModule(LlmProtocolAdapter.MODULE_ID),
+                ports.configStores().moduleDirectory(),
+                ports.texts()::currentLanguage);
     }
 }

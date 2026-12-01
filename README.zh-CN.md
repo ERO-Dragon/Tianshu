@@ -38,4 +38,4 @@
 - BGE-M3 — BAAI，MIT
 - llama.cpp — MIT
 
-更多：[LLM 协议接口设计](tianshu-weaving/doc/LLM接口设计.md) · [黑盒测试记录](tianshu-weaving/doc/黑盒测试.md)
+更多：[LLM 协议接口设计](tianshu-weaving/doc/LLM接口设计.md) · [织言实机验收方案](tianshu-weaving/doc/织言实机验收方案.md)

@@ -50,8 +50,8 @@ public interface LlmModelPickerSession {
     /** Adds the typed id to the provider's catalog and checks it out. */
     void addCustomModel();
 
-    /** Whether a provider request is in flight; the fetch action is disabled while it is. */
-    boolean fetching();
+    /** Whether a provider service is available and ready for a catalog request. */
+    boolean canFetchModels();
 
     /**
      * Asks the provider for the models it serves.

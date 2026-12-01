@@ -19,13 +19,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CompletableFuture;
 
 public final class PersistentRagCacheManager implements RagCacheManager {
 
@@ -33,9 +33,6 @@ public final class PersistentRagCacheManager implements RagCacheManager {
     private static final float DEFAULT_THRESHOLD = 0.7f;
     private static final int CACHE_MAGIC = 0x54535247; // TSRG
     private static final int CACHE_VERSION = 3;
-    private static final int MAX_TEXT_BYTES = 1_048_576;
-    private static final int MAX_ENTRY_ID_BYTES = 4_096;
-    private static final int MAX_VECTOR_DIMENSION = 65_536;
     /** How many digest bytes the cache file name carries; 6 bytes is plenty for a per-install uid set. */
     private static final int DIGEST_HEX_BYTES = 6;
     private static final Duration FLUSH_DEBOUNCE = Duration.ofSeconds(1);
@@ -49,13 +46,14 @@ public final class PersistentRagCacheManager implements RagCacheManager {
     private final ConcurrentMap<String, VectorStore> stores = new ConcurrentHashMap<>();
     private final Set<String> dirtyUids = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean flushScheduled = new AtomicBoolean(false);
+    private final Object persistenceLock = new Object();
 
     public PersistentRagCacheManager(IGameEnvironment env, EmbeddingService embeddingService, Path cacheDirectory) {
         this(env, embeddingService, cacheDirectory, "default");
     }
 
     public PersistentRagCacheManager(IGameEnvironment env, EmbeddingService embeddingService, Path cacheDirectory, String namespace) {
-        this(env, embeddingService, cacheDirectory, namespace, Runnable::run);
+        this(env, embeddingService, cacheDirectory, namespace, Runnable::run, RagPersistenceScheduler.immediate());
     }
 
     public PersistentRagCacheManager(IGameEnvironment env, EmbeddingService embeddingService, Path cacheDirectory, String namespace, Executor ragSearchExecutor) {
@@ -77,15 +75,25 @@ public final class PersistentRagCacheManager implements RagCacheManager {
         if (isBlank(uid) || isBlank(entryId)) {
             return;
         }
+        if (RagEntryLimits.validationError(entryId, content, true) != null) {
+            env.warn("[RAG] Rejected an entry that exceeds the persistent cache format limits for uid: " + uid);
+            return;
+        }
         try {
-            VectorStore store = stores.computeIfAbsent(uid.trim(), VectorStore::new);
-            if (isSameContentWithoutVectorChange(store, entryId, content, vector)) {
+            VectorStore existingStore = stores.get(uid.trim());
+            if (existingStore != null && isSameContentWithoutVectorChange(existingStore, entryId, content, vector)) {
                 return;
             }
             float[] effectiveVector = normalizeVector(resolveVector(content, vector));
-            if (store.upsert(entryId, content, effectiveVector)) {
-                markDirty(uid);
-                env.info("[RAG] Upserted entry for uid: " + uid);
+            synchronized (persistenceLock) {
+                VectorStore store = stores.computeIfAbsent(uid.trim(), VectorStore::new);
+                if (isSameContentWithoutVectorChange(store, entryId, content, vector)) {
+                    return;
+                }
+                if (store.upsert(entryId, content, effectiveVector)) {
+                    markDirty(uid);
+                    env.info("[RAG] Upserted entry for uid: " + uid);
+                }
             }
         } catch (Exception e) {
             env.error("[RAG] Failed to upsert entry for uid: " + uid, e);
@@ -97,12 +105,18 @@ public final class PersistentRagCacheManager implements RagCacheManager {
         if (isBlank(uid) || isBlank(entryId)) {
             return;
         }
+        if (RagEntryLimits.validationError(entryId, content, updateContent) != null) {
+            env.warn("[RAG] Rejected an entry update that exceeds the persistent cache format limits for uid: " + uid);
+            return;
+        }
         try {
-            VectorStore store = stores.computeIfAbsent(uid.trim(), VectorStore::new);
             float[] effectiveVector = updateVector ? normalizeVector(resolveVector(content, vector)) : null;
-            if (store.patch(entryId, content, effectiveVector, updateContent, updateVector)) {
-                markDirty(uid);
-                env.info("[RAG] Patched entry for uid: " + uid);
+            synchronized (persistenceLock) {
+                VectorStore store = stores.computeIfAbsent(uid.trim(), VectorStore::new);
+                if (store.patch(entryId, content, effectiveVector, updateContent, updateVector)) {
+                    markDirty(uid);
+                    env.info("[RAG] Patched entry for uid: " + uid);
+                }
             }
         } catch (Exception e) {
             env.error("[RAG] Failed to patch entry for uid: " + uid, e);
@@ -114,11 +128,13 @@ public final class PersistentRagCacheManager implements RagCacheManager {
         if (isBlank(uid) || isBlank(entryId)) {
             return;
         }
-        loadStoreIfNeeded(uid);
-        VectorStore store = stores.get(uid.trim());
-        if (store != null && store.deleteEntry(entryId)) {
-            markDirty(uid);
-            env.info("[RAG] Deleted entry from uid: " + uid);
+        synchronized (persistenceLock) {
+            loadStoreIfNeeded(uid);
+            VectorStore store = stores.get(uid.trim());
+            if (store != null && store.deleteEntry(entryId)) {
+                markDirty(uid);
+                env.info("[RAG] Deleted entry from uid: " + uid);
+            }
         }
     }
 
@@ -128,10 +144,12 @@ public final class PersistentRagCacheManager implements RagCacheManager {
             return;
         }
         String cleanUid = uid.trim();
-        stores.remove(cleanUid);
-        dirtyUids.remove(cleanUid);
-        deleteStoreFile(cleanUid);
-        updateManifest(cleanUid, false);
+        synchronized (persistenceLock) {
+            stores.remove(cleanUid);
+            dirtyUids.remove(cleanUid);
+            deleteStoreFile(cleanUid);
+            updateManifest(cleanUid, false);
+        }
         env.info("[RAG] Cleared uid: " + cleanUid);
     }
 
@@ -208,22 +226,24 @@ public final class PersistentRagCacheManager implements RagCacheManager {
 
     @Override
     public void clear() {
-        stores.clear();
-        dirtyUids.clear();
-        try {
-            if (Files.exists(cacheDirectory)) {
-                try (var walk = Files.walk(cacheDirectory)) {
-                    walk.filter(Files::isRegularFile).forEach(path -> {
-                        try {
-                            Files.deleteIfExists(path);
-                        } catch (Exception ignored) {
-                        }
-                    });
+        synchronized (persistenceLock) {
+            stores.clear();
+            dirtyUids.clear();
+            try {
+                if (Files.exists(cacheDirectory)) {
+                    try (var walk = Files.walk(cacheDirectory)) {
+                        walk.filter(Files::isRegularFile).forEach(path -> {
+                            try {
+                                Files.deleteIfExists(path);
+                            } catch (Exception ignored) {
+                            }
+                        });
+                    }
                 }
+                env.info("[RAG] Cleared all caches and deleted files");
+            } catch (Exception e) {
+                env.error("[RAG] Failed to clear cache files", e);
             }
-            env.info("[RAG] Cleared all caches and deleted files");
-        } catch (Exception e) {
-            env.error("[RAG] Failed to clear cache files", e);
         }
     }
 
@@ -248,8 +268,10 @@ public final class PersistentRagCacheManager implements RagCacheManager {
 
     private void loadStoreIfNeeded(String uid) {
         String cleanUid = uid == null ? "" : uid.trim();
-        if (!cleanUid.isBlank() && !stores.containsKey(cleanUid) && existingVectorsFile(cleanUid) != null) {
-            loadStore(cleanUid);
+        synchronized (persistenceLock) {
+            if (!cleanUid.isBlank() && !stores.containsKey(cleanUid) && existingVectorsFile(cleanUid) != null) {
+                loadStore(cleanUid);
+            }
         }
     }
 
@@ -289,10 +311,10 @@ public final class PersistentRagCacheManager implements RagCacheManager {
                     rejected = true;
                 } else {
                     for (int entry = 0; entry < count; entry++) {
-                        String entryId = readString(dis, MAX_ENTRY_ID_BYTES, false);
-                        String content = readString(dis, MAX_TEXT_BYTES, true);
+                        String entryId = readString(dis, RagEntryLimits.MAX_ENTRY_ID_BYTES, false);
+                        String content = readString(dis, RagEntryLimits.MAX_TEXT_BYTES, true);
                         int vectorLength = dis.readInt();
-                        if (vectorLength < 0 || vectorLength > MAX_VECTOR_DIMENSION) {
+                        if (vectorLength < 0 || vectorLength > RagEntryLimits.MAX_VECTOR_DIMENSION) {
                             throw new IOException("Invalid vector dimension: " + vectorLength);
                         }
                         float[] vector = new float[vectorLength];
@@ -406,14 +428,16 @@ public final class PersistentRagCacheManager implements RagCacheManager {
     }
 
     private void flushDirtyUids() {
-        Set<String> snapshot = new LinkedHashSet<>(dirtyUids);
-        if (snapshot.isEmpty()) {
-            return;
-        }
-        dirtyUids.removeAll(snapshot);
-        for (String uid : snapshot) {
-            if (!saveStore(uid)) {
-                dirtyUids.add(uid);
+        synchronized (persistenceLock) {
+            Set<String> snapshot = new LinkedHashSet<>(dirtyUids);
+            if (snapshot.isEmpty()) {
+                return;
+            }
+            dirtyUids.removeAll(snapshot);
+            for (String uid : snapshot) {
+                if (!saveStore(uid)) {
+                    dirtyUids.add(uid);
+                }
             }
         }
     }
@@ -620,7 +644,7 @@ public final class PersistentRagCacheManager implements RagCacheManager {
     }
 
     private static boolean isUsableVector(float[] vector) {
-        if (vector == null || vector.length == 0 || vector.length > MAX_VECTOR_DIMENSION) {
+        if (vector == null || vector.length == 0 || vector.length > RagEntryLimits.MAX_VECTOR_DIMENSION) {
             return false;
         }
         for (float value : vector) {

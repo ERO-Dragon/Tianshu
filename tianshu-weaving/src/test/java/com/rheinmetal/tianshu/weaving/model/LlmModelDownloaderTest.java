@@ -36,7 +36,7 @@ class LlmModelDownloaderTest {
             HuggingFaceDownloader hfDownloader = new HuggingFaceDownloader(
                     env,
                     new ModelDownloadSourcePolicy(server.baseUrl(), server.baseUrl()),
-                    new ModelDownloadHttpClient(env, ModelDownloadTestServer::allowLoopback),
+                    new ModelDownloadHttpClient(env),
                     server::baseUrl
             );
             LlmModelInfo info = new LlmModelInfo();
@@ -97,16 +97,18 @@ class LlmModelDownloaderTest {
         HuggingFaceDownloader downloader = new HuggingFaceDownloader(
                 env,
                 new ModelDownloadSourcePolicy(deadA, deadB),
-                new ModelDownloadHttpClient(env, ModelDownloadTestServer::allowLoopback),
+                new ModelDownloadHttpClient(env),
                 () -> deadA
         );
         Path target = tempDir.resolve("dead/model.gguf");
 
-        assertThrows(Exception.class,
+        var failure = assertThrows(java.io.IOException.class,
                 () -> downloader.downloadSingleFile("org/model", "model.gguf", target, "main", 1));
 
-        assertTrue(env.warnings.stream().anyMatch(warning -> warning.contains("retrying via " + deadB)),
-                "the retry goes to the other host: " + env.warnings);
+        var attempts = failure.getSuppressed();
+        assertEquals(2, attempts.length);
+        assertTrue(attempts[0].getMessage().contains(deadA + "/"));
+        assertTrue(attempts[1].getMessage().contains(deadB + "/"));
         assertFalse(Files.exists(target));
     }
 
