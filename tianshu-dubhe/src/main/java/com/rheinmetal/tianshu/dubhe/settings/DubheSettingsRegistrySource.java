@@ -1,30 +1,25 @@
 package com.rheinmetal.tianshu.dubhe.settings;
 
-import com.rheinmetal.tianshu.dubhe.settings.DubheSettingsAccess;
 import com.rheinmetal.tianshu.client.api.settings.ModuleSettingsContext;
 import com.rheinmetal.tianshu.client.api.settings.ModuleSettingsPanel;
 import com.rheinmetal.tianshu.client.settings.model.ModuleSettingsCategory;
 import com.rheinmetal.tianshu.client.settings.registry.TianshuSettingsRegistry;
 import com.rheinmetal.tianshu.client.settings.registry.TianshuSettingsRegistrySource;
-import com.rheinmetal.tianshu.client.settings.session.MutableSettingsValue;
-import com.rheinmetal.tianshu.client.settings.session.SettingsSaveResult;
-import com.rheinmetal.tianshu.client.settings.session.SettingsSaveTransaction;
 import com.rheinmetal.tianshu.api.assembly.ClientKeyBindings;
 import com.rheinmetal.tianshu.api.assembly.ModuleRuntimeServices;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
 import com.rheinmetal.tianshu.dubhe.dialogue.activity.DubheActivityLog;
 import com.rheinmetal.tianshu.dubhe.shared.failure.DubheRetryEntry;
 import com.rheinmetal.tianshu.dubhe.shared.failure.DubheRetryService;
 import com.rheinmetal.tianshu.client.api.settings.SettingsListCard;
 import com.rheinmetal.tianshu.client.host.ClientUiHost;
 import com.rheinmetal.tianshu.dubhe.DubheModule;
-import com.rheinmetal.tianshu.core.runtime.RuntimeRefreshReason;
 
 import com.rheinmetal.tianshu.client.api.text.UiText;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 public final class DubheSettingsRegistrySource implements TianshuSettingsRegistrySource {
     private final ModuleRuntimeServices services;
@@ -65,27 +60,30 @@ public final class DubheSettingsRegistrySource implements TianshuSettingsRegistr
      * 玩家要往下滚很久才能看见失败；分成两栏，右栏切一下就到现在最该看的那一半。</p>
      */
     private void buildPanel(ModuleSettingsPanel panel, DubheSettingsSession session) {
-        panel.enable("dubhe.enabled", ax("enabled"), session.enabled)
+        panel.enable("dubhe.enabled", ax("enabled"), session.enabled())
                 .columns("dubhe.body", 0.62, 0.38, columns -> columns
                         .column(0, left -> buildSettingsColumn(left, session))
                         .column(1, this::buildSideColumn));
     }
 
     private void buildSettingsColumn(ModuleSettingsPanel panel, DubheSettingsSession session) {
-        panel.options("dubhe.identity", ax("section.identity"), session.enabled::get, options -> options
-                        .text("dubhe.identity.wake_word", ax("option.wake_word"), session.wakeWord, session.enabled::get))
-                .toggles("dubhe.reply", ax("section.reply"), session.enabled::get, toggles -> toggles
-                        .toggle("dubhe.reply.player_bubble", ax("option.player_bubble"), session.playerBubbleEnabled, session.enabled::get)
-                        .toggle("dubhe.reply.partner_bubble", ax("option.partner_bubble"), session.partnerBubbleEnabled, session.enabled::get)
-                        .toggle("dubhe.reply.chat", ax("option.reply_chat"), session.replyChatEnabled, session.enabled::get)
-                        .toggle("dubhe.reply.speech", ax("option.reply_speech"), session.replySpeechEnabled, session.enabled::get))
-                .toggles("dubhe.behavior", ax("section.behavior"), session.enabled::get, toggles -> toggles
-                        .toggle("dubhe.behavior.thinking", ax("option.chat_thinking"), session.chatThinkingEnabled, session.enabled::get)
-                        .toggle("dubhe.behavior.interrupt", ax("option.allow_interruption"), session.allowInterruption, session.enabled::get))
-                .toggles("dubhe.dialogue.input", ax("section.input"), session.enabled::get, toggles -> toggles
-                        .toggle("dubhe.dialogue.input.text", ax("option.text_input"), session.textInputEnabled, session.enabled::get))
-                .actions("dubhe.dialogue.input.key", ax("section.input_key"), session.enabled::get, actions -> actions
-                        .button("dubhe.dialogue.input.rebind", ax("action.rebind"), () -> rebind(KEY_TEXT_INPUT_KEY), session.enabled::get));
+        panel.options("dubhe.identity", ax("section.identity"), session.enabled()::get, options -> options
+                        .text("dubhe.identity.wake_word", ax("option.wake_word"), session.wakeWord(), session.enabled()::get))
+                .options("dubhe.autonomy", ax("section.autonomy"), session.enabled()::get, options -> options
+                        .select("dubhe.autonomy.tier", ax("option.autonomy"), AUTONOMY_TIERS, session.autonomy(),
+                                DubheSettingsRegistrySource::autonomyLabel, session.enabled()::get))
+                .toggles("dubhe.reply", ax("section.reply"), session.enabled()::get, toggles -> toggles
+                        .toggle("dubhe.reply.player_bubble", ax("option.player_bubble"), session.playerBubbleEnabled(), session.enabled()::get)
+                        .toggle("dubhe.reply.partner_bubble", ax("option.partner_bubble"), session.partnerBubbleEnabled(), session.enabled()::get)
+                        .toggle("dubhe.reply.chat", ax("option.reply_chat"), session.replyChatEnabled(), session.enabled()::get)
+                        .toggle("dubhe.reply.speech", ax("option.reply_speech"), session.replySpeechEnabled(), session.enabled()::get))
+                .toggles("dubhe.behavior", ax("section.behavior"), session.enabled()::get, toggles -> toggles
+                        .toggle("dubhe.behavior.thinking", ax("option.chat_thinking"), session.chatThinkingEnabled(), session.enabled()::get)
+                        .toggle("dubhe.behavior.interrupt", ax("option.allow_interruption"), session.allowInterruption(), session.enabled()::get))
+                .toggles("dubhe.dialogue.input", ax("section.input"), session.enabled()::get, toggles -> toggles
+                        .toggle("dubhe.dialogue.input.text", ax("option.text_input"), session.textInputEnabled(), session.enabled()::get))
+                .actions("dubhe.dialogue.input.key", ax("section.input_key"), session.enabled()::get, actions -> actions
+                        .button("dubhe.dialogue.input.rebind", ax("action.rebind"), () -> rebind(KEY_TEXT_INPUT_KEY), session.enabled()::get));
     }
 
     /** 右栏：日志，或者切过去看待办（单次记忆维护重试）。 */
@@ -207,78 +205,11 @@ public final class DubheSettingsRegistrySource implements TianshuSettingsRegistr
         return UiText.key("tianshu.gui.dubhe." + key, args);
     }
 
-    private static final class DubheSettingsSession implements com.rheinmetal.tianshu.client.settings.session.ModuleSettingsSession {
-        private final DubheSettingsAccess config;
-        private final ModuleRuntimeServices services;
-        private final MutableSettingsValue<Boolean> enabled;
-        private final MutableSettingsValue<String> wakeWord;
-        private final MutableSettingsValue<Boolean> playerBubbleEnabled;
-        private final MutableSettingsValue<Boolean> partnerBubbleEnabled;
-        private final MutableSettingsValue<Boolean> replyChatEnabled;
-        private final MutableSettingsValue<Boolean> replySpeechEnabled;
-        private final MutableSettingsValue<Boolean> chatThinkingEnabled;
-        private final MutableSettingsValue<Boolean> allowInterruption;
-        private final MutableSettingsValue<Boolean> textInputEnabled;
+    /** 三档由低到高；顺序就是玩家看到的顺序。 */
+    private static final List<ToolAutonomy> AUTONOMY_TIERS =
+            List.of(ToolAutonomy.READ_ONLY, ToolAutonomy.CONSERVATIVE, ToolAutonomy.FULL);
 
-        private DubheSettingsSession(DubheSettingsAccess config, ModuleRuntimeServices services) {
-            this.config = Objects.requireNonNull(config, "config");
-            this.services = Objects.requireNonNull(services, "services");
-            this.enabled = new MutableSettingsValue<>(config::assistantEnabled, config::setAxEnabled);
-            this.wakeWord = new MutableSettingsValue<>(config::wakeWord, config::setAxWakeWord);
-            this.playerBubbleEnabled = new MutableSettingsValue<>(config::playerBubbleEnabled, config::setPlayerBubbleEnabled);
-            this.partnerBubbleEnabled = new MutableSettingsValue<>(config::partnerBubbleEnabled, config::setPartnerBubbleEnabled);
-            this.replyChatEnabled = new MutableSettingsValue<>(config::replyChatEnabled, config::setReplyChatEnabled);
-            this.replySpeechEnabled = new MutableSettingsValue<>(config::isAxReplySpeechEnabled, config::setAxReplySpeechEnabled);
-            this.chatThinkingEnabled = new MutableSettingsValue<>(config::chatThinkingEnabled, config::setAxChatThinkingEnabled);
-            this.allowInterruption = new MutableSettingsValue<>(config::allowInterruption, config::setAxAllowInterruption);
-            this.textInputEnabled = new MutableSettingsValue<>(config::textInputEnabled, config::setAxTextInputEnabled);
-        }
-
-        @Override
-        public String moduleId() {
-            return DubheModule.MODULE_ID;
-        }
-
-        @Override
-        public boolean dirty() {
-            return enabled.dirty()
-                    || wakeWord.dirty()
-                    || playerBubbleEnabled.dirty()
-                    || partnerBubbleEnabled.dirty()
-                    || replyChatEnabled.dirty()
-                    || replySpeechEnabled.dirty()
-                    || chatThinkingEnabled.dirty()
-                    || allowInterruption.dirty()
-                    || textInputEnabled.dirty();
-        }
-
-        @Override
-        public SettingsSaveResult save() {
-            boolean changed = dirty();
-            if (!changed) {
-                return SettingsSaveResult.unchanged(ax("message.saved"));
-            }
-            boolean runtimeRegistrationChanged = enabled.dirty() || wakeWord.dirty() || textInputEnabled.dirty();
-            new SettingsSaveTransaction(enabled, wakeWord, playerBubbleEnabled, partnerBubbleEnabled, replyChatEnabled, replySpeechEnabled, chatThinkingEnabled, allowInterruption,
-                    textInputEnabled)
-                    .commit(config::save);
-            if (runtimeRegistrationChanged) {
-                services.requestRefresh(RuntimeRefreshReason.RESOURCE_CHANGED);
-            }
-            return SettingsSaveResult.success(ax("message.saved"), changed, false, false);
-        }
-
-        @Override
-        public void reset() {
-            enabled.reset();
-            wakeWord.reset();
-            playerBubbleEnabled.reset();
-            partnerBubbleEnabled.reset();
-            replyChatEnabled.reset();
-            replySpeechEnabled.reset();
-            chatThinkingEnabled.reset();
-            allowInterruption.reset();
-            textInputEnabled.reset();
-        }
+    private static UiText autonomyLabel(ToolAutonomy tier) {
+        return ax("autonomy." + tier.name().toLowerCase(java.util.Locale.ROOT));
     }
 }

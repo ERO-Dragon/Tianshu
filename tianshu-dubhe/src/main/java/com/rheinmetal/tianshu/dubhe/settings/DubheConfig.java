@@ -123,7 +123,22 @@ public final class DubheConfig implements DubheAssistantSettings, DubheSettingsA
     public void setAxAutonomy(ToolAutonomy autonomy) {
         ToolAutonomy effective = autonomy == null ? DEFAULT_AUTONOMY : autonomy;
         store.setString(KEY_AUTONOMY, effective.name());
+        // 选档就是玩家的表态（G53）：在这一档上不再另外问一次"要用吗"。
+        // 这条只对"玩家亲自改档"成立，而本方法是它唯一的写入路径。
+        autonomyConsent.confirm(effective);
     }
+
+    /**
+     * 三档的首次授权记录。
+     *
+     * <p>必须显式覆盖：接口默认返回 {@code null}（表示"这个实现不持久化，也就不拦"），而本模块有存档目录，
+     * 该拦的时候就得拦。曾经漏了这一行，导致 G53 的首次询问在生产里从未生效。</p>
+     */
+    @Override
+    public DubheAutonomyConsent autonomyConsent() {
+        return autonomyConsent;
+    }
+
     @Override
     public boolean textInputEnabled() {
         return store.getBoolean(KEY_TEXT_INPUT, DEFAULT_TEXT_INPUT);
