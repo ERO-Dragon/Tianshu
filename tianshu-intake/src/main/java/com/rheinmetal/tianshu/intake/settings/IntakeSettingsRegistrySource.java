@@ -133,11 +133,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         if (registry == null || context == null || services == null || config == null || audioBridge == null) {
             return;
         }
-        // The speech module owns this page: without it there is nothing to configure, so the page
-        // disappears instead of failing when the player opens settings.
-        if (services.findService(AsrModelService.class).isEmpty()) {
-            return;
-        }
         AsrSettingsDraft draft = new AsrSettingsDraft(
                 config, audioBridge, services, context, scheduler, uiHost, textProvider, audioDeviceCatalog,
                 defaultOwnerConfig, debugEnabled
@@ -152,6 +147,10 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
     }
 
     private void buildPanel(ModuleSettingsPanel panel, ModuleSettingsContext context, AsrSettingsDraft draft) {
+        if (!draft.runtimePage) {
+            buildSettingsColumn(panel, context, draft);
+            return;
+        }
         panel.columns("asr.layout", 0.42D, 0.58D, columns -> columns
                 .column(0, left -> buildSettingsColumn(left, context, draft))
                 .column(1, right -> buildLocalModelResourceColumn(right, context, draft)));
@@ -164,6 +163,9 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         // to choose, so the group disappears instead of showing a one-option control.
         if (draft.hasDefaultOwnerCandidates()) {
             panel.options("ia.default_owner", asr("section.default_owner"), draft::buildDefaultOwnerOptions);
+        }
+        if (!draft.runtimePage) {
+            return;
         }
         panel.compound("asr.preview", asr("section.preview"), null, actions -> actions
                         .button("asr.preview.start", asr("action.preview_start"), () -> draft.startPreview(context), () -> draft.enabled.get() && draft.canPreview())
@@ -215,6 +217,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         private final MutableSettingsValue<String> defaultOwner;
         private final IaDefaultOwnerConfig defaultOwnerConfig;
         private final BooleanSupplier debugEnabled;
+        private final boolean runtimePage;
         private final List<AsrModelInfo> catalog;
         private final AtomicBoolean previewRunning = new AtomicBoolean(false);
         private boolean previewCancelled;
@@ -244,7 +247,9 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             this.defaultOwnerConfig = defaultOwnerConfig;
             this.debugEnabled = debugEnabled == null ? () -> false : debugEnabled;
             this.catalog = AsrModelManager.getAllModels();
-            this.availabilitySnapshot = asrModelService().modelAvailability();
+            AsrModelService modelService = services.findService(AsrModelService.class).orElse(null);
+            this.runtimePage = modelService != null;
+            this.availabilitySnapshot = !runtimePage ? ModelAvailabilitySnapshot.empty() : modelService.modelAvailability();
             this.enabled = new MutableSettingsValue<>(config::isAsrEnabled, config::setAsrEnabled);
             this.selectedMic = new MutableSettingsValue<>(this::currentMicName, ignored -> {}, Objects::nonNull);
             this.selectedModelName = new MutableSettingsValue<>(this::currentModelName, ignored -> {}, Objects::nonNull);
@@ -254,10 +259,12 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             this.qualityDirection = new MutableSettingsValue<>(() -> SortDirection.DESC, ignored -> {}, Objects::nonNull);
             this.recommendationDirection = new MutableSettingsValue<>(() -> SortDirection.DESC, ignored -> {}, Objects::nonNull);
             this.defaultOwner = new MutableSettingsValue<>(this::effectiveDefaultOwner, ignored -> {}, Objects::nonNull);
-            asrModelService().refreshModelAvailabilityAsync(() -> runOnClient(() -> {
-                availabilitySnapshot = asrModelService().modelAvailability();
-                refreshSettingsScreen();
-            }));
+            if (runtimePage) {
+                modelService.refreshModelAvailabilityAsync(() -> runOnClient(() -> {
+                    availabilitySnapshot = modelService.modelAvailability();
+                    refreshSettingsScreen();
+                }));
+            }
         }
 
         private void buildMainOptions(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
@@ -430,6 +437,11 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         @Override
         public SettingsValidationResult validate() {
             AsrModelInfo selected = resolveModel(selectedModelName.get());
+            if (!runtimePage) {
+                return !selectedModelName.dirty() || selected != null || selectedModelName.get().isBlank()
+                        ? SettingsValidationResult.successful()
+                        : SettingsValidationResult.failure(asr("validation.invalid_model"));
+            }
             return validateModelSelection(
                     enabled.get(),
                     selectedModelName.get(),
@@ -448,9 +460,11 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                     .write(config::getCustomAsrName, config::setCustomAsrName, selectedModelName.get())
                     .commit(config::save);
             IntakeSettingsSnapshot after = IntakeSettingsSnapshot.from(config);
-            settingsApplier().apply(before, after);
+            if (runtimePage) {
+                settingsApplier().apply(before, after);
+            }
             saveDefaultOwner();
-            return SettingsSaveResult.success(asr("message.saved"), false, true);
+            return SettingsSaveResult.success(asr("message.saved"), false, runtimePage);
         }
 
         @Override
@@ -509,18 +523,12 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
 
         private String currentModelName() {
             String custom = config.getCustomAsrName();
-            if (custom != null && !custom.isBlank()) {
-                AsrModelInfo customModel = resolveModel(custom);
-                if (customModel != null && isDownloaded(customModel)) {
-                    return custom;
-                }
-            }
-            return "";
+            return custom == null ? "" : custom;
         }
 
         private List<String> modelNames() {
             List<String> downloaded = catalog.stream()
-                    .filter(this::isDownloaded)
+                    .filter(model -> !runtimePage || isDownloaded(model))
                     .sorted(Comparator.comparing(AsrModelInfo::getDisplayName, String.CASE_INSENSITIVE_ORDER))
                     .map(AsrModelInfo::localKey)
                     .filter(name -> name != null && !name.isBlank())
@@ -562,7 +570,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         }
 
         private UiText downloadStatus() {
-            AsrModelService.DownloadStatus status = asrModelService().downloadStatus();
+            AsrModelService.DownloadStatus status = modelService().downloadStatus();
             if (status != null && status.downloading()) {
                 UiText label = status.cancelling()
                         ? asr("status.cancelling")
@@ -588,7 +596,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         }
 
         private boolean previewRunning() {
-            return previewRunning.get() || asrModelService().isPreviewRunning();
+            return previewRunning.get() || modelService().isPreviewRunning();
         }
 
         private void startPreview(ModuleSettingsContext context) {
@@ -606,7 +614,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             previewRunning.set(true);
             previewCancelled = false;
             refreshSettingsScreen();
-            asrModelService().preview(info, new AsrModelService.PreviewCallback() {
+            modelService().preview(info, new AsrModelService.PreviewCallback() {
                 @Override
                 public void onRecordingProgress(long remainingSeconds) {
                     runOnClient(() -> {
@@ -651,7 +659,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
 
         private void stopPreview() {
             previewCancelled = true;
-            asrModelService().stopPreview();
+            modelService().stopPreview();
             previewStateText = asr("status.stopped");
             refreshSettingsScreen();
         }
@@ -660,7 +668,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             if (info == null || !cardState(info).canStartDownload()) {
                 return;
             }
-            asrModelService().downloadModel(info, new ModelDownloadCallback() {
+            modelService().downloadModel(info, new ModelDownloadCallback() {
                 @Override
                 public void onProgress(ModelDownloadProgress progress) {
                     queueDownloadRefresh();
@@ -669,7 +677,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 @Override
                 public void onComplete() {
                     runOnClient(() -> {
-                        availabilitySnapshot = asrModelService().modelAvailability();
+                        availabilitySnapshot = modelService().modelAvailability();
                         context.showStatus(asr("message.download_complete"), 3000);
                         // The speech lane reads its model once per runtime preparation. Without this refresh
                         // the model the player just downloaded would only become usable after re-entering
@@ -703,7 +711,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 return;
             }
             String modelKey = info.localKey();
-            asrModelService().pauseDownload(modelKey);
+            modelService().pauseDownload(modelKey);
             queueDownloadRefresh();
         }
 
@@ -712,7 +720,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 return;
             }
             String modelKey = info.localKey();
-            asrModelService().resumeDownload(modelKey);
+            modelService().resumeDownload(modelKey);
             queueDownloadRefresh();
         }
 
@@ -721,12 +729,12 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 return;
             }
             String modelKey = info.localKey();
-            asrModelService().cancelDownload(modelKey);
+            modelService().cancelDownload(modelKey);
             queueDownloadRefresh();
         }
 
         private boolean downloadInProgress() {
-            AsrModelService.DownloadStatus status = asrModelService().downloadStatus();
+            AsrModelService.DownloadStatus status = modelService().downloadStatus();
             return status != null && status.downloading();
         }
 
@@ -747,12 +755,12 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         }
 
         private void deleteModel(ModuleSettingsContext context, AsrModelInfo info) {
-            if (info == null || downloadInProgress() || asrModelService().isDeleting()) {
+            if (info == null || downloadInProgress() || modelService().isDeleting()) {
                 return;
             }
             String deletedKey = info.localKey();
             UiText displayName = UiText.literal(info.getDisplayName());
-            asrModelService().deleteModelAsync(info, deleted -> runOnClient(() -> {
+            modelService().deleteModelAsync(info, deleted -> runOnClient(() -> {
                 if (deleted) {
                     if (deletedKey.equalsIgnoreCase(selectedModelName.get())) {
                         selectedModelName.set("");
@@ -762,7 +770,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 } else {
                     context.showStatus(asr("message.delete_failed"), 3000);
                 }
-                availabilitySnapshot = asrModelService().modelAvailability();
+                availabilitySnapshot = modelService().modelAvailability();
                 queueDownloadRefresh();
             }));
         }
@@ -874,14 +882,14 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         }
 
         private AsrModelCardState cardState(AsrModelInfo info) {
-            AsrModelService.DownloadStatus status = asrModelService().downloadStatus();
+            AsrModelService.DownloadStatus status = modelService().downloadStatus();
             boolean downloading = status != null && status.downloading();
             boolean activeDownload = downloading && info != null && sameModel(info, resolveModel(status.activeModelKey()));
             boolean paused = activeDownload && status.paused();
             boolean cancelling = activeDownload && status.cancelling();
             boolean known = availabilityEntry(info) != null;
             boolean installed = info != null && isDownloaded(info);
-            boolean operationActive = downloading || asrModelService().isDeleting();
+            boolean operationActive = downloading || modelService().isDeleting();
             return new AsrModelCardState(info, known, installed, operationActive, activeDownload, paused, cancelling);
         }
 
@@ -962,7 +970,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             return builder.isEmpty() ? tag : builder.toString();
         }
 
-        private AsrModelService asrModelService() {
+        private AsrModelService modelService() {
             return services.requireService(AsrModelService.class);
         }
 

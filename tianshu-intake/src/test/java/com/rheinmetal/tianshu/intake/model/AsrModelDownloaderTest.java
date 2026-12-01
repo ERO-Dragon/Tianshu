@@ -132,7 +132,7 @@ class AsrModelDownloaderTest {
             AsrModelDownloader downloader = new AsrModelDownloader(
                     env,
                     new ModelDownloadSourcePolicy(official.baseUrl(), mirror.baseUrl()),
-                    new ModelDownloadHttpClient(env, ModelDownloadTestServer::allowLoopback),
+                    new ModelDownloadHttpClient(env),
                     official::baseUrl
             );
             AsrModelInfo info = new AsrModelInfo();
@@ -201,7 +201,7 @@ class AsrModelDownloaderTest {
         return new AsrModelDownloader(
                 env,
                 new ModelDownloadSourcePolicy("http://official.test", "http://mirror.test"),
-                new ModelDownloadHttpClient(env, ModelDownloadTestServer::allowLoopback),
+                new ModelDownloadHttpClient(env),
                 preferredHfBase
         );
     }

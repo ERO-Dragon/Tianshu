@@ -12,6 +12,7 @@ import com.rheinmetal.tianshu.api.game.NamedObjectIndex;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleAssemblyContext;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleProvider;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleRegistrar;
+import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleSettingsRegistrar;
 import com.rheinmetal.tianshu.intake.index.ClientIrNamedObjectEnhancer;
 import com.rheinmetal.tianshu.intake.index.ClientNamedObjectIndexManager;
 import com.rheinmetal.tianshu.ia.settings.IaDefaultOwnerConfig;
@@ -61,10 +62,7 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
                         java.util.List.of("objectMatches"),
                         java.util.List.of("moduleMatches"))));
         Path moduleDirectory = ports.configStores().moduleDirectory();
-        IntakeConfig config = new IntakeConfig(
-                ports.configStores().forModule(AsrProtocolAdapter.MODULE_ID),
-                moduleDirectory,
-                ports.texts()::currentLanguage);
+        IntakeConfig config = config(ports);
 
         String selectedMic = config.getSelectedMicName();
         if (selectedMic != null && !selectedMic.isBlank() && ports.audioDevices() != null) {
@@ -80,6 +78,15 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
                 context.interruptionSignal(),
                 ports.modelLoadQueue(),
                 new ClientIrNamedObjectEnhancer(index(ports, moduleDirectory, context.env().logs()))));
+    }
+
+    @Override
+    public void contributeSettings(TianshuModuleSettingsRegistrar registrar) {
+        if (context == null || !context.hasClientPorts()) {
+            return;
+        }
+        ClientPorts ports = context.clientPorts();
+        IntakeConfig config = config(ports);
         registrar.addSettings(new IntakeSettingsRegistrySource(
                 context.services(),
                 config,
@@ -115,5 +122,12 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
                 return created;
             });
         }
+    }
+
+    private static IntakeConfig config(ClientPorts ports) {
+        return new IntakeConfig(
+                ports.configStores().forModule(AsrProtocolAdapter.MODULE_ID),
+                ports.configStores().moduleDirectory(),
+                ports.texts()::currentLanguage);
     }
 }
