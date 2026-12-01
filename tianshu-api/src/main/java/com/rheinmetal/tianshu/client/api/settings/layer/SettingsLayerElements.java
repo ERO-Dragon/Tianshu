@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Short constructors for the four element kinds, so a layer description reads like a layout.
+ * Short constructors for layer elements, so a layer description reads like a layout.
  *
  * <p>Every factory takes live suppliers and callbacks; nothing is copied at build time.
  */
@@ -39,6 +39,11 @@ public final class SettingsLayerElements {
                                                            Supplier<String> term, Consumer<String> setTerm) {
         SettingsLayerElement.List.Search search = new SettingsLayerElement.List.Search(searchLabel, term, setTerm);
         return new SettingsLayerElement.List(id, title, emptyText, items, selected, onSelect, search);
+    }
+
+    public static SettingsLayerElement.Check check(String id, UiText label, BooleanSupplier selected,
+                                                    Consumer<Boolean> setSelected) {
+        return new SettingsLayerElement.Check(id, label, selected, setSelected);
     }
 
     /** A row of buttons. */

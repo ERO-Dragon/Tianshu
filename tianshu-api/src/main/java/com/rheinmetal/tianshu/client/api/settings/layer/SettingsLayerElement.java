@@ -13,8 +13,7 @@ import java.util.function.Supplier;
 /**
  * One element of a {@link SettingsLayerModel}: the whole vocabulary a layer has.
  *
- * <p>The four kinds are the four things a layer is made of — a labelled input, a searchable list, a row
- * of buttons and a read-only line. They are deliberately suppliers and sinks rather than snapshots: a
+ * <p>Elements expose their state through suppliers and callbacks. The
  * window reads them again on every frame, so a value that changes underneath (a search term, a provider
  * answer) shows up without rebuilding the window and without losing the caret.
  *
@@ -24,6 +23,7 @@ import java.util.function.Supplier;
 public sealed interface SettingsLayerElement permits
         SettingsLayerElement.Text,
         SettingsLayerElement.List,
+        SettingsLayerElement.Checks,
         SettingsLayerElement.Actions,
         SettingsLayerElement.Status {
 
@@ -140,6 +140,29 @@ public sealed interface SettingsLayerElement permits
                 String current = term.get();
                 return current == null ? "" : current;
             }
+        }
+    }
+
+    /** A labelled group of independent boolean choices. */
+    record Checks(String id, UiText title, java.util.List<Check> options) implements SettingsLayerElement {
+        public Checks {
+            id = SettingsLayerModel.requireId(id);
+            title = title == null ? UiText.literal("") : title;
+            options = options == null ? java.util.List.of() : java.util.List.copyOf(options);
+        }
+    }
+
+    /** One independently selectable option in a {@link Checks} group. */
+    record Check(String id, UiText label, BooleanSupplier selected, Consumer<Boolean> setSelected) {
+        public Check {
+            id = SettingsLayerModel.requireId(id);
+            label = label == null ? UiText.literal("") : label;
+            selected = selected == null ? () -> false : selected;
+            setSelected = setSelected == null ? ignored -> { } : setSelected;
+        }
+
+        public boolean isSelected() {
+            return selected.getAsBoolean();
         }
     }
 
