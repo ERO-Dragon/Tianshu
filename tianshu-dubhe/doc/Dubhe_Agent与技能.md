@@ -101,7 +101,7 @@ simple 输出 <delegate>问题</delegate>
 
 **只留循环真正读的字段。** 曾经还有 `visibility` / `autonomy` / `reportSchema` / `retry` / `lane` / `promptProfile` / `capabilities`，但没有任何消费者：档位由调用方（`ToolCaller`）决定、技能不对外发布（G66）、失败直接结束任务而不在模型背后重试。声明了却没人读的字段等于承诺运行时不做的行为，已全部删除；将来车道（后台/玩家）真的路由时再加回来，那时它会有真正的消费者。
 
-**代理目录 = 内部技能 + 宿主工具**（G60）：`DubheHostToolSkills` 把 `TianshuTools.catalog(caller)` 的每个工具适配成带 schema 的代理工具——工具名 `minecraft:recipe.query` → `minecraft_recipe_query`，调用走 `callJson`，返回 envelope 原样；按档位过滤，关闭的工具与 `body.*` 不进目录；每次委派重取。
+**代理目录 = 内部技能 + 宿主工具**（G60）：`DubheHostToolSkills` 把 `AgentSession.tools()` 的每个工具适配成带 schema 的代理工具——工具名 `minecraft:recipe.query` → `minecraft_recipe_query`，调用走 `AgentSession.call`，返回 envelope 原样；按档位过滤，关闭的工具与 `body.*` 不进目录；每次委派重取。
 
 ## 9. 技能包（SKILL.md + references）
 

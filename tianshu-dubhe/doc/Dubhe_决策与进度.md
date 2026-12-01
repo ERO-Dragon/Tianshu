@@ -28,7 +28,7 @@
 | G8 | 包结构 `dubhe.{dialogue, agent, shared, protocol}`，全局去掉 `function` 层 |
 | G9 | 改名 `auxilium`/`AX` → `dubhe`/`Dubhe`；未发布，直接断兼容 |
 | G11 | 织言 = 一次模型请求；执行层 = 有界多步 + 工具 + 世界动作 + 结构化报告 |
-| G13 | 授权就是天枢自持的三档（只读/保守/全权），不另造档位；默认保守 |
+| G13 | 授权就是天枢自持的三档（只读/保守/全权），不另造档位；默认只读（与 G53 一致，代码与测试同此） |
 | G14 | 事件表 = 声明档位 + **每行独立处置**（行由频率决定，列由预设处置决定） |
 | G15 | 三态改名：白名单/中性/黑名单 → **强调/常规/削弱**；删掉"推一格/两端截断"，改九格固定映射；不设频率门豁免 |
 | G16 | 只服务本机客户端玩家；他人聊天作为"别人说的话"进上下文 |
@@ -100,13 +100,20 @@
 
 | # | 事项 | 现状（按代码核过） |
 |---|---|---|
-| 1 | 设置页档位一行 | 键 `autonomy` 与 `setAxAutonomy` 都在，但 `DubheSettingsRegistrySource` 里没有这一项、面板没有这一行 → 玩家改不了，实际恒为默认 `READ_ONLY`；`setAxAutonomy` 是死方法。后果：代理只看得见 11 个只读工具，保守 9 个与全权 1 个永远不可见 |
-| 2 | 宿主工具 `operator` | 装配处固定 `false`（`DubheModule` 两处）；14 个 `OPERATOR` 权限的工具恒不可见。建议保持 false，特权动作走 `command.run` 的批准令牌 |
-| 3 | `DubheModule` 装配拆分 | 944 行同时承担生命周期、协议路由、事件 intake、装配；四层分包已清楚，装配文件本身该拆 |
-| 4 | 玩家/第三方技能目录 | `DubheSkillPackageResourceLoader.loadBuiltin()` 只读 classpath；无热加载与第三方校验 |
-| 5 | 技能集合命名 | 多技能归组用 collection 还是 namespace，未定名 |
-| 6 | 端到端用例 | 缺"读 `work` → 调 `minecraft:recipe.query` → 交报告"一条；全仓测试无 `recipe.query` 引用 |
-| 7 | `memory` 技能化 | 压缩仍是内部维护服务，没有技能入口 |
+| 1 | 玩家/第三方技能目录 | `DubheSkillPackageResourceLoader.loadBuiltin()` 只读 classpath；无热加载与第三方校验 |
+| 2 | 技能集合命名 | 多技能归组用 collection 还是 namespace，未定名 |
+| 3 | 端到端用例 | 缺"读 `work` → 调 `minecraft:recipe.query` → 交报告"一条；全仓测试无 `recipe.query` 引用 |
+| 4 | `memory` 技能化 | 压缩仍是内部维护服务，没有技能入口 |
+
+**已闭环（2026-12-01）**：
+
+| 事项 | 结果 |
+|---|---|
+| 设置页档位一行 | 面板有了"授权"一节（三档下拉，标签走资源）；`DubheSettingsAccess.autonomy()` 补上读口；只改档位不触发模块重装 |
+| 选档即确认（G53） | `setAxAutonomy` 写入的同时确认该档——玩家在设置页亲自改档就是授权 |
+| 首次询问从未生效 | `DubheConfig` 构造了 `DubheAutonomyConsent` 却从未覆盖 `autonomyConsent()`，接口默认返回 `null` 让转办的首问门恒关；已覆盖 |
+| `DubheModule` 944 行 | 拆成四件：外壳（生命周期，229 行）/ 装配（`DubheRuntimeAssembly`）/ 运行时图与动作（`DubheRuntime`）/ 入站路由（`DubheInboundRoutes`），外壳不再认识任何运行时组件类型（有测试钉住） |
+| 宿主工具 `operator` | 保持 `false` 并写明理由：需要 op 的动作走 `command.run` 的一次性令牌，由真人批 |
 
 ### 4.2 待你定（产品）
 
