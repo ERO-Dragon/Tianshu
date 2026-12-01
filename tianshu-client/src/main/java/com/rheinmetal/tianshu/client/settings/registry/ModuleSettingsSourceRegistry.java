@@ -3,19 +3,20 @@ package com.rheinmetal.tianshu.client.settings.registry;
 import com.rheinmetal.tianshu.api.LogSink;
 import com.rheinmetal.tianshu.client.api.settings.ModuleSettingsContext;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * The settings pages modules contributed for the current session.
+ * Settings pages contributed by installed modules and by the active world session.
  *
- * <p>Modules register their page while assembling, which happens per world session; the settings screen
- * reads this list when it builds itself. Contributed pages go through the same composite as an external
- * integration's page, so there is one path, not two.</p>
+ * <p>Installation settings remain available from the title screen. Session settings are replaced whenever a
+ * world session is assembled and are cleared when it stops. Both use the same registry source contract.</p>
  */
 public final class ModuleSettingsSourceRegistry implements TianshuSettingsRegistrySource {
 
-    private final List<TianshuSettingsRegistrySource> sources = new CopyOnWriteArrayList<>();
+    private final List<TianshuSettingsRegistrySource> installationSources = new CopyOnWriteArrayList<>();
+    private volatile List<TianshuSettingsRegistrySource> sessionSources = List.of();
     private final LogSink logs;
 
     public ModuleSettingsSourceRegistry() {
@@ -29,16 +30,23 @@ public final class ModuleSettingsSourceRegistry implements TianshuSettingsRegist
 
     public void add(TianshuSettingsRegistrySource source) {
         if (source != null) {
-            sources.add(source);
+            installationSources.add(source);
         }
     }
 
+    public void replaceSession(List<TianshuSettingsRegistrySource> sources) {
+        sessionSources = List.copyOf(sources);
+    }
+
     public void clear() {
-        sources.clear();
+        installationSources.clear();
+        sessionSources = List.of();
     }
 
     public List<TianshuSettingsRegistrySource> sources() {
-        return List.copyOf(sources);
+        List<TianshuSettingsRegistrySource> snapshot = new ArrayList<>(installationSources);
+        snapshot.addAll(sessionSources);
+        return List.copyOf(snapshot);
     }
 
     @Override

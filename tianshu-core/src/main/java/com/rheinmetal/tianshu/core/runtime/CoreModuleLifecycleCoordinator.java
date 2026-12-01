@@ -4,6 +4,7 @@ import com.rheinmetal.tianshu.api.IGameEnvironment;
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.rheinmetal.tianshu.core.lifecycle.ModuleLifecycleException;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleHost;
+import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleAssembler;
 import com.rheinmetal.tianshu.core.lifecycle.module.ModuleRegistrationContext;
 import com.rheinmetal.tianshu.core.lifecycle.module.ModuleRuntimeContext;
 import com.rheinmetal.tianshu.core.lifecycle.module.ModuleServiceRegistry;
@@ -23,7 +24,7 @@ public final class CoreModuleLifecycleCoordinator {
     private final ModuleRuntimeState runtimeState;
     private final RuntimeReadinessState readinessState;
     private final RuntimeInterruptionService interruptionService;
-    private final Runnable moduleBuilder;
+    private final TianshuModuleAssembler moduleAssembler;
     private final CoreLifecycleCommandQueue commands = new CoreLifecycleCommandQueue();
     private final AtomicLong sessionBarrier = new AtomicLong();
     private final AtomicBoolean destroyRequested = new AtomicBoolean();
@@ -45,7 +46,7 @@ public final class CoreModuleLifecycleCoordinator {
             ModuleRuntimeState runtimeState,
             RuntimeReadinessState readinessState,
             RuntimeInterruptionService interruptionService,
-            Runnable moduleBuilder
+            TianshuModuleAssembler moduleAssembler
     ) {
         this.env = env;
         this.protocolRuntime = protocolRuntime;
@@ -55,7 +56,7 @@ public final class CoreModuleLifecycleCoordinator {
         this.runtimeState = runtimeState;
         this.readinessState = readinessState;
         this.interruptionService = interruptionService;
-        this.moduleBuilder = moduleBuilder;
+        this.moduleAssembler = moduleAssembler;
 
     }
 
@@ -91,7 +92,7 @@ public final class CoreModuleLifecycleCoordinator {
         });
     }
 
-    public CompletableFuture<CoreRuntimeStatus> refresh(RuntimeRefreshReason reason) {
+    public CompletableFuture<CoreRuntimeStatus> refresh(RuntimeRefreshReason reason, boolean startIfIdle) {
         if (destroyRequested.get()) {
             return CompletableFuture.completedFuture(status());
         }
@@ -106,7 +107,9 @@ public final class CoreModuleLifecycleCoordinator {
                     return status();
                 }
                 if (!initialized) {
-                    runLifecycle(false, CoreLifecyclePhase.INITIALIZING, RuntimeEnginePhase.INITIALIZING);
+                    if (startIfIdle) {
+                        runLifecycle(false, CoreLifecyclePhase.INITIALIZING, RuntimeEnginePhase.INITIALIZING);
+                    }
                     return status();
                 }
                 env.info("开始刷新模块生命周期，reason=" + refreshReason);
@@ -196,7 +199,7 @@ public final class CoreModuleLifecycleCoordinator {
 
             worldEvents = WorkflowWorldEvents.open(protocolRuntime);
             if (rebuild || !initialized) {
-                moduleBuilder.run();
+                moduleAssembler.assemble(moduleHost, moduleServices);
                 ModuleRegistrationContext registrationContext = new ModuleRegistrationContext(protocolRuntime, moduleServices);
                 moduleHost.registerAll(registrationContext, runtimeState.capabilities());
             }
@@ -247,6 +250,7 @@ public final class CoreModuleLifecycleCoordinator {
                             runtimeState.capabilities().clear();
                         }
                         moduleServices.clear();
+                        moduleAssembler.releaseSession();
                     }
                 }
             }

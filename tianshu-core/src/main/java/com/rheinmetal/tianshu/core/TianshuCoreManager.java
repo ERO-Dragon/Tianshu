@@ -55,7 +55,6 @@ public class TianshuCoreManager implements ModuleRuntimeServices {
     private final ModuleRuntimeState runtimeState;
     private final RuntimeReadinessState state;
     private final RuntimeInterruptionService interruptionService;
-    private final TianshuModuleAssembler moduleAssembler;
     private final CoreModuleLifecycleCoordinator lifecycleCoordinator;
 
     public TianshuCoreManager(IGameEnvironment env, IAudioBridge audioBridge) {
@@ -89,7 +88,7 @@ public class TianshuCoreManager implements ModuleRuntimeServices {
                 clientPorts,
                 this
         );
-        this.moduleAssembler = moduleAssemblerFactory == null
+        TianshuModuleAssembler moduleAssembler = moduleAssemblerFactory == null
                 ? new EmptyTianshuModuleAssembler()
                 : moduleAssemblerFactory.create(moduleAssemblyContext);
         this.lifecycleCoordinator = new CoreModuleLifecycleCoordinator(
@@ -101,7 +100,7 @@ public class TianshuCoreManager implements ModuleRuntimeServices {
                 runtimeState,
                 state,
                 interruptionService,
-                this::assembleManagedModules
+                moduleAssembler
         );
     }
 
@@ -254,19 +253,17 @@ public class TianshuCoreManager implements ModuleRuntimeServices {
         return lifecycleCoordinator.startSession();
     }
 
-    private void assembleManagedModules() {
-        moduleAssembler.assemble(moduleHost, moduleServices);
-    }
-
     public CompletableFuture<CoreRuntimeStatus> refreshRuntime(RuntimeRefreshReason reason) {
         RuntimeRefreshReason refreshReason = reason == null ? RuntimeRefreshReason.RESOURCE_CHANGED : reason;
-        return lifecycleCoordinator.refresh(refreshReason);
+        return lifecycleCoordinator.refresh(refreshReason, true);
 
     }
 
     @Override
     public void requestRefresh(RuntimeRefreshReason reason) {
-        refreshRuntime(reason);
+        if (lifecycleCoordinator.isInitialized()) {
+            lifecycleCoordinator.refresh(reason, false);
+        }
     }
     public long interruptOngoingProcessing() {
         env.info("打断正在进行的运行时处理");

@@ -14,6 +14,13 @@ package com.rheinmetal.tianshu.core.lifecycle;
 public interface TianshuModuleProvider {
 
     /**
+     * Contributes settings pages for the client installation. Implementations should use this path for
+     * configuration that can be edited before a world session exists.
+     */
+    default void contributeSettings(TianshuModuleSettingsRegistrar registrar) {
+    }
+
+    /**
      * @param registrar collects the installers this provider wants the session to run
      */
     void contribute(TianshuModuleRegistrar registrar);

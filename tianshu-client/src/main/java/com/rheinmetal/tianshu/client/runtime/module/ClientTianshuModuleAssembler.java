@@ -10,6 +10,7 @@ import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleProvider;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleProviderFactory;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleProviderRegistry;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleRegistrar;
+import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleSettingsRegistrar;
 import com.rheinmetal.tianshu.core.lifecycle.module.ModuleServiceRegistry;
 import com.rheinmetal.tianshu.core.lifecycle.module.TianshuModuleInstaller;
 
@@ -36,6 +37,7 @@ public final class ClientTianshuModuleAssembler implements TianshuModuleAssemble
         this.kernelProviders = List.copyOf(kernelProviders);
         this.context = context;
         this.settingsSources = settingsSources;
+        contributeInstallationSettings();
     }
 
     /** Kernel providers only; used by headless assembly and by tests that stub the module set. */
@@ -46,9 +48,7 @@ public final class ClientTianshuModuleAssembler implements TianshuModuleAssemble
     @Override
     public void assemble(TianshuModuleHost moduleHost, ModuleServiceRegistry moduleServices) {
         List<TianshuModuleInstaller> installers = new ArrayList<>();
-        if (settingsSources != null) {
-            settingsSources.clear();
-        }
+        List<TianshuSettingsRegistrySource> pages = new ArrayList<>();
         TianshuModuleRegistrar registrar = new TianshuModuleRegistrar() {
             @Override
             public void addModule(TianshuModuleInstaller installer) {
@@ -59,8 +59,8 @@ public final class ClientTianshuModuleAssembler implements TianshuModuleAssemble
 
             @Override
             public void addSettings(TianshuSettingsRegistrySource source) {
-                if (settingsSources != null) {
-                    settingsSources.add(source);
+                if (source != null) {
+                    pages.add(source);
                 }
             }
         };
@@ -75,11 +75,57 @@ public final class ClientTianshuModuleAssembler implements TianshuModuleAssemble
             }
         }
         new CompositeTianshuModuleAssembler(installers).assemble(moduleHost, moduleServices);
+        if (settingsSources != null) {
+            settingsSources.replaceSession(pages);
+        }
         if (context != null && context.env() != null) {
             context.env().logs().info("platform.modules.assembled installers=" + installers.size()
                     + " settings=" + (settingsSources == null ? 0 : settingsSources.sources().size())
                     + " providers=" + (kernelProviders.size()
                             + TianshuModuleProviderRegistry.factories().size()));
+        }
+    }
+
+    @Override
+    public void releaseSession() {
+        if (settingsSources != null) {
+            settingsSources.replaceSession(List.of());
+        }
+    }
+
+    private void contributeInstallationSettings() {
+        if (settingsSources == null) {
+            return;
+        }
+        TianshuModuleSettingsRegistrar registrar = settingsSources::add;
+        for (TianshuModuleProvider provider : kernelProviders) {
+            contributeInstallationSettings(provider, registrar);
+        }
+        for (TianshuModuleProviderFactory factory : TianshuModuleProviderRegistry.factories()) {
+            try {
+                TianshuModuleProvider provider = factory.create(context);
+                contributeInstallationSettings(provider, registrar);
+            } catch (RuntimeException failure) {
+                reportSettingsFailure(failure);
+            }
+        }
+    }
+
+    private void contributeInstallationSettings(TianshuModuleProvider provider,
+                                                TianshuModuleSettingsRegistrar registrar) {
+        if (provider == null) {
+            return;
+        }
+        try {
+            provider.contributeSettings(registrar);
+        } catch (RuntimeException failure) {
+            reportSettingsFailure(failure);
+        }
+    }
+
+    private void reportSettingsFailure(RuntimeException failure) {
+        if (context != null && context.env() != null) {
+            context.env().logs().error("platform.module.settings_contribution_failed", failure);
         }
     }
 }
