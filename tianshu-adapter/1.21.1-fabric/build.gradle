@@ -208,6 +208,23 @@ loom {
             if (labAcceptance != null && !labAcceptance.isBlank()) {
                 property 'tianshu.lab.acceptance', labAcceptance
             }
+            // Targeted re-runs and the two-phase restart check; see WeavingAcceptanceCases.
+            def labCases = providers.gradleProperty('tianshuLabCases').getOrNull()
+            if (labCases != null && !labCases.isBlank()) {
+                property 'tianshu.lab.acceptance.cases', labCases
+            }
+            def labPhase = providers.gradleProperty('tianshuLabPhase').getOrNull()
+            if (labPhase != null && !labPhase.isBlank()) {
+                property 'tianshu.lab.acceptance.phase', labPhase
+            }
+            def labLoader = providers.gradleProperty('tianshuLabLoader').getOrNull()
+            if (labLoader != null && !labLoader.isBlank()) {
+                property 'tianshu.lab.acceptance.loader', labLoader
+            }
+            def labFixture = providers.gradleProperty('tianshuLabFixture').getOrNull()
+            if (labFixture != null && !labFixture.isBlank()) {
+                property 'tianshu.lab.acceptance.fixture', labFixture
+            }
         }
     }
 }

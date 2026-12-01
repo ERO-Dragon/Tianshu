@@ -132,6 +132,23 @@ neoForge {
             if (labAcceptance != null && !labAcceptance.isBlank()) {
                 systemProperty 'tianshu.lab.acceptance', labAcceptance
             }
+            // Targeted re-runs and the two-phase restart check; see WeavingAcceptanceCases.
+            def labCases = providers.gradleProperty('tianshuLabCases').getOrNull()
+            if (labCases != null && !labCases.isBlank()) {
+                systemProperty 'tianshu.lab.acceptance.cases', labCases
+            }
+            def labPhase = providers.gradleProperty('tianshuLabPhase').getOrNull()
+            if (labPhase != null && !labPhase.isBlank()) {
+                systemProperty 'tianshu.lab.acceptance.phase', labPhase
+            }
+            def labLoader = providers.gradleProperty('tianshuLabLoader').getOrNull()
+            if (labLoader != null && !labLoader.isBlank()) {
+                systemProperty 'tianshu.lab.acceptance.loader', labLoader
+            }
+            def labFixture = providers.gradleProperty('tianshuLabFixture').getOrNull()
+            if (labFixture != null && !labFixture.isBlank()) {
+                systemProperty 'tianshu.lab.acceptance.fixture', labFixture
+            }
             // Optional: join a server instead of a save. Pass -PquickPlayServer=host:port; the acceptance run needs
             // an operator player, and a dedicated server is where cheat-grade actions really belong.
             def quickPlayServer = providers.gradleProperty('quickPlayServer').getOrNull()
