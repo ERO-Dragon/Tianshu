@@ -5,6 +5,7 @@ import com.rheinmetal.tianshu.client.host.DiagnosticChatNotice;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleAssemblyContext;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleProvider;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleRegistrar;
+import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleSettingsRegistrar;
 import com.rheinmetal.tianshu.echo.settings.EchoConfig;
 import com.rheinmetal.tianshu.echo.settings.EchoSettingsRegistrySource;
 
@@ -33,9 +34,7 @@ public final class EchoModuleProvider implements TianshuModuleProvider {
         // The wording of this module's progress lines belongs here; the host only looks the codes up.
         ports.diagnosticChat().register("SYNTHESIS_COMPLETED", DiagnosticChatNotice.single(
                 "tianshu.chat.progress.tts.input", "text", "input", "output"));
-        EchoConfig config = new EchoConfig(
-                ports.configStores().forModule(TtsModuleId.VALUE),
-                ports.configStores().moduleDirectory());
+        EchoConfig config = config(ports);
 
         registrar.addModule(new TtsModuleInstaller(
                 context.audioBridge(),
@@ -43,6 +42,15 @@ public final class EchoModuleProvider implements TianshuModuleProvider {
                 context.env(),
                 config,
                 ports.modelLoadQueue()));
+    }
+
+    @Override
+    public void contributeSettings(TianshuModuleSettingsRegistrar registrar) {
+        if (context == null || !context.hasClientPorts()) {
+            return;
+        }
+        ClientPorts ports = context.clientPorts();
+        EchoConfig config = config(ports);
         registrar.addSettings(new EchoSettingsRegistrySource(
                 context.services(),
                 config,
@@ -50,5 +58,11 @@ public final class EchoModuleProvider implements TianshuModuleProvider {
                 ports.uiHost(),
                 ports.filePicker(),
                 ports.texts()));
+    }
+
+    private static EchoConfig config(ClientPorts ports) {
+        return new EchoConfig(
+                ports.configStores().forModule(TtsModuleId.VALUE),
+                ports.configStores().moduleDirectory());
     }
 }

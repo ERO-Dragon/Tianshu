@@ -50,7 +50,7 @@ MOSS 条目额外声明 `codecRepoId`（音频 tokenizer 仓库），下载由 `
 - repo namespace/name 分段编码。
 - revision 编码。
 - file path 逐段编码并保留目录 `/`。
-- HF official 与 HF Mirror 始终同时保留；连通性探测只决定顺序。
+- Hugging Face 首次优先官方源，后续优先本次游戏会话中成功提供文件或清单的源。选源直接使用下载请求。
 - GitHub direct 与用户配置的 GitHub proxy 同样保留双候选；该逻辑主要供 ASR archive 使用。
 - TTS archive catalog 使用 `downloadUri`，由 `ModelArchiveDownloader` 复用同一 direct/proxy 候选策略；不保留字符串 URL 拼接入口。
 
@@ -58,7 +58,7 @@ MOSS 条目额外声明 `codecRepoId`（音频 tokenizer 仓库），下载由 `
 
 `ModelDownloadHttpClient` 负责：
 
-- 每个来源内部有限重试，耗尽后切换下一候选。
+- Hugging Face 有备用源时，首选源的连接和等待响应头各设 3 秒超时。建立请求失败即切换。收到响应头后按正常传输超时读取文件，传输中断和校验失败沿用下载重试策略。
 - 活动连接登记和 cancel disconnect。
 - 受控退避，暂停/取消 control 会在重试间生效。
 - 同目录 `.downloading` 临时文件。

@@ -214,7 +214,7 @@ class TtsModelDownloadEndToEndTest {
         return new HuggingFaceDownloader(
                 env,
                 new ModelDownloadSourcePolicy(server.baseUrl(), server.baseUrl()),
-                new ModelDownloadHttpClient(env, ModelDownloadTestServer::allowLoopback),
+                new ModelDownloadHttpClient(env),
                 server::baseUrl
         );
     }
@@ -229,7 +229,7 @@ class TtsModelDownloadEndToEndTest {
         return new HuggingFaceDownloader(
                 env,
                 new ModelDownloadSourcePolicy(server.baseUrl(), server.baseUrl()),
-                new ModelDownloadHttpClient(env, ModelDownloadTestServer::allowLoopback),
+                new ModelDownloadHttpClient(env),
                 server::baseUrl
         ) {
             @Override
