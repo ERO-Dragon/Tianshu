@@ -52,7 +52,7 @@ public final class LlmPromptFactory {
                 resolveSampling(payload.sampling()),
                 payload.maxTokens(),
                 captureThinking,
-                payload.reasoningTier()
+                payload.reasoningTier(), payload.responseFormat()
         );
     }
 

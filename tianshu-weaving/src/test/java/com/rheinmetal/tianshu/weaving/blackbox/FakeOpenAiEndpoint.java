@@ -45,6 +45,8 @@ final class FakeOpenAiEndpoint implements AutoCloseable {
         FakeOpenAiEndpoint endpoint = new FakeOpenAiEndpoint(server, executor);
         server.setExecutor(executor);
         server.createContext("/v1/chat/completions", exchange -> endpoint.serve(handler, exchange));
+        server.createContext("/v1/responses", exchange -> endpoint.serve(handler, exchange));
+        server.createContext("/v1/models/", exchange -> endpoint.serve(handler, exchange));
         server.createContext("/v1/models", exchange -> {
             byte[] body = "{\"object\":\"list\",\"data\":[{\"id\":\"test-model\"}]}"
                     .getBytes(StandardCharsets.UTF_8);

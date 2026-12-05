@@ -70,7 +70,7 @@
 | `messages` | 空 | 基础模式仅传本轮 `user` 或 `tool` 消息。高级模式传有序完整历史，可使用 `system` / `user` / `assistant` / `tool`，未知角色降级为 `user`。字段见下文 |
 | `tools` | 空 | 基础模式在 CREATE 声明。高级模式在本次请求声明（`name` / `description` / `parametersJson`）；**空 = 不提供工具**，此时请求体与没有工具传输时完全一致 |
 | `toolChoice` | `null` | 原样下发的 `tool_choice`（`auto` / `none` / `required` 或指定函数）；`null` 不发该字段，让端点用自己的默认 |
-| `stream` | `false` | `true` 时先返回分片与结束帧，再返回终态结果；两种模式内部都走同一条 HTTP 流 |
+| `stream` | `false` | 默认向端点请求完整 JSON。开启时请求 SSE，先发布分片与结束帧，再返回终态结果。 |
 | `captureThinkingContent` | `false` | 要求把供应商的 reasoning 文本放到独立通道；正文永不混入 |
 | `maxTokens` | `0` | 最大生成 token；`0` 表示不额外限制 |
 | `reasoningTier` | `null` | 该模型推理档位的序号；`null` = 端点默认。见 2.2 |
@@ -132,6 +132,16 @@ DeepSeek 内置档位表：`[非思考, low, high, max]`，**默认 tier 1（low
 | `presencePenalty` | `-2..2`，越界丢弃 |
 
 `null` 表示跟随模型目录中该模型的默认采样；请求里给出的值优先。协议层只发送这四个字段，其它采样参数不属于 OpenAI 兼容完成接口。
+
+### 云端协议与工具续接
+
+自定义提供商的 API 协议可以选择 Chat Completions、OpenAI Responses 或 Gemini。现有配置默认使用 Chat Completions。Responses 的地址可填写版本根路径或完整的 `/responses` 路径。原生 Gemini 填写版本根路径，例如 `https://generativelanguage.googleapis.com/v1beta`。Gemini 默认使用 `x-goog-api-key`，其他协议使用 Bearer。自定义密钥请求头可通过模型条目的 `wireCompat` 第四段指定，例如 `1;MAX_TOKENS;RESPONSES;api-key`。
+
+基础模式自动保存下一轮需要的助手消息。高级模式将完整的 `result.assistantMessage()` 追加到历史，再追加对应的 tool 结果。`continuation` 携带同一端点和模型需要的 Responses 加密推理项或 Gemini 签名。展示思考请读取 `thinkingContent`。端点只提供摘要时，该字段保存摘要。
+
+user 消息的 `parts` 可按顺序追加文本、图片、音频或文件。二进制内容填写 `mimeType`，并在 `data`（base64）与 `uri` 中选一个。具体模型和协议决定可用的组合。请求的 `responseFormat` 可指定 JSON 对象或具名 JSON Schema，例如 `{"name":"answer","schemaJson":"{\"type\":\"object\"}","strict":true}`。本地上下文估算不含精确的媒体 token 数量，实际消耗以供应商用量为准。
+
+Chat Completions 在收到结束标记或明确的结束原因后完成本轮。此前发生断流会返回失败。遇到明确指出传输字段不受支持的 HTTP 400 或 422 时，织言可省略流式用量选项，或换用等价的 token 上限字段。每类最多调整一次，并在当前客户端内复用。推理档位由调用方选择。
 
 ### 2.4 流式语义
 

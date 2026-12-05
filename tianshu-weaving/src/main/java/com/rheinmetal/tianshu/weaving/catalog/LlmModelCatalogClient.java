@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.weaving.catalog;
 
+import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat;
 import java.util.function.Consumer;
 
 /**
@@ -65,4 +66,8 @@ public interface LlmModelCatalogClient {
      */
     void listModels(String baseUrl, String apiKey, LlmModelCatalogKeySource keySource,
                     Consumer<LlmModelCatalogResult> sink);
+    default void listModels(String baseUrl, String apiKey, LlmModelCatalogKeySource source,
+                            LlmWireCompat compat, Consumer<LlmModelCatalogResult> sink) {
+        listModels(baseUrl, apiKey, source, sink);
+    }
 }

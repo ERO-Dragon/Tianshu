@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.weaving.service;
 
+import com.rheinmetal.tianshu.weaving.contract.LLMResponseFormat;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 
@@ -17,8 +18,19 @@ public record LlmPrompt(
         LLMPromptRequestPayload.SamplingPayload sampling,
         int maxTokens,
         boolean captureThinkingContent,
-        Integer reasoningTier
+        Integer reasoningTier,
+        LLMResponseFormat responseFormat
 ) {
+    public LlmPrompt(List<LlmChatMessage> messages,
+        List<LLMToolSpecPayload> tools,
+        String toolChoice,
+        LLMPromptRequestPayload.SamplingPayload sampling,
+        int maxTokens,
+        boolean captureThinkingContent,
+        Integer reasoningTier) {
+        this(messages, tools, toolChoice, sampling, maxTokens, captureThinkingContent, reasoningTier, null);
+    }
+
     public LlmPrompt {
         messages = messages == null ? List.of() : List.copyOf(messages);
         tools = tools == null ? List.of() : List.copyOf(tools);

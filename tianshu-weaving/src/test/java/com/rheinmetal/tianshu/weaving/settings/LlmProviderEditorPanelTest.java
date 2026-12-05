@@ -420,7 +420,7 @@ final class LlmProviderEditorPanelTest {
                     .map(SettingsTemplateModel.OptionEntry::id)
                     .toList();
             assertEquals(List.of("llm.editor.mode", "llm.editor.provider", "llm.editor.name",
-                            "llm.editor.base_url", "llm.editor.api_key", "llm.editor.context_window",
+                            "llm.editor.base_url", "llm.editor.api_key", "llm.editor.api_style", "llm.editor.context_window",
                             "llm.editor.context_window_custom"), optionIds,
                     "the editor exposes the connection, model capacity and reasoning levels: " + optionIds);
 

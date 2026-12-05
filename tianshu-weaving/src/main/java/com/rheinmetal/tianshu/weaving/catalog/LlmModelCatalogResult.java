@@ -19,9 +19,14 @@ import java.util.List;
 public record LlmModelCatalogResult(
         LlmModelCatalogState state,
         List<String> modelIds,
-        String detail
+        String detail, java.util.Map<String, Integer> inputWindows
 ) {
+    public LlmModelCatalogResult(LlmModelCatalogState state, List<String> modelIds, String detail) {
+        this(state, modelIds, detail, java.util.Map.of());
+    }
+
     public LlmModelCatalogResult {
+        inputWindows = inputWindows == null ? java.util.Map.of() : java.util.Map.copyOf(inputWindows);
         state = state == null ? LlmModelCatalogState.NOT_WIRED : state;
         modelIds = state.success() ? normalize(modelIds) : List.of();
         detail = detail == null ? "" : detail.trim();

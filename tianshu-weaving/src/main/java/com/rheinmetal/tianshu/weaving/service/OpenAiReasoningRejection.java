@@ -46,6 +46,16 @@ final class OpenAiReasoningRejection {
             }
             object = error.getAsJsonObject();
         }
+        if (object.has("details") && object.get("details").isJsonArray()) {
+            for (var detail : object.getAsJsonArray("details")) {
+                if (!detail.isJsonObject()) continue;
+                var fields = detail.getAsJsonObject().get("fieldViolations");
+                if (fields == null || !fields.isJsonArray()) continue;
+                for (var field : fields.getAsJsonArray()) {
+                    if (field.isJsonObject() && sentField(text(field.getAsJsonObject().get("field")), sent)) return true;
+                }
+            }
+        }
         String param = text(object.get("param"));
         String message = text(object.get("message"));
         if (!param.isEmpty()) {
@@ -61,7 +71,15 @@ final class OpenAiReasoningRejection {
     }
 
     private static boolean sentField(String field, JsonObject sent) {
-        return sent.has("thinking.type".equals(field) ? "thinking" : field);
+        String key = field.replace("_", "").toLowerCase(Locale.ROOT);
+        return switch (key) {
+            case "thinking.type", "thinking" -> sent.has("thinking");
+            case "reasoningeffort" -> sent.has("reasoning_effort");
+            case "reasoning.effort" -> sent.has("reasoning.effort");
+            case "generationconfig.thinkingconfig.thinkinglevel" -> sent.has("thinkingLevel");
+            case "generationconfig.thinkingconfig.thinkingbudget" -> sent.has("thinkingBudget");
+            default -> false;
+        };
     }
 
     private static String text(JsonElement element) {

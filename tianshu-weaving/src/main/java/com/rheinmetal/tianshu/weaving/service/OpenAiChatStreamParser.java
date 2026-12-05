@@ -108,6 +108,18 @@ final class OpenAiChatStreamParser {
         if (frame == null) {
             return null;
         }
+        return decode(frame, "delta");
+    }
+
+    static Event complete(JsonObject frame) {
+        var first = choice(frame);
+        if (!frame.has("error") && (first == null || !first.has("message") || !first.get("message").isJsonObject())) {
+            throw new IllegalStateException("REMOTE_LLM_INVALID_RESPONSE");
+        }
+        return decode(frame, "message");
+    }
+
+    static Event decode(JsonObject frame, String member) {
         if (frame.has("error") && !frame.get("error").isJsonNull()) {
             return new Event("", "", List.of(), false, null, null, null, null, "", frame);
         }
@@ -125,10 +137,13 @@ final class OpenAiChatStreamParser {
             // as "cache split not reported" and the ledger would lose a figure it does have.
             cacheMissTokens = Math.max(0, promptTokens - cacheHitTokens);
         }
+        var first = choice(frame);
+        var message = first != null && first.has(member) && first.get(member).isJsonObject()
+                ? first.getAsJsonObject(member) : null;
         return new Event(
-                content(frame, CONTENT_FIELD),
-                firstNonEmptyContent(frame, REASONING_FIELDS),
-                toolCallDeltas(frame),
+                stringField(message, CONTENT_FIELD),
+                firstNonEmptyContent(message, REASONING_FIELDS),
+                toolCallDeltas(message),
                 false,
                 promptTokens,
                 intField(usage, "completion_tokens"),
@@ -147,8 +162,7 @@ final class OpenAiChatStreamParser {
      * fragment missing any of them is still delivered — the arguments arrive split across frames, and
      * dropping a fragment would corrupt the JSON the model is building.</p>
      */
-    private static List<ToolCallDelta> toolCallDeltas(JsonObject frame) {
-        JsonObject delta = delta(frame);
+    private static List<ToolCallDelta> toolCallDeltas(JsonObject delta) {
         if (delta == null) {
             return List.of();
         }
@@ -195,7 +209,7 @@ final class OpenAiChatStreamParser {
                 : "";
     }
 
-    private static JsonObject parseObject(String payload) {
+    static JsonObject parseObject(String payload) {
         try {
             JsonElement decoded = JsonParser.parseString(payload);
             return decoded != null && decoded.isJsonObject() ? decoded.getAsJsonObject() : null;
@@ -204,22 +218,10 @@ final class OpenAiChatStreamParser {
         }
     }
 
-    /** Incremental text of {@code choices[0].delta.<field>}, or an empty string when absent. */
-    private static String content(JsonObject frame, String field) {
-        JsonObject delta = delta(frame);
-        if (delta == null) {
-            return "";
-        }
-        JsonElement value = delta.get(field);
-        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
-                ? value.getAsString()
-                : "";
-    }
-
     /** The first reasoning field that carries text in this delta; empty when none does. */
     private static String firstNonEmptyContent(JsonObject frame, List<String> fields) {
         for (String field : fields) {
-            String value = content(frame, field);
+            String value = stringField(frame, field);
             if (!value.isEmpty()) {
                 return value;
             }
@@ -238,15 +240,6 @@ final class OpenAiChatStreamParser {
         }
         JsonElement choice = array.get(0);
         return choice != null && choice.isJsonObject() ? choice.getAsJsonObject() : null;
-    }
-
-    private static JsonObject delta(JsonObject frame) {
-        JsonObject choice = choice(frame);
-        if (choice == null) {
-            return null;
-        }
-        JsonElement delta = choice.get("delta");
-        return delta != null && delta.isJsonObject() ? delta.getAsJsonObject() : null;
     }
 
     /**

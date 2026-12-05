@@ -1,13 +1,9 @@
 package com.rheinmetal.tianshu.weaving.service;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import com.google.gson.JsonArray;
+import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat.ApiStyle;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
-import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 import com.rheinmetal.tianshu.weaving.runtime.LlmHttpTransport;
 import com.rheinmetal.tianshu.weaving.runtime.LlmTokenEstimator;
@@ -31,12 +27,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -48,17 +41,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
-/**
- * Inference client for an OpenAI-compatible {@code POST {baseUrl}/chat/completions} endpoint.
- *
- * <p>Every request streams, so the protocol layer keeps receiving incremental tokens and text to
- * speech can start before the answer is complete; the blocking entry point assembles that same
- * stream into a whole result instead of issuing a second, non-streaming request.</p>
- *
- * <p>The API key is only ever written into the request's {@code Authorization} header. It is never
- * part of an exception message, a diagnostic message or {@link #toString()}, and provider error
- * bodies are scrubbed before they are reported because a gateway may echo the credential back.</p>
- */
+/** HTTP generation transport. The configured protocol owns the request and reply format. */
 public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient {
     /** Timeout bounds: a shorter cap breaks long generations, a longer one can hang a session. */
     private static final Duration MIN_TIMEOUT = Duration.ofSeconds(5);
@@ -76,10 +59,13 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     private static final int CACHE_RATIO_MIN_PROMPT_TOKENS = 1_024;
     /** A steady-state prompt should mostly hit the prefix cache; below this the prefix is drifting. */
     private static final double CACHE_RATIO_WARN_THRESHOLD = 0.3D;
-    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     private final boolean thinkingHistory;
     private final String endpoint;
+    private final String base;
+    private final String origin;
+    private final GenerationProtocol protocol;
+    private final ChatFieldCompatibility chatFields = new ChatFieldCompatibility();
     private final String apiKey;
     private final String model;
     private final Duration timeout;
@@ -210,17 +196,25 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             LlmTimeoutScheduler timeoutScheduler,
             LlmWireCompat wireCompat
     ) {
-        this.endpoint = normalizeEndpoint(baseUrl);
-        this.apiKey = requireHeaderSafe(apiKey == null ? "" : apiKey.trim());
+        this.wireCompat = wireCompat == null ? LlmWireCompat.DEFAULT : wireCompat;
+        this.base = normalizeBase(baseUrl);
         this.model = requireText(model, "model");
+        this.apiKey = requireHeaderSafe(apiKey == null ? "" : apiKey.trim());
         this.timeout = clampTimeout(timeout);
         this.diagnostics = diagnostics == null ? message -> { } : diagnostics;
         this.reasoningProfile = reasoningProfile == null ? LlmReasoningProfile.NONE : reasoningProfile;
-        this.thinkingHistory = this.reasoningProfile.wire() == LlmReasoningWire.DEEPSEEK_THINKING
-                || LlmBuiltinProviders.all().stream().anyMatch(provider ->
-                        provider.reasoning().wire() == LlmReasoningWire.DEEPSEEK_THINKING
-                                && endpoint.equals(normalizeEndpoint(provider.baseUrl())));
-        this.wireCompat = wireCompat == null ? LlmWireCompat.DEFAULT : wireCompat;
+        this.thinkingHistory = this.wireCompat.apiStyle() == ApiStyle.CHAT_COMPLETIONS &&
+                (this.reasoningProfile.wire() == LlmReasoningWire.DEEPSEEK_THINKING || LlmBuiltinProviders.all().stream()
+                .anyMatch(provider -> provider.reasoning().wire() == LlmReasoningWire.DEEPSEEK_THINKING
+                        && normalizeEndpoint(base).equals(normalizeEndpoint(provider.baseUrl()))));
+        this.protocol = switch (this.wireCompat.apiStyle()) {
+            case CHAT_COMPLETIONS -> new ChatCompletionsGeneration(this.wireCompat, thinkingHistory);
+            case RESPONSES -> new ResponsesGeneration();
+            case GEMINI -> new GeminiGeneration();
+        };
+        this.endpoint = protocol.endpoint(base, this.model, false);
+        this.origin = java.util.UUID.nameUUIDFromBytes((this.wireCompat.apiStyle() + "|" + endpoint + "|" + this.model)
+                .getBytes(StandardCharsets.UTF_8)).toString();
         this.httpClient = httpClient != null ? httpClient : LlmHttpTransport.client();
         this.timeoutScheduler = timeoutScheduler;
         this.ownedExecutor = executor == null ? newOwnedExecutor() : null;
@@ -251,7 +245,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
 
     @Override
     public LlmInferenceResult chat(LlmPrompt prompt, Consumer<LlmPromptCacheUsage> cacheSink) throws Exception {
-        return await(startStream(prompt, null, null, null, cacheSink));
+        return await(startStream(false, prompt, null, null, null, cacheSink));
     }
 
     @Override
@@ -262,19 +256,19 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             Consumer<LlmStreamFinish> onFinish,
             Consumer<LlmPromptCacheUsage> cacheSink
     ) {
-        return startStream(prompt, onToken, onThinking, onFinish, cacheSink);
+        return startStream(true, prompt, onToken, onThinking, onFinish, cacheSink);
     }
 
     @Override
     public int countChatPromptTokens(List<LlmChatMessage> messages, List<LLMToolSpecPayload> tools) {
         boolean offersTools = !tools.isEmpty();
-        double extra = offersTools ? tokenEstimator.estimateText(toolArray(tools).toString()) : 0;
+        double extra = offersTools ? tokenEstimator.estimateText(ChatCompletionsGeneration.toolArray(tools).toString()) : 0;
         for (var message : messages) {
             extra += tokenEstimator.estimateText(message.toolCallId());
             if (!message.toolCalls().isEmpty()) {
-                extra += tokenEstimator.estimateText(toolCallArray(message.toolCalls()).toString());
+                extra += tokenEstimator.estimateText(ChatCompletionsGeneration.toolCallArray(message.toolCalls()).toString());
             }
-            if (includesThinking(message, thinkingHistory, offersTools)) {
+            if (ChatCompletionsGeneration.includesThinking(message, thinkingHistory, offersTools)) {
                 extra += tokenEstimator.estimateText(message.thinkingContent());
             }
         }
@@ -296,6 +290,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     // --- streaming -------------------------------------------------------------------------------
 
     private CompletableFuture<LlmInferenceResult> startStream(
+            boolean streaming,
             LlmPrompt prompt,
             Consumer<String> onToken,
             Consumer<String> onThinking,
@@ -321,7 +316,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             executor.execute(() -> {
                 try {
                     LlmInferenceResult result = streamChat(
-                            prompt, tokenSink, thinkingSink, stream, cacheSink
+                            streaming, prompt, tokenSink, thinkingSink, stream, cacheSink
                     );
                     notifyFinish(onFinish, result, null);
                     future.complete(result);
@@ -374,6 +369,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     }
 
     private LlmInferenceResult streamChat(
+            boolean streaming,
             LlmPrompt prompt,
             Consumer<String> onToken,
             Consumer<String> onThinking,
@@ -384,35 +380,20 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             throw new IllegalStateException("REMOTE_LLM_CLIENT_CLOSED");
         }
         try {
-            HttpRequest request = buildRequest(buildChatRequestBody(
-                    model, prompt, reasoningProfile, wireCompat, thinkingHistory));
-            HttpResponse<InputStream> response;
-            try {
-                response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new CancellationException("REMOTE_LLM_REQUEST_INTERRUPTED");
-            } catch (IOException failure) {
-                if (stream.timedOut()) {
-                    throw streamStopped(stream);
+            for (var message : prompt.messages()) {
+                if (message.continuation() != null && (!"assistant".equals(message.role()) || !origin.equals(message.continuation().origin()))) {
+                    throw new LlmRequestRejectedException("LLM_CONTINUATION_MISMATCH", "LLM_CONTINUATION_MISMATCH");
                 }
-                throw new IllegalStateException("REMOTE_LLM_TRANSPORT_FAILED " + describe(failure), failure);
             }
+            JsonObject encoded = protocol.request(model, prompt, reasoningProfile, streaming);
+            HttpResponse<InputStream> response = send(encoded, streaming, stream, prompt);
             try (BufferedInputStream body = new BufferedInputStream(response.body())) {
                 stream.attach(body);
-                int status = response.statusCode();
                 boolean jsonResponse = response.headers().firstValue("Content-Type").orElse("")
                         .split(";", 2)[0].trim().equalsIgnoreCase("application/json");
-                // A few gateways return a JSON error envelope with HTTP 200 for a stream request.
-                if (status < 200 || status >= 300 || (jsonResponse && startsWithJsonObject(body))) {
-                    String error = new String(body.readNBytes(MAX_ERROR_RESPONSE_BYTES), StandardCharsets.UTF_8);
-                    if (status == 200 && !isErrorEnvelope(error)) {
-                        throw new IllegalStateException("REMOTE_LLM_EXPECTED_EVENT_STREAM");
-                    }
-                    throw providerFailure(status, error, prompt);
-                }
-                LlmInferenceResult result = readStream(
-                        body, onToken, onThinking, prompt, stream, cacheSink);
+                boolean whole = jsonResponse && startsWithJsonObject(body);
+                LlmInferenceResult result = readResponse(body, whole, prompt, onToken, onThinking, cacheSink, stream);
+                if (stream.cancelled()) throw streamStopped(stream);
                 calibrateUsage(prompt, result);
                 return result;
             } catch (IOException failure) {
@@ -427,151 +408,79 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         }
     }
 
-    private LlmInferenceResult readStream(
-            InputStream body,
-            Consumer<String> onToken,
-            Consumer<String> onThinking,
-            LlmPrompt prompt,
-            RemoteStream stream,
-            Consumer<LlmPromptCacheUsage> cacheSink
-    ) throws IOException {
-        long deadline = System.nanoTime() + timeout.toNanos();
-        StringBuilder text = new StringBuilder();
-        StringBuilder thinking = new StringBuilder();
-        Integer reportedPromptTokens = null;
-        int completionTokens = 0;
-        int cacheHitTokens = -1;
-        int cacheMissTokens = -1;
-        String finishReason = "";
-        boolean truncated = false;
-        // Tool calls arrive as fragments keyed by index; they are joined here and handed over complete,
-        // so the caller never has to reassemble a JSON argument body from the stream.
-        Map<Integer, ToolCallAccumulator> toolCalls = new TreeMap<>();
-        BufferedReader reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
-        String line;
-        while ((line = reader.readLine()) != null) {
-            if (stream.cancelled()) {
-                throw streamStopped(stream);
+    private HttpResponse<InputStream> send(JsonObject payload, boolean streaming, RemoteStream stream, LlmPrompt prompt)
+            throws IOException {
+        boolean chat = wireCompat.apiStyle() == ApiStyle.CHAT_COMPLETIONS;
+        var attempted = new java.util.HashSet<String>();
+        if (chat) chatFields.apply(payload);
+        while (!stream.cancelled()) {
+            HttpResponse<InputStream> response;
+            try {
+                response = httpClient.send(buildRequest(payload.toString(), streaming), HttpResponse.BodyHandlers.ofInputStream());
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new CancellationException("REMOTE_LLM_REQUEST_INTERRUPTED");
+            } catch (IOException failure) {
+                if (stream.cancelled()) throw streamStopped(stream);
+                throw new IllegalStateException("REMOTE_LLM_TRANSPORT_FAILED " + describe(failure), failure);
             }
-            OpenAiChatStreamParser.Event event = OpenAiChatStreamParser.parse(line);
-            if (event == null) {
-                continue;
+            int status = response.statusCode();
+            if (status >= 200 && status < 300) return response;
+            try (var body = response.body()) {
+                stream.attach(body);
+                String error = new String(body.readNBytes(MAX_ERROR_RESPONSE_BYTES), StandardCharsets.UTF_8);
+                if (!chat || !chatFields.adapt(status, error, payload, attempted)) throw providerFailure(status, error, prompt);
+            } finally {
+                stream.detach();
             }
-            if (event.error() != null) {
-                throw providerFailure(200, event.error().toString(), prompt);
-            }
-            if (event.done()) {
-                break;
-            }
-            if (!event.finishReason().isEmpty()) {
-                finishReason = event.finishReason();
-            }
-            if (event.promptTokens() != null) {
-                reportedPromptTokens = event.promptTokens();
-            }
-            if (event.completionTokens() != null) {
-                completionTokens = event.completionTokens();
-            }
-            if (event.cacheHitTokens() != null) {
-                cacheHitTokens = event.cacheHitTokens();
-            }
-            if (event.cacheMissTokens() != null) {
-                cacheMissTokens = event.cacheMissTokens();
-            }
-            if (prompt.captureThinkingContent() && !event.thinking().isEmpty()) {
-                thinking.append(event.thinking());
-                if (onThinking != null) {
-                    onThinking.accept(event.thinking());
+        }
+        throw streamStopped(stream);
+    }
+
+    private LlmInferenceResult readResponse(InputStream body, boolean whole, LlmPrompt prompt,
+            Consumer<String> onToken, Consumer<String> onThinking, Consumer<LlmPromptCacheUsage> cacheSink, RemoteStream stream) throws IOException {
+        var reply = protocol.newReply(origin, prompt.captureThinkingContent(), onToken, onThinking);
+        if (whole) {
+            protocol.decode(wholeResponse(body, prompt), false, reply);
+        } else {
+            var reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
+            long deadline = System.nanoTime() + timeout.toNanos();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (stream.cancelled()) throw streamStopped(stream);
+                if (System.nanoTime() >= deadline) throw new IllegalStateException("REMOTE_LLM_STREAM_TIMEOUT");
+                String data = line.strip();
+                if (!data.startsWith("data:")) continue;
+                data = data.substring(5).strip();
+                if ("[DONE]".equals(data)) {
+                    protocol.doneMarker(reply);
+                    break;
                 }
-            }
-            if (!event.text().isEmpty()) {
-                text.append(event.text());
-                if (onToken != null) {
-                    onToken.accept(event.text());
+                if (data.isEmpty()) continue;
+                var frame = OpenAiChatStreamParser.parseObject(data);
+                if (frame == null) {
+                    if (wireCompat.apiStyle() == ApiStyle.CHAT_COMPLETIONS) continue;
+                    throw new IllegalStateException("REMOTE_LLM_INVALID_RESPONSE");
                 }
-            }
-            for (OpenAiChatStreamParser.ToolCallDelta fragment : event.toolCalls()) {
-                toolCalls.computeIfAbsent(fragment.index(), index -> new ToolCallAccumulator())
-                        .append(fragment);
-            }
-            // Guards providers that keep the socket open after the last token.
-            if (System.nanoTime() - deadline > 0L) {
-                throw new IllegalStateException("REMOTE_LLM_STREAM_TIMEOUT timeoutSeconds=" + timeout.toSeconds());
+                if (frame.has("error") && !frame.get("error").isJsonNull()) throw providerFailure(200, data, prompt);
+                protocol.decode(frame, true, reply);
+                if (protocol.terminalEvent(reply)) break;
             }
         }
-        if ("content_filter".equalsIgnoreCase(finishReason)) {
-            // The provider answered, but the answer was cut by its safety filter. Reporting COMPLETED
-            // here would hand an empty or partial reply to the caller as if it were a full one.
-            throw new IllegalStateException("REMOTE_LLM_CONTENT_FILTERED");
-        }
-        if ("length".equalsIgnoreCase(finishReason)) {
-            // The provider stopped at the completion cap rather than at the end of the answer. The text
-            // it produced is usable, so the result stays COMPLETED — but it travels marked, because a
-            // caller that treats a capped answer as a whole one is the failure this flag prevents.
-            truncated = true;
-        }
-        int promptTokens = reportedPromptTokens == null ? 0 : reportedPromptTokens;
-        reportCacheHitRatio(promptTokens, cacheHitTokens, cacheMissTokens);
-        reportPromptCacheUsage(cacheSink, cacheHitTokens, cacheMissTokens);
-        return new LlmInferenceResult(text.toString(), new LlmTokenUsage(promptTokens, completionTokens),
-                thinking.toString(), completedToolCalls(toolCalls), truncated, reportedPromptTokens != null);
+        var result = reply.finish();
+        int miss = reply.miss;
+        if (miss < 0 && reply.input != null && reply.hit >= 0 && reply.hit <= reply.input) miss = reply.input - reply.hit;
+        reportCacheHitRatio(result.usage().promptTokens(), reply.hit, miss);
+        reportPromptCacheUsage(cacheSink, reply.hit, miss);
+        return result;
     }
 
-    /**
-     * The accumulated calls, in provider order.
-     *
-     * <p>A fragment group without a name cannot be executed by anyone, so it is dropped rather than
-     * handed on as a call the caller would have to reject. Everything else is passed through as the
-     * model wrote it: the arguments are the model's JSON, not something this build re-encodes.</p>
-     */
-    private static List<LLMToolCallPayload> completedToolCalls(Map<Integer, ToolCallAccumulator> toolCalls) {
-        if (toolCalls.isEmpty()) {
-            return List.of();
-        }
-        List<LLMToolCallPayload> calls = new ArrayList<>(toolCalls.size());
-        for (ToolCallAccumulator accumulator : toolCalls.values()) {
-            LLMToolCallPayload call = accumulator.toPayload();
-            if (!call.name().isEmpty()) {
-                calls.add(call);
-            }
-        }
-        return List.copyOf(calls);
+    private JsonObject wholeResponse(InputStream body, LlmPrompt prompt) throws IOException {
+        var json = JsonParser.parseReader(new InputStreamReader(body, StandardCharsets.UTF_8)).getAsJsonObject();
+        if (json.has("error") && !json.get("error").isJsonNull()) throw providerFailure(200, json.toString(), prompt);
+        return json;
     }
 
-    /** One tool call being assembled across stream fragments. */
-    private static final class ToolCallAccumulator {
-        private String id = "";
-        private String name = "";
-        private final StringBuilder arguments = new StringBuilder();
-
-        private void append(OpenAiChatStreamParser.ToolCallDelta fragment) {
-            if (id.isEmpty() && !fragment.id().isEmpty()) {
-                id = fragment.id();
-            }
-            if (name.isEmpty() && !fragment.name().isEmpty()) {
-                name = fragment.name();
-            }
-            arguments.append(fragment.argumentsFragment());
-        }
-
-        private LLMToolCallPayload toPayload() {
-            return new LLMToolCallPayload(id, name, arguments.toString());
-        }
-    }
-
-    // --- request construction --------------------------------------------------------------------
-
-    /**
-     * OpenAI-compatible chat-completions body: the four sampling fields, the reasoning field this
-     * provider understands, and the caller's tool catalogue when it offered one.
-     *
-     * <p>The two optional streaming fields follow {@link LlmWireCompat}: a gateway that predates
-     * {@code stream_options} or rejects {@code max_tokens} says so on its own entry, instead of the
-     * request always assuming OpenAI's current shape.</p>
-     *
-     * <p>Tools are only sent when the caller offered them, so a deployment that never uses tools sends
-     * exactly the body it always did — and a relay that rejects the field cannot break plain chat.</p>
-     */
     static String buildChatRequestBody(
             String model,
             LlmPrompt prompt,
@@ -586,193 +495,19 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             LlmReasoningProfile reasoningProfile,
             LlmWireCompat wireCompat
     ) {
-        return buildChatRequestBody(model, prompt, reasoningProfile, wireCompat,
-                reasoningProfile != null && reasoningProfile.wire() == LlmReasoningWire.DEEPSEEK_THINKING);
+        return new ChatCompletionsGeneration(wireCompat == null ? LlmWireCompat.DEFAULT : wireCompat,
+                reasoningProfile != null && reasoningProfile.wire() == LlmReasoningWire.DEEPSEEK_THINKING)
+                .request(model, prompt, reasoningProfile, true).toString();
     }
 
-    private static String buildChatRequestBody(String model, LlmPrompt prompt, LlmReasoningProfile reasoningProfile,
-                                               LlmWireCompat wireCompat, boolean thinkingHistory) {
-        LlmWireCompat effective = wireCompat == null ? LlmWireCompat.DEFAULT : wireCompat;
-        JsonObject root = new JsonObject();
-        root.addProperty("model", model);
-        root.add("messages", messageArray(prompt.messages(), thinkingHistory, prompt.offersTools()));
-        root.addProperty("stream", true);
-        if (effective.includeStreamUsage()) {
-            JsonObject streamOptions = new JsonObject();
-            streamOptions.addProperty("include_usage", true);
-            root.add("stream_options", streamOptions);
-        }
-        applySampling(root, prompt.sampling());
-        applyReasoning(root, reasoningProfile, prompt.reasoningTier());
-        if (prompt.maxTokens() > 0) {
-            root.addProperty(effective.maxTokensField().wireName(), prompt.maxTokens());
-        }
-        if (prompt.offersTools()) {
-            root.add("tools", toolArray(prompt.tools()));
-            if (prompt.toolChoice() != null) {
-                root.addProperty("tool_choice", prompt.toolChoice());
-            }
-        }
-        return GSON.toJson(root);
-    }
-
-    private static boolean includesThinking(LlmChatMessage message, boolean thinkingHistory, boolean offersTools) {
-        return thinkingHistory && (offersTools || !message.toolCalls().isEmpty()) && !message.thinkingContent().isEmpty();
-    }
-
-    private static JsonArray messageArray(List<LlmChatMessage> messages, boolean thinkingHistory, boolean offersTools) {
-        JsonArray array = new JsonArray();
-        if (messages == null) {
-            return array;
-        }
-        for (LlmChatMessage message : messages) {
-            if (message == null) {
-                continue;
-            }
-            String role = normalizeRole(message.role());
-            JsonObject item = new JsonObject();
-            item.addProperty("role", role);
-            item.addProperty("content", message.content());
-            if (includesThinking(message, thinkingHistory, offersTools)) {
-                item.addProperty("reasoning_content", message.thinkingContent());
-            }
-            // A tool result must name the call it answers, and an assistant turn that asked for calls
-            // must replay them; the provider rejects a conversation where either is missing.
-            if ("tool".equals(role) && !message.toolCallId().isEmpty()) {
-                item.addProperty("tool_call_id", message.toolCallId());
-            }
-            if (!message.toolCalls().isEmpty()) {
-                item.add("tool_calls", toolCallArray(message.toolCalls()));
-            }
-            array.add(item);
-        }
-        return array;
-    }
-
-    /** The declared catalogue, in OpenAI's function shape. */
-    private static JsonArray toolArray(List<LLMToolSpecPayload> tools) {
-        JsonArray array = new JsonArray();
-        for (LLMToolSpecPayload tool : tools) {
-            if (tool == null || tool.name().isEmpty()) {
-                continue;
-            }
-            JsonObject function = new JsonObject();
-            function.addProperty("name", tool.name());
-            if (!tool.description().isEmpty()) {
-                function.addProperty("description", tool.description());
-            }
-            function.add("parameters", parametersOf(tool.parametersJson()));
-            JsonObject entry = new JsonObject();
-            entry.addProperty("type", "function");
-            entry.add("function", function);
-            array.add(entry);
-        }
-        return array;
-    }
-
-    /**
-     * The arguments schema as an object, or the no-argument schema when the caller's text is not one.
-     *
-     * <p>A schema that is not a JSON object cannot be sent, and failing the whole request over the
-     * shape of one tool would take down a turn the model could otherwise answer; the tool simply
-     * becomes argument-less. The caller sees that in the request it built, not in a silent failure.</p>
-     */
-    private static JsonElement parametersOf(String parametersJson) {
-        try {
-            JsonElement parsed = JsonParser.parseString(parametersJson);
-            if (parsed != null && parsed.isJsonObject()) {
-                return parsed;
-            }
-        } catch (RuntimeException malformed) {
-            // Falls through to the no-argument schema below.
-        }
-        return JsonParser.parseString(LLMToolSpecPayload.NO_ARGUMENTS_SCHEMA);
-    }
-
-    private static JsonArray toolCallArray(List<LLMToolCallPayload> calls) {
-        JsonArray array = new JsonArray();
-        for (LLMToolCallPayload call : calls) {
-            if (call == null) {
-                continue;
-            }
-            JsonObject function = new JsonObject();
-            function.addProperty("name", call.name());
-            function.addProperty("arguments", call.argumentsJson());
-            JsonObject entry = new JsonObject();
-            if (!call.id().isEmpty()) {
-                entry.addProperty("id", call.id());
-            }
-            entry.addProperty("type", "function");
-            entry.add("function", function);
-            array.add(entry);
-        }
-        return array;
-    }
-
-    private static String normalizeRole(String role) {
-        if (role == null || role.isBlank()) {
-            return "user";
-        }
-        String normalized = role.trim().toLowerCase(Locale.ROOT);
-        return switch (normalized) {
-            case "system", "assistant", "user", "tool" -> normalized;
-            default -> "user";
-        };
-    }
-
-    private static void applySampling(JsonObject root, LLMPromptRequestPayload.SamplingPayload sampling) {
-        if (sampling == null) {
-            return;
-        }
-        addClamped(root, "temperature", sampling.temperature(), 0.0F, 2.0F);
-        addClamped(root, "top_p", sampling.topP(), 0.0F, 1.0F);
-        addClamped(root, "frequency_penalty", sampling.frequencyPenalty(), -2.0F, 2.0F);
-        addClamped(root, "presence_penalty", sampling.presencePenalty(), -2.0F, 2.0F);
-    }
-
-    /**
-     * Encodes the selected tier with the profile's wire shape. {@code tier 0} is the non-thinking
-     * slot when the profile has one; every other tier sends the provider's own level name. A missing
-     * tier uses the model's default tier, so "no override" still means the documented default
-     * (usually low) rather than whatever the endpoint does by itself. A profile without a ladder
-     * sends nothing.
-     */
-    private static void applyReasoning(JsonObject root, LlmReasoningProfile profile, Integer tier) {
-        if (profile == null || !profile.hasControl()) {
-            return;
-        }
-        String name = profile.levelName(tier == null ? profile.defaultTier() : tier);
-        switch (profile.wire()) {
-            case DEEPSEEK_THINKING -> {
-                JsonObject thinking = new JsonObject();
-                thinking.addProperty("type", name == null ? "disabled" : "enabled");
-                root.add("thinking", thinking);
-                if (name != null) {
-                    root.addProperty("reasoning_effort", name);
-                }
-            }
-            case OPENAI_EFFORT -> root.addProperty("reasoning_effort",
-                    name == null ? LlmReasoningProfile.OPENAI_NO_EFFORT : name);
-            default -> {
-                // NONE: no reasoning field exists.
-            }
-        }
-    }
-
-    private static void addClamped(JsonObject root, String field, Float value, float min, float max) {
-        if (value == null || value.isNaN() || value.isInfinite()) {
-            return;
-        }
-        root.addProperty(field, Math.max(min, Math.min(max, value)));
-    }
-
-    private HttpRequest buildRequest(String body) {
-        return HttpRequest.newBuilder(URI.create(endpoint))
+    private HttpRequest buildRequest(String body, boolean streaming) {
+        String target = protocol.endpoint(base, model, streaming);
+        var builder = HttpRequest.newBuilder(URI.create(target))
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
-                .header("Accept", STREAM_MEDIA_TYPE)
-                .header("Authorization", "Bearer " + apiKey)
-                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .header("Accept", streaming ? STREAM_MEDIA_TYPE : "application/json");
+        wireCompat.authenticate(builder, apiKey);
+        return builder.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                 .build();
     }
 
@@ -795,7 +530,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         return effective.compareTo(MAX_TIMEOUT) > 0 ? MAX_TIMEOUT : effective;
     }
 
-    private static String normalizeEndpoint(String baseUrl) {
+    private static String normalizeBase(String baseUrl) {
         String normalized = baseUrl == null ? "" : baseUrl.trim();
         while (normalized.endsWith("/")) {
             normalized = normalized.substring(0, normalized.length() - 1);
@@ -803,6 +538,11 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
             throw new IllegalArgumentException("REMOTE_LLM_BASE_URL_MUST_BE_HTTP: " + normalized);
         }
+        return normalized;
+    }
+
+    private static String normalizeEndpoint(String baseUrl) {
+        String normalized = normalizeBase(baseUrl);
         return normalized.endsWith(COMPLETIONS_PATH) ? normalized : normalized + COMPLETIONS_PATH;
     }
 
@@ -977,16 +717,6 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         return text == null ? "" : text.trim();
     }
 
-    private static boolean isErrorEnvelope(String body) {
-        try {
-            JsonElement value = JsonParser.parseString(body);
-            return value.isJsonObject() && value.getAsJsonObject().has("error")
-                    && !value.getAsJsonObject().get("error").isJsonNull();
-        } catch (com.google.gson.JsonParseException malformed) {
-            return false;
-        }
-    }
-
     private static boolean startsWithJsonObject(BufferedInputStream body) throws IOException {
         // Some relays label valid SSE as JSON. Peek without consuming the first frame.
         body.mark(MAX_ERROR_RESPONSE_BYTES);
@@ -1004,7 +734,14 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     private RuntimeException providerFailure(int status, String body, LlmPrompt prompt) {
         if ((status == 200 || status == 400 || status == 422) && reasoningProfile.hasControl()) {
             JsonObject sent = new JsonObject();
-            applyReasoning(sent, reasoningProfile, prompt.reasoningTier());
+            switch (wireCompat.apiStyle()) {
+                case CHAT_COMPLETIONS -> ChatCompletionsGeneration.applyReasoning(sent, reasoningProfile, prompt.reasoningTier());
+                case RESPONSES -> sent.addProperty("reasoning.effort", GenerationProtocol.effort(prompt, reasoningProfile));
+                case GEMINI -> {
+                    String effort = GenerationProtocol.effort(prompt, reasoningProfile);
+                    sent.addProperty("none".equals(effort) ? "thinkingBudget" : "thinkingLevel", effort);
+                }
+            }
             if (OpenAiReasoningRejection.matches(body, sent)) {
                 String level = reasoningProfile.levelName(prompt.reasoningTier() == null
                         ? reasoningProfile.defaultTier() : prompt.reasoningTier());

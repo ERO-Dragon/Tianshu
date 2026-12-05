@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.weaving;
 
+import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat;
 import com.rheinmetal.tianshu.weaving.account.LlmAccountKey;
 import com.rheinmetal.tianshu.weaving.account.LlmAccountProbe;
 import com.rheinmetal.tianshu.weaving.account.LlmAccountQuery;
@@ -238,6 +239,11 @@ public final class LlmModuleService {
      */
     public void requestModelCatalog(String baseUrl, String apiKey, LlmModelCatalogKeySource keySource,
                                     Consumer<LlmModelCatalogResult> sink) {
+        requestModelCatalog(baseUrl, apiKey, keySource, LlmWireCompat.DEFAULT, sink);
+    }
+
+    public void requestModelCatalog(String baseUrl, String apiKey, LlmModelCatalogKeySource keySource,
+                                    LlmWireCompat compat, Consumer<LlmModelCatalogResult> sink) {
         Consumer<LlmModelCatalogResult> target = sink == null ? result -> { } : sink;
         LlmModelCatalogClient client = modelCatalogClient.get();
         if (client == null || !client.wired()) {
@@ -253,7 +259,7 @@ public final class LlmModuleService {
         };
         try {
             client.listModels(baseUrl, apiKey,
-                    keySource == null ? LlmModelCatalogKeySource.NONE : keySource, once);
+                    keySource == null ? LlmModelCatalogKeySource.NONE : keySource, compat, once);
         } catch (RuntimeException brokenClient) {
             once.accept(LlmModelCatalogResult.failure(
                     LlmModelCatalogState.NETWORK_ERROR,

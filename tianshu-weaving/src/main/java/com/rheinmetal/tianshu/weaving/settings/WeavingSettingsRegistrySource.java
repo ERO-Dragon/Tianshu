@@ -248,6 +248,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         /** Legacy entry-wide ladders migrated into model rows or removed with the entry. */
         private final Set<String> retiredReasoningIds = new LinkedHashSet<>();
         /** Clear endpoint-specific overrides when the entry is deleted or reassigned. */
+        private final Map<String, LlmWireCompat> pendingCompatibility = new LinkedHashMap<>();
         private final Set<String> retiredCompatibilityIds = new LinkedHashSet<>();
         /** Credentials of deleted models, cleared on save so no orphan secret stays behind. */
         private final Set<String> retiredApiKeyIds = new LinkedHashSet<>();
@@ -389,6 +390,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 return;
             }
             models.set(next);
+            pendingCompatibility.remove(entry.id());
             pendingApiKeys.remove(entry.id());
             retiredApiKeyIds.add(entry.id());
             // A deleted entry takes its staged ladder with it, so no override outlives the entry.
@@ -422,6 +424,8 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             modelEditor = new ModelEditorBuffer(entry.id(), mode, entry.providerId(), entry.displayName(),
                     entry.baseUrl(), entry.models(), entry.activeModelId(), "",
                     retiredReasoningIds.contains(entry.id()) ? null : config.getLlmReasoningProfile(entry.id()));
+            var stored = pendingCompatibility.getOrDefault(entry.id(), config.getLlmWireCompat(entry.id()));
+            modelEditor.compatibility = stored != null ? stored : provider == null ? LlmWireCompat.DEFAULT : provider.wireCompat();
             refreshSettingsScreen();
         }
 
@@ -529,6 +533,10 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     .text("llm.editor.base_url", llm("option.remote_base_url"),
                             editor::baseUrl, editor::setBaseUrl, () -> true, editor::customMode)
                     .text("llm.editor.api_key", apiKeyLabel, editor::apiKey, editor::setApiKey)
+                    .select("llm.editor.api_style", llm("option.api_style"), List.of(LlmWireCompat.ApiStyle.values()),
+                            () -> editor.compatibility.apiStyle(), style -> llm("api_style." + style.name().toLowerCase(java.util.Locale.ROOT)),
+                            style -> editor.compatibility = new LlmWireCompat(editor.compatibility.includeStreamUsage(),
+                                    editor.compatibility.maxTokensField(), style, editor.compatibility.apiKeyHeader()), () -> true, editor::customMode)
                     // Capacity of the model in use. Hidden in built-in mode because the shipped profile
                     // defines that entry entirely: a different window is a custom configuration, and
                     // switching to custom API is how the player says so.
@@ -683,6 +691,12 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 next.add(entry);
             }
             models.set(List.copyOf(next));
+            var provider = LlmBuiltinProviders.find(entry.providerId());
+            var inherited = provider == null ? LlmWireCompat.DEFAULT : provider.wireCompat();
+            var selected = modelEditor.compatibility;
+            var override = selected.equals(inherited) ? null : selected;
+            if (!Objects.equals(config.getLlmWireCompat(entry.id()), override)) pendingCompatibility.put(entry.id(), override);
+            else pendingCompatibility.remove(entry.id());
             retiredApiKeyIds.remove(entry.id());
             if (!plan.apiKey().isEmpty()) {
                 pendingApiKeys.put(entry.id(), plan.apiKey());
@@ -882,7 +896,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 status = llm("catalog.fetching");
                 CatalogCredential credential = catalogCredential(editor);
                 moduleService.requestModelCatalog(trimmed(editor.baseUrl()), credential.value(),
-                        credential.source(), result -> runOnClient(() -> onAnswer(result)));
+                        credential.source(), editor.compatibility, result -> runOnClient(() -> onAnswer(result)));
             }
 
             @Override
@@ -915,7 +929,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 }
                 if (result.success()) {
                     buffer.replaceWithFetchedModels(result.modelIds(),
-                            modelId -> windowForModel(editor.providerId(), modelId));
+                            modelId -> result.inputWindows().getOrDefault(modelId, windowForModel(editor.providerId(), modelId)));
                     status = llm("catalog.fetched", result.modelIds().size());
                     return;
                 }
@@ -1116,7 +1130,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     || !pendingApiKeys.isEmpty()
                     || !retiredApiKeyIds.isEmpty()
                     || !retiredReasoningIds.isEmpty()
-                    || !retiredCompatibilityIds.isEmpty();
+                    || !retiredCompatibilityIds.isEmpty() || !pendingCompatibility.isEmpty();
         }
 
         @Override
@@ -1226,11 +1240,13 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                         value -> config.setLlmReasoningProfile(entryId, value), null);
             }
             for (String entryId : retiredCompatibilityIds) {
-                transaction.write(() -> config.getLlmWireCompat(entryId),
+                if (!pendingCompatibility.containsKey(entryId)) transaction.write(() -> config.getLlmWireCompat(entryId),
                         value -> config.setLlmWireCompat(entryId, value), null);
                 transaction.write(() -> config.getLlmBalanceSpec(entryId),
                         value -> config.setLlmBalanceSpec(entryId, value), null);
             }
+            pendingCompatibility.forEach((id, compat) -> transaction.write(() -> config.getLlmWireCompat(id),
+                    value -> config.setLlmWireCompat(id, value), compat));
             transaction.commit(config::save);
             // Accepted only after persistence succeeded: a failed save keeps the staged position so the
             // player can retry it instead of finding the button silently back at the stored value.
@@ -1239,6 +1255,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             retiredApiKeyIds.clear();
             retiredReasoningIds.clear();
             retiredCompatibilityIds.clear();
+            pendingCompatibility.clear();
             if (moduleService != null) {
                 if (!enabled.get()) {
                     moduleService.unload();
@@ -1260,6 +1277,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             retiredApiKeyIds.clear();
             retiredReasoningIds.clear();
             retiredCompatibilityIds.clear();
+            pendingCompatibility.clear();
             modelEditor = null;
             modelPicker = null;
             catalogFetching = false;
@@ -1636,6 +1654,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         static final int CUSTOM_WINDOW_CHOICE = -1;
 
         private final String entryId;
+        private LlmWireCompat compatibility = LlmWireCompat.DEFAULT;
         private EditorMode mode;
         private String providerId;
         private String displayName;
@@ -1717,6 +1736,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             if (provider == null) {
                 return;
             }
+            this.compatibility = provider.wireCompat();
             this.providerId = provider.id();
             this.displayName = provider.id();
             this.baseUrl = provider.baseUrl();

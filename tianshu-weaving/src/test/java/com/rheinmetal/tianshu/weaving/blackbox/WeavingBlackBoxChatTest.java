@@ -234,8 +234,8 @@ class WeavingBlackBoxChatTest {
             }
 
             JsonObject sent = endpoint.onlyRequest();
-            assertTrue(sent.get("stream").getAsBoolean(), "the lane always streams internally");
-            assertTrue(sent.getAsJsonObject("stream_options").get("include_usage").getAsBoolean());
+            assertFalse(sent.get("stream").getAsBoolean());
+            assertFalse(sent.has("stream_options"));
             assertEquals("user", sent.getAsJsonArray("messages").get(0).getAsJsonObject()
                     .get("role").getAsString());
             assertEquals("hello", sent.getAsJsonArray("messages").get(0).getAsJsonObject()
@@ -433,15 +433,17 @@ class WeavingBlackBoxChatTest {
     }
 
     @Test
-    void aStreamWithoutDoneCompletesWhenTheSocketEnds() throws Exception {
+    void aStreamWithoutATerminalSignalFailsAndLeavesHistoryUnchanged() throws Exception {
         try (FakeOpenAiEndpoint endpoint = FakeOpenAiEndpoint.start((body, exchange) ->
                 FakeOpenAiEndpoint.sse(exchange,
                         "data: {\"choices\":[{\"delta\":{\"content\":\"done-by-eof\"}}]}"))) {
             try (BlackBoxDriver driver = BlackBoxDriver.start(new BlackBoxConfig(tempDir, endpoint.baseUrl()))) {
-                LLMPromptResultPayload result = driver.prompt(payload("req-eof", false)).result();
+                var session = driver.session("module.blackbox", new LLMSessionPayload(LLMSessionPayload.Action.CREATE, null, null));
+                LLMPromptResultPayload result = driver.prompt(payload("req-eof", true).inSession(session.sessionId())).result();
 
                 assertEquals("done-by-eof", result.text());
-                assertEquals("COMPLETED", result.status());
+                assertEquals("FAILED", result.status());
+                assertTrue(driver.session("module.blackbox", new LLMSessionPayload(LLMSessionPayload.Action.READ, session.sessionId(), null)).messages().isEmpty());
             }
         }
     }
@@ -733,6 +735,27 @@ class WeavingBlackBoxChatTest {
                 assertEquals("COMPLETED", response.result().status());
                 assertEquals("{\"x\":2}", response.result().toolCalls().get(0).argumentsJson());
             }
+        }
+    }
+
+    @Test
+    void anExplicitlyRejectedOptionalFieldIsNegotiatedOnce() throws Exception {
+        try (var endpoint = FakeOpenAiEndpoint.start((body, exchange) -> {
+            if (body.has("stream_options")) {
+                FakeOpenAiEndpoint.json(exchange, 400, """
+                        {"error":{"code":"unsupported_parameter","param":"stream_options"}}
+                        """);
+            } else {
+                FakeOpenAiEndpoint.json(exchange, 200, """
+                        {"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}
+                        """);
+            }
+        }); var driver = BlackBoxDriver.start(new BlackBoxConfig(tempDir, endpoint.baseUrl()))) {
+            assertEquals("ok", driver.prompt(payload("first", true)).result().text());
+            assertEquals("ok", driver.prompt(payload("second", true)).result().text());
+            assertEquals(3, endpoint.requests().size());
+            assertTrue(endpoint.requests().getFirst().has("stream_options"));
+            assertFalse(endpoint.requests().getLast().has("stream_options"));
         }
     }
 

@@ -27,8 +27,21 @@ public record LLMPromptResultPayload(
         String errorMessage,
         TokenUsagePayload usage,
         List<LLMToolCallPayload> toolCalls,
-        boolean truncated
+        boolean truncated,
+        LLMContinuation continuation
 ) implements ITianshuPayload {
+    public LLMPromptResultPayload(String requestId,
+        String status,
+        String text,
+        String thinkingContent,
+        String errorCode,
+        String errorMessage,
+        TokenUsagePayload usage,
+        List<LLMToolCallPayload> toolCalls,
+        boolean truncated) {
+        this(requestId, status, text, thinkingContent, errorCode, errorMessage, usage, toolCalls, truncated, null);
+    }
+
 
     public LLMPromptResultPayload {
         requestId = normalize(requestId);
@@ -64,7 +77,12 @@ public record LLMPromptResultPayload(
         if (!"COMPLETED".equals(status)) {
             throw new IllegalStateException("LLM_INCOMPLETE_ASSISTANT_MESSAGE");
         }
-        return new LLMPromptRequestPayload.MessageItemPayload("assistant", text, "", toolCalls, thinkingContent);
+        return new LLMPromptRequestPayload.MessageItemPayload("assistant", text, "", toolCalls, thinkingContent, continuation);
+    }
+
+    public LLMPromptResultPayload withContinuation(LLMContinuation value) {
+        return new LLMPromptResultPayload(requestId, status, text, thinkingContent, errorCode, errorMessage,
+                usage, toolCalls, truncated, value);
     }
 
     private static String normalize(String value) {

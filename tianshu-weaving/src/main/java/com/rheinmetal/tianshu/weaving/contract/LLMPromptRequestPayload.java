@@ -10,8 +10,7 @@ import java.util.List;
  * <p>{@code LLM.REQUEST} requires a session id and takes this turn's new input.
  * {@code LLM.REQUEST_ADVANCED} takes the complete conversation and tool catalogue.</p>
  *
- * <p>{@code stream} only decides whether incremental chunks are published; both values use the same
- * single HTTP stream internally. {@code captureThinkingContent} asks for the provider's reasoning
+ * <p>{@code stream} selects incremental delivery from the provider and to the caller. {@code captureThinkingContent} asks for the provider's reasoning
  * text when it sends one; the visible answer never mixes it in. {@code reasoningTier} is the index
  * into the selected model's reasoning ladder ({@code 0} = the model's least reasoning, usually the
  * non-thinking slot); {@code null} follows the endpoint default.</p>
@@ -26,8 +25,22 @@ public record LLMPromptRequestPayload(
         Integer maxTokens,
         Integer reasoningTier,
         SamplingPayload sampling,
-        String sessionId
+        String sessionId,
+        LLMResponseFormat responseFormat
 ) implements ITianshuPayload {
+    public LLMPromptRequestPayload(String requestId,
+        List<MessageItemPayload> messages,
+        List<LLMToolSpecPayload> tools,
+        String toolChoice,
+        Boolean stream,
+        Boolean captureThinkingContent,
+        Integer maxTokens,
+        Integer reasoningTier,
+        SamplingPayload sampling,
+        String sessionId) {
+        this(requestId, messages, tools, toolChoice, stream, captureThinkingContent, maxTokens, reasoningTier, sampling, sessionId, null);
+    }
+
 
     public static final LLMPromptRequestPayload EMPTY = new LLMPromptRequestPayload(
             "llm.request", List.of(), List.of(), null, false, false, 0, null, SamplingPayload.empty()
@@ -44,7 +57,7 @@ public record LLMPromptRequestPayload(
             throw new IllegalArgumentException("LLM_SESSION_ID_REQUIRED");
         }
         return new LLMPromptRequestPayload(requestId, messages, tools, toolChoice, stream, captureThinkingContent,
-                maxTokens, reasoningTier, sampling, id);
+                maxTokens, reasoningTier, sampling, id, responseFormat);
     }
 
     public LLMPromptRequestPayload {
@@ -140,13 +153,34 @@ public record LLMPromptRequestPayload(
             String content,
             String toolCallId,
             List<LLMToolCallPayload> toolCalls,
-            String thinkingContent
+            String thinkingContent,
+            LLMContinuation continuation,
+            List<LLMContentPart> parts
     ) implements ITianshuPayload {
+        public MessageItemPayload(String role,
+            String content,
+            String toolCallId,
+            List<LLMToolCallPayload> toolCalls,
+            String thinkingContent,
+            LLMContinuation continuation) {
+            this(role, content, toolCallId, toolCalls, thinkingContent, continuation, List.of());
+        }
+
+        public MessageItemPayload(String role,
+            String content,
+            String toolCallId,
+            List<LLMToolCallPayload> toolCalls,
+            String thinkingContent) {
+            this(role, content, toolCallId, toolCalls, thinkingContent, null);
+        }
+
         public MessageItemPayload(String role, String content, String toolCallId, List<LLMToolCallPayload> toolCalls) {
             this(role, content, toolCallId, toolCalls, "");
         }
 
         public MessageItemPayload {
+            parts = parts == null ? List.of() : List.copyOf(parts);
+            if (!parts.isEmpty() && !"user".equals(normalizeRole(role))) throw new IllegalArgumentException("LLM_INVALID_CONTENT_ROLE");
             role = normalizeRole(role);
             thinkingContent = "assistant".equals(role) && thinkingContent != null ? thinkingContent : "";
             content = content == null ? "" : content;

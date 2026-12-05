@@ -118,7 +118,7 @@ final class LlmPromptRequestHandler {
 
         if (!payload.captureThinkingContent() && !response.thinkingContent().isEmpty()) {
             response = new LLMPromptResultPayload(response.requestId(), response.status(), response.text(), "",
-                    response.errorCode(), response.errorMessage(), response.usage(), response.toolCalls(), response.truncated());
+                    response.errorCode(), response.errorMessage(), response.usage(), response.toolCalls(), response.truncated(), response.continuation());
         }
         if (stream != null) {
             adapter.publishLLMPromptStreamEnd(envelope, stream.nextIndex(), response.status(), response.usage(),
@@ -138,14 +138,14 @@ final class LlmPromptRequestHandler {
             LLMService.LLMResult result = service.chat(prompt, usage.cacheSink());
             usage.record(result.usage());
             return LLMPromptResultPayload.completed(payload.requestId(), result.text(), result.thinkingContent(),
-                    result.usage(), result.toolCalls(), result.truncated());
+                    result.usage(), result.toolCalls(), result.truncated()).withContinuation(result.continuation());
         }
         var result = service.chatStream(prompt, stream::onVisible,
                 payload.captureThinkingContent() ? stream::onThinking : null, usage.cacheSink());
         var finish = result.finish();
         usage.record(finish.usage());
         var terminal = stream.terminal(result.text(), finish.thinkingContent());
-        return terminalResult(payload.requestId(), terminal, finish, result.toolCalls(), result.truncated());
+        return terminalResult(payload.requestId(), terminal, finish, result.toolCalls(), result.truncated()).withContinuation(result.continuation());
     }
 
     private static void complete(ProtocolContext context, TianshuEnvelope envelope) {

@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.weaving.service;
 
+import com.rheinmetal.tianshu.weaving.contract.LLMContinuation;
+import com.rheinmetal.tianshu.weaving.contract.LLMContentPart;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
 
@@ -24,13 +26,33 @@ public record LlmChatMessage(
         String content,
         String toolCallId,
         List<LLMToolCallPayload> toolCalls,
-        String thinkingContent
+        String thinkingContent,
+        LLMContinuation continuation,
+        List<LLMContentPart> parts
 ) {
+    public LlmChatMessage(String role,
+        String content,
+        String toolCallId,
+        List<LLMToolCallPayload> toolCalls,
+        String thinkingContent,
+        LLMContinuation continuation) {
+        this(role, content, toolCallId, toolCalls, thinkingContent, continuation, List.of());
+    }
+
+    public LlmChatMessage(String role,
+        String content,
+        String toolCallId,
+        List<LLMToolCallPayload> toolCalls,
+        String thinkingContent) {
+        this(role, content, toolCallId, toolCalls, thinkingContent, null);
+    }
+
     public LlmChatMessage(String role, String content, String toolCallId, List<LLMToolCallPayload> toolCalls) {
         this(role, content, toolCallId, toolCalls, "");
     }
 
     public LlmChatMessage {
+        parts = parts == null ? List.of() : List.copyOf(parts);
         role = role == null || role.isBlank() ? "user" : role.trim().toLowerCase(java.util.Locale.ROOT);
         thinkingContent = "assistant".equals(role) && thinkingContent != null ? thinkingContent : "";
         content = content == null ? "" : content;
@@ -71,6 +93,6 @@ public record LlmChatMessage(
 
     /** The transport form of one protocol message. */
     static LlmChatMessage from(LLMPromptRequestPayload.MessageItemPayload item) {
-        return new LlmChatMessage(item.role(), item.content(), item.toolCallId(), item.toolCalls(), item.thinkingContent());
+        return new LlmChatMessage(item.role(), item.content(), item.toolCallId(), item.toolCalls(), item.thinkingContent(), item.continuation(), item.parts());
     }
 }

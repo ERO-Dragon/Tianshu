@@ -264,7 +264,9 @@ public final class LlmBuiltinProviders {
                 ? LlmWireCompat.MaxTokensField.MAX_TOKENS
                 : enumValue(LlmWireCompat.MaxTokensField.class, fieldText, source,
                         "provider \"" + providerId + "\" wireCompat.maxTokensField");
-        return new LlmWireCompat(includeStreamUsage, field);
+        String style = optionalString(compat, "apiStyle", source);
+        return new LlmWireCompat(includeStreamUsage, field, style == null ? LlmWireCompat.ApiStyle.CHAT_COMPLETIONS
+                : enumValue(LlmWireCompat.ApiStyle.class, style, source, "wireCompat.apiStyle"), optionalString(compat, "apiKeyHeader", source));
     }
 
     private static LlmBalanceSpec parseBalance(JsonObject provider, String providerId, String source) {

@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.weaving.catalog;
 
+import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat;
 import com.rheinmetal.tianshu.weaving.runtime.LlmHttpTransport;
 
 import java.net.URI;
@@ -39,8 +40,6 @@ public final class OpenAiCompatibleModelCatalogClient implements LlmModelCatalog
     private static final String MODELS_PATH = "/models";
     private static final String HTTP_PREFIX = "http://";
     private static final String HTTPS_PREFIX = "https://";
-    private static final String AUTHORIZATION_HEADER = "Authorization";
-    private static final String BEARER_PREFIX = "Bearer ";
     private static final int HTTP_UNAUTHORIZED = 401;
     private static final int HTTP_FORBIDDEN = 403;
     private static final int HTTP_OK = 200;
@@ -64,6 +63,11 @@ public final class OpenAiCompatibleModelCatalogClient implements LlmModelCatalog
     @Override
     public void listModels(String baseUrl, String apiKey, LlmModelCatalogKeySource keySource,
                            Consumer<LlmModelCatalogResult> sink) {
+        listModels(baseUrl, apiKey, keySource, LlmWireCompat.DEFAULT, sink);
+    }
+
+    public void listModels(String baseUrl, String apiKey, LlmModelCatalogKeySource keySource,
+                           LlmWireCompat compat, Consumer<LlmModelCatalogResult> sink) {
         Consumer<LlmModelCatalogResult> target = sink == null ? result -> { } : sink;
         LlmModelCatalogKeySource source = keySource == null ? LlmModelCatalogKeySource.NONE : keySource;
         String endpoint = modelsEndpoint(baseUrl);
@@ -77,15 +81,18 @@ public final class OpenAiCompatibleModelCatalogClient implements LlmModelCatalog
             reportFailure(target, LlmModelCatalogState.CREDENTIAL_NOT_SENDABLE, "", source, endpoint);
             return;
         }
+        if (compat.apiStyle() == LlmWireCompat.ApiStyle.GEMINI) {
+            var pages = new GeminiModelCatalog(httpClient, timeout, endpoint, credential, compat);
+            pages.fetch().whenComplete((result, error) -> target.accept(error == null ? result : networkFailure(error, source, endpoint)));
+            return;
+        }
         HttpRequest request;
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(endpoint))
                     .timeout(timeout)
                     .header("Accept", "application/json")
                     .GET();
-            if (!credential.isEmpty()) {
-                builder.header(AUTHORIZATION_HEADER, BEARER_PREFIX + credential);
-            }
+            compat.authenticate(builder, credential);
             request = builder.build();
         } catch (IllegalArgumentException unreadableEndpoint) {
             reportFailure(target, LlmModelCatalogState.MISSING_ENDPOINT, "", source, endpoint);
@@ -170,6 +177,9 @@ public final class OpenAiCompatibleModelCatalogClient implements LlmModelCatalog
         }
         if (!normalized.startsWith(HTTP_PREFIX) && !normalized.startsWith(HTTPS_PREFIX)) {
             return "";
+        }
+        for (String path : java.util.List.of("/responses", "/chat/completions")) {
+            if (normalized.endsWith(path)) normalized = normalized.substring(0, normalized.length() - path.length());
         }
         return normalized.endsWith(MODELS_PATH) ? normalized : normalized + MODELS_PATH;
     }

@@ -1,0 +1,165 @@
+package com.rheinmetal.tianshu.weaving.service;
+
+import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat.ApiStyle;
+import com.google.gson.*;
+import com.rheinmetal.tianshu.weaving.contract.LLMContinuation;
+import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
+import com.rheinmetal.tianshu.weaving.settings.LlmReasoningProfile;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import static com.rheinmetal.tianshu.weaving.service.GenerationProtocol.*;
+
+final class GeminiGeneration implements GenerationProtocol {
+    private static final String LOCAL_ID = "weaving-gemini-";
+
+    public String endpoint(String base, String model, boolean stream) {
+        String id = model.startsWith("models/") ? model.substring(7) : model;
+        if (!id.matches("[a-zA-Z0-9._-]+")) throw new IllegalArgumentException("LLM_INVALID_MODEL_ID");
+        return base + "/models/" + id + (stream ? ":streamGenerateContent?alt=sse" : ":generateContent");
+    }
+
+    public JsonObject request(String model, LlmPrompt prompt, LlmReasoningProfile profile, boolean stream) {
+        var root = new JsonObject();
+        var contents = new JsonArray();
+        var system = new JsonArray();
+        var previousCalls = new HashMap<String, LLMToolCallPayload>();
+        for (var message : prompt.messages()) {
+            if (message.role().equals("system")) {
+                system.add(object("text", message.content()));
+                continue;
+            }
+            boolean assistant = message.role().equals("assistant");
+            var parts = new JsonArray();
+            if (message.role().equals("tool")) {
+                var call = previousCalls.get(message.toolCallId());
+                if (call == null) throw new IllegalArgumentException("LLM_UNKNOWN_TOOL_CALL");
+                var result = object("name", call.name());
+                if (!call.id().startsWith(LOCAL_ID)) result.addProperty("id", call.id());
+                result.add("response", object("output", message.content()));
+                var part = new JsonObject();
+                part.add("functionResponse", result);
+                parts.add(part);
+            } else {
+                var calls = new HashMap<String, LLMToolCallPayload>();
+                for (var call : message.toolCalls()) {
+                    calls.put(call.id(), call);
+                    previousCalls.put(call.id(), call);
+                }
+                if (message.continuation() != null && !message.continuation().signatures().isEmpty()) {
+                    for (var saved : message.continuation().signatures()) parts.add(replay(saved, calls));
+                } else {
+                    if (!message.content().isEmpty() || (calls.isEmpty() && message.parts().isEmpty())) parts.add(object("text", message.content()));
+                    for (var part : message.parts()) parts.add(GenerationContent.gemini(part));
+                    for (var call : message.toolCalls()) parts.add(functionCall(call));
+                }
+            }
+            var role = assistant ? "model" : "user";
+            JsonObject last = contents.isEmpty() ? null : contents.get(contents.size()-1).getAsJsonObject();
+            if (last != null && role.equals(string(last, "role"))) {
+                last.getAsJsonArray("parts").addAll(parts);
+            } else {
+                var turn = object("role", role);
+                turn.add("parts", parts);
+                contents.add(turn);
+            }
+        }
+        root.add("contents", contents);
+        if (!system.isEmpty()) {
+            var instruction = new JsonObject();
+            instruction.add("parts", system);
+            root.add("systemInstruction", instruction);
+        }
+        var config = new JsonObject();
+        if (prompt.maxTokens() > 0) config.addProperty("maxOutputTokens", prompt.maxTokens());
+        if (prompt.sampling().temperature() != null) config.addProperty("temperature", prompt.sampling().temperature());
+        if (prompt.sampling().topP() != null) config.addProperty("topP", prompt.sampling().topP());
+        if (prompt.sampling().presencePenalty() != null) config.addProperty("presencePenalty", prompt.sampling().presencePenalty());
+        if (prompt.sampling().frequencyPenalty() != null) config.addProperty("frequencyPenalty", prompt.sampling().frequencyPenalty());
+        var thinking = new JsonObject();
+        if (prompt.captureThinkingContent()) thinking.addProperty("includeThoughts", true);
+        var effort = effort(prompt, profile);
+        if ("none".equals(effort)) thinking.addProperty("thinkingBudget", 0);
+        else if (!effort.isEmpty()) thinking.addProperty("thinkingLevel", effort.toUpperCase(Locale.ROOT));
+        if (!thinking.isEmpty()) config.add("thinkingConfig", thinking);
+        GenerationContent.format(config, prompt.responseFormat(), ApiStyle.GEMINI);
+        if (!config.isEmpty()) root.add("generationConfig", config);
+        if (prompt.offersTools()) {
+            var functions = new JsonArray();
+            for (var spec : prompt.tools()) functions.add(GenerationProtocol.function(spec));
+            var declarations = new JsonObject();
+            declarations.add("functionDeclarations", functions);
+            root.add("tools", array(declarations));
+            if (prompt.toolChoice() != null) {
+                String mode = switch (prompt.toolChoice()) {
+                    case "required" -> "ANY";
+                    case "auto" -> "AUTO";
+                    case "none" -> "NONE";
+                    default -> throw new IllegalArgumentException("LLM_INVALID_TOOL_CHOICE");
+                };
+                var tools = new JsonObject();
+                tools.add("functionCallingConfig", object("mode", mode));
+                root.add("toolConfig", tools);
+            }
+        }
+        return root;
+    }
+
+    private static JsonObject functionCall(LLMToolCallPayload call) {
+        if (call == null) throw new IllegalArgumentException("LLM_UNKNOWN_TOOL_CALL");
+        var function = object("name", call.name());
+        if (!call.id().startsWith(LOCAL_ID)) function.addProperty("id", call.id());
+        function.add("args", JsonParser.parseString(call.argumentsJson()).getAsJsonObject());
+        var part = new JsonObject();
+        part.add("functionCall", function);
+        return part;
+    }
+
+    private static JsonObject replay(LLMContinuation.SignedPart saved, Map<String, LLMToolCallPayload> calls) {
+        var part = saved.toolCallId().isEmpty() ? object("text", saved.text()) : functionCall(calls.get(saved.toolCallId()));
+        if (saved.thought()) part.addProperty("thought", true);
+        if (!saved.signature().isEmpty()) part.addProperty("thoughtSignature", saved.signature());
+        return part;
+    }
+
+    public void decode(JsonObject frame, boolean streaming, Reply reply) {
+        var candidates = items(frame, "candidates");
+        if (!candidates.isEmpty()) {
+            var candidate = candidates.get(0).getAsJsonObject();
+            var content = candidate.getAsJsonObject("content");
+            if (content != null) for (var element : items(content, "parts")) {
+                var part = element.getAsJsonObject();
+                boolean thought = part.has("thought") && part.get("thought").getAsBoolean();
+                String text = string(part, "text");
+                reply.append(text, thought);
+                String callId = "";
+                if (part.has("functionCall")) {
+                    var function = part.getAsJsonObject("functionCall");
+                    callId = string(function, "id");
+                    if (callId.isEmpty()) callId = LOCAL_ID + UUID.randomUUID();
+                    var args = function.getAsJsonObject("args");
+                    reply.calls.add(new LLMToolCallPayload(callId, string(function, "name"), args == null ? "{}" : args.toString()));
+                }
+                String signature = string(part, "thoughtSignature");
+                if (!thought || !signature.isEmpty()) {
+                    reply.signed.add(new LLMContinuation.SignedPart(callId, thought ? "" : text, thought, signature));
+                }
+            }
+            String reason = string(candidate, "finishReason");
+            if (!reason.isEmpty()) {
+                if (!reason.equals("STOP") && !reason.equals("MAX_TOKENS")) throw new IllegalStateException("REMOTE_LLM_GEMINI_" + reason);
+                reply.finished = true;
+                reply.truncated = reason.equals("MAX_TOKENS");
+            }
+        }
+        var usage = frame.getAsJsonObject("usageMetadata");
+        if (usage != null) {
+            if (usage.has("promptTokenCount")) reply.input = usage.get("promptTokenCount").getAsInt();
+            if (usage.has("totalTokenCount") && reply.input != null) reply.output = Math.max(0, usage.get("totalTokenCount").getAsInt() - reply.input);
+            else if (usage.has("candidatesTokenCount")) reply.output = usage.get("candidatesTokenCount").getAsInt()
+                    + (usage.has("thoughtsTokenCount") ? usage.get("thoughtsTokenCount").getAsInt() : 0);
+            if (usage.has("cachedContentTokenCount")) reply.hit = usage.get("cachedContentTokenCount").getAsInt();
+        }
+    }
+}

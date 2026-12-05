@@ -11,7 +11,24 @@ package com.rheinmetal.tianshu.weaving.settings;
  * <p>Field names follow the wire, not this build: {@code max_tokens} is the long-standing name,
  * {@code max_completion_tokens} the one newer OpenAI models document.</p>
  */
-public record LlmWireCompat(boolean includeStreamUsage, MaxTokensField maxTokensField) {
+public record LlmWireCompat(boolean includeStreamUsage, MaxTokensField maxTokensField, ApiStyle apiStyle, String apiKeyHeader) {
+
+    public enum ApiStyle { CHAT_COMPLETIONS, RESPONSES, GEMINI }
+
+    public LlmWireCompat(boolean includeStreamUsage, MaxTokensField maxTokensField) {
+        this(includeStreamUsage, maxTokensField, ApiStyle.CHAT_COMPLETIONS);
+    }
+
+    public LlmWireCompat(boolean includeStreamUsage, MaxTokensField maxTokensField, ApiStyle apiStyle) {
+        this(includeStreamUsage, maxTokensField, apiStyle, "");
+    }
+
+    public void authenticate(java.net.http.HttpRequest.Builder request, String key) {
+        if (key == null || key.isEmpty()) return;
+        if (!apiKeyHeader.isEmpty()) request.header(apiKeyHeader, key);
+        else if (apiStyle == ApiStyle.GEMINI) request.header("x-goog-api-key", key);
+        else request.header("Authorization", "Bearer " + key);
+    }
 
     /** Which request field carries the completion limit. */
     public enum MaxTokensField {
@@ -36,6 +53,11 @@ public record LlmWireCompat(boolean includeStreamUsage, MaxTokensField maxTokens
     public static final LlmWireCompat DEFAULT = new LlmWireCompat(true, MaxTokensField.MAX_TOKENS);
 
     public LlmWireCompat {
+        apiKeyHeader = apiKeyHeader == null ? "" : apiKeyHeader.trim();
+        if (!apiKeyHeader.isEmpty() && !apiKeyHeader.matches("[A-Za-z][A-Za-z0-9_-]*")) {
+            throw new IllegalArgumentException("LLM_INVALID_AUTH_HEADER");
+        }
+        apiStyle = apiStyle == null ? ApiStyle.CHAT_COMPLETIONS : apiStyle;
         maxTokensField = maxTokensField == null ? MaxTokensField.MAX_TOKENS : maxTokensField;
     }
 
@@ -43,10 +65,12 @@ public record LlmWireCompat(boolean includeStreamUsage, MaxTokensField maxTokens
     /* Stored as one escaped field, like a credential: includeUsage;maxTokensField. */
 
     private static final char FIELD = ';';
-    private static final int FIELD_COUNT = 2;
+
 
     public String encode() {
-        return (includeStreamUsage ? '1' : '0') + String.valueOf(FIELD) + maxTokensField.name();
+        String fields = (includeStreamUsage ? '1' : '0') + String.valueOf(FIELD) + maxTokensField.name();
+        if (!apiKeyHeader.isEmpty()) return fields + FIELD + apiStyle.name() + FIELD + apiKeyHeader;
+        return apiStyle == ApiStyle.CHAT_COMPLETIONS ? fields : fields + FIELD + apiStyle.name();
     }
 
     /** @return the decoded value, or {@code null} when the text is not one this build understands */
@@ -55,7 +79,7 @@ public record LlmWireCompat(boolean includeStreamUsage, MaxTokensField maxTokens
             return null;
         }
         String[] fields = encoded.split(String.valueOf(FIELD), -1);
-        if (fields.length != FIELD_COUNT) {
+        if (fields.length < 2 || fields.length > 4) {
             return null;
         }
         MaxTokensField field = parseField(fields[1]);
@@ -66,7 +90,12 @@ public record LlmWireCompat(boolean includeStreamUsage, MaxTokensField maxTokens
         if (!"0".equals(includeUsage) && !"1".equals(includeUsage)) {
             return null;
         }
-        return new LlmWireCompat("1".equals(includeUsage), field);
+        try {
+            ApiStyle style = fields.length >= 3 ? ApiStyle.valueOf(fields[2]) : ApiStyle.CHAT_COMPLETIONS;
+            return new LlmWireCompat("1".equals(includeUsage), field, style, fields.length == 4 ? fields[3] : "");
+        } catch (IllegalArgumentException unknownStyle) {
+            return null;
+        }
     }
 
     private static MaxTokensField parseField(String raw) {

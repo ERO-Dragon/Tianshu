@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.weaving.service;
 
+import com.rheinmetal.tianshu.weaving.contract.LLMContinuation;
 import com.rheinmetal.tianshu.api.IGameEnvironment;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy;
@@ -106,7 +107,7 @@ public final class LLMService {
                     result == null ? LLMPromptResultPayload.TokenUsagePayload.empty()
                             : toUsagePayload(result.usage(), result.promptTokensReported()),
                     result == null ? List.of() : result.toolCalls(),
-                    result != null && result.truncated()
+                    result != null && result.truncated(), result == null ? null : result.continuation()
             );
             publishDialogueDiagnostic("CHAT_COMPLETED", effective, response.text());
             return response;
@@ -146,7 +147,7 @@ public final class LLMService {
                     text,
                     toStreamFinish(finishHolder.finish(), result),
                     result == null ? List.of() : result.toolCalls(),
-                    result != null && result.truncated()
+                    result != null && result.truncated(), result == null ? null : result.continuation()
             );
         } catch (LlmReasoningTierRejectedException rejected) {
             notifyTierRejected(rejected);
@@ -389,8 +390,17 @@ public final class LLMService {
             String thinkingContent,
             LLMPromptResultPayload.TokenUsagePayload usage,
             List<LLMToolCallPayload> toolCalls,
-            boolean truncated
+            boolean truncated,
+            LLMContinuation continuation
     ) {
+        public LLMResult(String text,
+            String thinkingContent,
+            LLMPromptResultPayload.TokenUsagePayload usage,
+            List<LLMToolCallPayload> toolCalls,
+            boolean truncated) {
+            this(text, thinkingContent, usage, toolCalls, truncated, null);
+        }
+
         public LLMResult {
             text = text == null ? "" : text;
             thinkingContent = thinkingContent == null ? "" : thinkingContent;
@@ -415,8 +425,16 @@ public final class LLMService {
             String text,
             LLMStreamFinish finish,
             List<LLMToolCallPayload> toolCalls,
-            boolean truncated
+            boolean truncated,
+            LLMContinuation continuation
     ) {
+        public LLMStreamResult(String text,
+            LLMStreamFinish finish,
+            List<LLMToolCallPayload> toolCalls,
+            boolean truncated) {
+            this(text, finish, toolCalls, truncated, null);
+        }
+
         public LLMStreamResult {
             text = text == null ? "" : text;
             finish = finish == null

@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.weaving.service;
 
+import com.rheinmetal.tianshu.weaving.contract.LLMContinuation;
 import com.rheinmetal.tianshu.foundry.llm.LlmTokenUsage;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
 
@@ -32,8 +33,18 @@ public record LlmInferenceResult(
         String thinkingContent,
         List<LLMToolCallPayload> toolCalls,
         boolean truncated,
-        boolean promptTokensReported
+        boolean promptTokensReported,
+        LLMContinuation continuation
 ) {
+    public LlmInferenceResult(String text,
+        LlmTokenUsage usage,
+        String thinkingContent,
+        List<LLMToolCallPayload> toolCalls,
+        boolean truncated,
+        boolean promptTokensReported) {
+        this(text, usage, thinkingContent, toolCalls, truncated, promptTokensReported, null);
+    }
+
 
     public LlmInferenceResult {
         text = text == null ? "" : text;
