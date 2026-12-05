@@ -274,7 +274,12 @@ final class OpenAiChatStreamParser {
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
             return null;
         }
-        return Math.max(0, value.getAsInt());
+        try {
+            int count = value.getAsBigDecimal().intValueExact();
+            return count < 0 ? null : count;
+        } catch (ArithmeticException | NumberFormatException malformed) {
+            return null;
+        }
     }
 
     private static Integer nestedIntField(JsonObject object, String parent, String field) {

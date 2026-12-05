@@ -25,12 +25,26 @@ public record LLMRuntimeSnapshotPayload(
         int reasoningDefaultTier,
         List<String> reasoningLevels,
         String failureMessage,
-        long sampledAtMillis
+        long sampledAtMillis,
+        String modelId,
+        String providerId
 ) implements ITianshuPayload {
+    public LLMRuntimeSnapshotPayload(boolean ready, boolean embeddingAvailable, int embeddingDimension,
+                                     int contextSize, int contextTokenBudget, String embeddingModelName,
+                                     String embeddingNamespace, int reasoningTierCount, boolean reasoningIncludesNoThinking,
+                                     int reasoningDefaultTier, List<String> reasoningLevels, String failureMessage,
+                                     long sampledAtMillis) {
+        this(ready, embeddingAvailable, embeddingDimension, contextSize, contextTokenBudget, embeddingModelName,
+                embeddingNamespace, reasoningTierCount, reasoningIncludesNoThinking, reasoningDefaultTier,
+                reasoningLevels, failureMessage, sampledAtMillis, "", "");
+    }
+
     public LLMRuntimeSnapshotPayload {
         embeddingDimension = Math.max(-1, embeddingDimension);
         contextSize = Math.max(0, contextSize);
         contextTokenBudget = Math.max(0, contextTokenBudget);
+        modelId = clean(modelId);
+        providerId = clean(providerId);
         embeddingModelName = clean(embeddingModelName);
         embeddingNamespace = clean(embeddingNamespace);
         reasoningTierCount = Math.max(0, reasoningTierCount);

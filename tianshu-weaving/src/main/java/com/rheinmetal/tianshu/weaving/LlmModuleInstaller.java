@@ -30,6 +30,8 @@ public final class LlmModuleInstaller implements TianshuModuleInstaller {
     public void install(TianshuModuleHost moduleHost, ModuleServiceRegistry moduleServices) {
         moduleHost.registerOptionalModule(
                 moduleFactory.get(),
+                LlmRuntimeCapabilities.LLM_SESSION,
+                LlmRuntimeCapabilities.LLM_REQUEST_ADVANCED,
                 LlmRuntimeCapabilities.LLM_REQUEST,
                 LlmRuntimeCapabilities.LLM_CACHE_MANAGE,
                 LlmRuntimeCapabilities.LLM_PRIMITIVE_QUERY

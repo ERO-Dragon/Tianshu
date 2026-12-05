@@ -9,7 +9,9 @@ package com.rheinmetal.tianshu.weaving.protocol;
  */
 public final class LlmCapabilities {
 
+    public static final String LLM_SESSION = "LLM.SESSION";
     public static final String LLM_REQUEST = "LLM.REQUEST";
+    public static final String LLM_REQUEST_ADVANCED = "LLM.REQUEST_ADVANCED";
     public static final String LLM_CACHE_MANAGE = "LLM.CACHE_MANAGE";
     public static final String LLM_PRIMITIVE_QUERY = "LLM.PRIMITIVE_QUERY";
 

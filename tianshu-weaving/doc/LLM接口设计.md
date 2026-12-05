@@ -1,12 +1,14 @@
 # LLM 协议接口设计
 
-> 织言是**云端推理传输 + 向量/RAG 数据面**。它不组装提示词、不管理上下文、不编排工具；这些由调用方（天枢或其它模组）自己负责。本文件描述当前实现，历史本地引擎语义不再保留。
+> 织言提供基础会话和自定义请求两种模式。基础模式按会话组装上下文，自定义模式由调用方提交完整消息列表。工具的授权、执行及结果由调用方负责。
 
 ## 1. 能力一览
 
 | 能力 | Payload | 说明 |
 |---|---|---|
-| `LLM.REQUEST` | `LLMPromptRequestPayload` | 一次推理：消息列表 + 采样 + 流式开关 |
+| `LLM.SESSION` | `LLMSessionPayload` | 创建、读取、关闭和恢复调用模组的持久会话 |
+| `LLM.REQUEST` | `LLMPromptRequestPayload` | 基础模式，按会话追加本轮输入 |
+| `LLM.REQUEST_ADVANCED` | `LLMPromptRequestPayload` | 高级模式，由调用方提交完整历史与本轮工具目录 |
 | `LLM.CACHE_MANAGE` | `LLMCacheManagePayload` | RAG 库注册与条目的增删改查、检索 |
 | `LLM.PRIMITIVE_QUERY` | `LLMPrimitiveQueryPayload` | token 估算、embedding、运行态快照 |
 
@@ -14,22 +16,59 @@
 
 | 请求 | 响应 |
 |---|---|
-| `LLM.REQUEST` | `LLMPromptResultPayload`（终态结果） |
-| `LLM.REQUEST` + `stream=true` | `LLMPromptStreamChunkPayload`（分片 + 结束帧），随后仍有终态结果 |
+| `LLM.SESSION` | `LLMSessionResultPayload` |
+| 两个推理入口 | `LLMPromptResultPayload`（终态结果） |
+| 两个推理入口开启 `stream=true` | `LLMPromptStreamChunkPayload`（分片 + 结束帧），随后仍有终态结果 |
 | `LLM.CACHE_MANAGE` | `LLMCacheManageResultPayload` |
 | `LLM.PRIMITIVE_QUERY` | `LLMPrimitiveResultPayload` |
 
 模块 id 为 `module.llm`，能力名由本模块在装配期注册。
 
-## 2. `LLM.REQUEST`
+### 基础模式的调用顺序
+
+1. 向 `LLM.SESSION` 发送 `{"action":"CREATE","systemPrompt":"…","tools":[{"name":"count","description":"查询数量","parametersJson":"{}"}]}`，从 `LLM_SESSION_RESULT` 读取 `sessionId`。系统提示和工具目录均可省略。
+2. 向 `LLM.REQUEST` 发送 `{"sessionId":"…","requestId":"turn-1","messages":[{"role":"user","content":"…"}],"stream":true}`。织言取出会话历史，追加本轮输入，并将创建时声明的工具目录按原顺序发给端点。流式、思考捕获和采样选项逐次指定。
+3. 如果终态结果含有 `toolCalls`，由调用模组执行工具，再向同一入口发送 `{"sessionId":"…","requestId":"turn-2","messages":[{"role":"tool","toolCallId":"调用 ID","content":"执行结果"}]}`。多个工具结果分别使用对应的 ID。织言负责回填上一轮的助手消息。
+4. 向 `LLM.SESSION` 发送 `{"action":"READ","sessionId":"…"}` 可读取已保存的有序消息，包括系统提示、工具调用、工具结果及已保存的思考。发送 `CLOSE` 释放活动会话，关闭后仍可 `READ`。关闭、空闲回收或进程重启后，先发 `{"action":"RESUME","sessionId":"…"}` 恢复会话，再发下一轮增量。
+
+会话归属取自协议信封的来源模组。基础模式在织言的 `cache/<来源模组>/<创建日期>_<sessionId>.json` 保存初始消息与工具目录。之后每个成功轮次向同名 `.jsonl` 文件追加一行 UTF-8 JSON，包含本轮新增消息和助手回复。备份时应保留两个文件。旧版 `.json` 快照可直接恢复，下一轮开始追加日志。每轮写盘成功后新历史才可见。生成期间读取会返回此前已完成的历史，同时追加或关闭会返回 `LLM_SESSION_BUSY`。同一织言服务实例内所有来源模组共享活动会话名额，数量由 `sessionCapacity` 控制（默认 256），空闲回收由 `sessionIdleMinutes` 控制（默认 30 分钟）。工具目录是独立的请求字段，每轮只发送一份。供应商决定是否命中其提示缓存。
+
+基础会话仅接受新增的 user 和 tool 消息。调用方在 CREATE 时确定系统提示和有序工具目录。需要编辑既有历史或逐轮替换工具时，使用高级入口。CLOSE 和空闲回收释放内存名额，磁盘归档长期保留。
+
+调用 `LLM.SESSION` 时，`{"action":"LIST"}` 返回本来源名下的活动及已关闭归档，`sessions` 的每项包含 `sessionId` 和 `creationDate`。列表按创建日期降序，同日按 ID 排序。调用 `{"action":"DELETE","sessionId":"…"}` 永久删除本来源的指定归档及增量日志，同时释放活动名额。生成期间删除返回 `LLM_SESSION_BUSY`，完成删除后 READ 和 RESUME 返回 `LLM_SESSION_NOT_FOUND`。
+
+### 查询基础会话的窗口占用
+
+向 `LLM.SESSION` 发送 `{"action":"STATUS","sessionId":"…"}`。原调用模组可以查询活动或已关闭的会话。织言只返回已提交历史的 `contextUsage`，消息列表为空。查询在本地完成。
+
+| 字段 | 含义 |
+|---|---|
+| `messageCount` | 已提交的消息数，包含系统提示、工具结果与助手回复 |
+| `estimatedPromptTokens` | 以当前模型估算续接已有历史需要的输入 token，计入工具目录、工具调用和按端点协议回填的思考。下一条新消息需另外计入 |
+| `contextWindowTokens` | 当前模型配置的总窗口，0 表示未知 |
+| `promptBudgetTokens` | 按织言现有策略预留输出和安全余量后的输入预算 |
+| `remainingPromptTokens` | 输入预算减去当前占用估算，最低为 0。窗口未知时为 null |
+
+最近一次成功写入会话的请求若收到供应商的 `prompt_tokens`，`contextUsage.lastRequest` 会返回 `promptTokens`、当轮配置的 `contextWindowTokens` 和百分数 `windowPercent`。例如 8192 / 32768 返回 25.0。窗口未知只影响百分比。该轮未上报输入计数、新会话或旧档无记录时，`lastRequest` 为空。推理终态的 `usage.promptTokensReported` 可区分明确上报的 0 和缺失计数。
+
+窗口占用率可用 `estimatedPromptTokens / contextWindowTokens` 计算，窗口未知时不计算。单次推理的实际用量仍从终态结果的 `usage` 读取。
+
+`LLM.PRIMITIVE_QUERY` 的 STATUS 返回当前配置的生成模型 `modelId` 和提供商 `providerId`，可与 embedding 模型名独立读取。
+
+### 高级模式与旧调用迁移
+
+**破坏性变更。** 旧版将完整历史发往 `LLM.REQUEST`。新版同一请求若省略会话 ID，会收到 `LLM_SESSION_ID_REQUIRED`。原来以完整 `messages` 请求 `LLM.REQUEST` 的调用方，将能力名改为 `LLM.REQUEST_ADVANCED`，沿用 `LLM_PROMPT_REQUEST` 及原有结果处理方式。每次发送完整历史和当轮可用工具，省略 `sessionId`。需要逐轮变更工具目录的调用方使用此入口。
+
+## 2. 推理请求
 
 ### 2.1 请求字段
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `requestId` | `"llm.request"` | 调用方生成的请求标识，用于响应关联与日志 |
-| `messages` | 空 | 要发送的消息，**按顺序原样发送**；角色接受 `system` / `user` / `assistant` / `tool`，未知角色降级为 `user`。字段见下文 |
-| `tools` | 空 | 调用方提供的工具目录（`name` / `description` / `parametersJson`）；**空 = 不提供工具**，此时请求体与没有工具传输时完全一致 |
+| `sessionId` | `null` | 基础模式必填，高级模式省略 |
+| `messages` | 空 | 基础模式仅传本轮 `user` 或 `tool` 消息。高级模式传有序完整历史，可使用 `system` / `user` / `assistant` / `tool`，未知角色降级为 `user`。字段见下文 |
+| `tools` | 空 | 基础模式在 CREATE 声明。高级模式在本次请求声明（`name` / `description` / `parametersJson`）；**空 = 不提供工具**，此时请求体与没有工具传输时完全一致 |
 | `toolChoice` | `null` | 原样下发的 `tool_choice`（`auto` / `none` / `required` 或指定函数）；`null` 不发该字段，让端点用自己的默认 |
 | `stream` | `false` | `true` 时先返回分片与结束帧，再返回终态结果；两种模式内部都走同一条 HTTP 流 |
 | `captureThinkingContent` | `false` | 要求把供应商的 reasoning 文本放到独立通道；正文永不混入 |
@@ -44,11 +83,14 @@
 | 字段 | 说明 |
 |---|---|
 | `role` | 见上表；`tool` 是工具结果消息 |
+| `thinkingContent` | 助手消息的可选思考文本。已适配的 DeepSeek 接口在本轮提供工具或该助手消息含工具调用时，将其编码为 `reasoning_content` |
 | `content` | 可见文本；工具调用轮次里通常为空 |
 | `toolCallId` | `tool` 消息所回答的调用 id（`tool_call_id`） |
 | `toolCalls` | `assistant` 消息回放的调用列表（provider 要求在结果之前先看到它） |
 
-调用方的两轮写法：先发 `tools` 拿到带 `toolCalls` 的终态结果 → 执行 → 下一轮把 `assistant`（带 `toolCalls`）+ `tool`（带 `toolCallId`）追加进消息里再发。
+自定义模式可以在成功后用 `result.assistantMessage()` 取得含正文、已捕获的思考和工具调用的助手消息。需要回填思考的自定义调用应开启捕获，并将历史用于原模型与端点。在基础模式下，织言会为支持思考回填的端点保留续接所需的思考文本，`captureThinkingContent` 单独控制本次推理结果和增量的展示。
+
+自定义模式的两轮写法：先发 `tools` 拿到带 `toolCalls` 的终态结果 → 执行 → 下一轮把 `assistant`（带 `toolCalls`）+ `tool`（带 `toolCallId`）追加进消息里再发。
 
 两个可选请求字段由“条目兼容开关”决定（`wireCompat`，设置页自定义模式可编辑）：
 
@@ -95,7 +137,7 @@ DeepSeek 内置档位表：`[非思考, low, high, max]`，**默认 tier 1（low
 
 - 正文分片：`text` 非空，`finished=false`。分片**按 25ms 窗口合批**，首片立即发出，慢流逐 token、快流一帧可含多个 token；调用方只能按 `index` 顺序追加文本，不能假设一帧等于一个 token。
 - thinking 分片：`thinkingContent` 非空，`text` 为空（仅当请求要求捕获）；与正文同样合批。
-- 结束帧：`finished=true`，带 `finishType`（`COMPLETED` / `CANCELLED` / `FAILED`）、累计 thinking 文本与 usage；发生失败时带 `errorMessage`。
+- 结束帧：`finished=true`，带 `finishType`（`COMPLETED` / `CANCELLED` / `FAILED`）和 usage，失败时带 `errorMessage`。结束帧的 `text` 和 `thinkingContent` 均为空，完整内容从终态结果读取。
 - 结束帧之后仍会收到 `LLMPromptResultPayload`；`index` 严格递增，调用方应按 `index` 拼接——分片经协议运行时派发，可能由不同工作线程送达，按到达顺序拼接会打乱正文。
 - 取消或中断时：结束帧 `CANCELLED`，终态结果同样为 `CANCELLED`，正文是本轮已经发出的部分。
 - 供应商以 `finish_reason=content_filter` 结束流时按失败处理：终态 `FAILED`、`errorCode=LLM_INFERENCE_FAILED`、消息含 `REMOTE_LLM_CONTENT_FILTERED`。被过滤机制截断的回复不能当作完整回答交给调用方。
@@ -136,6 +178,18 @@ DeepSeek 内置档位表：`[非思考, low, high, max]`，**默认 tier 1（low
 | `LLM_REQUEST_FAILED` | 请求转换或执行过程失败（兜底码） |
 | `LLM_REQUEST_CANCELLED` | 调用方取消 |
 | `LLM_REQUEST_INTERRUPTED` | 执行线程中断 |
+| `LLM_SESSION_ID_REQUIRED` | 基础请求缺少会话 ID。先 CREATE，或将完整历史改发高级入口 |
+| `LLM_ADVANCED_SESSION_ID` | 高级请求携带了会话 ID。移除该字段 |
+| `LLM_SESSION_INPUT_ROLE` | 基础模式每轮仅接受 user 或 tool 增量。系统提示放入 CREATE，完整历史使用高级入口 |
+| `LLM_SESSION_TOOLS_ON_CREATE` | 基础模式在 CREATE 声明工具。续写时省略工具目录 |
+| `LLM_INVALID_SESSION_REQUEST` | 检查管理动作及信封来源，再发送有效请求 |
+| `LLM_SESSION_NOT_FOUND` | 确认来源和 ID。已关闭的归档先 RESUME 再追加 |
+| `LLM_SESSION_BUSY` | 同一会话正在生成或恢复，等待在途操作结束再试 |
+| `LLM_SESSION_LIMIT` | 活动会话已满。释放自己的闲置会话，或待空闲回收后重试 |
+| `LLM_SESSION_STORAGE_FAILED` | 检查磁盘和归档，再 READ 核实历史。上游可能已产生费用，重发会再次调用模型 |
+| `LLM_REASONING_TIER_UNSUPPORTED` | 端点拒绝当前档位，选择支持的档位后重试 |
+
+Java 调用方可用 `LLMSessionResultPayload.recoveryFor(errorCode)` 获取会话错误的处理类别。
 
 前三个是**发出前**就被拒绝的请求，一律带自己的码。取消与中断按类型判定：`CancellationException` → `LLM_REQUEST_CANCELLED`，线程中断 → `LLM_REQUEST_INTERRUPTED`，不靠比较错误文本。
 
@@ -218,18 +272,15 @@ record LLMRuntimeSnapshotPayload(
 
 ## 6. 边界
 
-织言**不做**：
+基础模式由织言保存会话历史、按顺序追加新消息，并按供应商协议回放工具调用、结果和适用的思考内容。高级模式由调用方提交完整历史及当轮工具目录。两种模式共享推理、流式返回、用量和错误处理。
 
-- 提示词组装、system 合并、RAG 文本注入、编号与上下文裁剪；
-- 记忆、人格、对话所有权；
-- **工具编排**：工具目录归谁、谁能调用、授权档位、执行、结果裁剪与渲染、轮次上限与重试；
-- 任务调度、优先级、抢占或本地队列。
-
-**工具传输归织言**：`tools` / `toolChoice` 下发、`tool_calls` 上交、`assistant` + `tool` 消息回放。这不是编排——织言不知道一个工具做什么，也不决定调哪个；它只保证这段三方协议（调用方 ↔ 模型 ↔ 供应商）按供应商的形状搬运不出错。
-
-这些属于调用方。织言只负责把调用方给的消息（含工具调用与其结果）发出去、把流和结构化调用收回来，并提供向量与检索的数据面。
+调用方负责业务提示词、人格、记忆、RAG 注入与上下文裁剪，以及工具授权、执行、结果裁剪、轮次上限和重试策略。任务调度、优先级和抢占由宿主及调用方决定。
 
 ## 7. 用量与余额
+
+纯协议调用方发送 `LLM.PRIMITIVE_QUERY`，指定 `queryType=USAGE`。结果的 `usage` 只含信封来源模组在当前账本生命周期内的累计计数，包括有用量记录的请求数、输入与输出 token、命中与未命中 token、上报缓存分项的请求数。进程重启后重新累计。
+
+进程内调用方通过 `LlmModuleService.usageSnapshot()` 读取按来源模组累计的用量。推理终态的 `usage` 属于单次调用。
 
 - 每个请求结束后按 envelope 的 `sourceId` 记入本地账本：请求数、输入 / 输出 token、缓存命中断言（供应商报告才有）。
 - 本地计价按配置的每百万 token 单价估算，仅供对账，**不是账单**。

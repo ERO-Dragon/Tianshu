@@ -7,9 +7,8 @@ import java.util.List;
 /**
  * One inference request: the conversation to send, and the sampling that shapes the answer.
  *
- * <p>The module is a transport, not an assistant: prompt assembly, context budgeting and tool
- * orchestration belong to the caller. A request therefore carries a finished message list — no RAG
- * chunks, no dialogue identity, no execution lane — and the module sends exactly those messages.</p>
+ * <p>{@code LLM.REQUEST} requires a session id and takes this turn's new input.
+ * {@code LLM.REQUEST_ADVANCED} takes the complete conversation and tool catalogue.</p>
  *
  * <p>{@code stream} only decides whether incremental chunks are published; both values use the same
  * single HTTP stream internally. {@code captureThinkingContent} asks for the provider's reasoning
@@ -26,18 +25,31 @@ public record LLMPromptRequestPayload(
         Boolean captureThinkingContent,
         Integer maxTokens,
         Integer reasoningTier,
-        SamplingPayload sampling
+        SamplingPayload sampling,
+        String sessionId
 ) implements ITianshuPayload {
 
     public static final LLMPromptRequestPayload EMPTY = new LLMPromptRequestPayload(
             "llm.request", List.of(), List.of(), null, false, false, 0, null, SamplingPayload.empty()
     );
 
+    public LLMPromptRequestPayload(String requestId, List<MessageItemPayload> messages, List<LLMToolSpecPayload> tools,
+                                   String toolChoice, Boolean stream, Boolean captureThinkingContent,
+                                   Integer maxTokens, Integer reasoningTier, SamplingPayload sampling) {
+        this(requestId, messages, tools, toolChoice, stream, captureThinkingContent, maxTokens, reasoningTier, sampling, null);
+    }
+
+    public LLMPromptRequestPayload inSession(String id) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("LLM_SESSION_ID_REQUIRED");
+        }
+        return new LLMPromptRequestPayload(requestId, messages, tools, toolChoice, stream, captureThinkingContent,
+                maxTokens, reasoningTier, sampling, id);
+    }
+
     public LLMPromptRequestPayload {
         requestId = normalizeRequestId(requestId);
         messages = messages == null ? List.of() : List.copyOf(messages);
-        // The catalogue is the caller's: an empty list means "no tools offered", which is also what
-        // every caller that predates tool transport sends.
         tools = tools == null ? List.of() : List.copyOf(tools);
         toolChoice = toolChoice == null || toolChoice.isBlank() ? null : toolChoice.trim();
         stream = stream != null && stream;
@@ -127,10 +139,16 @@ public record LLMPromptRequestPayload(
             String role,
             String content,
             String toolCallId,
-            List<LLMToolCallPayload> toolCalls
+            List<LLMToolCallPayload> toolCalls,
+            String thinkingContent
     ) implements ITianshuPayload {
+        public MessageItemPayload(String role, String content, String toolCallId, List<LLMToolCallPayload> toolCalls) {
+            this(role, content, toolCallId, toolCalls, "");
+        }
+
         public MessageItemPayload {
             role = normalizeRole(role);
+            thinkingContent = "assistant".equals(role) && thinkingContent != null ? thinkingContent : "";
             content = content == null ? "" : content;
             toolCallId = toolCallId == null ? "" : toolCallId.trim();
             toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);

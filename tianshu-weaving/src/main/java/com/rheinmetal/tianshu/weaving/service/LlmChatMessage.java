@@ -23,10 +23,16 @@ public record LlmChatMessage(
         String role,
         String content,
         String toolCallId,
-        List<LLMToolCallPayload> toolCalls
+        List<LLMToolCallPayload> toolCalls,
+        String thinkingContent
 ) {
+    public LlmChatMessage(String role, String content, String toolCallId, List<LLMToolCallPayload> toolCalls) {
+        this(role, content, toolCallId, toolCalls, "");
+    }
+
     public LlmChatMessage {
         role = role == null || role.isBlank() ? "user" : role.trim().toLowerCase(java.util.Locale.ROOT);
+        thinkingContent = "assistant".equals(role) && thinkingContent != null ? thinkingContent : "";
         content = content == null ? "" : content;
         toolCallId = toolCallId == null ? "" : toolCallId.trim();
         toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
@@ -65,6 +71,6 @@ public record LlmChatMessage(
 
     /** The transport form of one protocol message. */
     static LlmChatMessage from(LLMPromptRequestPayload.MessageItemPayload item) {
-        return new LlmChatMessage(item.role(), item.content(), item.toolCallId(), item.toolCalls());
+        return new LlmChatMessage(item.role(), item.content(), item.toolCallId(), item.toolCalls(), item.thinkingContent());
     }
 }

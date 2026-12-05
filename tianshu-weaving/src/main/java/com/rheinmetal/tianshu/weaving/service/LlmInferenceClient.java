@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.weaving.service;
 
+import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 import com.rheinmetal.tianshu.weaving.usage.LlmPromptCacheUsage;
 import com.rheinmetal.tianshu.foundry.llm.LlmStreamFinish;
 
@@ -35,7 +36,15 @@ public interface LlmInferenceClient {
      * Prompt-size estimate. A chat-completions endpoint has no tokenize-only call, so this is the
      * local estimator; the provider's reported usage calibrates it after every real request.
      */
-    int countChatPromptTokens(List<LlmChatMessage> messages);
+    default int countChatPromptTokens(List<LlmChatMessage> messages) {
+        return countChatPromptTokens(messages, List.of());
+    }
+
+    int countChatPromptTokens(List<LlmChatMessage> messages, List<LLMToolSpecPayload> tools);
+
+    default boolean supportsThinkingHistory() {
+        return false;
+    }
 
     /**
      * Configuration validity only. No probe request is sent, so starting the module never depends on

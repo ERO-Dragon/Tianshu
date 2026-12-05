@@ -5,9 +5,8 @@ import com.rheinmetal.tianshu.protocol.ITianshuPayload;
 /**
  * One incremental piece of a streaming answer, or the terminal frame that closes it.
  *
- * <p>Text and reasoning travel on separate channels; a terminal frame repeats the accumulated
- * reasoning text so a subscriber that joined late still sees it, and carries the provider's token
- * usage.</p>
+ * <p>Text and reasoning travel on separate channels; the terminal frame carries the finish status and usage.
+ * The final result carries the accumulated content of both channels.</p>
  *
  * <p>The granularity is not guaranteed to be one provider token: a fast stream is coalesced into
  * short batches before publishing, so one chunk may carry several tokens. Callers must append
@@ -26,8 +25,8 @@ public record LLMPromptStreamChunkPayload(
 
     public LLMPromptStreamChunkPayload {
         requestId = requestId == null || requestId.isBlank() ? "" : requestId.trim();
-        text = text == null ? "" : text;
-        thinkingContent = thinkingContent == null ? "" : thinkingContent;
+        text = finished || text == null ? "" : text;
+        thinkingContent = finished || thinkingContent == null ? "" : thinkingContent;
         finishType = normalizeFinishType(finishType, finished);
         usage = usage == null ? LLMPromptResultPayload.TokenUsagePayload.empty() : usage;
         errorMessage = errorMessage == null || errorMessage.isBlank() ? null : errorMessage.trim();
@@ -57,7 +56,7 @@ public record LLMPromptStreamChunkPayload(
     }
 
     public static LLMPromptStreamChunkPayload end(String requestId, int index) {
-        return end(requestId, index, "COMPLETED", LLMPromptResultPayload.TokenUsagePayload.empty(), null, "");
+        return end(requestId, index, "COMPLETED", LLMPromptResultPayload.TokenUsagePayload.empty(), null);
     }
 
     public static LLMPromptStreamChunkPayload end(
@@ -67,19 +66,8 @@ public record LLMPromptStreamChunkPayload(
             LLMPromptResultPayload.TokenUsagePayload usage,
             String errorMessage
     ) {
-        return end(requestId, index, finishType, usage, errorMessage, "");
-    }
-
-    public static LLMPromptStreamChunkPayload end(
-            String requestId,
-            int index,
-            String finishType,
-            LLMPromptResultPayload.TokenUsagePayload usage,
-            String errorMessage,
-            String thinkingContent
-    ) {
         return new LLMPromptStreamChunkPayload(
-                requestId, "", thinkingContent, true, index, finishType, usage, errorMessage
+                requestId, "", "", true, index, finishType, usage, errorMessage
         );
     }
 }

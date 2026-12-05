@@ -77,6 +77,10 @@ final class LlmStreamState {
         );
     }
 
+    synchronized int nextIndex() {
+        return index;
+    }
+
     private void flushIfDue() {
         long now = System.nanoTime();
         if (now - lastFlushNanos < FLUSH_INTERVAL_NANOS) {

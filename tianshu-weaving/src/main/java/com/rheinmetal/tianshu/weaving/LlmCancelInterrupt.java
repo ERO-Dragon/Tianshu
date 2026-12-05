@@ -1,7 +1,5 @@
 package com.rheinmetal.tianshu.weaving;
 
-import java.util.concurrent.atomic.AtomicBoolean;
-
 /**
  * The interrupt one request raises to stop its own provider stream.
  *
@@ -16,25 +14,28 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class LlmCancelInterrupt {
 
-    private final AtomicBoolean raised = new AtomicBoolean(false);
+    private boolean finished;
+    private boolean raised;
 
-    /** Interrupts the worker once; repeated calls are ignored. */
-    void raise(Thread worker) {
-        if (worker != null && raised.compareAndSet(false, true)) {
+    synchronized void raise(Thread worker) {
+        if (!finished && !raised) {
+            raised = true;
             worker.interrupt();
         }
     }
 
-    /**
-     * Drops the pending interrupt this request raised, if any.
-     *
-     * <p>Called when the handler returns. The caller runs on the worker itself, which is what makes
-     * {@link Thread#interrupted()} the right call: it clears the current thread's flag and reports it,
-     * so this can neither clear a flag it exported elsewhere nor report success when nothing was set.</p>
-     */
-    void clearIfRaised() {
-        if (raised.getAndSet(false)) {
+    /** Ends the cancellation window before committing the turn. */
+    synchronized boolean finish() {
+        finished = true;
+        return !raised;
+    }
+
+    /** Runs on the lane worker. Late callbacks must observe the closed window. */
+    synchronized void clearIfRaised() {
+        finished = true;
+        if (raised) {
             Thread.interrupted();
+            raised = false;
         }
     }
 }

@@ -4,6 +4,8 @@ import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.model.LlmModelInfo;
 import com.rheinmetal.tianshu.weaving.model.LlmModelManager;
 
+import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
+
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -31,7 +33,12 @@ public final class LlmPromptFactory {
         if (payload == null) {
             throw new LlmRequestRejectedException("LLM_EMPTY_REQUEST", "LLM_EMPTY_REQUEST");
         }
-        List<LlmChatMessage> messages = payload.messages().stream()
+        return create(payload, payload.messages(), payload.tools(), payload.captureThinkingContent());
+    }
+
+    public LlmPrompt create(LLMPromptRequestPayload payload, List<LLMPromptRequestPayload.MessageItemPayload> history,
+                            List<LLMToolSpecPayload> tools, boolean captureThinking) {
+        List<LlmChatMessage> messages = history.stream()
                 .filter(Objects::nonNull)
                 .map(LlmChatMessage::from)
                 .toList();
@@ -40,11 +47,11 @@ public final class LlmPromptFactory {
         }
         return new LlmPrompt(
                 messages,
-                payload.tools(),
+                tools,
                 payload.toolChoice(),
                 resolveSampling(payload.sampling()),
                 payload.maxTokens(),
-                payload.captureThinkingContent(),
+                captureThinking,
                 payload.reasoningTier()
         );
     }

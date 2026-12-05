@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.weaving.service;
 
+import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPrimitiveResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMRuntimeSnapshotPayload;
@@ -280,7 +281,7 @@ class LLMServiceTest {
         }
 
         @Override
-        public int countChatPromptTokens(List<LlmChatMessage> messages) {
+        public int countChatPromptTokens(List<LlmChatMessage> messages, List<LLMToolSpecPayload> tools) {
             countCalls++;
             return tokenCount;
         }

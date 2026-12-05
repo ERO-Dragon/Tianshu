@@ -4,6 +4,8 @@ import com.rheinmetal.tianshu.api.IGameEnvironment;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity;
+import com.rheinmetal.tianshu.weaving.contract.LLMSessionPayload;
+import com.rheinmetal.tianshu.weaving.contract.LLMSessionResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPrimitiveQueryPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPrimitiveResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptResultPayload;
@@ -35,6 +37,36 @@ import java.util.function.Consumer;
  * measurement queries.</p>
  */
 public final class LLMService {
+    private final LlmSessions sessions;
+
+    public LlmSessions sessions() {
+        return sessions;
+    }
+
+    public LLMSessionResultPayload manageSession(String owner, LLMSessionPayload request) {
+        if (request.action() != LLMSessionPayload.Action.STATUS) {
+            return sessions.manage(owner, request);
+        }
+        var snapshot = sessions.read(owner, request.sessionId());
+        var messages = snapshot.messages().stream().map(LlmChatMessage::from).toList();
+        int estimate = inferenceClient.countChatPromptTokens(messages, snapshot.tools());
+        int window = metadata.declaredContextWindowTokens();
+        int budget = LlmContextBudget.promptTokenBudget(window);
+        var usage = new LLMSessionResultPayload.ContextUsage(messages.size(), estimate, window, budget,
+                window > 0 ? Math.max(0, budget - estimate) : null, snapshot.lastRequest());
+        return new LLMSessionResultPayload(request.sessionId(), List.of(), null, usage);
+    }
+
+    public LLMSessionResultPayload.PromptMeasurement measuredPrompt(LLMPromptResultPayload.TokenUsagePayload usage) {
+        return usage.promptTokensReported()
+                ? new LLMSessionResultPayload.PromptMeasurement(usage.promptTokens(), metadata.declaredContextWindowTokens())
+                : null;
+    }
+
+    public boolean supportsThinkingHistory() {
+        return inferenceClient.supportsThinkingHistory();
+    }
+
     private final IGameEnvironment env;
     private final LlmInferenceClient inferenceClient;
     private final EmbeddingRuntime embeddingRuntime;
@@ -49,6 +81,8 @@ public final class LLMService {
         this.inferenceClient = Objects.requireNonNull(builder.inferenceClient, "inferenceClient");
         this.embeddingRuntime = Objects.requireNonNull(builder.embeddingRuntime, "embeddingRuntime");
         this.metadata = LlmServiceMetadata.from(builder.config);
+        this.sessions = new LlmSessions(builder.config.sessionCapacity(), builder.config.sessionIdleMinutes(), System::nanoTime,
+                builder.config.getLlmBasePath().resolve("cache"));
         this.reasoningProfile = builder.reasoningProfile == null
                 ? LlmReasoningProfile.NONE
                 : builder.reasoningProfile;
@@ -69,7 +103,8 @@ public final class LLMService {
             LLMResult response = new LLMResult(
                     result == null ? "" : result.text(),
                     result == null ? "" : result.thinkingContent(),
-                    toUsagePayload(result == null ? null : result.usage()),
+                    result == null ? LLMPromptResultPayload.TokenUsagePayload.empty()
+                            : toUsagePayload(result.usage(), result.promptTokensReported()),
                     result == null ? List.of() : result.toolCalls(),
                     result != null && result.truncated()
             );
@@ -109,7 +144,7 @@ public final class LLMService {
             publishDialogueDiagnostic("STREAM_COMPLETED", effective, text);
             return new LLMStreamResult(
                     text,
-                    toStreamFinish(finishHolder.finish(), result == null ? null : result.thinkingContent()),
+                    toStreamFinish(finishHolder.finish(), result),
                     result == null ? List.of() : result.toolCalls(),
                     result != null && result.truncated()
             );
@@ -228,7 +263,8 @@ public final class LLMService {
                 reasoningProfile.defaultTier(),
                 reasoningProfile.levels(),
                 "",
-                System.currentTimeMillis()
+                System.currentTimeMillis(),
+                metadata.modelId(), metadata.providerId()
         );
     }
 
@@ -310,24 +346,28 @@ public final class LLMService {
         }
     }
 
-    private static LLMStreamFinish toStreamFinish(LlmStreamFinish finish, String fallbackThinking) {
+    private static LLMStreamFinish toStreamFinish(LlmStreamFinish finish, LlmInferenceResult result) {
         if (finish == null) {
             return new LLMStreamFinish(
                     "COMPLETED",
-                    LLMPromptResultPayload.TokenUsagePayload.empty(),
+                    result == null ? LLMPromptResultPayload.TokenUsagePayload.empty() : toUsagePayload(result.usage(), result.promptTokensReported()),
                     null,
-                    fallbackThinking == null ? "" : fallbackThinking
+                    result == null ? "" : result.thinkingContent()
             );
         }
         return new LLMStreamFinish(
                 finish.type() == null ? "COMPLETED" : finish.type().name(),
-                toUsagePayload(finish.usage()),
+                result == null ? toUsagePayload(finish.usage()) : toUsagePayload(result.usage(), result.promptTokensReported()),
                 finish.error(),
                 finish.thinkingContent()
         );
     }
 
     public static LLMPromptResultPayload.TokenUsagePayload toUsagePayload(LlmTokenUsage usage) {
+        return toUsagePayload(usage, usage != null && usage.promptTokens() > 0);
+    }
+
+    private static LLMPromptResultPayload.TokenUsagePayload toUsagePayload(LlmTokenUsage usage, boolean promptTokensReported) {
         if (usage == null) {
             return LLMPromptResultPayload.TokenUsagePayload.empty();
         }
@@ -336,7 +376,7 @@ public final class LLMService {
                 usage.completionTokens(),
                 usage.thinkingTokens(),
                 usage.outputTokens(),
-                usage.totalTokens()
+                usage.totalTokens(), promptTokensReported
         );
     }
 

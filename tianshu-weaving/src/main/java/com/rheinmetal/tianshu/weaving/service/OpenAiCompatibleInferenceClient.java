@@ -12,6 +12,8 @@ import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 import com.rheinmetal.tianshu.weaving.runtime.LlmHttpTransport;
 import com.rheinmetal.tianshu.weaving.runtime.LlmTokenEstimator;
 import com.rheinmetal.tianshu.weaving.settings.LlmReasoningProfile;
+import com.rheinmetal.tianshu.weaving.settings.LlmReasoningWire;
+import com.rheinmetal.tianshu.weaving.settings.LlmBuiltinProviders;
 import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat;
 import com.rheinmetal.tianshu.weaving.usage.LlmPromptCacheUsage;
 import com.rheinmetal.tianshu.foundry.llm.LlmStreamFinish;
@@ -76,6 +78,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     private static final double CACHE_RATIO_WARN_THRESHOLD = 0.3D;
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
+    private final boolean thinkingHistory;
     private final String endpoint;
     private final String apiKey;
     private final String model;
@@ -213,6 +216,10 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         this.timeout = clampTimeout(timeout);
         this.diagnostics = diagnostics == null ? message -> { } : diagnostics;
         this.reasoningProfile = reasoningProfile == null ? LlmReasoningProfile.NONE : reasoningProfile;
+        this.thinkingHistory = this.reasoningProfile.wire() == LlmReasoningWire.DEEPSEEK_THINKING
+                || LlmBuiltinProviders.all().stream().anyMatch(provider ->
+                        provider.reasoning().wire() == LlmReasoningWire.DEEPSEEK_THINKING
+                                && endpoint.equals(normalizeEndpoint(provider.baseUrl())));
         this.wireCompat = wireCompat == null ? LlmWireCompat.DEFAULT : wireCompat;
         this.httpClient = httpClient != null ? httpClient : LlmHttpTransport.client();
         this.timeoutScheduler = timeoutScheduler;
@@ -223,6 +230,11 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     /** {@code baseUrl} plus the completions path, with trailing slashes collapsed. */
     public String endpoint() {
         return endpoint;
+    }
+
+    @Override
+    public boolean supportsThinkingHistory() {
+        return thinkingHistory;
     }
 
     /** Aborts in-flight requests and releases the client's own worker threads. */
@@ -254,8 +266,19 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     }
 
     @Override
-    public int countChatPromptTokens(List<LlmChatMessage> messages) {
-        return tokenEstimator.estimate(messages);
+    public int countChatPromptTokens(List<LlmChatMessage> messages, List<LLMToolSpecPayload> tools) {
+        boolean offersTools = !tools.isEmpty();
+        double extra = offersTools ? tokenEstimator.estimateText(toolArray(tools).toString()) : 0;
+        for (var message : messages) {
+            extra += tokenEstimator.estimateText(message.toolCallId());
+            if (!message.toolCalls().isEmpty()) {
+                extra += tokenEstimator.estimateText(toolCallArray(message.toolCalls()).toString());
+            }
+            if (includesThinking(message, thinkingHistory, offersTools)) {
+                extra += tokenEstimator.estimateText(message.thinkingContent());
+            }
+        }
+        return tokenEstimator.estimate(messages, extra);
     }
 
     @Override
@@ -362,7 +385,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         }
         try {
             HttpRequest request = buildRequest(buildChatRequestBody(
-                    model, prompt, reasoningProfile, wireCompat));
+                    model, prompt, reasoningProfile, wireCompat, thinkingHistory));
             HttpResponse<InputStream> response;
             try {
                 response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
@@ -390,7 +413,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
                 }
                 LlmInferenceResult result = readStream(
                         body, onToken, onThinking, prompt, stream, cacheSink);
-                calibrateUsage(prompt.messages(), result);
+                calibrateUsage(prompt, result);
                 return result;
             } catch (IOException failure) {
                 if (stream.timedOut() || stream.cancelled()) {
@@ -415,7 +438,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         long deadline = System.nanoTime() + timeout.toNanos();
         StringBuilder text = new StringBuilder();
         StringBuilder thinking = new StringBuilder();
-        int promptTokens = 0;
+        Integer reportedPromptTokens = null;
         int completionTokens = 0;
         int cacheHitTokens = -1;
         int cacheMissTokens = -1;
@@ -444,7 +467,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
                 finishReason = event.finishReason();
             }
             if (event.promptTokens() != null) {
-                promptTokens = event.promptTokens();
+                reportedPromptTokens = event.promptTokens();
             }
             if (event.completionTokens() != null) {
                 completionTokens = event.completionTokens();
@@ -487,10 +510,11 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             // caller that treats a capped answer as a whole one is the failure this flag prevents.
             truncated = true;
         }
+        int promptTokens = reportedPromptTokens == null ? 0 : reportedPromptTokens;
         reportCacheHitRatio(promptTokens, cacheHitTokens, cacheMissTokens);
         reportPromptCacheUsage(cacheSink, cacheHitTokens, cacheMissTokens);
         return new LlmInferenceResult(text.toString(), new LlmTokenUsage(promptTokens, completionTokens),
-                thinking.toString(), completedToolCalls(toolCalls), truncated);
+                thinking.toString(), completedToolCalls(toolCalls), truncated, reportedPromptTokens != null);
     }
 
     /**
@@ -562,10 +586,16 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             LlmReasoningProfile reasoningProfile,
             LlmWireCompat wireCompat
     ) {
+        return buildChatRequestBody(model, prompt, reasoningProfile, wireCompat,
+                reasoningProfile != null && reasoningProfile.wire() == LlmReasoningWire.DEEPSEEK_THINKING);
+    }
+
+    private static String buildChatRequestBody(String model, LlmPrompt prompt, LlmReasoningProfile reasoningProfile,
+                                               LlmWireCompat wireCompat, boolean thinkingHistory) {
         LlmWireCompat effective = wireCompat == null ? LlmWireCompat.DEFAULT : wireCompat;
         JsonObject root = new JsonObject();
         root.addProperty("model", model);
-        root.add("messages", messageArray(prompt.messages()));
+        root.add("messages", messageArray(prompt.messages(), thinkingHistory, prompt.offersTools()));
         root.addProperty("stream", true);
         if (effective.includeStreamUsage()) {
             JsonObject streamOptions = new JsonObject();
@@ -586,7 +616,11 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         return GSON.toJson(root);
     }
 
-    private static JsonArray messageArray(List<LlmChatMessage> messages) {
+    private static boolean includesThinking(LlmChatMessage message, boolean thinkingHistory, boolean offersTools) {
+        return thinkingHistory && (offersTools || !message.toolCalls().isEmpty()) && !message.thinkingContent().isEmpty();
+    }
+
+    private static JsonArray messageArray(List<LlmChatMessage> messages, boolean thinkingHistory, boolean offersTools) {
         JsonArray array = new JsonArray();
         if (messages == null) {
             return array;
@@ -599,6 +633,9 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             JsonObject item = new JsonObject();
             item.addProperty("role", role);
             item.addProperty("content", message.content());
+            if (includesThinking(message, thinkingHistory, offersTools)) {
+                item.addProperty("reasoning_content", message.thinkingContent());
+            }
             // A tool result must name the call it answers, and an assistant turn that asked for calls
             // must replay them; the provider rejects a conversation where either is missing.
             if ("tool".equals(role) && !message.toolCallId().isEmpty()) {
@@ -850,15 +887,15 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
      * Feeds the provider's reported prompt size back into the estimator. The endpoint ships no
      * tokenizer, so this is the only way the estimate converges on the real number.
      */
-    private void calibrateUsage(List<LlmChatMessage> messages, LlmInferenceResult result) {
-        if (result == null || result.usage() == null || messages == null) {
+    private void calibrateUsage(LlmPrompt prompt, LlmInferenceResult result) {
+        if (result == null || result.usage() == null || prompt == null) {
             return;
         }
         int actual = result.usage().promptTokens();
         if (actual <= 0) {
             return;
         }
-        tokenEstimator.calibrate(tokenEstimator.estimate(messages), actual);
+        tokenEstimator.calibrate(countChatPromptTokens(prompt.messages(), prompt.tools()), actual);
     }
 
     private void report(Throwable failure) {

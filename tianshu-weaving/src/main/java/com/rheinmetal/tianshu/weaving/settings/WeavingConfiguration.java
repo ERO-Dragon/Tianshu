@@ -3,6 +3,14 @@ package com.rheinmetal.tianshu.weaving.settings;
 import java.nio.file.Path;
 
 public interface WeavingConfiguration {
+    default int sessionCapacity() {
+        return 256;
+    }
+
+    default int sessionIdleMinutes() {
+        return 30;
+    }
+
     /** Default cloud endpoint; the remote lane appends {@code /chat/completions} to it. */
     String DEFAULT_LLM_REMOTE_BASE_URL = "https://api.deepseek.com/v1";
     /**

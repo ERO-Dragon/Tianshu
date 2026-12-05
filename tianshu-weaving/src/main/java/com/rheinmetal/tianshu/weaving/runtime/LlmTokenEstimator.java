@@ -43,10 +43,14 @@ public final class LlmTokenEstimator {
 
     /** Prompt tokens for a whole message list, excluding the completion. */
     public int estimate(List<LlmChatMessage> messages) {
-        if (messages == null || messages.isEmpty()) {
-            return REQUEST_OVERHEAD_TOKENS;
+        return estimate(messages, 0);
+    }
+
+    public int estimate(List<LlmChatMessage> messages, double extraTokens) {
+        double total = REQUEST_OVERHEAD_TOKENS + extraTokens;
+        if (messages == null) {
+            messages = List.of();
         }
-        double total = REQUEST_OVERHEAD_TOKENS;
         for (LlmChatMessage message : messages) {
             if (message == null) {
                 continue;
@@ -55,7 +59,7 @@ public final class LlmTokenEstimator {
             total += estimateText(message.content());
             total += estimateText(message.role());
         }
-        return Math.max(1, (int) Math.round(total * calibration));
+        return Math.max(1, (int) Math.min(Integer.MAX_VALUE, Math.round(total * calibration)));
     }
 
     /** Raw character-class estimate for a single string, without calibration. */

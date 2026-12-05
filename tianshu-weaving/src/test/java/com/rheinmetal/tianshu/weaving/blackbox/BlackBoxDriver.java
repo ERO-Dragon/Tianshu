@@ -8,6 +8,8 @@ import com.rheinmetal.tianshu.core.runtime.ModuleRuntimeState;
 import com.rheinmetal.tianshu.weaving.LlmModule;
 import com.rheinmetal.tianshu.weaving.LlmModuleService;
 import com.rheinmetal.tianshu.weaving.contract.LLMCacheManagePayload;
+import com.rheinmetal.tianshu.weaving.contract.LLMSessionPayload;
+import com.rheinmetal.tianshu.weaving.contract.LLMSessionResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMCacheManageResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPrimitiveQueryPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPrimitiveResultPayload;
@@ -119,6 +121,15 @@ final class BlackBoxDriver implements AutoCloseable {
                 () -> capability + " stayed " + capabilityState(capability) + " instead of " + expected);
     }
 
+    LLMSessionResultPayload session(String owner, LLMSessionPayload payload) throws InterruptedException {
+        TianshuEnvelope envelope = EnvelopeBuilder.requestCapability(owner, LlmCapabilities.LLM_SESSION,
+                PayloadType.of("LLM_SESSION"), payload).build();
+        var results = capture(envelope.envelopeId(), "LLM_SESSION_RESULT", LLMSessionResultPayload.class);
+        runtime.submit(envelope);
+        await(() -> !results.isEmpty(), 10_000L, () -> "no session result for " + payload.action());
+        return results.getFirst();
+    }
+
     /** One {@code LLM.CACHE_MANAGE} call through the protocol runtime. */
     LLMCacheManageResultPayload cache(LLMCacheManagePayload payload) throws InterruptedException {
         TianshuEnvelope envelope = EnvelopeBuilder.requestCapability(
@@ -137,8 +148,12 @@ final class BlackBoxDriver implements AutoCloseable {
 
     /** One {@code LLM.PRIMITIVE_QUERY} call through the protocol runtime. */
     LLMPrimitiveResultPayload primitive(LLMPrimitiveQueryPayload payload) throws InterruptedException {
+        return primitive("module.blackbox", payload);
+    }
+
+    LLMPrimitiveResultPayload primitive(String owner, LLMPrimitiveQueryPayload payload) throws InterruptedException {
         TianshuEnvelope envelope = EnvelopeBuilder.requestCapability(
-                "module.blackbox",
+                owner,
                 LlmCapabilities.LLM_PRIMITIVE_QUERY,
                 PayloadType.of("LLM_PRIMITIVE_QUERY"),
                 payload
@@ -164,9 +179,13 @@ final class BlackBoxDriver implements AutoCloseable {
      * provider is still streaming.
      */
     Pending promptAsync(LLMPromptRequestPayload payload) {
+        return promptAsync(payload, payload.sessionId() == null ? LlmCapabilities.LLM_REQUEST_ADVANCED : LlmCapabilities.LLM_REQUEST);
+    }
+
+    Pending promptAsync(LLMPromptRequestPayload payload, String capability) {
         TianshuEnvelope envelope = EnvelopeBuilder.requestCapability(
                 "module.blackbox",
-                LlmCapabilities.LLM_REQUEST,
+                capability,
                 PayloadType.of("LLM_PROMPT_REQUEST"),
                 payload
         ).build();

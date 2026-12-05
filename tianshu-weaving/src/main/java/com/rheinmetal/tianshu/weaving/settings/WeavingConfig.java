@@ -68,6 +68,16 @@ public final class WeavingConfig implements WeavingConfiguration, WeavingSetting
     }
 
     @Override
+    public int sessionCapacity() {
+        return Math.max(1, store.getInt("sessionCapacity", WeavingSettingsAccess.super.sessionCapacity()));
+    }
+
+    @Override
+    public int sessionIdleMinutes() {
+        return Math.max(1, store.getInt("sessionIdleMinutes", WeavingSettingsAccess.super.sessionIdleMinutes()));
+    }
+
+    @Override
     public boolean isLlmEnabled() {
         return store.getBoolean(KEY_ENABLED, DEFAULT_ENABLED);
     }

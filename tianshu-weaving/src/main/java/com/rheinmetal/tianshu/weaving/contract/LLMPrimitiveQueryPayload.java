@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Measurement query that does not generate: token estimate, embedding, or a runtime snapshot.
+ * Non-generating query for token estimates, embeddings, runtime status, or the caller's usage.
  */
 public record LLMPrimitiveQueryPayload(
         String requestId,
@@ -19,6 +19,7 @@ public record LLMPrimitiveQueryPayload(
 ) implements ITianshuPayload {
     public static final String QUERY_TYPE_TOKEN_COUNT = "TOKEN_COUNT";
     public static final String QUERY_TYPE_EMBED = "EMBED";
+    public static final String QUERY_TYPE_USAGE = "USAGE";
     public static final String QUERY_TYPE_STATUS = "STATUS";
 
     public LLMPrimitiveQueryPayload {
@@ -50,6 +51,10 @@ public record LLMPrimitiveQueryPayload(
         return new LLMPrimitiveQueryPayload(
                 requestId, QUERY_TYPE_EMBED, "", texts, List.of(), includeVector, includeEmbeddingDetails
         );
+    }
+
+    public static LLMPrimitiveQueryPayload usage(String requestId) {
+        return new LLMPrimitiveQueryPayload(requestId, QUERY_TYPE_USAGE, "", List.of(), List.of(), false, false);
     }
 
     public static LLMPrimitiveQueryPayload status(String requestId) {

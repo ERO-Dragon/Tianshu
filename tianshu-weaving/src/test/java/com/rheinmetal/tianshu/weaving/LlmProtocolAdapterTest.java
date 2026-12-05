@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.weaving;
 
+import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMCacheManagePayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMCacheManageResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPrimitiveQueryPayload;
@@ -71,7 +72,7 @@ class LlmProtocolAdapterTest {
         RecordingContext context = new RecordingContext();
         TianshuEnvelope envelope = requestEnvelope(payload("req-1", false, "hello"));
 
-        adapter.handleLLMRequest(envelope, context);
+        adapter.handleAdvancedRequest(envelope, context);
 
         assertEquals(1, context.completed.get());
         assertEquals(0, context.failed.get());
@@ -99,7 +100,7 @@ class LlmProtocolAdapterTest {
         ));
         List<LLMPromptStreamChunkPayload> chunks = captureChunks(runtime, envelope.envelopeId());
 
-        adapter.handleLLMRequest(envelope, context);
+        adapter.handleAdvancedRequest(envelope, context);
 
         assertEquals(1, context.completed.get());
         assertEquals(1, client.streamCalls);
@@ -114,7 +115,8 @@ class LlmProtocolAdapterTest {
         assertEquals("Hello", ordered.get(1).text(), "the token burst is coalesced into one chunk");
         assertTrue(ordered.get(2).finished());
         assertEquals("COMPLETED", ordered.get(2).finishType());
-        assertEquals("reasoning", ordered.get(2).thinkingContent());
+        assertEquals("", ordered.get(2).thinkingContent());
+        assertEquals("", ordered.get(2).text());
         assertEquals(2, ordered.get(2).index());
     }
 
@@ -130,7 +132,7 @@ class LlmProtocolAdapterTest {
         ));
         List<LLMPromptResultPayload> results = captureResults(runtime, envelope.envelopeId());
 
-        adapter.handleLLMRequest(envelope, context);
+        adapter.handleAdvancedRequest(envelope, context);
 
         assertEquals(1, context.failed.get());
         assertEquals(0, client.chatCalls + client.streamCalls);
@@ -149,7 +151,7 @@ class LlmProtocolAdapterTest {
         TianshuEnvelope envelope = requestEnvelope(payload("req-1", false, "hello"));
         List<LLMPromptResultPayload> results = captureResults(runtime, envelope.envelopeId());
 
-        adapter.handleLLMRequest(envelope, context);
+        adapter.handleAdvancedRequest(envelope, context);
 
         assertEquals(1, context.failed.get());
         assertTrue(await(() -> results.size() == 1));
@@ -282,7 +284,7 @@ class LlmProtocolAdapterTest {
     private static TianshuEnvelope requestEnvelope(LLMPromptRequestPayload payload) {
         return EnvelopeBuilder.requestCapability(
                 "module.test",
-                LlmCapabilities.LLM_REQUEST,
+                LlmCapabilities.LLM_REQUEST_ADVANCED,
                 PayloadType.of("LLM_PROMPT_REQUEST"),
                 payload
         ).build();
@@ -425,7 +427,7 @@ class LlmProtocolAdapterTest {
         }
 
         @Override
-        public int countChatPromptTokens(List<LlmChatMessage> messages) {
+        public int countChatPromptTokens(List<LlmChatMessage> messages, List<LLMToolSpecPayload> tools) {
             countCalls++;
             return tokenCount;
         }

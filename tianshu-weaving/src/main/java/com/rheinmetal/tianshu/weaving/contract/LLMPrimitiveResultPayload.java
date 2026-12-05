@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.weaving.contract;
 import com.rheinmetal.tianshu.protocol.ITianshuPayload;
 
 import java.util.List;
+import com.rheinmetal.tianshu.weaving.usage.LlmUsageCounter;
 
 public record LLMPrimitiveResultPayload(
         String requestId,
@@ -12,10 +13,22 @@ public record LLMPrimitiveResultPayload(
         List<EmbedResultPayload> embedResults,
         LLMRuntimeSnapshotPayload runtimeSnapshot,
         String errorCode,
-        String errorMessage
+        String errorMessage,
+        LlmUsageCounter usage
 ) implements ITianshuPayload {
     public static final String STATUS_COMPLETED = "COMPLETED";
     public static final String STATUS_FAILED = "FAILED";
+
+    public LLMPrimitiveResultPayload(String requestId, String queryType, String status, int tokenCount,
+                                     List<EmbedResultPayload> embedResults, LLMRuntimeSnapshotPayload runtimeSnapshot,
+                                     String errorCode, String errorMessage) {
+        this(requestId, queryType, status, tokenCount, embedResults, runtimeSnapshot, errorCode, errorMessage, null);
+    }
+
+    public static LLMPrimitiveResultPayload usage(String requestId, LlmUsageCounter usage) {
+        return new LLMPrimitiveResultPayload(requestId, LLMPrimitiveQueryPayload.QUERY_TYPE_USAGE, STATUS_COMPLETED,
+                0, List.of(), null, null, null, usage);
+    }
 
     public LLMPrimitiveResultPayload {
         requestId = normalize(requestId, "llm.primitive.query");

@@ -46,6 +46,8 @@ import java.util.function.Consumer;
 
 public final class LlmModule implements TianshuManagedModule {
     private static final List<RuntimeCapability> PROVIDED_CAPABILITIES = List.of(
+            LlmRuntimeCapabilities.LLM_SESSION,
+            LlmRuntimeCapabilities.LLM_REQUEST_ADVANCED,
             LlmRuntimeCapabilities.LLM_REQUEST,
             LlmRuntimeCapabilities.LLM_CACHE_MANAGE,
             LlmRuntimeCapabilities.LLM_PRIMITIVE_QUERY
@@ -201,7 +203,8 @@ public final class LlmModule implements TianshuManagedModule {
             serviceRegistry.register(LlmModuleService.class, moduleService);
             serviceRegistry.register(LlmModelService.class, modelService);
         }
-        adapter.registerLLMRequestCapability(this::handleLLMRequest);
+        adapter.registerSessionCapability();
+        adapter.registerGenerationCapabilities();
         adapter.registerLLMCacheManageCapability(this::handleLLMCacheManage);
         adapter.registerLLMPrimitiveQueryCapability(this::handleLLMPrimitiveQuery);
     }
@@ -280,10 +283,6 @@ public final class LlmModule implements TianshuManagedModule {
         runtimeContext = null;
     }
 
-    private void handleLLMRequest(TianshuEnvelope envelope, ProtocolContext context) {
-        adapter.handleLLMRequest(envelope, context);
-    }
-
     private void handleLLMCacheManage(TianshuEnvelope envelope, ProtocolContext context) {
         adapter.handleLLMCacheManage(envelope, context);
     }
@@ -301,6 +300,8 @@ public final class LlmModule implements TianshuManagedModule {
         if (context == null) {
             return;
         }
+        context.runtimeState().capabilities().markReady(LlmRuntimeCapabilities.LLM_SESSION, moduleId());
+        context.runtimeState().capabilities().markReady(LlmRuntimeCapabilities.LLM_REQUEST_ADVANCED, moduleId());
         context.runtimeState().capabilities().markReady(LlmRuntimeCapabilities.LLM_REQUEST, moduleId());
         syncStorageCapabilities();
     }
@@ -308,6 +309,8 @@ public final class LlmModule implements TianshuManagedModule {
     private void markGenerationCapabilityFailed(String reason) {
         ModuleRuntimeContext context = runtimeContext;
         if (context != null) {
+            context.runtimeState().capabilities().markFailed(LlmRuntimeCapabilities.LLM_SESSION, moduleId(), reason);
+            context.runtimeState().capabilities().markFailed(LlmRuntimeCapabilities.LLM_REQUEST_ADVANCED, moduleId(), reason);
             context.runtimeState().capabilities().markFailed(
                     LlmRuntimeCapabilities.LLM_REQUEST,
                     moduleId(),
@@ -796,7 +799,8 @@ public final class LlmModule implements TianshuManagedModule {
                 reasoning.defaultTier(),
                 reasoning.levels(),
                 failure,
-                System.currentTimeMillis()
+                System.currentTimeMillis(),
+                config.getLlmRemoteModel(), config.getLlmProviderId()
         );
     }
 

@@ -59,6 +59,14 @@ public record LLMPromptResultPayload(
         this(requestId, status, text, thinkingContent, errorCode, errorMessage, usage, List.of(), false);
     }
 
+    /** The assistant turn ready to append to a caller-owned conversation. */
+    public LLMPromptRequestPayload.MessageItemPayload assistantMessage() {
+        if (!"COMPLETED".equals(status)) {
+            throw new IllegalStateException("LLM_INCOMPLETE_ASSISTANT_MESSAGE");
+        }
+        return new LLMPromptRequestPayload.MessageItemPayload("assistant", text, "", toolCalls, thinkingContent);
+    }
+
     private static String normalize(String value) {
         return value == null || value.isBlank() ? "" : value.trim();
     }
@@ -184,8 +192,13 @@ public record LLMPromptResultPayload(
             int completionTokens,
             int thinkingTokens,
             int outputTokens,
-            int totalTokens
+            int totalTokens,
+            boolean promptTokensReported
     ) implements ITianshuPayload {
+        public TokenUsagePayload(int promptTokens, int completionTokens, int thinkingTokens, int outputTokens, int totalTokens) {
+            this(promptTokens, completionTokens, thinkingTokens, outputTokens, totalTokens, promptTokens > 0);
+        }
+
         public TokenUsagePayload(int promptTokens, int completionTokens, int totalTokens) {
             this(promptTokens, completionTokens, 0, completionTokens, totalTokens);
         }

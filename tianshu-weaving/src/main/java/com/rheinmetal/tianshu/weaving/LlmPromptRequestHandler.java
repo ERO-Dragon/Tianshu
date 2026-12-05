@@ -5,6 +5,7 @@ import com.rheinmetal.tianshu.weaving.contract.LLMPromptResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
 import com.rheinmetal.tianshu.weaving.service.LLMService;
 import com.rheinmetal.tianshu.weaving.service.LlmPrompt;
+import com.rheinmetal.tianshu.weaving.service.LlmSessions;
 import com.rheinmetal.tianshu.weaving.service.LlmPromptFactory;
 import com.rheinmetal.tianshu.weaving.service.LlmRequestRejectedException;
 import com.rheinmetal.tianshu.weaving.service.LlmReasoningTierRejectedException;
@@ -21,12 +22,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
- * Executes one {@code LLM.REQUEST}: validates the payload, turns it into a prompt, and publishes
- * either a stream or a single result.
- *
- * <p>There is no lane, no admission queue and no background-task variant: a request is independent
- * of every other request, and concurrency is bounded by the protocol runtime and the provider, not
- * by this module.</p>
+ * Runs inference for both request capabilities. A managed turn commits its new history before
+ * publishing the final result. Independent sessions and advanced requests can run concurrently.
  */
 final class LlmPromptRequestHandler {
     private final LlmProtocolAdapter adapter;
@@ -43,175 +40,112 @@ final class LlmPromptRequestHandler {
         this.usageLedger = usageLedger;
     }
 
-    void handle(TianshuEnvelope envelope, ProtocolContext context) {
+    void handle(TianshuEnvelope envelope, ProtocolContext context, boolean managed) {
         if (envelope == null || !(envelope.payload() instanceof LLMPromptRequestPayload payload)) {
             complete(context, envelope);
             return;
         }
-        LLMService service = adapter.currentLlmService();
-        if (service == null) {
-            reject(envelope, payload, context, "LLM_SERVICE_NOT_READY", "LLM service is not initialized");
-            return;
-        }
+        LlmStreamState stream = payload.stream() ? new LlmStreamState(payload.requestId(),
+                chunk -> adapter.publishLLMPromptStreamChunk(envelope, chunk)) : null;
         UsageRecording usage = new UsageRecording(envelope);
         // An inbound CANCEL envelope changes the envelope status but does not interrupt the worker.
         // The transport cancels its future on interrupt, which closes the response body; registering
         // that bridge here is what turns the protocol's cancellation into a stopped provider stream.
-        AtomicBoolean finished = new AtomicBoolean(false);
         LlmCancelInterrupt cancelInterrupt = new LlmCancelInterrupt();
         if (context != null) {
             Thread worker = Thread.currentThread();
-            context.onCancel(envelope.envelopeId(), ignored -> {
-                if (finished.compareAndSet(false, true)) {
-                    cancelInterrupt.raise(worker);
-                }
-            });
+            context.onCancel(envelope.envelopeId(), ignored -> cancelInterrupt.raise(worker));
         }
+        LLMPromptResultPayload response = null;
+        Throwable failure = null;
         try {
-            LlmPrompt prompt = promptFactory.create(payload);
-            if (payload.stream()) {
-                handleStream(service, envelope, prompt, payload, context, usage);
-            } else {
-                handleBlocking(service, envelope, prompt, payload, context, usage);
+            LLMService service = adapter.currentLlmService();
+            if (service == null) {
+                throw new LlmRequestRejectedException("LLM_SERVICE_NOT_READY", "LLM service is not initialized");
             }
-        } catch (LlmRequestRejectedException rejected) {
-            // A refusal has its own code; reporting it as a generic failure would hide the reason.
-            reject(envelope, payload, context, rejected.code(), rejected.getMessage(), null);
+            if (managed && (payload.sessionId() == null || payload.sessionId().isBlank())) {
+                throw new LlmRequestRejectedException("LLM_SESSION_ID_REQUIRED", "LLM_SESSION_ID_REQUIRED");
+            }
+            if (managed && !payload.tools().isEmpty()) {
+                throw new LlmRequestRejectedException("LLM_SESSION_TOOLS_ON_CREATE", "LLM_SESSION_TOOLS_ON_CREATE");
+            }
+            if (managed && payload.messages().stream().anyMatch(message ->
+                    !message.role().equals("user") && !message.role().equals("tool"))) {
+                throw new LlmRequestRejectedException("LLM_SESSION_INPUT_ROLE", "LLM_SESSION_INPUT_ROLE");
+            }
+            if (!managed && payload.sessionId() != null) {
+                throw new LlmRequestRejectedException("LLM_ADVANCED_SESSION_ID", "LLM_ADVANCED_SESSION_ID");
+            }
+            try (LlmSessions.Turn turn = !managed ? null
+                    : service.sessions().begin(envelope.header().sourceId(), payload.sessionId(), payload.messages())) {
+                boolean capture = payload.captureThinkingContent() || (turn != null && service.supportsThinkingHistory());
+                var messages = turn == null ? payload.messages() : turn.messages();
+                LlmPrompt prompt = promptFactory.create(payload, messages, turn == null ? payload.tools() : turn.tools(), capture);
+                response = generate(service, prompt, payload, stream, usage);
+                if (!cancelInterrupt.finish()) {
+                    throw new CancellationException("LLM_REQUEST_CANCELLED");
+                }
+                if (turn != null && "COMPLETED".equals(response.status())) {
+                    turn.commit(response.assistantMessage(), service.measuredPrompt(response.usage()));
+                }
+            }
         } catch (Exception exception) {
-            reject(envelope, payload, context, "LLM_REQUEST_FAILED", failureMessage(exception), exception);
+            failure = unwrapCompletion(exception);
+            // The provider may already have answered and billed before a local commit failed.
+            String text = "";
+            String thinking = "";
+            var billed = LLMPromptResultPayload.TokenUsagePayload.empty();
+            if (response != null) {
+                text = response.text();
+                thinking = response.thinkingContent();
+                billed = response.usage();
+            } else if (stream != null) {
+                var partial = stream.terminal("", "");
+                text = partial.visibleText();
+                thinking = partial.thinkingContent();
+            }
+            if (isCancellation(failure)) {
+                response = LLMPromptResultPayload.cancelled(payload.requestId(),
+                        text, thinking, billed);
+            } else {
+                String code = failure instanceof LlmRequestRejectedException rejected ? rejected.code() : inferenceCode(failure);
+                response = LLMPromptResultPayload.failed(payload.requestId(), code, failureMessage(failure),
+                        text, thinking, billed);
+            }
         } finally {
-            finished.set(true);
-            // The worker thread goes back to the lane; the flag this request raised may not follow it.
             cancelInterrupt.clearIfRaised();
         }
+
+        if (!payload.captureThinkingContent() && !response.thinkingContent().isEmpty()) {
+            response = new LLMPromptResultPayload(response.requestId(), response.status(), response.text(), "",
+                    response.errorCode(), response.errorMessage(), response.usage(), response.toolCalls(), response.truncated());
+        }
+        if (stream != null) {
+            adapter.publishLLMPromptStreamEnd(envelope, stream.nextIndex(), response.status(), response.usage(),
+                    response.errorMessage());
+        }
+        adapter.respondLLMPromptResult(envelope, response);
+        switch (response.status()) {
+            case "FAILED" -> fail(context, envelope, response.errorCode(), response.errorMessage(), failure);
+            case "CANCELLED" -> cancel(context, envelope, cancellationReasonCode(failure), failureMessage(failure));
+            default -> complete(context, envelope);
+        }
     }
 
-    private void handleBlocking(
-            LLMService service,
-            TianshuEnvelope envelope,
-            LlmPrompt prompt,
-            LLMPromptRequestPayload payload,
-            ProtocolContext context,
-            UsageRecording usage
-    ) {
-        try {
+    private LLMPromptResultPayload generate(LLMService service, LlmPrompt prompt, LLMPromptRequestPayload payload,
+                                            LlmStreamState stream, UsageRecording usage) {
+        if (stream == null) {
             LLMService.LLMResult result = service.chat(prompt, usage.cacheSink());
             usage.record(result.usage());
-            adapter.respondLLMPromptResult(envelope, LLMPromptResultPayload.completed(
-                    payload.requestId(),
-                    result.text(),
-                    result.thinkingContent(),
-                    result.usage(),
-                    result.toolCalls(),
-                    result.truncated()
-            ));
-            complete(context, envelope);
-        } catch (Exception exception) {
-            Throwable cause = unwrapCompletion(exception);
-            if (isCancellation(cause)) {
-                adapter.respondLLMPromptResult(envelope, LLMPromptResultPayload.cancelled(
-                        payload.requestId(), "", "", LLMPromptResultPayload.TokenUsagePayload.empty()
-                ));
-                cancel(context, envelope, cancellationReasonCode(cause), failureMessage(cause));
-                return;
-            }
-            adapter.respondLLMPromptResult(envelope, LLMPromptResultPayload.failed(
-                    payload.requestId(),
-                    inferenceCode(cause),
-                    failureMessage(cause)
-            ));
-            fail(context, envelope, inferenceCode(cause), failureMessage(cause), cause);
+            return LLMPromptResultPayload.completed(payload.requestId(), result.text(), result.thinkingContent(),
+                    result.usage(), result.toolCalls(), result.truncated());
         }
-    }
-
-    private void handleStream(
-            LLMService service,
-            TianshuEnvelope envelope,
-            LlmPrompt prompt,
-            LLMPromptRequestPayload payload,
-            ProtocolContext context,
-            UsageRecording usage
-    ) {
-        LlmStreamState state = new LlmStreamState(payload.requestId(),
-                chunk -> adapter.publishLLMPromptStreamChunk(envelope, chunk));
-        try {
-            LLMService.LLMStreamResult result = service.chatStream(
-                    prompt,
-                    state::onVisible,
-                    state::onThinking,
-                    usage.cacheSink()
-            );
-            LLMService.LLMStreamFinish finish = result.finish();
-            usage.record(finish.usage());
-            LlmStreamState.TerminalSnapshot terminal = state.terminal(result.text(), finish.thinkingContent());
-            adapter.publishLLMPromptStreamEnd(
-                    envelope,
-                    terminal.nextIndex(),
-                    finish.type(),
-                    finish.usage(),
-                    failureMessage(finish.error()),
-                    terminal.thinkingContent()
-            );
-            adapter.respondLLMPromptResult(envelope, terminalResult(payload.requestId(), terminal, finish,
-                    result.toolCalls(), result.truncated()));
-            complete(context, envelope);
-        } catch (Exception exception) {
-            Throwable cause = unwrapCompletion(exception);
-            boolean cancelled = isCancellation(cause);
-            LlmStreamState.TerminalSnapshot terminal = state.terminal("", "");
-            adapter.publishLLMPromptStreamEnd(
-                    envelope,
-                    terminal.nextIndex(),
-                    cancelled ? "CANCELLED" : "FAILED",
-                    LLMPromptResultPayload.TokenUsagePayload.empty(),
-                    cancelled ? null : failureMessage(cause),
-                    terminal.thinkingContent()
-            );
-            if (cancelled) {
-                adapter.respondLLMPromptResult(envelope, LLMPromptResultPayload.cancelled(
-                        payload.requestId(),
-                        terminal.visibleText(),
-                        terminal.thinkingContent(),
-                        LLMPromptResultPayload.TokenUsagePayload.empty()
-                ));
-                cancel(context, envelope, cancellationReasonCode(cause), failureMessage(cause));
-                return;
-            }
-            adapter.respondLLMPromptResult(envelope, LLMPromptResultPayload.failed(
-                    payload.requestId(),
-                    inferenceCode(cause),
-                    failureMessage(cause),
-                    terminal.visibleText(),
-                    terminal.thinkingContent(),
-                    LLMPromptResultPayload.TokenUsagePayload.empty()
-            ));
-            fail(context, envelope, inferenceCode(cause), failureMessage(cause), cause);
-        }
-    }
-
-    private void reject(
-            TianshuEnvelope envelope,
-            LLMPromptRequestPayload payload,
-            ProtocolContext context,
-            String code,
-            String message
-    ) {
-        reject(envelope, payload, context, code, message, null);
-    }
-
-    private void reject(
-            TianshuEnvelope envelope,
-            LLMPromptRequestPayload payload,
-            ProtocolContext context,
-            String code,
-            String message,
-            Throwable cause
-    ) {
-        adapter.respondLLMPromptResult(
-                envelope,
-                LLMPromptResultPayload.failed(payload.requestId(), code, message)
-        );
-        fail(context, envelope, code, message, cause);
+        var result = service.chatStream(prompt, stream::onVisible,
+                payload.captureThinkingContent() ? stream::onThinking : null, usage.cacheSink());
+        var finish = result.finish();
+        usage.record(finish.usage());
+        var terminal = stream.terminal(result.text(), finish.thinkingContent());
+        return terminalResult(payload.requestId(), terminal, finish, result.toolCalls(), result.truncated());
     }
 
     private static void complete(ProtocolContext context, TianshuEnvelope envelope) {

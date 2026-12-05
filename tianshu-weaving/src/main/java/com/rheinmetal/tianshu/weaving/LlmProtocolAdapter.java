@@ -9,6 +9,9 @@ import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptStreamChunkPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMRuntimeSnapshotPayload;
+import com.rheinmetal.tianshu.weaving.contract.LLMSessionPayload;
+import com.rheinmetal.tianshu.weaving.contract.LLMSessionResultPayload;
+import com.rheinmetal.tianshu.weaving.service.LlmRequestRejectedException;
 import com.rheinmetal.tianshu.weaving.protocol.LlmCapabilities;
 import com.rheinmetal.tianshu.weaving.protocol.LlmModuleId;
 import com.rheinmetal.tianshu.weaving.runtime.LlmFailureText;
@@ -66,6 +69,7 @@ public final class LlmProtocolAdapter extends AbstractProtocolAdapter {
     /** Whether the startup notice is up; a clean start never sends an empty retraction. */
     private final AtomicBoolean loadingPublished = new AtomicBoolean();
     private final LlmPromptFactory promptFactory;
+    private final LlmUsageLedger usageLedger;
     private final LlmPromptRequestHandler promptRequestHandler;
 
     public LlmProtocolAdapter(ModuleRuntimeAccess runtime, LLMService llmService) {
@@ -95,10 +99,11 @@ public final class LlmProtocolAdapter extends AbstractProtocolAdapter {
         this.llmService = llmService;
         this.presenceActivity = LlmPresenceActivityBridge.of(runtime, SOURCE_ID);
         this.promptFactory = promptFactory == null ? new LlmPromptFactory(() -> "") : promptFactory;
+        this.usageLedger = usageLedger == null ? new LlmUsageLedger() : usageLedger;
         this.promptRequestHandler = new LlmPromptRequestHandler(
                 this,
                 this.promptFactory,
-                usageLedger == null ? new LlmUsageLedger() : usageLedger
+                this.usageLedger
         );
     }
 
@@ -116,9 +121,40 @@ public final class LlmProtocolAdapter extends AbstractProtocolAdapter {
 
     // --- capability registration -----------------------------------------------------------------
 
-    public void registerLLMRequestCapability(EnvelopeHandler handler) {
+    void registerSessionCapability() {
+        registerCapability(LlmCapabilities.LLM_SESSION, PayloadType.of("LLM_SESSION"), LLMSessionPayload.class,
+                BrokerType.PARALLEL_LIMIT, EnumSet.of(PacketType.REQUEST), Priority.NORMAL,
+                CompletionPolicy.MANUAL_COMPLETE, this::handleSession, defaults());
+    }
+
+    private void handleSession(TianshuEnvelope envelope, ProtocolContext context) {
+        LLMSessionPayload request = (LLMSessionPayload) envelope.payload();
+        LLMSessionResultPayload result;
+        try {
+            LLMService service = llmService;
+            if (service == null) {
+                throw new LlmRequestRejectedException("LLM_SERVICE_NOT_READY", "LLM_SERVICE_NOT_READY");
+            }
+            result = service.manageSession(envelope.header().sourceId(), request);
+        } catch (LlmRequestRejectedException failure) {
+            result = new LLMSessionResultPayload(request.sessionId(), List.of(), failure.code());
+        }
+        respondTo(envelope, PayloadType.of("LLM_SESSION_RESULT"), result);
+        if (result.errorCode() == null) {
+            complete(context, envelope);
+        } else {
+            fail(context, envelope, result.errorCode(), result.errorCode(), null);
+        }
+    }
+
+    void registerGenerationCapabilities() {
+        registerGenerationCapability(LlmCapabilities.LLM_REQUEST, this::handleLLMRequest);
+        registerGenerationCapability(LlmCapabilities.LLM_REQUEST_ADVANCED, this::handleAdvancedRequest);
+    }
+
+    private void registerGenerationCapability(String capability, EnvelopeHandler handler) {
         registerCapability(
-                LlmCapabilities.LLM_REQUEST,
+                capability,
                 PayloadType.of("LLM_PROMPT_REQUEST"),
                 LLMPromptRequestPayload.class,
                 BrokerType.PARALLEL_LIMIT,
@@ -176,8 +212,7 @@ public final class LlmProtocolAdapter extends AbstractProtocolAdapter {
             int index,
             String finishType,
             LLMPromptResultPayload.TokenUsagePayload usage,
-            String errorMessage,
-            String thinkingContent
+            String errorMessage
     ) {
         return respondTo(
                 parent,
@@ -187,8 +222,7 @@ public final class LlmProtocolAdapter extends AbstractProtocolAdapter {
                         index,
                         finishType,
                         usage,
-                        errorMessage,
-                        thinkingContent
+                        errorMessage
                 )
         );
     }
@@ -256,7 +290,11 @@ public final class LlmProtocolAdapter extends AbstractProtocolAdapter {
     }
 
     public void handleLLMRequest(TianshuEnvelope envelope, ProtocolContext context) {
-        promptRequestHandler.handle(envelope, context);
+        promptRequestHandler.handle(envelope, context, true);
+    }
+
+    void handleAdvancedRequest(TianshuEnvelope envelope, ProtocolContext context) {
+        promptRequestHandler.handle(envelope, context, false);
     }
 
     LLMService currentLlmService() {
@@ -401,6 +439,8 @@ public final class LlmProtocolAdapter extends AbstractProtocolAdapter {
                                 "LLM_SERVICE_NOT_READY",
                                 "LLM service is not initialized"
                         );
+                case LLMPrimitiveQueryPayload.QUERY_TYPE_USAGE -> LLMPrimitiveResultPayload.usage(
+                        payload.requestId(), usageLedger.moduleUsage(envelope.header().sourceId()));
                 case LLMPrimitiveQueryPayload.QUERY_TYPE_STATUS -> service != null
                         ? service.runtimeSnapshotResponse(payload.requestId())
                         : LLMPrimitiveResultPayload.runtime(payload.requestId(), unavailableRuntimeSnapshot());

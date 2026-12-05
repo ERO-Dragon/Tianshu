@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.weaving;
 
+import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.protocol.LlmCapabilities;
 import com.rheinmetal.tianshu.weaving.service.EmbeddingRuntime;
@@ -55,7 +56,7 @@ class LlmUsageWiringTest {
         LlmUsageLedger ledger = new LlmUsageLedger();
         LlmProtocolAdapter adapter = adapter(ledger, new LlmPromptCacheUsage(CACHE_HIT_TOKENS, CACHE_MISS_TOKENS));
 
-        adapter.handleLLMRequest(envelope("module.dubhe", "req-1", false), new RecordingContext());
+        adapter.handleAdvancedRequest(envelope("module.dubhe", "req-1", false), new RecordingContext());
 
         assertTrue(await(() -> ledger.snapshot().total().requests() == 1L));
         LlmUsageSnapshot snapshot = ledger.snapshot();
@@ -72,7 +73,7 @@ class LlmUsageWiringTest {
         LlmUsageLedger ledger = new LlmUsageLedger();
         LlmProtocolAdapter adapter = adapter(ledger, new LlmPromptCacheUsage(CACHE_HIT_TOKENS, CACHE_MISS_TOKENS));
 
-        adapter.handleLLMRequest(envelope("module.dubhe", "req-stream", true), new RecordingContext());
+        adapter.handleAdvancedRequest(envelope("module.dubhe", "req-stream", true), new RecordingContext());
 
         assertTrue(await(() -> ledger.snapshot().total().requests() == 1L));
         assertEquals(1L, ledger.snapshot().total().requests());
@@ -84,8 +85,8 @@ class LlmUsageWiringTest {
         LlmUsageLedger ledger = new LlmUsageLedger();
         LlmProtocolAdapter adapter = adapter(ledger, new LlmPromptCacheUsage(CACHE_HIT_TOKENS, CACHE_MISS_TOKENS));
 
-        adapter.handleLLMRequest(envelope("module.dubhe", "req-ax", false), new RecordingContext());
-        adapter.handleLLMRequest(envelope("module.tts", "req-tts", false), new RecordingContext());
+        adapter.handleAdvancedRequest(envelope("module.dubhe", "req-ax", false), new RecordingContext());
+        adapter.handleAdvancedRequest(envelope("module.tts", "req-tts", false), new RecordingContext());
 
         assertTrue(await(() -> ledger.snapshot().total().requests() == 2L));
         LlmUsageSnapshot snapshot = ledger.snapshot();
@@ -99,7 +100,7 @@ class LlmUsageWiringTest {
         LlmUsageLedger ledger = new LlmUsageLedger();
         LlmProtocolAdapter adapter = adapter(ledger, LlmPromptCacheUsage.unknown());
 
-        adapter.handleLLMRequest(envelope("module.dubhe", "req-unknown", false), new RecordingContext());
+        adapter.handleAdvancedRequest(envelope("module.dubhe", "req-unknown", false), new RecordingContext());
 
         assertTrue(await(() -> ledger.snapshot().total().requests() == 1L));
         LlmUsageSnapshot snapshot = ledger.snapshot();
@@ -154,7 +155,7 @@ class LlmUsageWiringTest {
     private static TianshuEnvelope envelope(String sourceId, String requestId, boolean stream) {
         return EnvelopeBuilder.requestCapability(
                 sourceId,
-                LlmCapabilities.LLM_REQUEST,
+                LlmCapabilities.LLM_REQUEST_ADVANCED,
                 PayloadType.of("LLM_PROMPT_REQUEST"),
                 new LLMPromptRequestPayload(
                         requestId,
@@ -217,7 +218,7 @@ class LlmUsageWiringTest {
         }
 
         @Override
-        public int countChatPromptTokens(List<LlmChatMessage> messages) {
+        public int countChatPromptTokens(List<LlmChatMessage> messages, List<LLMToolSpecPayload> tools) {
             return PROMPT_TOKENS;
         }
 

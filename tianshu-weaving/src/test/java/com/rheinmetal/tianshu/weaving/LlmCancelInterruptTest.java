@@ -18,6 +18,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LlmCancelInterruptTest {
 
     @Test
+    void cancellationAfterTheCommitBoundaryCannotInterruptTheWorker() {
+        var guard = new LlmCancelInterrupt();
+        assertTrue(guard.finish());
+        guard.raise(Thread.currentThread());
+        assertFalse(Thread.interrupted());
+    }
+
+    @Test
     void theInterruptRaisedForACancelledRequestIsGoneWhenTheHandlerReturns() throws Exception {
         LlmCancelInterrupt guard = new LlmCancelInterrupt();
         AtomicBoolean interruptedWhileRunning = new AtomicBoolean(false);

@@ -31,7 +31,8 @@ public record LlmInferenceResult(
         LlmTokenUsage usage,
         String thinkingContent,
         List<LLMToolCallPayload> toolCalls,
-        boolean truncated
+        boolean truncated,
+        boolean promptTokensReported
 ) {
 
     public LlmInferenceResult {
@@ -39,6 +40,11 @@ public record LlmInferenceResult(
         usage = usage == null ? new LlmTokenUsage(0, 0) : usage;
         thinkingContent = thinkingContent == null ? "" : thinkingContent;
         toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
+    }
+
+    public LlmInferenceResult(String text, LlmTokenUsage usage, String thinkingContent,
+                              List<LLMToolCallPayload> toolCalls, boolean truncated) {
+        this(text, usage, thinkingContent, toolCalls, truncated, usage != null && usage.promptTokens() > 0);
     }
 
     /** A result with no tool request, which is what every plain answer is. */

@@ -66,6 +66,10 @@ public final class LlmUsageLedger {
         today = today.plus(1L, inputTokens, reportedHit, reportedMiss, outputTokens, reportedRequests);
     }
 
+    public synchronized LlmUsageCounter moduleUsage(String sourceId) {
+        return byModule.getOrDefault(sourceId, LlmUsageCounter.zero());
+    }
+
     public synchronized LlmUsageSnapshot snapshot() {
         rolloverIfNeeded();
         return new LlmUsageSnapshot(new HashMap<>(byModule), total, today, todayEpochDay);
