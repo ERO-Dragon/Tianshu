@@ -21,6 +21,17 @@ class WeavingConfigWireCompatTest {
     Path tempDir;
 
     @Test
+    void byteLimitsReadPositiveOverridesAndUseDefaultsForInvalidValues() throws Exception {
+        var properties = tempDir.resolve("config.properties");
+        java.nio.file.Files.writeString(properties, "responseLimitBytes=8192\nsessionTurnLimitBytes=16384\n");
+        assertEquals(8192, config().responseLimitBytes());
+        assertEquals(16384, config().sessionTurnLimitBytes());
+        java.nio.file.Files.writeString(properties, "responseLimitBytes=-1\nsessionTurnLimitBytes=0\n");
+        assertEquals(32 * 1024 * 1024, config().responseLimitBytes());
+        assertEquals(64 * 1024 * 1024, config().sessionTurnLimitBytes());
+    }
+
+    @Test
     void anEntryOverrideSurvivesAReload() {
         WeavingConfig config = config();
         LlmWireCompat compat = new LlmWireCompat(false, LlmWireCompat.MaxTokensField.MAX_COMPLETION_TOKENS);

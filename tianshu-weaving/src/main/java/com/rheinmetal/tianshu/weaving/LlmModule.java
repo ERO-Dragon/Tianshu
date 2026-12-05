@@ -434,7 +434,7 @@ public final class LlmModule implements TianshuManagedModule {
         }
         OpenAiCompatibleInferenceClient client;
         try {
-            client = createRemoteClient();
+            client = OpenAiCompatibleInferenceClient.fromConfiguration(config, env::warn, requestDeadline);
         } catch (RuntimeException invalidConfiguration) {
             env.warn("[LLM] Remote inference client rejected its configuration: " + invalidConfiguration.getMessage());
             client = null;
@@ -513,32 +513,6 @@ public final class LlmModule implements TianshuManagedModule {
         return "";
     }
 
-    private OpenAiCompatibleInferenceClient createRemoteClient() {
-        String baseUrl = config.getLlmRemoteBaseUrl();
-        String apiKey = config.getLlmRemoteApiKey();
-        String model = config.getLlmRemoteModel();
-        if (isBlank(baseUrl) || isBlank(apiKey) || isBlank(model)) {
-            return null;
-        }
-        LlmReasoningProfile reasoning = resolveReasoningProfile();
-        return new OpenAiCompatibleInferenceClient(
-                baseUrl,
-                apiKey,
-                model,
-                Duration.ofSeconds(Math.max(1, config.getLlmRequestTimeoutSeconds())),
-                env::warn,
-                reasoning,
-                requestDeadline,
-                config.getLlmWireCompat()
-        );
-    }
-
-    /**
-     * Schedules one request's deadline and returns the handle that disarms it.
-     *
-     * <p>A rejected timer is reported and otherwise ignored: the request stays bounded by the
-     * connection, and failing it here would turn a missing watchdog into a missing answer.</p>
-     */
     private LlmTimeoutScheduler.Handle scheduleRequestDeadline(Duration delay, Runnable onExpiry) {
         ProtocolTaskHandle handle = runtime.schedule(
                 ProtocolTaskSpec.builder()
@@ -553,7 +527,7 @@ public final class LlmModule implements TianshuManagedModule {
                 delay
         );
         if (handle.state() == ProtocolTaskState.REJECTED) {
-            env.warn("[LLM] The scheduled lane refused a request deadline; that request has no timeout guard");
+            throw new java.util.concurrent.RejectedExecutionException("REMOTE_LLM_DEADLINE_UNAVAILABLE");
         }
         return () -> handle.cancel("llm_request_deadline_disarmed");
     }

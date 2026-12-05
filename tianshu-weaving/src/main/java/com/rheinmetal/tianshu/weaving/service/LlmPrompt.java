@@ -32,6 +32,7 @@ public record LlmPrompt(
     }
 
     public LlmPrompt {
+        if (responseFormat != null && !responseFormat.valid()) throw new LlmRequestRejectedException("LLM_INVALID_RESPONSE_FORMAT");
         messages = messages == null ? List.of() : List.copyOf(messages);
         tools = tools == null ? List.of() : List.copyOf(tools);
         toolChoice = toolChoice == null || toolChoice.isBlank() ? null : toolChoice.trim();

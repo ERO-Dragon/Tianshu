@@ -17,6 +17,7 @@ final class BlackBoxConfig implements WeavingConfiguration {
     private String apiKey = "sk-black-box";
     private String model = "test-model";
     private int contextWindowTokens = 200_000;
+    private int responseLimit = DEFAULT_RESPONSE_LIMIT_BYTES;
     private int requestTimeoutSeconds = 10;
     private long autoLoadDelayMillis = 0L;
     private String embeddingModelName = "";
@@ -42,6 +43,16 @@ final class BlackBoxConfig implements WeavingConfiguration {
     BlackBoxConfig contextWindowTokens(int tokens) {
         this.contextWindowTokens = tokens;
         return this;
+    }
+
+    BlackBoxConfig responseLimit(int bytes) {
+        this.responseLimit = bytes;
+        return this;
+    }
+
+    @Override
+    public int responseLimitBytes() {
+        return responseLimit;
     }
 
     BlackBoxConfig requestTimeoutSeconds(int seconds) {

@@ -83,7 +83,7 @@ public final class LLMService {
         this.embeddingRuntime = Objects.requireNonNull(builder.embeddingRuntime, "embeddingRuntime");
         this.metadata = LlmServiceMetadata.from(builder.config);
         this.sessions = new LlmSessions(builder.config.sessionCapacity(), builder.config.sessionIdleMinutes(), System::nanoTime,
-                builder.config.getLlmBasePath().resolve("cache"));
+                builder.config.getLlmBasePath().resolve("cache"), builder.config.sessionTurnLimitBytes());
         this.reasoningProfile = builder.reasoningProfile == null
                 ? LlmReasoningProfile.NONE
                 : builder.reasoningProfile;
@@ -114,10 +114,8 @@ public final class LLMService {
         } catch (LlmReasoningTierRejectedException rejected) {
             notifyTierRejected(rejected);
             throw rejected;
-        } catch (CancellationException cancelled) {
-            // Cancellation keeps its type: the caller decides, and the protocol face reports it as
-            // CANCELLED rather than as a provider failure.
-            throw cancelled;
+        } catch (LlmRequestRejectedException | CancellationException failure) {
+            throw failure;
         } catch (Exception exception) {
             env.error("[LLMService] Chat failed", exception);
             throw new RuntimeException("LLM chat failed: " + safeMessage(exception), exception);
@@ -152,8 +150,8 @@ public final class LLMService {
         } catch (LlmReasoningTierRejectedException rejected) {
             notifyTierRejected(rejected);
             throw rejected;
-        } catch (CancellationException cancelled) {
-            throw cancelled;
+        } catch (LlmRequestRejectedException | CancellationException failure) {
+            throw failure;
         } catch (Exception exception) {
             env.error("[LLMService] Stream chat failed", exception);
             throw new RuntimeException("LLM stream chat failed: " + safeMessage(exception), exception);

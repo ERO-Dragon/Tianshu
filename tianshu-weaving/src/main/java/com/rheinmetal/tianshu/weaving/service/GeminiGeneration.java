@@ -16,7 +16,7 @@ final class GeminiGeneration implements GenerationProtocol {
 
     public String endpoint(String base, String model, boolean stream) {
         String id = model.startsWith("models/") ? model.substring(7) : model;
-        if (!id.matches("[a-zA-Z0-9._-]+")) throw new IllegalArgumentException("LLM_INVALID_MODEL_ID");
+        if (!id.matches("[a-zA-Z0-9._-]+")) throw new LlmRequestRejectedException("LLM_INVALID_MODEL_ID");
         return base + "/models/" + id + (stream ? ":streamGenerateContent?alt=sse" : ":generateContent");
     }
 
@@ -34,8 +34,7 @@ final class GeminiGeneration implements GenerationProtocol {
             var parts = new JsonArray();
             if (message.role().equals("tool")) {
                 var call = previousCalls.get(message.toolCallId());
-                if (call == null) throw new IllegalArgumentException("LLM_UNKNOWN_TOOL_CALL");
-                var result = object("name", call.name());
+                        var result = object("name", call.name());
                 if (!call.id().startsWith(LOCAL_ID)) result.addProperty("id", call.id());
                 result.add("response", object("output", message.content()));
                 var part = new JsonObject();
@@ -49,6 +48,7 @@ final class GeminiGeneration implements GenerationProtocol {
                 }
                 if (message.continuation() != null && !message.continuation().signatures().isEmpty()) {
                     for (var saved : message.continuation().signatures()) parts.add(replay(saved, calls));
+                    if (!calls.isEmpty()) throw new LlmRequestRejectedException("LLM_INVALID_CONTINUATION");
                 } else {
                     if (!message.content().isEmpty() || (calls.isEmpty() && message.parts().isEmpty())) parts.add(object("text", message.content()));
                     for (var part : message.parts()) parts.add(GenerationContent.gemini(part));
@@ -90,13 +90,13 @@ final class GeminiGeneration implements GenerationProtocol {
             for (var spec : prompt.tools()) functions.add(GenerationProtocol.function(spec));
             var declarations = new JsonObject();
             declarations.add("functionDeclarations", functions);
-            root.add("tools", array(declarations));
+            root.add("tools", singleItemArray(declarations));
             if (prompt.toolChoice() != null) {
                 String mode = switch (prompt.toolChoice()) {
                     case "required" -> "ANY";
                     case "auto" -> "AUTO";
                     case "none" -> "NONE";
-                    default -> throw new IllegalArgumentException("LLM_INVALID_TOOL_CHOICE");
+                    default -> throw new LlmRequestRejectedException("LLM_INVALID_TOOL_CHOICE");
                 };
                 var tools = new JsonObject();
                 tools.add("functionCallingConfig", object("mode", mode));
@@ -107,20 +107,51 @@ final class GeminiGeneration implements GenerationProtocol {
     }
 
     private static JsonObject functionCall(LLMToolCallPayload call) {
-        if (call == null) throw new IllegalArgumentException("LLM_UNKNOWN_TOOL_CALL");
         var function = object("name", call.name());
         if (!call.id().startsWith(LOCAL_ID)) function.addProperty("id", call.id());
-        function.add("args", JsonParser.parseString(call.argumentsJson()).getAsJsonObject());
+        function.add("args", requestObject(call.argumentsJson(), "LLM_INVALID_TOOL_ARGUMENTS"));
         var part = new JsonObject();
         part.add("functionCall", function);
         return part;
     }
 
     private static JsonObject replay(LLMContinuation.SignedPart saved, Map<String, LLMToolCallPayload> calls) {
-        var part = saved.toolCallId().isEmpty() ? object("text", saved.text()) : functionCall(calls.get(saved.toolCallId()));
+        JsonObject part;
+        if (saved.toolCallId().isEmpty()) {
+            part = object("text", saved.text());
+        } else {
+            var call = calls.remove(saved.toolCallId());
+            if (call == null) throw new LlmRequestRejectedException("LLM_INVALID_CONTINUATION");
+            part = functionCall(call);
+        }
         if (saved.thought()) part.addProperty("thought", true);
         if (!saved.signature().isEmpty()) part.addProperty("thoughtSignature", saved.signature());
         return part;
+    }
+
+    @Override
+    public JsonObject failure(JsonObject frame) {
+        var error = GenerationProtocol.super.failure(frame);
+        if (error != null) return error;
+        var feedback = frame.getAsJsonObject("promptFeedback");
+        if (feedback != null && !string(feedback, "blockReason").isEmpty()) {
+            return rejection(feedback, "blockReason", "blockReasonMessage");
+        }
+        var candidates = items(frame, "candidates");
+        if (!candidates.isEmpty()) {
+            var candidate = candidates.get(0).getAsJsonObject();
+            String reason = string(candidate, "finishReason");
+            if (!reason.isEmpty() && !reason.equals("STOP") && !reason.equals("MAX_TOKENS")) {
+                return rejection(candidate, "finishReason", "finishMessage");
+            }
+        }
+        return null;
+    }
+
+    private static JsonObject rejection(JsonObject source, String codeKey, String messageKey) {
+        var detail = object("code", string(source, codeKey));
+        detail.addProperty("message", string(source, messageKey));
+        return detail;
     }
 
     public void decode(JsonObject frame, boolean streaming, Reply reply) {
@@ -143,12 +174,11 @@ final class GeminiGeneration implements GenerationProtocol {
                 }
                 String signature = string(part, "thoughtSignature");
                 if (!thought || !signature.isEmpty()) {
-                    reply.signed.add(new LLMContinuation.SignedPart(callId, thought ? "" : text, thought, signature));
+                    reply.signed.add(new LLMContinuation.SignedPart(callId, text, thought, signature));
                 }
             }
             String reason = string(candidate, "finishReason");
             if (!reason.isEmpty()) {
-                if (!reason.equals("STOP") && !reason.equals("MAX_TOKENS")) throw new IllegalStateException("REMOTE_LLM_GEMINI_" + reason);
                 reply.finished = true;
                 reply.truncated = reason.equals("MAX_TOKENS");
             }

@@ -1,16 +1,6 @@
 package com.rheinmetal.tianshu.weaving.settings;
 
-/**
- * The two optional request fields a relay station may or may not accept.
- *
- * <p>OpenAI's own endpoint takes both, which is why the defaults are the strict shape: ask for usage
- * inside the stream and send {@code max_tokens}. A gateway that predates either field answers 400
- * instead of ignoring it, so the entry has to be able to say "do not send that" — the same idea as a
- * reasoning ladder being provider data rather than a hardcoded guess.</p>
- *
- * <p>Field names follow the wire, not this build: {@code max_tokens} is the long-standing name,
- * {@code max_completion_tokens} the one newer OpenAI models document.</p>
- */
+/** Wire protocol, authentication header and optional Chat Completions fields for a model entry. */
 public record LlmWireCompat(boolean includeStreamUsage, MaxTokensField maxTokensField, ApiStyle apiStyle, String apiKeyHeader) {
 
     public enum ApiStyle { CHAT_COMPLETIONS, RESPONSES, GEMINI }
@@ -62,7 +52,7 @@ public record LlmWireCompat(boolean includeStreamUsage, MaxTokensField maxTokens
     }
 
     // --- persistence ------------------------------------------------------------------------------
-    /* Stored as one escaped field, like a credential: includeUsage;maxTokensField. */
+    /* Stored as includeUsage;maxTokensField[;apiStyle[;apiKeyHeader]]. */
 
     private static final char FIELD = ';';
 

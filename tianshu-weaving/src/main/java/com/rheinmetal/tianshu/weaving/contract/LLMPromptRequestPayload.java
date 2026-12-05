@@ -180,7 +180,6 @@ public record LLMPromptRequestPayload(
 
         public MessageItemPayload {
             parts = parts == null ? List.of() : List.copyOf(parts);
-            if (!parts.isEmpty() && !"user".equals(normalizeRole(role))) throw new IllegalArgumentException("LLM_INVALID_CONTENT_ROLE");
             role = normalizeRole(role);
             thinkingContent = "assistant".equals(role) && thinkingContent != null ? thinkingContent : "";
             content = content == null ? "" : content;

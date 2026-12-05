@@ -6,6 +6,8 @@ import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMSessionResultPayload.PromptMeasurement;
 import com.rheinmetal.tianshu.weaving.contract.LLMSessionResultPayload;
 
+import com.rheinmetal.tianshu.weaving.settings.WeavingConfiguration;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,8 +22,14 @@ public final class LlmSessions {
     private final LongSupplier clock;
 
     private final Path archiveRoot;
+    private final int recordLimit;
 
     LlmSessions(int capacity, int idleMinutes, LongSupplier clock, Path archiveRoot) {
+        this(capacity, idleMinutes, clock, archiveRoot, WeavingConfiguration.DEFAULT_SESSION_TURN_LIMIT_BYTES);
+    }
+
+    LlmSessions(int capacity, int idleMinutes, LongSupplier clock, Path archiveRoot, int recordLimit) {
+        this.recordLimit = recordLimit;
         this.archiveRoot = archiveRoot;
         this.capacity = capacity;
         this.idleNanos = java.util.concurrent.TimeUnit.MINUTES.toNanos(idleMinutes);
@@ -74,7 +82,7 @@ public final class LlmSessions {
                 entries.put(id, session);
             }
             try {
-                archive.save(initial, session.tools);
+                archive.save(initial, session.tools, recordLimit);
             } catch (RuntimeException failure) {
                 synchronized (this) {
                     entries.remove(id);
@@ -249,7 +257,7 @@ public final class LlmSessions {
             next.add(assistant);
             var committed = List.copyOf(next);
             int start = session.history.size();
-            long offset = session.archive.append(session.journalBytes, start, committed.subList(start, committed.size()), measurement);
+            long offset = session.archive.append(session.journalBytes, start, committed.subList(start, committed.size()), measurement, recordLimit);
             synchronized (LlmSessions.this) {
                 session.journalBytes = offset;
                 session.history = committed;

@@ -54,6 +54,9 @@ public record LlmChatMessage(
     public LlmChatMessage {
         parts = parts == null ? List.of() : List.copyOf(parts);
         role = role == null || role.isBlank() ? "user" : role.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!parts.isEmpty() && !"user".equals(role)) throw new LlmRequestRejectedException("LLM_INVALID_CONTENT_ROLE");
+        if (parts.stream().anyMatch(part -> !part.valid())) throw new LlmRequestRejectedException("LLM_INVALID_CONTENT_PART");
+        if (continuation != null && continuation.origin().isBlank()) throw new LlmRequestRejectedException("LLM_INVALID_CONTINUATION");
         thinkingContent = "assistant".equals(role) && thinkingContent != null ? thinkingContent : "";
         content = content == null ? "" : content;
         toolCallId = toolCallId == null ? "" : toolCallId.trim();

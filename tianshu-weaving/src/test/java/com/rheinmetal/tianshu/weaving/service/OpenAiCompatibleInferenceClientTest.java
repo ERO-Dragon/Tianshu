@@ -460,6 +460,53 @@ class OpenAiCompatibleInferenceClientTest {
     }
 
     @Test
+    void rejectedDeadlinePreventsSubmissionEvenWhenDiagnosticsThrows() {
+        var sent = new java.util.concurrent.atomic.AtomicInteger();
+        var client = new OpenAiCompatibleInferenceClient(BASE_URL, "test", MODEL, AWAIT,
+                message -> { throw new IllegalStateException(); }, LlmReasoningProfile.NONE,
+                stub(200, () -> { sent.incrementAndGet(); return InputStream.nullInputStream(); }),
+                Runnable::run, (delay, task) -> { throw new java.util.concurrent.RejectedExecutionException(); },
+                LlmWireCompat.DEFAULT, WeavingConfiguration.DEFAULT_RESPONSE_LIMIT_BYTES);
+        var result = client.chatStream(prompt(0), null, null, null, null);
+        var failure = assertThrows(ExecutionException.class, () -> result.get(5, TimeUnit.SECONDS));
+        assertEquals("REMOTE_LLM_DEADLINE_UNAVAILABLE", failure.getCause().getMessage());
+        assertEquals(0, sent.get());
+    }
+
+    @Test
+    void cancellationInterruptsHeaderWaitAndShutdownCompletesQueuedRequests() throws Exception {
+        var waiting = new CountDownLatch(1);
+        var interrupted = new CountDownLatch(1);
+        var client = client(stub(200, () -> {
+            waiting.countDown();
+            try {
+                if (!new CountDownLatch(1).await(5, TimeUnit.SECONDS)) throw new AssertionError("still waiting for headers");
+            } catch (InterruptedException expected) {
+                interrupted.countDown();
+            }
+            return InputStream.nullInputStream();
+        }), "test");
+        var request = client.chatStream(prompt(0), null, null, null, null);
+        assertTrue(waiting.await(5, TimeUnit.SECONDS));
+        assertTrue(request.cancel(true));
+        assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+
+        var queued = new AtomicReference<Runnable>();
+        var disarmed = new CountDownLatch(1);
+        var idle = new OpenAiCompatibleInferenceClient(BASE_URL, "test", MODEL, AWAIT, null,
+                LlmReasoningProfile.NONE, stub(200, () -> { throw new AssertionError("sent after shutdown"); }),
+                queued::set, (delay, task) -> () -> {
+                    disarmed.countDown();
+                    throw new IllegalStateException();
+                }, LlmWireCompat.DEFAULT, WeavingConfiguration.DEFAULT_RESPONSE_LIMIT_BYTES);
+        var pending = idle.chatStream(prompt(0), null, null, null, null);
+        idle.shutdown();
+        assertTrue(pending.isCancelled());
+        assertEquals(0, disarmed.getCount());
+        queued.get().run();
+    }
+
+    @Test
     void theProviderErrorCodeTravelsWithTheHttpStatusAndTheBody() {
         StubHttpClient transport = stub(400,
                 "{\"error\":{\"message\":\"model not found\",\"type\":\"invalid_request_error\","
@@ -537,7 +584,7 @@ class OpenAiCompatibleInferenceClientTest {
                 LlmReasoningProfile.NONE,
                 transport,
                 EXECUTOR,
-                timeoutScheduler
+                timeoutScheduler, LlmWireCompat.DEFAULT, WeavingConfiguration.DEFAULT_RESPONSE_LIMIT_BYTES
         );
     }
 
@@ -564,9 +611,8 @@ class OpenAiCompatibleInferenceClientTest {
                 apiKey,
                 MODEL,
                 Duration.ofSeconds(30),
-                diagnostics,
-                transport,
-                EXECUTOR
+                diagnostics, LlmReasoningProfile.NONE, transport, EXECUTOR, null,
+                LlmWireCompat.DEFAULT, WeavingConfiguration.DEFAULT_RESPONSE_LIMIT_BYTES
         );
     }
 

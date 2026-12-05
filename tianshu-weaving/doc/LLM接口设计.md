@@ -37,6 +37,10 @@
 
 调用 `LLM.SESSION` 时，`{"action":"LIST"}` 返回本来源名下的活动及已关闭归档，`sessions` 的每项包含 `sessionId` 和 `creationDate`。列表按创建日期降序，同日按 ID 排序。调用 `{"action":"DELETE","sessionId":"…"}` 永久删除本来源的指定归档及增量日志，同时释放活动名额。生成期间删除返回 `LLM_SESSION_BUSY`，完成删除后 READ 和 RESUME 返回 `LLM_SESSION_NOT_FOUND`。
 
+织言配置项 `responseLimitBytes` 控制一次推理读取的响应体字节数，默认 33554432（32 MiB），JSON 和 SSE 共用。`sessionTurnLimitBytes` 控制新建会话快照或单条追加记录的 UTF-8 字节数，默认 67108864（64 MiB）。计数包括序列化后的媒体、续接数据及日志换行。两项均接受正整数字节数。超限的写入会回滚，已有归档仍可读取；来源模组可通过 DELETE 显式删除。
+
+使用高级模式的 Java 调用方可直接将终态结果的 `assistantMessage()` 返回值加入下一轮历史。切换模型、端点或协议时，应移除历史的 `continuation`。基础模式可为新模型新建会话。Responses 端点返回加密推理项时织言才可回填该项；Gemini 的签名片段须随原文和工具调用一起回填。调用方可按需展示 `thinkingContent`，应将 `continuation` 作为不透明数据保存，其中可能含有签名所对应的原文。
+
 ### 查询基础会话的窗口占用
 
 向 `LLM.SESSION` 发送 `{"action":"STATUS","sessionId":"…"}`。原调用模组可以查询活动或已关闭的会话。织言只返回已提交历史的 `contextUsage`，消息列表为空。查询在本地完成。
@@ -197,11 +201,17 @@ Chat Completions 在收到结束标记或明确的结束原因后完成本轮。
 | `LLM_SESSION_BUSY` | 同一会话正在生成或恢复，等待在途操作结束再试 |
 | `LLM_SESSION_LIMIT` | 活动会话已满。释放自己的闲置会话，或待空闲回收后重试 |
 | `LLM_SESSION_STORAGE_FAILED` | 检查磁盘和归档，再 READ 核实历史。上游可能已产生费用，重发会再次调用模型 |
+| `LLM_SESSION_RECORD_TOO_LARGE` | 缩小初始系统提示、工具目录或单轮内容；生成后的归档失败仍可能产生上游用量 |
+| `LLM_INVALID_CONTENT_PART` / `LLM_INVALID_CONTENT_ROLE` | 检查媒体类型、MIME 和来源，媒体片段只用于 user 消息 |
+| `LLM_UNSUPPORTED_FILE_URI` / `LLM_UNSUPPORTED_AUDIO_INPUT` / `LLM_UNSUPPORTED_AUDIO_FORMAT` | 当前协议无法编码指定的媒体输入 |
+| `LLM_INVALID_RESPONSE_FORMAT` | 检查结构化输出的名称和 JSON Schema 对象 |
+| `LLM_INVALID_TOOL_CHOICE` / `LLM_INVALID_TOOL_ARGUMENTS` / `LLM_UNKNOWN_TOOL_CALL` | 检查所选协议的工具策略、参数对象和历史调用 ID |
+| `LLM_CONTINUATION_MISMATCH` / `LLM_INVALID_CONTINUATION` | 检查来源端点、模型、角色和回填数据 |
 | `LLM_REASONING_TIER_UNSUPPORTED` | 端点拒绝当前档位，选择支持的档位后重试 |
 
 Java 调用方可用 `LLMSessionResultPayload.recoveryFor(errorCode)` 获取会话错误的处理类别。
 
-前三个是**发出前**就被拒绝的请求，一律带自己的码。取消与中断按类型判定：`CancellationException` → `LLM_REQUEST_CANCELLED`，线程中断 → `LLM_REQUEST_INTERRUPTED`，不靠比较错误文本。
+响应体超过配置上限时，终态为 `LLM_INFERENCE_FAILED`，详情含 `REMOTE_LLM_RESPONSE_TOO_LARGE`。取消与中断按类型判定：`CancellationException` → `LLM_REQUEST_CANCELLED`，线程中断 → `LLM_REQUEST_INTERRUPTED`，不靠比较错误文本。
 
 ## 3. `LLM.CACHE_MANAGE`
 

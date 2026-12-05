@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.weaving.service;
 
 import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat.ApiStyle;
+import com.rheinmetal.tianshu.weaving.settings.WeavingConfiguration;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -38,6 +39,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -73,7 +76,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     private final HttpClient httpClient;
     private final Executor executor;
     private final ExecutorService ownedExecutor;
-    /** Arms the deadline of one request; null when the caller has no scheduler to offer. */
+    private final int responseLimit;
     private final LlmTimeoutScheduler timeoutScheduler;
     private final LlmReasoningProfile reasoningProfile;
     /** Optional request fields this endpoint accepts; {@link LlmWireCompat#DEFAULT} is the OpenAI shape. */
@@ -105,13 +108,12 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             Consumer<String> diagnostics,
             LlmReasoningProfile reasoningProfile
     ) {
-        this(baseUrl, apiKey, model, timeout, diagnostics, reasoningProfile, null, null, null);
+        this(baseUrl, apiKey, model, timeout, diagnostics, reasoningProfile, null, LlmWireCompat.DEFAULT);
     }
 
     /**
      * @param timeoutScheduler arms the per-request deadline that aborts a body which stopped sending;
-     *                         {@code null} leaves the request bounded only by the connection itself,
-     *                         which is what tests and headless callers want
+     *                         standalone callers use a shared daemon scheduler
      */
     public OpenAiCompatibleInferenceClient(
             String baseUrl,
@@ -123,11 +125,11 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             LlmTimeoutScheduler timeoutScheduler
     ) {
         this(baseUrl, apiKey, model, timeout, diagnostics, reasoningProfile, null, null, timeoutScheduler,
-                LlmWireCompat.DEFAULT);
+                LlmWireCompat.DEFAULT, WeavingConfiguration.DEFAULT_RESPONSE_LIMIT_BYTES);
     }
 
     /**
-     * @param wireCompat the two optional request fields this endpoint accepts; {@code null} means the
+     * @param wireCompat the protocol and request fields this endpoint accepts; {@code null} means the
      *                   strict OpenAI shape
      */
     public OpenAiCompatibleInferenceClient(
@@ -140,48 +142,22 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             LlmTimeoutScheduler timeoutScheduler,
             LlmWireCompat wireCompat
     ) {
-        this(baseUrl, apiKey, model, timeout, diagnostics, reasoningProfile, null, null, timeoutScheduler, wireCompat);
+        this(baseUrl, apiKey, model, timeout, diagnostics, reasoningProfile, null, null, timeoutScheduler, wireCompat,
+                WeavingConfiguration.DEFAULT_RESPONSE_LIMIT_BYTES);
     }
 
-    /** Transport seam: tests drive the real stream loop with a stub {@link HttpClient}, no socket. */
-    OpenAiCompatibleInferenceClient(
-            String baseUrl,
-            String apiKey,
-            String model,
-            Duration timeout,
-            Consumer<String> diagnostics,
-            HttpClient httpClient,
-            Executor executor
-    ) {
-        this(baseUrl, apiKey, model, timeout, diagnostics, LlmReasoningProfile.NONE, httpClient, executor, null);
-    }
-
-    OpenAiCompatibleInferenceClient(
-            String baseUrl,
-            String apiKey,
-            String model,
-            Duration timeout,
-            Consumer<String> diagnostics,
-            LlmReasoningProfile reasoningProfile,
-            HttpClient httpClient,
-            Executor executor
-    ) {
-        this(baseUrl, apiKey, model, timeout, diagnostics, reasoningProfile, httpClient, executor, null);
-    }
-
-    OpenAiCompatibleInferenceClient(
-            String baseUrl,
-            String apiKey,
-            String model,
-            Duration timeout,
-            Consumer<String> diagnostics,
-            LlmReasoningProfile reasoningProfile,
-            HttpClient httpClient,
-            Executor executor,
-            LlmTimeoutScheduler timeoutScheduler
-    ) {
-        this(baseUrl, apiKey, model, timeout, diagnostics, reasoningProfile, httpClient, executor, timeoutScheduler,
-                LlmWireCompat.DEFAULT);
+    /** Returns null while the selected endpoint, credential or model is missing. */
+    public static OpenAiCompatibleInferenceClient fromConfiguration(
+            WeavingConfiguration config, Consumer<String> diagnostics, LlmTimeoutScheduler scheduler) {
+        String baseUrl = config.getLlmRemoteBaseUrl();
+        String apiKey = config.getLlmRemoteApiKey();
+        String model = config.getLlmRemoteModel();
+        if (baseUrl == null || baseUrl.isBlank() || apiKey == null || apiKey.isBlank()
+                || model == null || model.isBlank()) return null;
+        return new OpenAiCompatibleInferenceClient(baseUrl, apiKey, model,
+                Duration.ofSeconds(Math.max(1, config.getLlmRequestTimeoutSeconds())),
+                diagnostics, config.getLlmReasoningProfile(), null, null, scheduler, config.getLlmWireCompat(),
+                config.responseLimitBytes());
     }
 
     OpenAiCompatibleInferenceClient(
@@ -194,8 +170,10 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             HttpClient httpClient,
             Executor executor,
             LlmTimeoutScheduler timeoutScheduler,
-            LlmWireCompat wireCompat
+            LlmWireCompat wireCompat, int responseLimit
     ) {
+        if (responseLimit <= 0) throw new IllegalArgumentException("responseLimit");
+        this.responseLimit = responseLimit;
         this.wireCompat = wireCompat == null ? LlmWireCompat.DEFAULT : wireCompat;
         this.base = normalizeBase(baseUrl);
         this.model = requireText(model, "model");
@@ -216,7 +194,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         this.origin = java.util.UUID.nameUUIDFromBytes((this.wireCompat.apiStyle() + "|" + endpoint + "|" + this.model)
                 .getBytes(StandardCharsets.UTF_8)).toString();
         this.httpClient = httpClient != null ? httpClient : LlmHttpTransport.client();
-        this.timeoutScheduler = timeoutScheduler;
+        this.timeoutScheduler = timeoutScheduler == null ? StandaloneDeadline::schedule : timeoutScheduler;
         this.ownedExecutor = executor == null ? newOwnedExecutor() : null;
         this.executor = executor != null ? executor : ownedExecutor;
     }
@@ -235,9 +213,8 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     public void shutdown() {
         closed.set(true);
         for (RemoteStream stream : activeStreams) {
-            stream.cancel();
+            stream.stop(new CancellationException("REMOTE_LLM_REQUEST_CANCELLED"));
         }
-        activeStreams.clear();
         if (ownedExecutor != null) {
             ownedExecutor.shutdownNow();
         }
@@ -297,74 +274,42 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             Consumer<LlmStreamFinish> onFinish,
             Consumer<LlmPromptCacheUsage> cacheSink
     ) {
-        CompletableFuture<LlmInferenceResult> future = new CompletableFuture<>();
-        RemoteStream stream = new RemoteStream();
+        var stream = new RemoteStream(onFinish);
         activeStreams.add(stream);
-        // Cancelling the returned future must abort the HTTP exchange instead of leaving a reader
-        // thread blocked on a body nobody consumes any more.
-        future.whenComplete((result, failure) -> {
-            if (future.isCancelled() || failure instanceof CancellationException) {
-                stream.cancel();
-            }
+        stream.future.whenComplete((result, failure) -> {
+            if (stream.future.isCancelled()) stream.stop(new CancellationException("REMOTE_LLM_REQUEST_CANCELLED"));
         });
-        Consumer<String> tokenSink = sink(onToken);
-        Consumer<String> thinkingSink = sink(onThinking);
-        // Armed before the exchange starts: the request timeout covers the wait for a response head, not a
-        // body that stops mid-stream, so without this a stalled provider holds the reader and its socket.
-        LlmTimeoutScheduler.Handle deadline = armDeadline(stream);
         try {
+            if (closed.get()) throw new IllegalStateException("REMOTE_LLM_CLIENT_CLOSED");
+            stream.armDeadline();
             executor.execute(() -> {
+                if (stream.finished()) return;
                 try {
-                    LlmInferenceResult result = streamChat(
-                            streaming, prompt, tokenSink, thinkingSink, stream, cacheSink
-                    );
-                    notifyFinish(onFinish, result, null);
-                    future.complete(result);
-                } catch (CancellationException cancelled) {
-                    notifyFinish(onFinish, null, cancelled);
-                    future.completeExceptionally(cancelled);
+                    var result = streamChat(streaming, prompt, sink(onToken), sink(onThinking), stream, cacheSink);
+                    stream.finish(result, null);
                 } catch (Throwable failure) {
-                    Throwable reported = stream.timedOut()
-                            ? streamStopped(stream)
-                            : stream.cancelled()
-                            ? new CancellationException("REMOTE_LLM_REQUEST_CANCELLED")
-                            : failure;
-                    report(reported);
-                    notifyFinish(onFinish, null, reported);
-                    future.completeExceptionally(reported);
-                } finally {
-                    disarm(deadline);
+                    stream.finish(null, failure);
                 }
             });
-        } catch (RuntimeException rejected) {
-            disarm(deadline);
-            activeStreams.remove(stream);
-            future.completeExceptionally(rejected);
+        } catch (RuntimeException failure) {
+            stream.finish(null, failure);
         }
-        return future;
+        return stream.future;
     }
 
-    /**
-     * Arms the request deadline, or returns {@code null} when no scheduler is wired.
-     *
-     * <p>A scheduler that refuses the timer is reported and then ignored: the request is still bounded by
-     * the connection, and failing it here would turn a missing watchdog into a missing answer.</p>
-     */
-    private LlmTimeoutScheduler.Handle armDeadline(RemoteStream stream) {
-        if (timeoutScheduler == null) {
-            return null;
-        }
-        try {
-            return timeoutScheduler.schedule(timeout, stream::timeout);
-        } catch (RuntimeException unavailable) {
-            report(new IllegalStateException("REMOTE_LLM_DEADLINE_UNAVAILABLE " + describe(unavailable), unavailable));
-            return null;
-        }
-    }
+    private static final class StandaloneDeadline {
+        private static final ScheduledThreadPoolExecutor TIMER = new ScheduledThreadPoolExecutor(1,
+                daemonThreads("tianshu-llm-deadline"));
 
-    private static void disarm(LlmTimeoutScheduler.Handle handle) {
-        if (handle != null) {
-            handle.cancel();
+        static {
+            TIMER.setRemoveOnCancelPolicy(true);
+            TIMER.setKeepAliveTime(1, TimeUnit.MINUTES);
+            TIMER.allowCoreThreadTimeOut(true);
+        }
+
+        static LlmTimeoutScheduler.Handle schedule(Duration delay, Runnable task) {
+            var future = TIMER.schedule(task, delay.toNanos(), TimeUnit.NANOSECONDS);
+            return () -> future.cancel(false);
         }
     }
 
@@ -376,35 +321,25 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             RemoteStream stream,
             Consumer<LlmPromptCacheUsage> cacheSink
     ) throws Exception {
-        if (closed.get()) {
-            throw new IllegalStateException("REMOTE_LLM_CLIENT_CLOSED");
+        for (var message : prompt.messages()) {
+            if (message.continuation() != null && (!"assistant".equals(message.role()) || !origin.equals(message.continuation().origin()))) {
+                throw new LlmRequestRejectedException("LLM_CONTINUATION_MISMATCH");
+            }
         }
-        try {
-            for (var message : prompt.messages()) {
-                if (message.continuation() != null && (!"assistant".equals(message.role()) || !origin.equals(message.continuation().origin()))) {
-                    throw new LlmRequestRejectedException("LLM_CONTINUATION_MISMATCH", "LLM_CONTINUATION_MISMATCH");
-                }
-            }
-            JsonObject encoded = protocol.request(model, prompt, reasoningProfile, streaming);
-            HttpResponse<InputStream> response = send(encoded, streaming, stream, prompt);
-            try (BufferedInputStream body = new BufferedInputStream(response.body())) {
-                stream.attach(body);
-                boolean jsonResponse = response.headers().firstValue("Content-Type").orElse("")
-                        .split(";", 2)[0].trim().equalsIgnoreCase("application/json");
-                boolean whole = jsonResponse && startsWithJsonObject(body);
-                LlmInferenceResult result = readResponse(body, whole, prompt, onToken, onThinking, cacheSink, stream);
-                if (stream.cancelled()) throw streamStopped(stream);
-                calibrateUsage(prompt, result);
-                return result;
-            } catch (IOException failure) {
-                if (stream.timedOut() || stream.cancelled()) {
-                    throw streamStopped(stream);
-                }
-                throw new IllegalStateException("REMOTE_LLM_STREAM_FAILED " + describe(failure), failure);
-            }
+        JsonObject encoded = protocol.request(model, prompt, reasoningProfile, streaming);
+        HttpResponse<InputStream> response = send(encoded, streaming, stream, prompt);
+        try (BufferedInputStream body = new BufferedInputStream(ByteWindowInputStream.response(response.body(), responseLimit))) {
+            stream.attach(response.body());
+            boolean jsonResponse = response.headers().firstValue("Content-Type").orElse("")
+                    .split(";", 2)[0].trim().equalsIgnoreCase("application/json");
+            boolean whole = jsonResponse && startsWithJsonObject(body);
+            LlmInferenceResult result = readResponse(body, whole, prompt, onToken, onThinking, cacheSink, stream);
+            calibrateUsage(prompt, result);
+            return result;
+        } catch (IOException failure) {
+            throw new IllegalStateException("REMOTE_LLM_STREAM_FAILED " + describe(failure), failure);
         } finally {
             stream.detach();
-            activeStreams.remove(stream);
         }
     }
 
@@ -413,15 +348,20 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         boolean chat = wireCompat.apiStyle() == ApiStyle.CHAT_COMPLETIONS;
         var attempted = new java.util.HashSet<String>();
         if (chat) chatFields.apply(payload);
-        while (!stream.cancelled()) {
+        while (!stream.finished()) {
             HttpResponse<InputStream> response;
             try {
-                response = httpClient.send(buildRequest(payload.toString(), streaming), HttpResponse.BodyHandlers.ofInputStream());
+                var request = buildRequest(payload.toString(), streaming);
+                stream.beginHeaderWait();
+                try {
+                    response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                } finally {
+                    stream.endHeaderWait();
+                }
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 throw new CancellationException("REMOTE_LLM_REQUEST_INTERRUPTED");
             } catch (IOException failure) {
-                if (stream.cancelled()) throw streamStopped(stream);
                 throw new IllegalStateException("REMOTE_LLM_TRANSPORT_FAILED " + describe(failure), failure);
             }
             int status = response.statusCode();
@@ -434,21 +374,19 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
                 stream.detach();
             }
         }
-        throw streamStopped(stream);
+        throw new CancellationException("REMOTE_LLM_REQUEST_CANCELLED");
     }
 
     private LlmInferenceResult readResponse(InputStream body, boolean whole, LlmPrompt prompt,
             Consumer<String> onToken, Consumer<String> onThinking, Consumer<LlmPromptCacheUsage> cacheSink, RemoteStream stream) throws IOException {
         var reply = protocol.newReply(origin, prompt.captureThinkingContent(), onToken, onThinking);
         if (whole) {
-            protocol.decode(wholeResponse(body, prompt), false, reply);
+            decode(wholeResponse(body), false, reply, prompt);
         } else {
             var reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
-            long deadline = System.nanoTime() + timeout.toNanos();
             String line;
             while ((line = reader.readLine()) != null) {
-                if (stream.cancelled()) throw streamStopped(stream);
-                if (System.nanoTime() >= deadline) throw new IllegalStateException("REMOTE_LLM_STREAM_TIMEOUT");
+                if (stream.finished()) throw new CancellationException("REMOTE_LLM_REQUEST_CANCELLED");
                 String data = line.strip();
                 if (!data.startsWith("data:")) continue;
                 data = data.substring(5).strip();
@@ -462,8 +400,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
                     if (wireCompat.apiStyle() == ApiStyle.CHAT_COMPLETIONS) continue;
                     throw new IllegalStateException("REMOTE_LLM_INVALID_RESPONSE");
                 }
-                if (frame.has("error") && !frame.get("error").isJsonNull()) throw providerFailure(200, data, prompt);
-                protocol.decode(frame, true, reply);
+                decode(frame, true, reply, prompt);
                 if (protocol.terminalEvent(reply)) break;
             }
         }
@@ -475,10 +412,20 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         return result;
     }
 
-    private JsonObject wholeResponse(InputStream body, LlmPrompt prompt) throws IOException {
-        var json = JsonParser.parseReader(new InputStreamReader(body, StandardCharsets.UTF_8)).getAsJsonObject();
-        if (json.has("error") && !json.get("error").isJsonNull()) throw providerFailure(200, json.toString(), prompt);
-        return json;
+    private void decode(JsonObject frame, boolean streaming, GenerationProtocol.Reply reply, LlmPrompt prompt) {
+        var error = protocol.failure(frame);
+        if (error != null) throw providerFailure(200, error.toString(), prompt);
+        protocol.decode(frame, streaming, reply);
+    }
+
+    private static JsonObject wholeResponse(InputStream body) {
+        try {
+            var tree = JsonParser.parseReader(new InputStreamReader(body, StandardCharsets.UTF_8));
+            if (!tree.isJsonObject()) throw new IllegalStateException("REMOTE_LLM_INVALID_RESPONSE");
+            return tree.getAsJsonObject();
+        } catch (com.google.gson.JsonParseException malformed) {
+            throw new IllegalStateException("REMOTE_LLM_INVALID_RESPONSE", malformed);
+        }
     }
 
     static String buildChatRequestBody(
@@ -514,12 +461,15 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
     // --- lifecycle helpers ------------------------------------------------------------------------
 
     private static ExecutorService newOwnedExecutor() {
-        ThreadFactory factory = runnable -> {
-            Thread thread = new Thread(runnable, "tianshu-llm-remote");
+        return Executors.newCachedThreadPool(daemonThreads("tianshu-llm-remote"));
+    }
+
+    private static ThreadFactory daemonThreads(String name) {
+        return runnable -> {
+            Thread thread = new Thread(runnable, name);
             thread.setDaemon(true);
             return thread;
         };
-        return Executors.newCachedThreadPool(factory);
     }
 
     private static Duration clampTimeout(Duration timeout) {
@@ -598,7 +548,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         if (ratio >= CACHE_RATIO_WARN_THRESHOLD) {
             return;
         }
-        diagnostics.accept("[LLM] Prefix cache hit ratio is low: ratio=" + String.format(Locale.ROOT, "%.2f", ratio)
+        diagnostic("[LLM] Prefix cache hit ratio is low: ratio=" + String.format(Locale.ROOT, "%.2f", ratio)
                 + " hit=" + cacheHitTokens + " miss=" + cacheMissTokens + " prompt=" + promptTokens
                 + " — the prompt prefix is drifting, so the cache never warms up.");
     }
@@ -642,7 +592,15 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         if (failure instanceof CancellationException) {
             return;
         }
-        diagnostics.accept(scrub("REMOTE_LLM_REQUEST_FAILED " + describe(failure)));
+        diagnostic(scrub("REMOTE_LLM_REQUEST_FAILED " + describe(failure)));
+    }
+
+    private void diagnostic(String message) {
+        try {
+            diagnostics.accept(message);
+        } catch (RuntimeException ignored) {
+            // Diagnostics must not affect request completion.
+        }
     }
 
     /** Strips the credential from any text that leaves this client. */
@@ -795,66 +753,102 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         }
     }
 
-    /** Handle of one in-flight request: cancelling it closes the response stream and aborts the exchange. */
-    private static final class RemoteStream {
-        private volatile boolean cancelled;
-        /** Set when the request deadline fired, so the failure is reported as a timeout, not a cancel. */
-        private volatile boolean timedOut;
-        private volatile InputStream stream;
+    /** Owns one exchange from submission through terminal delivery, including time spent queued. */
+    private final class RemoteStream {
+        final CompletableFuture<LlmInferenceResult> future = new CompletableFuture<>();
+        private final Consumer<LlmStreamFinish> observer;
+        private volatile boolean finished;
+        private Thread waitingForHeaders;
+        private InputStream body;
+        private LlmTimeoutScheduler.Handle timer;
 
-        void attach(InputStream body) {
-            this.stream = body;
-            if (cancelled) {
-                close(body);
-            }
+        RemoteStream(Consumer<LlmStreamFinish> observer) {
+            this.observer = observer;
         }
 
-        void detach() {
-            this.stream = null;
+        boolean finished() {
+            return finished;
         }
 
-        /** The request ran past its deadline: abort the exchange and remember why. */
-        void timeout() {
-            timedOut = true;
-            cancel();
-        }
-
-        void cancel() {
-            cancelled = true;
-            close(stream);
-        }
-
-        boolean cancelled() {
-            return cancelled;
-        }
-
-        boolean timedOut() {
-            return timedOut;
-        }
-
-        private static void close(InputStream body) {
-            if (body == null) {
-                return;
-            }
+        void armDeadline() {
+            LlmTimeoutScheduler.Handle handle;
             try {
-                body.close();
-            } catch (IOException ignored) {
-                // Closing an already aborted stream is expected; the reader observes the failure.
+                handle = java.util.Objects.requireNonNull(timeoutScheduler.schedule(timeout, () ->
+                        stop(new IllegalStateException("REMOTE_LLM_STREAM_TIMEOUT timeoutSeconds=" + timeout.toSeconds()))));
+            } catch (RuntimeException failure) {
+                throw new IllegalStateException("REMOTE_LLM_DEADLINE_UNAVAILABLE", failure);
+            }
+            synchronized (this) {
+                if (!finished) {
+                    timer = handle;
+                    return;
+                }
+            }
+            disarm(handle);
+        }
+
+        synchronized void beginHeaderWait() {
+            if (finished) throw new CancellationException("REMOTE_LLM_REQUEST_CANCELLED");
+            waitingForHeaders = Thread.currentThread();
+        }
+
+        synchronized void endHeaderWait() {
+            waitingForHeaders = null;
+        }
+
+        void attach(InputStream input) throws IOException {
+            synchronized (this) {
+                if (!finished) {
+                    body = input;
+                    return;
+                }
+            }
+            input.close();
+            throw new CancellationException("REMOTE_LLM_REQUEST_CANCELLED");
+        }
+
+        synchronized void detach() {
+            body = null;
+        }
+
+        void stop(Throwable failure) {
+            finish(null, failure);
+        }
+
+        void finish(LlmInferenceResult result, Throwable failure) {
+            InputStream closing;
+            LlmTimeoutScheduler.Handle deadline;
+            synchronized (this) {
+                if (finished) return;
+                finished = true;
+                if (waitingForHeaders != null) waitingForHeaders.interrupt();
+                closing = body;
+                body = null;
+                deadline = timer;
+                timer = null;
+            }
+            activeStreams.remove(this);
+            disarm(deadline);
+            if (closing != null && failure != null) {
+                try {
+                    closing.close();
+                } catch (IOException | RuntimeException error) {
+                    report(error);
+                }
+            }
+            if (failure != null) report(failure);
+            notifyFinish(observer, result, failure);
+            if (failure == null) future.complete(result);
+            else future.completeExceptionally(failure);
+        }
+
+        private void disarm(LlmTimeoutScheduler.Handle handle) {
+            if (handle == null) return;
+            try {
+                handle.cancel();
+            } catch (RuntimeException error) {
+                report(error);
             }
         }
-    }
-
-    /**
-     * The failure of an aborted stream: a timeout when the deadline fired, a cancellation otherwise.
-     *
-     * <p>The distinction matters to the caller: a timeout is a failed request, a cancellation is one the
-     * caller gave up on, and they are reported under different protocol codes.</p>
-     */
-    private RuntimeException streamStopped(RemoteStream stream) {
-        if (stream.timedOut()) {
-            return new IllegalStateException(
-                    "REMOTE_LLM_STREAM_TIMEOUT timeoutSeconds=" + timeout.toSeconds());
-        }
-        return new CancellationException("REMOTE_LLM_REQUEST_CANCELLED");
     }
 }

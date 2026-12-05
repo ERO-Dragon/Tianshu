@@ -3,6 +3,17 @@ package com.rheinmetal.tianshu.weaving.settings;
 import java.nio.file.Path;
 
 public interface WeavingConfiguration {
+    int DEFAULT_RESPONSE_LIMIT_BYTES = 32 * 1024 * 1024;
+    int DEFAULT_SESSION_TURN_LIMIT_BYTES = 64 * 1024 * 1024;
+
+    default int responseLimitBytes() {
+        return DEFAULT_RESPONSE_LIMIT_BYTES;
+    }
+
+    default int sessionTurnLimitBytes() {
+        return DEFAULT_SESSION_TURN_LIMIT_BYTES;
+    }
+
     default int sessionCapacity() {
         return 256;
     }

@@ -18,10 +18,95 @@ class NativeGenerationBlackBoxTest {
               "usage":{"input_tokens":9,"output_tokens":3,"input_tokens_details":{"cached_tokens":4}}}
             """;
     private static final String GEMINI = """
-            {"candidates":[{"content":{"role":"model","parts":[{"text":"hint","thought":true},
+            {"candidates":[{"content":{"role":"model","parts":[{"text":"hint","thought":true,"thoughtSignature":"signed-text"},
               {"functionCall":{"name":"lookup","args":{}},"thoughtSignature":"opaque"}]},"finishReason":"STOP"}],
               "usageMetadata":{"promptTokenCount":9,"totalTokenCount":12,"cachedContentTokenCount":4}}
             """;
+
+    @Test
+    void invalidSchemaIsRejectedBeforeSendingAcrossAllProtocols() throws Exception {
+        for (var style : LlmWireCompat.ApiStyle.values()) {
+            try (var endpoint = FakeOpenAiEndpoint.start((body, exchange) -> FakeOpenAiEndpoint.json(exchange, 500, "{}"));
+                 var driver = BlackBoxDriver.start(new BlackBoxConfig(root, endpoint.baseUrl())
+                         .wireCompat(new LlmWireCompat(true, LlmWireCompat.MaxTokensField.MAX_TOKENS, style)))) {
+                for (boolean stream : List.of(false, true)) {
+                    var request = new LLMPromptRequestPayload("bad", List.of(MessageItemPayload.user("ask")), List.of(),
+                            null, stream, false, 0, null, null, null, new LLMResponseFormat("test", stream ? "[]" : "{unquoted:true}", false));
+                    assertEquals("LLM_INVALID_RESPONSE_FORMAT", driver.prompt(request).result().errorCode());
+                }
+                var malformed = new MessageItemPayload("user", "", "", List.of(), "", null, List.of(
+                        new LLMContentPart(null, null, null, null, null, null)));
+                var invalid = new LLMPromptRequestPayload("media", List.of(malformed), List.of(), null, false, false, 0, null, null);
+                assertEquals("LLM_INVALID_CONTENT_PART", driver.prompt(invalid).result().errorCode());
+                assertTrue(endpoint.requests().isEmpty());
+            }
+        }
+    }
+
+    @Test
+    void providerFailuresKeepTheirCauseAcrossStreamingAndJson() throws Exception {
+        for (var style : List.of(LlmWireCompat.ApiStyle.RESPONSES, LlmWireCompat.ApiStyle.GEMINI)) {
+            boolean gemini = style == LlmWireCompat.ApiStyle.GEMINI;
+            String error = gemini
+                    ? "{\"promptFeedback\":{\"blockReason\":\"SAFETY\",\"blockReasonMessage\":\"detail sk-black-box\"}}"
+                    : "{\"status\":\"failed\",\"error\":{\"code\":\"busy\",\"message\":\"detail sk-black-box\"}}";
+            try (var endpoint = FakeOpenAiEndpoint.start((body, exchange) -> {
+                boolean stream = gemini ? exchange.getRequestURI().getQuery() != null : body.get("stream").getAsBoolean();
+                if (stream) FakeOpenAiEndpoint.sse(exchange, "data: " + (gemini ? error :
+                        "{\"type\":\"response.failed\",\"response\":" + error + "}"));
+                else FakeOpenAiEndpoint.json(exchange, 200, error);
+            }); var driver = BlackBoxDriver.start(new BlackBoxConfig(root, endpoint.baseUrl())
+                    .wireCompat(new LlmWireCompat(true, LlmWireCompat.MaxTokensField.MAX_TOKENS, style)))) {
+                for (boolean stream : List.of(false, true)) {
+                    var result = driver.prompt(simpleRequest(stream)).result();
+                    assertEquals("LLM_INFERENCE_FAILED", result.errorCode());
+                    assertTrue(result.errorMessage().contains(gemini ? "SAFETY" : "busy"), result::errorMessage);
+                    assertTrue(result.errorMessage().contains("detail"));
+                    assertFalse(result.errorMessage().contains("sk-black-box"));
+                }
+            }
+        }
+    }
+
+    @Test
+    void responsesRequireATerminalObjectAndAnOutputArray() throws Exception {
+        try (var endpoint = FakeOpenAiEndpoint.start((body, exchange) -> {
+            if (body.get("stream").getAsBoolean()) {
+                FakeOpenAiEndpoint.sse(exchange, "data: {\"type\":\"response.completed\"}");
+            } else FakeOpenAiEndpoint.json(exchange, 200, "{\"status\":\"completed\"}");
+        }); var driver = BlackBoxDriver.start(new BlackBoxConfig(root, endpoint.baseUrl())
+                .wireCompat(new LlmWireCompat(true, LlmWireCompat.MaxTokensField.MAX_TOKENS, LlmWireCompat.ApiStyle.RESPONSES)))) {
+            for (boolean stream : List.of(false, true)) {
+                var result = driver.prompt(simpleRequest(stream)).result();
+                assertEquals("LLM_INFERENCE_FAILED", result.errorCode());
+                assertTrue(result.errorMessage().contains("REMOTE_LLM_INVALID_RESPONSE " + (stream ? "response" : "output")));
+            }
+        }
+    }
+
+    @Test
+    void byteLimitAcceptsAnExactResponseAndRejectsOversizeJsonAndSse() throws Exception {
+        var exact = RESPONSES.strip().replace("\n", "");
+        var limit = exact.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        for (boolean extra : List.of(false, true)) {
+            try (var endpoint = FakeOpenAiEndpoint.start((body, exchange) -> {
+                if (body.get("stream").getAsBoolean()) {
+                    FakeOpenAiEndpoint.sse(exchange, "data: " + "x".repeat(limit));
+                } else FakeOpenAiEndpoint.json(exchange, 200, extra ? exact + " " : exact);
+            }); var driver = BlackBoxDriver.start(new BlackBoxConfig(root, endpoint.baseUrl()).responseLimit(limit)
+                    .wireCompat(new LlmWireCompat(true, LlmWireCompat.MaxTokensField.MAX_TOKENS, LlmWireCompat.ApiStyle.RESPONSES)))) {
+                var json = driver.prompt(simpleRequest(false)).result();
+                if (extra) assertTrue(json.errorMessage().contains("REMOTE_LLM_RESPONSE_TOO_LARGE"), json::errorMessage);
+                else assertTrue(json.isCompleted(), json::errorMessage);
+                assertTrue(driver.prompt(simpleRequest(true)).result().errorMessage().contains("REMOTE_LLM_RESPONSE_TOO_LARGE"));
+            }
+        }
+    }
+
+    private static LLMPromptRequestPayload simpleRequest(boolean stream) {
+        return new LLMPromptRequestPayload("req", List.of(MessageItemPayload.user("ask")), List.of(),
+                null, stream, false, 0, null, null);
+    }
 
     @Test
     void nativeProtocolsRoundTripSignedToolsAfterReopeningTheSession() throws Exception {
@@ -70,8 +155,11 @@ class NativeGenerationBlackBoxTest {
                         var turns = sent.getAsJsonArray("contents");
                         assertEquals("AQ==", turns.get(0).getAsJsonObject().getAsJsonArray("parts")
                                 .get(1).getAsJsonObject().getAsJsonObject("inlineData").get("data").getAsString());
-                        assertEquals("opaque", turns.get(1).getAsJsonObject().getAsJsonArray("parts")
-                                .get(0).getAsJsonObject().get("thoughtSignature").getAsString());
+                        var replay = turns.get(1).getAsJsonObject().getAsJsonArray("parts");
+                        assertEquals("hint", replay.get(0).getAsJsonObject().get("text").getAsString());
+                        assertTrue(replay.get(0).getAsJsonObject().get("thought").getAsBoolean());
+                        assertEquals("signed-text", replay.get(0).getAsJsonObject().get("thoughtSignature").getAsString());
+                        assertEquals("opaque", replay.get(1).getAsJsonObject().get("thoughtSignature").getAsString());
                         assertEquals("lookup", turns.get(2).getAsJsonObject().getAsJsonArray("parts")
                                 .get(0).getAsJsonObject().getAsJsonObject("functionResponse").get("name").getAsString());
                         assertTrue(sent.getAsJsonObject("generationConfig").has("responseJsonSchema"));

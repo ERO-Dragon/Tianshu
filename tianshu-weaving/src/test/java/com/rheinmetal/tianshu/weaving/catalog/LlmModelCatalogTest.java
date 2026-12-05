@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.weaving.catalog;
 
 import com.rheinmetal.tianshu.weaving.LlmModuleService;
 import com.rheinmetal.tianshu.weaving.settings.WeavingConfiguration;
+import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat;
 import com.rheinmetal.tianshu.weaving.usage.LlmUsageLedger;
 import org.junit.jupiter.api.Test;
 
@@ -92,6 +93,25 @@ class LlmModelCatalogTest {
         assertEquals("GET", request.method());
         assertEquals(Optional.of("Bearer " + API_KEY), request.headers().firstValue("Authorization"));
         assertEquals("", result.messageKey(), "a successful answer has no message to show");
+    }
+
+    @Test
+    void stalledGeminiModelPageCancelsItsExchangeAtTheDeadline() throws Exception {
+        var exchange = new CompletableFuture<HttpResponse<String>>();
+        var http = new StubHttpClient(200, "") {
+            @Override
+            @SuppressWarnings("unchecked")
+            public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<T> handler) {
+                return (CompletableFuture<HttpResponse<T>>) (CompletableFuture<?>) exchange;
+            }
+        };
+        var client = new OpenAiCompatibleModelCatalogClient(null, http, Duration.ofMillis(300));
+        var answer = new CompletableFuture<LlmModelCatalogResult>();
+        var cancelled = exchange.handle((response, failure) -> exchange.isCancelled());
+        client.listModels(BASE_URL, API_KEY, LlmModelCatalogKeySource.TYPED,
+                new LlmWireCompat(true, LlmWireCompat.MaxTokensField.MAX_TOKENS, LlmWireCompat.ApiStyle.GEMINI), answer::complete);
+        assertEquals(LlmModelCatalogState.NETWORK_ERROR, answer.get(5, TimeUnit.SECONDS).state());
+        assertTrue(cancelled.get(5, TimeUnit.SECONDS));
     }
 
     @Test

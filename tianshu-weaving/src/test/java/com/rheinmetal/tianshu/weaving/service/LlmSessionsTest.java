@@ -18,6 +18,34 @@ class LlmSessionsTest {
     Path cache;
 
     @Test
+    void byteLimitRollsBackPartialUtf8WritesAndAllowsOlderLargerRecords() throws Exception {
+        var old = new LlmSessions(2, 30, System::nanoTime, cache);
+        String owner = "owner";
+        String id = old.manage(owner, new LLMSessionPayload(LLMSessionPayload.Action.CREATE, null, null)).sessionId();
+        try (var turn = old.begin(owner, id, List.of(MessageItemPayload.user("old")))) {
+            turn.commit(MessageItemPayload.assistant("存".repeat(10000)), null);
+        }
+        var smaller = new LlmSessions(2, 30, System::nanoTime, cache, 12000);
+        smaller.manage(owner, new LLMSessionPayload(LLMSessionPayload.Action.RESUME, id, null));
+        var base = LlmSessionArchive.locate(cache, owner, id).file();
+        var journal = base.resolveSibling(base.getFileName() + "l");
+        var original = Files.readAllBytes(journal);
+        try (var turn = smaller.begin(owner, id, List.of(MessageItemPayload.user("large")))) {
+            assertEquals("LLM_SESSION_RECORD_TOO_LARGE", assertThrows(LlmRequestRejectedException.class,
+                    () -> turn.commit(MessageItemPayload.assistant("存".repeat(10000)), null)).code());
+        }
+        assertArrayEquals(original, Files.readAllBytes(journal));
+        try (var turn = smaller.begin(owner, id, List.of(MessageItemPayload.user("small")))) {
+            assertEquals(3, turn.messages().size());
+            turn.commit(MessageItemPayload.assistant("ok"), null);
+        }
+        assertEquals(4, new LlmSessions(2, 30, System::nanoTime, cache, 512).read(owner, id).messages().size());
+        assertEquals("LLM_SESSION_RECORD_TOO_LARGE", assertThrows(LlmRequestRejectedException.class, () ->
+                smaller.manage(owner, new LLMSessionPayload(LLMSessionPayload.Action.CREATE, null, "建".repeat(10000)))).code());
+        assertEquals(1, LlmSessionArchive.list(cache, owner).size());
+    }
+
+    @Test
     void freshServiceResumesCommittedHistoryAndOriginalToolOrder() {
         var sessions = new LlmSessions(2, 30, System::nanoTime, cache);
         var tools = List.of(LLMToolSpecPayload.noArguments("lookup", "lookup"),
@@ -142,7 +170,7 @@ class LlmSessionsTest {
     @Test
     void interruptedDeletionCanBeFinishedAfterRestart() throws Exception {
         var archive = LlmSessionArchive.create(cache, "owner");
-        archive.save(List.of(), List.of());
+        archive.save(List.of(), List.of(), 1024);
         var marker = archive.file().resolveSibling(archive.file().getFileName() + ".deleting");
         var journal = archive.file().resolveSibling(archive.file().getFileName() + "l");
         Files.createFile(journal);

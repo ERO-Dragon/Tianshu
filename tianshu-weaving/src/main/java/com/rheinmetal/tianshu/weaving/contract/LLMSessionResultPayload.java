@@ -14,7 +14,7 @@ public record LLMSessionResultPayload(String sessionId, List<LLMPromptRequestPay
         }
         return switch (code) {
             case "LLM_SESSION_ID_REQUIRED", "LLM_ADVANCED_SESSION_ID", "LLM_SESSION_INPUT_ROLE",
-                    "LLM_SESSION_TOOLS_ON_CREATE", "LLM_INVALID_SESSION_REQUEST" -> Recovery.CORRECT_REQUEST;
+                    "LLM_SESSION_TOOLS_ON_CREATE", "LLM_INVALID_SESSION_REQUEST", "LLM_SESSION_RECORD_TOO_LARGE" -> Recovery.CORRECT_REQUEST;
             case "LLM_SESSION_NOT_FOUND" -> Recovery.CHECK_SESSION;
             case "LLM_SESSION_BUSY" -> Recovery.WAIT_FOR_TURN;
             case "LLM_SESSION_LIMIT" -> Recovery.RELEASE_CAPACITY;

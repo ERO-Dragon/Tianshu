@@ -1,11 +1,21 @@
 package com.rheinmetal.tianshu.weaving.service;
 
-import com.google.gson.*;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.TypeAdapter;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import com.google.gson.JsonParseException;
+import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 import com.rheinmetal.tianshu.foundry.llm.LlmTokenUsage;
 import com.rheinmetal.tianshu.weaving.contract.LLMContinuation;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
 import com.rheinmetal.tianshu.weaving.settings.LlmReasoningProfile;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -30,7 +40,32 @@ interface GenerationProtocol {
         return obj;
     }
 
-    static JsonArray array(JsonObject item) {
+    TypeAdapter<JsonElement> JSON_ELEMENT = new Gson().getAdapter(JsonElement.class);
+
+    static JsonObject requestObject(String raw, String errorCode) {
+        if (raw != null) {
+            try (var reader = new JsonReader(new StringReader(raw))) {
+                if (reader.peek() != JsonToken.BEGIN_OBJECT) throw new LlmRequestRejectedException(errorCode);
+                var element = JSON_ELEMENT.read(reader);
+                if (reader.peek() == JsonToken.END_DOCUMENT) return element.getAsJsonObject();
+            } catch (IOException | JsonParseException ignored) {
+                // Parser diagnostics can include pieces of the caller's payload.
+            }
+        }
+        throw new LlmRequestRejectedException(errorCode);
+    }
+
+    /** Provider details pass through the transport's credential scrubbing and size bounds. */
+    default JsonObject failure(JsonObject frame) {
+        var error = frame.get("error");
+        if (error == null || error.isJsonNull()) return null;
+        var detail = new JsonObject();
+        detail.add("error", error);
+        if (frame.has("code")) detail.add("code", frame.get("code"));
+        return detail;
+    }
+
+    static JsonArray singleItemArray(JsonObject item) {
         var array = new JsonArray();
         array.add(item);
         return array;
@@ -45,7 +80,7 @@ interface GenerationProtocol {
         return object.has(key) ? object.getAsJsonArray(key) : new JsonArray();
     }
 
-    static JsonObject function(com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload spec) {
+    static JsonObject function(LLMToolSpecPayload spec) {
         var function = object("name", spec.name());
         function.addProperty("description", spec.description());
         function.add("parameters", ChatCompletionsGeneration.parametersOf(spec.parametersJson()));

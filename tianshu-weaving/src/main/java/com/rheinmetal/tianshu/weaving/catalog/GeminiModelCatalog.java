@@ -9,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /** One asynchronous models.list operation with a fixed endpoint for every page. */
 final class GeminiModelCatalog {
@@ -30,14 +32,27 @@ final class GeminiModelCatalog {
     }
 
     CompletableFuture<LlmModelCatalogResult> fetch() {
-        return page("");
+        try {
+            return page("", System.nanoTime() + timeout.toNanos());
+        } catch (IllegalArgumentException invalidEndpoint) {
+            return CompletableFuture.completedFuture(LlmModelCatalogResult.failure(LlmModelCatalogState.MISSING_ENDPOINT, ""));
+        } catch (RuntimeException unavailable) {
+            return CompletableFuture.failedFuture(unavailable);
+        }
     }
 
-    private CompletableFuture<LlmModelCatalogResult> page(String token) {
+    private CompletableFuture<LlmModelCatalogResult> page(String token, long deadline) {
         String uri = token.isEmpty() ? endpoint : endpoint + "?pageToken=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
-        var request = HttpRequest.newBuilder(URI.create(uri)).GET().timeout(timeout);
+        long remaining = deadline - System.nanoTime();
+        if (remaining <= 0) return CompletableFuture.failedFuture(new HttpTimeoutException("models.list"));
+        var request = HttpRequest.newBuilder(URI.create(uri)).GET().timeout(Duration.ofNanos(remaining));
         compat.authenticate(request, key);
-        return client.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).thenCompose(response -> {
+        var exchange = client.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        var received = exchange.copy().orTimeout(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        received.whenComplete((response, failure) -> {
+            if (failure instanceof TimeoutException) exchange.cancel(true);
+        });
+        return received.thenCompose(response -> {
             int status = response.statusCode();
             if (status != 200) {
                 var failure = status == 401 || status == 403 ? LlmModelCatalogState.UNAUTHORIZED : LlmModelCatalogState.HTTP_ERROR;
@@ -61,7 +76,7 @@ final class GeminiModelCatalog {
                     String next = body.get("nextPageToken").getAsString();
                     if (!next.isEmpty()) {
                         if (!tokens.add(next)) throw new IllegalArgumentException();
-                        return page(next);
+                        return page(next, deadline);
                     }
                 }
                 return CompletableFuture.completedFuture(new LlmModelCatalogResult(ids.isEmpty() ? LlmModelCatalogState.EMPTY

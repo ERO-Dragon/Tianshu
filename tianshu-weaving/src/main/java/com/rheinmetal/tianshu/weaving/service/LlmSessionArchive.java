@@ -8,8 +8,11 @@ import com.rheinmetal.tianshu.weaving.contract.LLMSessionResultPayload.PromptMea
 import com.rheinmetal.tianshu.weaving.contract.LLMSessionResultPayload.SessionEntry;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload.MessageItemPayload;
 
-import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.nio.channels.Channels;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -153,34 +156,37 @@ record LlmSessionArchive(String owner, UUID id, Path file) {
         var history = new ArrayList<>(initial.messages());
         long committedBytes = 0;
         PromptMeasurement lastRequest = null;
-        try (var input = new BufferedInputStream(Files.newInputStream(journal(), LinkOption.NOFOLLOW_LINKS))) {
-            var line = new ByteArrayOutputStream();
-            int value;
-            while ((value = input.read()) != -1) {
-                if (value != '\n') {
-                    line.write(value);
-                    continue;
+        // Scan for a commit marker before decoding. A torn suffix can be arbitrarily large.
+        try (var channel = FileChannel.open(journal(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            var scan = ByteBuffer.allocate(8192);
+            var input = Channels.newInputStream(channel);
+            long position = 0;
+            while (channel.read(scan, position) > 0) {
+                scan.flip();
+                while (scan.hasRemaining()) {
+                    position++;
+                    if (scan.get() != '\n') continue;
+                    channel.position(committedBytes);
+                    var segment = ByteWindowInputStream.segment(input, position - committedBytes);
+                    var turn = JSON.fromJson(new InputStreamReader(segment, StandardCharsets.UTF_8), TurnRecord.class);
+                    if (turn == null || turn.start() != history.size() || turn.messages() == null
+                            || turn.messages().size() < 2 || turn.messages().stream().anyMatch(java.util.Objects::isNull)
+                            || !"assistant".equals(turn.messages().get(turn.messages().size() - 1).role())) {
+                        throw new IOException("Invalid session turn");
+                    }
+                    history.addAll(turn.messages());
+                    lastRequest = turn.lastRequest();
+                    committedBytes = position;
                 }
-                var turn = JSON.fromJson(line.toString(StandardCharsets.UTF_8), TurnRecord.class);
-                if (turn == null || turn.start() != history.size() || turn.messages() == null
-                        || turn.messages().size() < 2 || turn.messages().stream().anyMatch(java.util.Objects::isNull)
-                        || !"assistant".equals(turn.messages().get(turn.messages().size() - 1).role())) {
-                    throw new IOException("Invalid session turn");
-                }
-                history.addAll(turn.messages());
-                lastRequest = turn.lastRequest();
-                committedBytes += line.size() + 1L;
-                line.reset();
+                scan.clear();
             }
-            // Only a newline commits a turn. A torn final record is discarded on the next append.
         } catch (java.nio.file.NoSuchFileException absent) {
             return new Loaded(initial.messages(), initial.tools(), 0, null);
         }
         return new Loaded(List.copyOf(history), initial.tools(), committedBytes, lastRequest);
     }
 
-    long append(long offset, int start, List<MessageItemPayload> delta, PromptMeasurement measurement) {
-        byte[] record = (JSON.toJson(new TurnRecord(start, delta, measurement)) + "\n").getBytes(StandardCharsets.UTF_8);
+    long append(long offset, int start, List<MessageItemPayload> delta, PromptMeasurement measurement, int limit) {
         try (var channel = FileChannel.open(journal(), StandardOpenOption.CREATE, StandardOpenOption.READ,
                 StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
              var lock = channel.tryLock()) {
@@ -194,19 +200,44 @@ record LlmSessionArchive(String owner, UUID id, Path file) {
             channel.truncate(offset);
             channel.position(offset);
             try {
-                var bytes = ByteBuffer.wrap(record);
-                while (bytes.hasRemaining()) {
-                    channel.write(bytes);
-                }
+                writeRecord(Channels.newOutputStream(channel), new TurnRecord(start, delta, measurement), true, limit);
                 channel.force(true);
-            } catch (IOException failure) {
+                return channel.position();
+            } catch (IOException | RuntimeException failure) {
                 channel.truncate(offset);
                 channel.force(true);
                 throw failure;
             }
-            return offset + record.length;
-        } catch (IOException | OverlappingFileLockException failure) {
+        } catch (IOException | com.google.gson.JsonIOException | OverlappingFileLockException failure) {
             throw storageFailure(failure);
+        }
+    }
+
+    /** Serializes directly into the transaction. The owner closes the underlying file. */
+    private static void writeRecord(OutputStream output, Object record, boolean newline, int limit) throws IOException {
+        var bounded = new OutputStream() {
+            int remaining = limit;
+
+            @Override
+            public void write(int value) throws IOException {
+                reserve(1);
+                output.write(value);
+            }
+
+            @Override
+            public void write(byte[] data, int offset, int length) throws IOException {
+                reserve(length);
+                output.write(data, offset, length);
+            }
+
+            private void reserve(int count) {
+                if (count > remaining) throw new LlmRequestRejectedException("LLM_SESSION_RECORD_TOO_LARGE");
+                remaining -= count;
+            }
+        };
+        try (var writer = new BufferedWriter(new OutputStreamWriter(bounded, StandardCharsets.UTF_8))) {
+            JSON.toJson(record, writer);
+            if (newline) writer.write('\n');
         }
     }
 
@@ -235,13 +266,13 @@ record LlmSessionArchive(String owner, UUID id, Path file) {
         return new LlmRequestRejectedException("LLM_SESSION_NOT_FOUND", "LLM_SESSION_NOT_FOUND");
     }
 
-    void save(List<MessageItemPayload> messages, List<LLMToolSpecPayload> tools) {
+    void save(List<MessageItemPayload> messages, List<LLMToolSpecPayload> tools, int limit) {
         try {
             Files.createDirectories(file.getParent());
             Path temp = Files.createTempFile(file.getParent(), id.toString(), ".tmp");
             try {
-                try (var writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
-                    JSON.toJson(new Snapshot(owner, id.toString(), messages, tools), writer);
+                try (var output = Files.newOutputStream(temp)) {
+                    writeRecord(output, new Snapshot(owner, id.toString(), messages, tools), false, limit);
                 }
                 try {
                     Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

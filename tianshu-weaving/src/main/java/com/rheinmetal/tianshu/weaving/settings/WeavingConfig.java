@@ -68,6 +68,21 @@ public final class WeavingConfig implements WeavingConfiguration, WeavingSetting
     }
 
     @Override
+    public int responseLimitBytes() {
+        return positiveLimit("responseLimitBytes", DEFAULT_RESPONSE_LIMIT_BYTES);
+    }
+
+    @Override
+    public int sessionTurnLimitBytes() {
+        return positiveLimit("sessionTurnLimitBytes", DEFAULT_SESSION_TURN_LIMIT_BYTES);
+    }
+
+    private int positiveLimit(String key, int fallback) {
+        int value = store.getInt(key, fallback);
+        return value > 0 ? value : fallback;
+    }
+
+    @Override
     public int sessionCapacity() {
         return Math.max(1, store.getInt("sessionCapacity", WeavingSettingsAccess.super.sessionCapacity()));
     }

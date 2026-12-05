@@ -33,7 +33,7 @@ final class GenerationContent {
                         file.addProperty("file_data", source);
                         file.addProperty("filename", part.filename());
                     } else if (responses) file.addProperty("file_url", source);
-                    else throw new IllegalArgumentException("LLM_UNSUPPORTED_FILE_URI");
+                    else throw new LlmRequestRejectedException("LLM_UNSUPPORTED_FILE_URI");
                     if (responses) {
                         item = file;
                         item.addProperty("type", "input_file");
@@ -43,18 +43,18 @@ final class GenerationContent {
                     }
                 }
                 case AUDIO -> {
-                    if (responses || part.data().isEmpty()) throw new IllegalArgumentException("LLM_UNSUPPORTED_AUDIO_INPUT");
+                    if (responses || part.data().isEmpty()) throw new LlmRequestRejectedException("LLM_UNSUPPORTED_AUDIO_INPUT");
                     String format = switch (part.mimeType()) {
                         case "audio/mpeg", "audio/mp3" -> "mp3";
                         case "audio/wav", "audio/x-wav" -> "wav";
-                        default -> throw new IllegalArgumentException("LLM_UNSUPPORTED_AUDIO_FORMAT");
+                        default -> throw new LlmRequestRejectedException("LLM_UNSUPPORTED_AUDIO_FORMAT");
                     };
                     var audio = object("format", format);
                     audio.addProperty("data", part.data());
                     item.addProperty("type", "input_audio");
                     item.add("input_audio", audio);
                 }
-                default -> throw new IllegalArgumentException("LLM_INVALID_CONTENT_PART");
+                default -> throw new LlmRequestRejectedException("LLM_INVALID_CONTENT_PART");
             }
             parts.add(item);
         }
@@ -83,7 +83,7 @@ final class GenerationContent {
 
     static void format(JsonObject container, LLMResponseFormat format, ApiStyle style) {
         if (format == null) return;
-        var schema = format.schemaJson() == null ? null : JsonParser.parseString(format.schemaJson()).getAsJsonObject();
+        var schema = format.schemaJson() == null ? null : GenerationProtocol.requestObject(format.schemaJson(), "LLM_INVALID_RESPONSE_FORMAT");
         if (style == ApiStyle.GEMINI) {
             container.addProperty("responseMimeType", "application/json");
             if (schema != null) container.add("responseJsonSchema", schema);

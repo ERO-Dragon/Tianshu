@@ -3,7 +3,6 @@ package com.rheinmetal.tianshu.weaving.service;
 import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat.ApiStyle;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
 import com.rheinmetal.tianshu.weaving.settings.LlmReasoningProfile;
 import static com.rheinmetal.tianshu.weaving.service.GenerationProtocol.*;
@@ -31,8 +30,8 @@ final class ResponsesGeneration implements GenerationProtocol {
             }
             if (message.continuation() != null) {
                 for (String encoded : message.continuation().reasoningItems()) {
-                    var item = JsonParser.parseString(encoded).getAsJsonObject();
-                    if (!"reasoning".equals(string(item, "type"))) throw new IllegalArgumentException("LLM_INVALID_CONTINUATION");
+                    var item = requestObject(encoded, "LLM_INVALID_CONTINUATION");
+                    if (!"reasoning".equals(string(item, "type"))) throw new LlmRequestRejectedException("LLM_INVALID_CONTINUATION");
                     input.add(item);
                 }
             }
@@ -72,13 +71,35 @@ final class ResponsesGeneration implements GenerationProtocol {
         return root;
     }
 
+    @Override
+    public JsonObject failure(JsonObject frame) {
+        var error = GenerationProtocol.super.failure(frame);
+        if (error != null) return error;
+        return switch (string(frame, "type")) {
+            case "error" -> frame;
+            case "response.failed" -> {
+                var response = responseOf(frame);
+                var cause = GenerationProtocol.super.failure(response);
+                yield cause != null ? cause : object("code", "response.failed");
+            }
+            default -> null;
+        };
+    }
+
+    private static JsonObject responseOf(JsonObject frame) {
+        var response = frame.get("response");
+        if (response == null || !response.isJsonObject()) {
+            throw new IllegalStateException("REMOTE_LLM_INVALID_RESPONSE response");
+        }
+        return response.getAsJsonObject();
+    }
+
     public void decode(JsonObject frame, boolean streaming, Reply reply) {
         if (streaming) {
             switch (string(frame, "type")) {
                 case "response.output_text.delta", "response.refusal.delta" -> reply.append(string(frame, "delta"), false);
                 case "response.reasoning_summary_text.delta" -> reply.append(string(frame, "delta"), true);
-                case "response.completed", "response.incomplete" -> complete(frame.getAsJsonObject("response"), reply);
-                case "response.failed", "error" -> throw new IllegalStateException("REMOTE_LLM_RESPONSE_FAILED");
+                case "response.completed", "response.incomplete" -> complete(responseOf(frame), reply);
                 default -> { }
             }
         } else {
@@ -101,7 +122,9 @@ final class ResponsesGeneration implements GenerationProtocol {
         }
         var text = new StringBuilder();
         var thinking = new StringBuilder();
-        for (var element : response.getAsJsonArray("output")) {
+        var output = response.get("output");
+        if (output == null || !output.isJsonArray()) throw new IllegalStateException("REMOTE_LLM_INVALID_RESPONSE output");
+        for (var element : output.getAsJsonArray()) {
             var item = element.getAsJsonObject();
             switch (string(item, "type")) {
                 case "reasoning" -> {

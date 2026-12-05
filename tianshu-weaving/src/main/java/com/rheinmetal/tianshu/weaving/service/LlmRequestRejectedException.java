@@ -14,6 +14,10 @@ public final class LlmRequestRejectedException extends IllegalArgumentException 
 
     private final String code;
 
+    public LlmRequestRejectedException(String code) {
+        this(code, code);
+    }
+
     public LlmRequestRejectedException(String code, String message) {
         super(message);
         this.code = code == null || code.isBlank() ? DEFAULT_CODE : code.trim();
