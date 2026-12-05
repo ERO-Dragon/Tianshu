@@ -14,6 +14,8 @@ import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptStreamChunkPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMRuntimeSnapshotPayload;
+import com.rheinmetal.tianshu.weaving.contract.LLMSessionPayload;
+import com.rheinmetal.tianshu.weaving.contract.LLMSessionResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolSpecPayload;
 import com.rheinmetal.tianshu.weaving.model.LlmModelInfo;
 import com.rheinmetal.tianshu.weaving.protocol.LlmCapabilities;
@@ -44,8 +46,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * Weaving's rows of the in-game acceptance plan, driven only through the public protocol and the
  * service table.
  *
- * <p>A request is an envelope on {@code LLM.REQUEST}, {@code LLM.CACHE_MANAGE} or
- * {@code LLM.PRIMITIVE_QUERY}; an answer is a response envelope. Services are fetched from the host's
+ * <p>Requests and responses travel through the registered weaving capabilities. Services are fetched from the host's
  * registry by their public types. Branches that cannot be produced from inside a running client
  * (rejected credential, silent endpoint, process restart, frame latency) report SKIP with the reason
  * and name the deterministic fixture that covers them.</p>
@@ -86,6 +87,11 @@ public final class WeavingAcceptanceCases {
         cases.add(c("W-ENV-01", WeavingAcceptanceCases::environmentDeliveries));
         cases.add(c("W-ENV-02", WeavingAcceptanceCases::responseContract));
         cases.add(c("W-ENV-03", WeavingAcceptanceCases::statusNotices));
+        cases.add(c("W-SES-01", WeavingAcceptanceCases::managedConversation));
+        cases.add(c("W-SES-02", WeavingAcceptanceCases::toolContinuation));
+        cases.add(c("W-SES-03", WeavingAcceptanceCases::restartSession));
+        cases.add(c("W-SES-04", WeavingAcceptanceCases::rejectMixedModes));
+        cases.add(c("W-SES-05", WeavingAcceptanceCases::archiveGrowth));
         cases.add(c("W-REQ-01", WeavingAcceptanceCases::blockingSuccess));
         cases.add(c("W-REQ-02", WeavingAcceptanceCases::streamingSuccess));
         cases.add(c("W-REQ-03", WeavingAcceptanceCases::thinkingSeparate));
@@ -155,7 +161,7 @@ public final class WeavingAcceptanceCases {
                 return skip(id, "weaving is not installed on this side, so the probe has nothing to drive");
             }
             if (!boundProbe.capabilitiesInstalled()) {
-                return skip(id, "module.llm is installed but its capabilities are not declared yet");
+                return fail(id, "module.llm is bound but its public capability set is incomplete or ambiguous");
             }
             return body.run(boundProbe);
         });
@@ -198,7 +204,7 @@ public final class WeavingAcceptanceCases {
 
     private static LLMPromptResultPayload promptResult(LabWeavingProbe p, LLMPromptRequestPayload payload)
             throws InterruptedException {
-        return p.prompt(payload, PROMPT_TIMEOUT).first(LLMPromptResultPayload.class);
+        return p.advancedPrompt(payload, PROMPT_TIMEOUT).first(LLMPromptResultPayload.class);
     }
 
     private static LLMCacheManageResultPayload cache(LabWeavingProbe p, LLMCacheManagePayload payload)
@@ -377,9 +383,14 @@ public final class WeavingAcceptanceCases {
 
     private static Map<String, String> titles() {
         Map<String, String> titles = new LinkedHashMap<>();
-        titles.put("W-ENV-01", "the three capabilities accept REQUEST and COMMAND, and the centre rejects a bad payload");
+        titles.put("W-ENV-01", "the capabilities accept their declared packet types, and the centre rejects a bad payload");
         titles.put("W-ENV-02", "each capability answers with its own response type, correlated to the request");
         titles.put("W-ENV-03", "weaving publishes its lifecycle notices on MODULE.STATUS");
+        titles.put("W-SES-01", "managed conversation resumes with committed history and prompt usage");
+        titles.put("W-SES-02", "both request modes can continue a tool call");
+        titles.put("W-SES-03", "a second process can resume a saved session");
+        titles.put("W-SES-04", "each generation capability validates its own input");
+        titles.put("W-SES-05", "a committed turn appends to the journal and appears in usage");
         titles.put("W-REQ-01", "a blocking prompt completes with the same requestId, text and readable usage");
         titles.put("W-REQ-02", "a streaming prompt returns index-ordered chunks, a terminal frame and a terminal result");
         titles.put("W-REQ-03", "thinking content travels on its own channel and never enters the visible text");
@@ -423,7 +434,7 @@ public final class WeavingAcceptanceCases {
         titles.put("W-SVC-06", "download state is idle and stop() is safe when nothing is downloading");
         titles.put("W-SVC-07", "LLMService chats and streams through the registry instance");
         titles.put("W-SVC-08", "LLMService answers the primitive responses the protocol answers");
-        titles.put("W-LIFE-01", "three capabilities and three services are present, and the runtime service withdraws on stop");
+        titles.put("W-LIFE-01", "the weaving capabilities and services are present, and the runtime service withdraws on stop");
         titles.put("W-LIFE-02", "repeated stop and start keeps the lane answering");
         titles.put("W-LIFE-03", "a stopped endpoint fails the request and a restored one succeeds again");
         titles.put("W-LIFE-04", "no credential appears in status, snapshot or service text");
@@ -436,6 +447,191 @@ public final class WeavingAcceptanceCases {
 
     // ---------------------------------------------------------------- W-ENV
 
+    private static AcceptanceOutcome managedConversation(LabWeavingProbe p) throws Exception {
+        String id = "W-SES-01";
+        if (!cloudReady(p)) {
+            return skip(id, NOT_READY);
+        }
+        String session = p.session(new LLMSessionPayload(LLMSessionPayload.Action.CREATE, null, null),
+                CALL_TIMEOUT).sessionId();
+        try {
+            var first = prompt(newUid("session.first"), "ping", false, 512, true, null, null).inSession(session);
+            var reply = p.sessionPrompt(first, PROMPT_TIMEOUT).first(LLMPromptResultPayload.class);
+            if (reply == null || !reply.isCompleted()) {
+                return fail(id, "First turn failed: " + (reply == null ? "timeout" : reply.errorCode()));
+            }
+            p.session(new LLMSessionPayload(LLMSessionPayload.Action.CLOSE, session, null), CALL_TIMEOUT);
+            var saved = p.session(new LLMSessionPayload(LLMSessionPayload.Action.READ, session, null), CALL_TIMEOUT);
+            var peerRead = p.sessionAs(OTHER_SESSION_OWNER, new LLMSessionPayload(LLMSessionPayload.Action.READ, session, null), CALL_TIMEOUT);
+            if (!"LLM_SESSION_NOT_FOUND".equals(peerRead.errorCode())) return fail(id, "Peer could read the session");
+            var restored = p.session(new LLMSessionPayload(LLMSessionPayload.Action.RESUME, session, null), CALL_TIMEOUT);
+            if (!saved.messages().equals(List.of(first.messages().get(0), reply.assistantMessage()))
+                    || !restored.messages().equals(saved.messages())) {
+                return fail(id, "Closed or resumed history differs from the first turn");
+            }
+            var second = simplePrompt(newUid("session.second"), true).inSession(session);
+            var call = p.sessionPrompt(second, PROMPT_TIMEOUT);
+            var result = call.first(LLMPromptResultPayload.class);
+            if (result == null || !result.isCompleted() || call.terminalChunk() == null || !call.allAnswerTheRequest()) {
+                return fail(id, "Resumed turn did not finish its stream");
+            }
+            var status = p.session(new LLMSessionPayload(LLMSessionPayload.Action.STATUS, session, null), CALL_TIMEOUT);
+            var usage = status.contextUsage();
+            if (usage == null || usage.messageCount() != 4 || usage.estimatedPromptTokens() <= 0) {
+                return fail(id, "Missing context usage after two turns");
+            }
+            var measured = usage.lastRequest();
+            if (result.usage().promptTokensReported() != (measured != null)
+                    || (measured != null && measured.promptTokens() != result.usage().promptTokens())) {
+                return fail(id, "Session measurement differs from provider usage");
+            }
+            return pass(id, "Two turns, restored history, stream completion and session usage verified");
+        } finally {
+            session(p, LLMSessionPayload.Action.DELETE, session);
+        }
+    }
+
+    private static final String OTHER_SESSION_OWNER = "module.lab.peer";
+
+    private static LLMSessionResultPayload session(LabWeavingProbe p, LLMSessionPayload.Action action, String id)
+            throws InterruptedException {
+        return p.session(new LLMSessionPayload(action, id, null), CALL_TIMEOUT);
+    }
+
+    private static AcceptanceOutcome rejectMixedModes(LabWeavingProbe p) throws Exception {
+        String id = "W-SES-04";
+        if (!cloudReady(p)) return skip(id, NOT_READY);
+        var base = simplePrompt(id, false);
+        var tools = List.of(LLMToolSpecPayload.noArguments("lab_probe_tool", ""));
+        var badTools = new LLMPromptRequestPayload(id, base.messages(), tools, null, false, false, 8, null, null, id);
+        var noId = p.sessionPrompt(base, CALL_TIMEOUT).first(LLMPromptResultPayload.class);
+        var redefine = p.sessionPrompt(badTools, CALL_TIMEOUT).first(LLMPromptResultPayload.class);
+        var mixed = p.advancedPrompt(base.inSession(id), CALL_TIMEOUT).first(LLMPromptResultPayload.class);
+        return noId != null && redefine != null && mixed != null && "LLM_SESSION_ID_REQUIRED".equals(noId.errorCode())
+                && "LLM_SESSION_TOOLS_ON_CREATE".equals(redefine.errorCode()) && "LLM_ADVANCED_SESSION_ID".equals(mixed.errorCode())
+                ? pass(id, "All three malformed requests received the expected terminal errors")
+                : fail(id, "Wrong or missing terminal error");
+    }
+
+    private static AcceptanceOutcome archiveGrowth(LabWeavingProbe p) throws Exception {
+        String id = "W-SES-05";
+        if (!cloudReady(p)) return skip(id, NOT_READY);
+        var tools = List.of(LLMToolSpecPayload.noArguments("lab_probe_tool", ""));
+        String key = p.session(new LLMSessionPayload(LLMSessionPayload.Action.CREATE, null, null, tools), CALL_TIMEOUT).sessionId();
+        try {
+            var item = session(p, LLMSessionPayload.Action.LIST, null).sessions().stream()
+                    .filter(e -> key.equals(e.sessionId())).findFirst().orElseThrow();
+            var peerList = p.sessionAs(OTHER_SESSION_OWNER, new LLMSessionPayload(LLMSessionPayload.Action.LIST, null, null), CALL_TIMEOUT);
+            var peerDelete = p.sessionAs(OTHER_SESSION_OWNER, new LLMSessionPayload(LLMSessionPayload.Action.DELETE, key, null), CALL_TIMEOUT);
+            if (peerList.errorCode() != null || peerList.sessions().stream().anyMatch(e -> key.equals(e.sessionId()))
+                    || !"LLM_SESSION_NOT_FOUND".equals(peerDelete.errorCode())) {
+                return fail(id, "Archive isolation failed");
+            }
+            var base = p.archiveFolder().resolve(item.creationDate() + "_" + key + ".json");
+            var journal = base.resolveSibling(item.creationDate() + "_" + key + ".jsonl");
+            var initial = java.nio.file.Files.readString(base);
+            var request = prompt(id, "ping", false, 64, false, null, null).inSession(key);
+            var first = p.sessionPrompt(request, PROMPT_TIMEOUT).first(LLMPromptResultPayload.class);
+            if (first == null || !first.isCompleted()) return fail(id, "First turn failed");
+            var prefix = java.nio.file.Files.readAllLines(journal);
+            var next = prompt(newUid(id), "continue", false, 64, false, null, null).inSession(key);
+            var second = p.sessionPrompt(next, PROMPT_TIMEOUT).first(LLMPromptResultPayload.class);
+            if (second == null || !second.isCompleted()) return fail(id, "Second turn failed");
+            session(p, LLMSessionPayload.Action.CLOSE, key);
+            var status = session(p, LLMSessionPayload.Action.STATUS, key);
+            var lines = java.nio.file.Files.readAllLines(journal);
+            var usage = status.contextUsage();
+            return status.messages().isEmpty() && usage != null && usage.messageCount() == 4
+                    && (usage.contextWindowTokens() > 0
+                        ? java.util.Objects.equals(usage.remainingPromptTokens(), Math.max(0, usage.promptBudgetTokens() - usage.estimatedPromptTokens()))
+                        : usage.remainingPromptTokens() == null)
+                    && prefix.size() == 1 && lines.size() == 2 && lines.get(0).equals(prefix.get(0))
+                    && java.nio.file.Files.readString(base).equals(initial)
+                    ? pass(id, "The initial snapshot and first journal record survived the second append")
+                    : fail(id, "Archive or status differs from the committed turns");
+        } finally {
+            session(p, LLMSessionPayload.Action.DELETE, key);
+        }
+    }
+
+    private static AcceptanceOutcome restartSession(LabWeavingProbe p) throws Exception {
+        String id = "W-SES-03";
+        String phase = System.getProperty("tianshu.lab.acceptance.phase", "");
+        if (!"write".equals(phase) && !"check".equals(phase)) return skip(id, "Requires write and check in separate launches");
+        if (!cloudReady(p)) return skip(id, NOT_READY);
+        var marker = java.nio.file.Path.of("tianshu-lab", "weaving-session-restart.txt");
+        if ("write".equals(phase)) {
+            if (java.nio.file.Files.exists(marker)) {
+                return fail(id, "A write phase is already pending; run the check phase first");
+            }
+            var tools = List.of(LLMToolSpecPayload.noArguments("lab_probe_tool", ""));
+            String key = p.session(new LLMSessionPayload(LLMSessionPayload.Action.CREATE, null, id, tools), CALL_TIMEOUT).sessionId();
+            var request = prompt(id, "ping", false, 64, false, null, null).inSession(key);
+            var first = p.sessionPrompt(request, PROMPT_TIMEOUT).first(LLMPromptResultPayload.class);
+            if (first == null || !first.isCompleted()) {
+                session(p, LLMSessionPayload.Action.DELETE, key);
+                return fail(id, "Initial turn failed");
+            }
+            java.nio.file.Files.createDirectories(marker.getParent());
+            java.nio.file.Files.writeString(marker, key + "\n" + ProcessHandle.current().pid());
+            return pass(id, "Write phase completed; check phase requires a new game process");
+        }
+        var saved = java.nio.file.Files.readAllLines(marker);
+        if (saved.size() != 2 || Long.toString(ProcessHandle.current().pid()).equals(saved.get(1))) {
+            return fail(id, "Check phase requires a new process and the write-phase record");
+        }
+        String key = saved.get(0);
+        var read = session(p, LLMSessionPayload.Action.READ, key);
+        var peer = p.sessionAs(OTHER_SESSION_OWNER, new LLMSessionPayload(LLMSessionPayload.Action.RESUME, key, null), CALL_TIMEOUT);
+        if (!"LLM_SESSION_NOT_FOUND".equals(peer.errorCode())) return fail(id, "Peer could resume the session");
+        var restored = session(p, LLMSessionPayload.Action.RESUME, key);
+        if (!restored.messages().equals(read.messages()) || restored.messages().size() != 3 || !id.equals(restored.messages().get(0).content())) return fail(id, "History mismatch");
+        var reply = p.sessionPrompt(prompt(id, "continue", false, 64, false, null, null).inSession(key), PROMPT_TIMEOUT)
+                .first(LLMPromptResultPayload.class);
+        if (reply == null || !reply.isCompleted()) return fail(id, "Resumed turn failed");
+        session(p, LLMSessionPayload.Action.DELETE, key);
+        java.nio.file.Files.delete(marker);
+        return pass(id, "A different game process restored and continued the write-phase session");
+    }
+
+    private static AcceptanceOutcome toolContinuation(LabWeavingProbe p) throws Exception {
+        String id = "W-SES-02";
+        if (!cloudReady(p)) return skip(id, NOT_READY);
+        var tools = List.of(LLMToolSpecPayload.noArguments("lab_probe_tool", ""));
+        for (boolean managed : List.of(true, false)) {
+            String key = managed ? p.session(new LLMSessionPayload(LLMSessionPayload.Action.CREATE, null, null, tools), CALL_TIMEOUT).sessionId() : null;
+            try {
+                var user = LLMPromptRequestPayload.MessageItemPayload.user("lab_probe_tool");
+                var request = new LLMPromptRequestPayload(id, List.of(user), managed ? List.of() : tools,
+                        "required", true, !managed, 256, null, null, key);
+                var call = managed ? p.sessionPrompt(request, PROMPT_TIMEOUT) : p.advancedPrompt(request, PROMPT_TIMEOUT);
+                var first = call.first(LLMPromptResultPayload.class);
+                if (first == null || !first.isCompleted()) return fail(id, "Tool request failed");
+                if (first.toolCalls().isEmpty()) return skip(id, "Endpoint produced no tool call; use a controlled tool-capable endpoint");
+                if (managed && (!first.thinkingContent().isEmpty() || call.orderedChunks().stream().anyMatch(c -> !c.thinkingContent().isEmpty()))) {
+                    return fail(id, "Unexpected thinking content");
+                }
+                var history = new ArrayList<LLMPromptRequestPayload.MessageItemPayload>();
+                if (!managed) {
+                    history.add(user);
+                    history.add(first.assistantMessage());
+                }
+                for (var tool : first.toolCalls()) {
+                    if (!"lab_probe_tool".equals(tool.name()) || tool.id().isBlank()) return fail(id, "Invalid tool call");
+                    history.add(LLMPromptRequestPayload.MessageItemPayload.toolResult(tool.id(), "ok"));
+                }
+                var next = new LLMPromptRequestPayload(newUid(id), history, managed ? List.of() : tools,
+                        "none", false, true, 256, null, null, key);
+                var done = (managed ? p.sessionPrompt(next, PROMPT_TIMEOUT) : p.advancedPrompt(next, PROMPT_TIMEOUT))
+                        .first(LLMPromptResultPayload.class);
+                if (done == null || !done.isCompleted() || !done.toolCalls().isEmpty()) return fail(id, "Tool continuation failed");
+            } finally {
+                if (managed) session(p, LLMSessionPayload.Action.DELETE, key);
+            }
+        }
+        return pass(id, "Both modes completed the tool continuation");
+    }
+
     private static AcceptanceOutcome environmentDeliveries(LabWeavingProbe p) throws Exception {
         String id = "W-ENV-01";
         String uid = newUid("env");
@@ -443,6 +639,8 @@ public final class WeavingAcceptanceCases {
         int delivered = 0;
         for (boolean command : new boolean[]{false, true}) {
             delivered += deliver(p, LlmCapabilities.LLM_REQUEST, "LLM_PROMPT_REQUEST",
+                    LLMPromptRequestPayload.EMPTY, "LLM_PROMPT_RESULT", LLMPromptResultPayload.class, command, notes);
+            delivered += deliver(p, LlmCapabilities.LLM_REQUEST_ADVANCED, "LLM_PROMPT_REQUEST",
                     prompt("lab.env." + System.nanoTime(), "ping", false, 8, false, null, null),
                     "LLM_PROMPT_RESULT", LLMPromptResultPayload.class, command, notes);
             delivered += deliver(p, LlmCapabilities.LLM_CACHE_MANAGE, "LLM_CACHE_MANAGE",
@@ -452,6 +650,9 @@ public final class WeavingAcceptanceCases {
                     LLMPrimitiveQueryPayload.tokenCount("lab.env.tokens." + System.nanoTime(), "hello", List.of()),
                     "LLM_PRIMITIVE_RESULT", LLMPrimitiveResultPayload.class, command, notes);
         }
+        delivered += deliver(p, LlmCapabilities.LLM_SESSION, "LLM_SESSION",
+                new LLMSessionPayload(LLMSessionPayload.Action.READ, null, null),
+                "LLM_SESSION_RESULT", LLMSessionResultPayload.class, false, notes);
         LabWeavingProbe.Pending wrong = p.prepare(LlmCapabilities.LLM_REQUEST, "LLM_CACHE_MANAGE",
                 LLMCacheManagePayload.queryUid(uid));
         wrong.expect("LLM_CACHE_MANAGE_RESULT", LLMCacheManageResultPayload.class);
@@ -462,18 +663,19 @@ public final class WeavingAcceptanceCases {
         } finally {
             wrong.close();
         }
+        boolean readyForRecovery = cloudReady(p);
         LLMPromptResultPayload recovered = null;
-        if (cloudReady(p)) {
+        if (readyForRecovery) {
             recovered = promptResult(p, prompt("lab.env.recover." + System.nanoTime(),
                     "回答一个字：好", false, 8, false, null, null));
         }
-        boolean recoveredOk = recovered == null || "COMPLETED".equals(recovered.status());
-        if (delivered == 6 && rejected && recoveredOk) {
-            return pass(id, "6/6 deliveries answered from module.llm with matching parent ids; a mismatched "
+        boolean recoveredOk = !readyForRecovery || recovered != null && recovered.isCompleted();
+        if (delivered == 9 && rejected && recoveredOk) {
+            return pass(id, "9/9 deliveries answered from module.llm with matching parent ids; a mismatched "
                     + "payload type was refused by the centre and the lane recovered"
                     + (recovered == null ? " (recovery skipped: lane not ready)" : ""));
         }
-        return fail(id, "delivered=" + delivered + "/6 rejectedBadPayload=" + rejected
+        return fail(id, "delivered=" + delivered + "/9 rejectedBadPayload=" + rejected
                 + " recoveryOk=" + recoveredOk + " notes=" + notes);
     }
 
@@ -507,8 +709,8 @@ public final class WeavingAcceptanceCases {
                 false, 16, false, null, null);
         LLMPromptRequestPayload streaming = prompt("lab.env02.b." + System.nanoTime(), "数到三",
                 true, 32, false, null, null);
-        LabWeavingProbe.Pending a = p.promptAsync(blocking);
-        LabWeavingProbe.Pending b = p.promptAsync(streaming);
+        LabWeavingProbe.Pending a = p.advancedPromptAsync(blocking);
+        LabWeavingProbe.Pending b = p.advancedPromptAsync(streaming);
         try {
             boolean aDone = a.awaitPayload(LLMPromptResultPayload.class, PROMPT_TIMEOUT);
             boolean bDone = b.awaitPayload(LLMPromptResultPayload.class, PROMPT_TIMEOUT);
@@ -587,7 +789,7 @@ public final class WeavingAcceptanceCases {
             return skip(id, NOT_READY);
         }
         String requestId = "lab.req01." + System.nanoTime();
-        LabWeavingProbe.Call call = p.prompt(simplePrompt(requestId, false), PROMPT_TIMEOUT);
+        LabWeavingProbe.Call call = p.advancedPrompt(simplePrompt(requestId, false), PROMPT_TIMEOUT);
         LLMPromptResultPayload result = call.first(LLMPromptResultPayload.class);
         if (result == null) {
             return fail(id, "no LLM_PROMPT_RESULT arrived; terminal was " + call.terminalType());
@@ -611,7 +813,7 @@ public final class WeavingAcceptanceCases {
             return skip(id, NOT_READY);
         }
         String requestId = "lab.req02." + System.nanoTime();
-        LabWeavingProbe.Call call = p.prompt(simplePrompt(requestId, true), PROMPT_TIMEOUT);
+        LabWeavingProbe.Call call = p.advancedPrompt(simplePrompt(requestId, true), PROMPT_TIMEOUT);
         LLMPromptResultPayload result = call.first(LLMPromptResultPayload.class);
         List<LLMPromptStreamChunkPayload> chunks = call.orderedChunks();
         LLMPromptStreamChunkPayload end = call.terminalChunk();
@@ -761,7 +963,7 @@ public final class WeavingAcceptanceCases {
                 128,
                 null,
                 LLMPromptRequestPayload.SamplingPayload.empty());
-        LabWeavingProbe.Call call = p.prompt(payload, PROMPT_TIMEOUT);
+        LabWeavingProbe.Call call = p.advancedPrompt(payload, PROMPT_TIMEOUT);
         LLMPromptResultPayload result = call.first(LLMPromptResultPayload.class);
         if (result == null) {
             return fail(id, "no result; terminal " + call.terminalType());
@@ -779,7 +981,7 @@ public final class WeavingAcceptanceCases {
         if (!awaitCloud(p, 120_000L)) {
             return skip(id, NOT_READY);
         }
-        LabWeavingProbe.Call call = p.prompt(prompt("lab.req09." + System.nanoTime(),
+        LabWeavingProbe.Call call = p.advancedPrompt(prompt("lab.req09." + System.nanoTime(),
                 "回答一个字：好", false, 64, false, null, null), PROMPT_TIMEOUT);
         LLMPromptResultPayload result = call.first(LLMPromptResultPayload.class);
         if (result == null) {
@@ -809,7 +1011,7 @@ public final class WeavingAcceptanceCases {
         if (!cloudReady(p)) {
             return skip(id, NOT_READY);
         }
-        LabWeavingProbe.Pending pending = p.promptAsync(prompt("lab.req10." + System.nanoTime(),
+        LabWeavingProbe.Pending pending = p.advancedPromptAsync(prompt("lab.req10." + System.nanoTime(),
                 "请写一篇 500 字的中文文章，主题是春天。", false, 400, false, null, null));
         try {
             pending.await(envelope -> true, 2_000L);
@@ -835,7 +1037,7 @@ public final class WeavingAcceptanceCases {
         if (!cloudReady(p)) {
             return skip(id, NOT_READY);
         }
-        LabWeavingProbe.Pending pending = p.promptAsync(prompt("lab.req11." + System.nanoTime(),
+        LabWeavingProbe.Pending pending = p.advancedPromptAsync(prompt("lab.req11." + System.nanoTime(),
                 "请写一篇 500 字的中文文章，主题是秋天。", true, 400, false, null, null));
         try {
             pending.await(envelope -> envelope.payload() instanceof LLMPromptStreamChunkPayload chunk
@@ -872,7 +1074,7 @@ public final class WeavingAcceptanceCases {
             return skip(id, NOT_READY);
         }
         // The module's own deadline is the thing under test; give the wait more than that.
-        LabWeavingProbe.Call silent = p.prompt(prompt("lab.req12.a." + System.nanoTime(),
+        LabWeavingProbe.Call silent = p.advancedPrompt(prompt("lab.req12.a." + System.nanoTime(),
                 "回答：好", true, 32, false, null, null), 240_000L);
         LLMPromptResultPayload first = silent.first(LLMPromptResultPayload.class);
         if (first == null) {
@@ -897,10 +1099,10 @@ public final class WeavingAcceptanceCases {
             return skip(id, NOT_READY);
         }
         String base = "lab.req13." + System.nanoTime();
-        LabWeavingProbe.Pending first = p.promptAsync(prompt(base + ".a", "回答：甲", false, 256, false, null, null));
-        LabWeavingProbe.Pending second = p.promptAsync(prompt(base + ".b", "回答：乙", true, 256, false, null, null));
-        LabWeavingProbe.Pending third = p.promptAsync(prompt(base + ".c", "回答：丙", false, 256, false, null, null));
-        LabWeavingProbe.Pending fourth = p.promptAsync(prompt(base + ".d", "回答：丁", true, 256, false, null, null));
+        LabWeavingProbe.Pending first = p.advancedPromptAsync(prompt(base + ".a", "回答：甲", false, 256, false, null, null));
+        LabWeavingProbe.Pending second = p.advancedPromptAsync(prompt(base + ".b", "回答：乙", true, 256, false, null, null));
+        LabWeavingProbe.Pending third = p.advancedPromptAsync(prompt(base + ".c", "回答：丙", false, 256, false, null, null));
+        LabWeavingProbe.Pending fourth = p.advancedPromptAsync(prompt(base + ".d", "回答：丁", true, 256, false, null, null));
         try {
             List<LabWeavingProbe.Pending> all = List.of(first, second, third, fourth);
             List<String> problems = new ArrayList<>();
@@ -1504,22 +1706,24 @@ public final class WeavingAcceptanceCases {
                 && snapshot.reasoningLevels().size() <= snapshot.reasoningTierCount()
                 && (snapshot.embeddingDimension() == -1 || snapshot.embeddingDimension() > 0);
         Optional<LlmModuleService> service = p.moduleService();
-        boolean stoppedReportsNotReady = true;
+        boolean lifecycleVerified = true;
         if (service.isPresent()) {
             service.get().unload();
-            p.awaitModuleState(LlmRuntimeState.STOPPED, 20_000L);
-            stoppedReportsNotReady = !runtimeStatus(p).ready();
-            service.get().load();
-            p.awaitModuleState(LlmRuntimeState.RUNNING, 60_000L);
+            try {
+                lifecycleVerified = p.awaitModuleState(LlmRuntimeState.STOPPED, 20_000L) && !runtimeStatus(p).ready();
+            } finally {
+                service.get().load();
+                lifecycleVerified &= p.awaitModuleState(LlmRuntimeState.RUNNING, 60_000L);
+            }
         }
-        if (!sane) {
+        if (!sane || !lifecycleVerified || (snapshot.ready() && (snapshot.modelId().isBlank() || snapshot.providerId().isBlank()))) {
             return fail(id, "snapshot fields are inconsistent: " + snapshot);
         }
         return pass(id, "ready=" + snapshot.ready() + " embedding=" + snapshot.embeddingAvailable()
                 + "/" + snapshot.embeddingDimension() + " context=" + snapshot.contextSize()
                 + " budget=" + snapshot.contextTokenBudget() + " tiers=" + snapshot.reasoningTierCount()
                 + " levels=" + snapshot.reasoningLevels().size()
-                + "; after unload ready=false=" + stoppedReportsNotReady);
+                + "; model=" + snapshot.modelId() + " provider=" + snapshot.providerId());
     }
 
     private static AcceptanceOutcome unknownQueryType(LabWeavingProbe p) throws Exception {
@@ -1590,12 +1794,14 @@ public final class WeavingAcceptanceCases {
         boolean tokensMoved = afterModule.outputTokens() > beforeModule.outputTokens()
                 || afterModule.inputTokens() > beforeModule.inputTokens();
         boolean pricingVisible = service.usagePricing() != null;
-        return counted && tokensMoved && pricingVisible
+        var reported = primitive(p, LLMPrimitiveQueryPayload.usage(newUid(id)));
+        boolean protocolMatches = reported != null && afterModule.equals(reported.usage());
+        return counted && tokensMoved && pricingVisible && protocolMatches
                 ? pass(id, "requests " + beforeModule.requests() + " -> " + afterModule.requests()
                 + ", input " + beforeModule.inputTokens() + " -> " + afterModule.inputTokens()
                 + ", output " + beforeModule.outputTokens() + " -> " + afterModule.outputTokens())
                 : fail(id, "counted=" + counted + " tokensMoved=" + tokensMoved
-                + " pricing=" + pricingVisible);
+                + " pricing=" + pricingVisible + " protocolMatches=" + protocolMatches);
     }
 
     private static AcceptanceOutcome account(LabWeavingProbe p) {
@@ -1753,7 +1959,7 @@ public final class WeavingAcceptanceCases {
         LLMPromptRequestPayload empty = new LLMPromptRequestPayload(
                 "lab.req08." + System.nanoTime(), List.of(), List.of(), null, false, false, 0, null,
                 LLMPromptRequestPayload.SamplingPayload.empty());
-        LabWeavingProbe.Call call = p.prompt(empty, CALL_TIMEOUT);
+        LabWeavingProbe.Call call = p.advancedPrompt(empty, CALL_TIMEOUT);
         LLMPromptResultPayload refused = call.first(LLMPromptResultPayload.class);
         boolean emptyRefused = refused != null && "FAILED".equals(refused.status())
                 && "LLM_EMPTY_MESSAGES".equals(refused.errorCode());
@@ -1783,8 +1989,7 @@ public final class WeavingAcceptanceCases {
     private static AcceptanceOutcome installationAndDiscovery(LabWeavingProbe p) throws Exception {
         String id = "W-LIFE-01";
         int capabilities = 0;
-        for (String capability : List.of(LlmCapabilities.LLM_REQUEST, LlmCapabilities.LLM_CACHE_MANAGE,
-                LlmCapabilities.LLM_PRIMITIVE_QUERY)) {
+        for (String capability : LabWeavingProbe.CAPABILITIES) {
             if (p.providerCount(capability) == 1) {
                 capabilities++;
             }
@@ -1800,8 +2005,8 @@ public final class WeavingAcceptanceCases {
             p.awaitModuleState(LlmRuntimeState.RUNNING, 60_000L);
         }
         boolean restored = p.llmService().isPresent();
-        if (capabilities == 3 && managers && runtimeWithdrawn) {
-            return pass(id, "3/3 capabilities declared, LlmModuleService and LlmModelService present, LLMService "
+        if (capabilities == LabWeavingProbe.CAPABILITIES.size() && managers && runtimeWithdrawn && restored) {
+            return pass(id, "All capabilities declared, LlmModuleService and LlmModelService present, LLMService "
                     + "withdrawn on stop and restored on start=" + restored);
         }
         return fail(id, "capabilities=" + capabilities + " managers=" + managers
@@ -1904,7 +2109,7 @@ public final class WeavingAcceptanceCases {
         if (!cloudReady(p)) {
             return skip(id, NOT_READY);
         }
-        LabWeavingProbe.Pending stream = p.promptAsync(simplePrompt("lab.life06." + System.nanoTime(), true));
+        LabWeavingProbe.Pending stream = p.advancedPromptAsync(simplePrompt("lab.life06." + System.nanoTime(), true));
         List<Long> samples = new ArrayList<>();
         long deadline = System.currentTimeMillis() + 8_000L;
         try {

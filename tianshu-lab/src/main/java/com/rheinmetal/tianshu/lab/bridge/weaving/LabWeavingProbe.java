@@ -28,6 +28,8 @@ import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptStreamChunkPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMRuntimeSnapshotPayload;
+import com.rheinmetal.tianshu.weaving.contract.LLMSessionPayload;
+import com.rheinmetal.tianshu.weaving.contract.LLMSessionResultPayload;
 import com.rheinmetal.tianshu.weaving.protocol.LlmCapabilities;
 import com.rheinmetal.tianshu.weaving.runtime.LlmRuntimeSnapshot;
 import com.rheinmetal.tianshu.weaving.runtime.LlmRuntimeState;
@@ -72,19 +74,26 @@ public final class LabWeavingProbe {
 
     private final ModuleRuntimeAccess runtime;
     private final ModuleServiceRegistry services;
+    private final java.nio.file.Path moduleDirectory;
 
-    public LabWeavingProbe(ModuleRuntimeAccess runtime, ModuleServiceRegistry services) {
+    public LabWeavingProbe(ModuleRuntimeAccess runtime, ModuleServiceRegistry services, java.nio.file.Path moduleDirectory) {
+        this.moduleDirectory = moduleDirectory;
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.services = Objects.requireNonNull(services, "services");
     }
 
     // ---------------------------------------------------------------- availability
 
-    /** Whether all three capabilities are declared on this side; the module may still be starting. */
+    public static final List<String> CAPABILITIES = List.of(LlmCapabilities.LLM_SESSION, LlmCapabilities.LLM_REQUEST,
+            LlmCapabilities.LLM_REQUEST_ADVANCED, LlmCapabilities.LLM_CACHE_MANAGE, LlmCapabilities.LLM_PRIMITIVE_QUERY);
+
+    /** Whether all capabilities are declared on this side; the module may still be starting. */
     public boolean capabilitiesInstalled() {
-        return providerCount(LlmCapabilities.LLM_REQUEST) == 1
-                && providerCount(LlmCapabilities.LLM_CACHE_MANAGE) == 1
-                && providerCount(LlmCapabilities.LLM_PRIMITIVE_QUERY) == 1;
+        return CAPABILITIES.stream().allMatch(id -> providerCount(id) == 1);
+    }
+
+    public java.nio.file.Path archiveFolder() {
+        return moduleDirectory.resolve("llm").resolve("cache").resolve(PROBE_SOURCE);
     }
 
     public int providerCount(String capabilityId) {
@@ -121,12 +130,16 @@ public final class LabWeavingProbe {
 
     // ---------------------------------------------------------------- protocol calls
 
-    /**
-     * One prompt through {@code LLM.REQUEST}, waiting for the terminal result (and the terminal chunk
-     * when the request asked for a stream).
-     */
-    public Call prompt(LLMPromptRequestPayload payload, long timeoutMillis) throws InterruptedException {
-        Pending pending = promptAsync(payload);
+    public Call advancedPrompt(LLMPromptRequestPayload payload, long timeoutMillis) throws InterruptedException {
+        return awaitPrompt(LlmCapabilities.LLM_REQUEST_ADVANCED, payload, timeoutMillis);
+    }
+
+    public Call sessionPrompt(LLMPromptRequestPayload payload, long timeoutMillis) throws InterruptedException {
+        return awaitPrompt(LlmCapabilities.LLM_REQUEST, payload, timeoutMillis);
+    }
+
+    private Call awaitPrompt(String capability, LLMPromptRequestPayload payload, long timeoutMillis) throws InterruptedException {
+        Pending pending = promptAsync(capability, payload);
         try {
             pending.awaitPayload(LLMPromptResultPayload.class, timeoutMillis);
             if (payload.stream()) {
@@ -140,14 +153,40 @@ public final class LabWeavingProbe {
     }
 
     /** Starts a prompt without waiting, so a case can cancel it or run several at once. */
-    public Pending promptAsync(LLMPromptRequestPayload payload) {
-        Pending pending = prepare(LlmCapabilities.LLM_REQUEST, "LLM_PROMPT_REQUEST", payload);
+    public Pending advancedPromptAsync(LLMPromptRequestPayload payload) {
+        return promptAsync(LlmCapabilities.LLM_REQUEST_ADVANCED, payload);
+    }
+
+    private Pending promptAsync(String capability, LLMPromptRequestPayload payload) {
+        Pending pending = prepare(capability, "LLM_PROMPT_REQUEST", payload);
         pending.expect("LLM_PROMPT_RESULT", LLMPromptResultPayload.class);
         if (payload.stream()) {
             pending.expect("LLM_PROMPT_STREAM_CHUNK", LLMPromptStreamChunkPayload.class);
         }
         pending.submit();
         return pending;
+    }
+
+    public LLMSessionResultPayload session(LLMSessionPayload request, long timeoutMillis) throws InterruptedException {
+        var result = sessionAs(PROBE_SOURCE, request, timeoutMillis);
+        if (result.errorCode() != null) {
+            throw new IllegalStateException(request.action() + " " + result.errorCode());
+        }
+        return result;
+    }
+
+    public LLMSessionResultPayload sessionAs(String sourceId, LLMSessionPayload request, long timeoutMillis)
+            throws InterruptedException {
+        try (Pending pending = prepare(sourceId, LlmCapabilities.LLM_SESSION, "LLM_SESSION", request, false)) {
+            pending.expect("LLM_SESSION_RESULT", LLMSessionResultPayload.class);
+            pending.submit();
+            var call = settle(pending, LLMSessionResultPayload.class, timeoutMillis);
+            var result = call.first(LLMSessionResultPayload.class);
+            if (result == null || !call.allFromWeaving() || !call.allAnswerTheRequest()) {
+                throw new IllegalStateException("Missing session response for " + request.action());
+            }
+            return result;
+        }
     }
 
     /** One {@code LLM.CACHE_MANAGE} call. */
@@ -200,9 +239,13 @@ public final class LabWeavingProbe {
      * capabilities, and the acceptance plan needs each one delivered at least once.</p>
      */
     public Pending prepare(String capabilityId, String payloadTypeName, ITianshuPayload payload, boolean command) {
+        return prepare(PROBE_SOURCE, capabilityId, payloadTypeName, payload, command);
+    }
+
+    private Pending prepare(String sourceId, String capabilityId, String payloadTypeName, ITianshuPayload payload, boolean command) {
         TianshuEnvelope request = (command
-                ? EnvelopeBuilder.commandToCapability(PROBE_SOURCE, capabilityId, PayloadType.of(payloadTypeName), payload)
-                : EnvelopeBuilder.requestCapability(PROBE_SOURCE, capabilityId, PayloadType.of(payloadTypeName), payload))
+                ? EnvelopeBuilder.commandToCapability(sourceId, capabilityId, PayloadType.of(payloadTypeName), payload)
+                : EnvelopeBuilder.requestCapability(sourceId, capabilityId, PayloadType.of(payloadTypeName), payload))
                 .build();
         return new Pending(request);
     }

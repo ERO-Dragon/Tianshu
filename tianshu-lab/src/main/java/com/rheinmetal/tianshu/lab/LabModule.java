@@ -65,6 +65,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
     private final com.rheinmetal.tianshu.protocol.runtime.ModuleRuntimeAccess runtime;
     /** Read-only view of the game; the acceptance bench borrows it for the world-context cases. */
     private final ClientGameContextPort gameContext;
+    private final java.nio.file.Path moduleDirectory;
     private final ClientPresentationPort presentation;
     private final ClientScheduler scheduler;
     private final ClientTextProvider texts;
@@ -112,6 +113,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
 
     public LabModule(ModuleRuntimeAccess runtime, ClientPorts ports) {
         this.runtime = runtime;
+        this.moduleDirectory = ports == null ? null : ports.configStores().moduleDirectory();
         this.gameContext = ports == null ? null : ports.gameContext();
         this.adapter = new LabProtocolAdapter(Objects.requireNonNull(runtime, "runtime"));
         this.peerAdapter = new LabProtocolAdapter(MODULE_ID + ".peer", runtime);
@@ -188,7 +190,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
             boolean weavingInstalled = TianshuRuntimePorts.find(InstalledMods.class)
                     .orElseGet(InstalledMods::none).isLoaded("tianshu_weaving");
             com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(
-                    weavingInstalled ? new com.rheinmetal.tianshu.lab.bridge.weaving.LabWeavingProbe(runtime, services) : null);
+                    weavingInstalled ? new com.rheinmetal.tianshu.lab.bridge.weaving.LabWeavingProbe(runtime, services, moduleDirectory) : null);
         } catch (LinkageError absent) {
             com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(null);
         }

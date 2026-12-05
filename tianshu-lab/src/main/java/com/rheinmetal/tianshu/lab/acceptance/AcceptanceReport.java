@@ -44,7 +44,7 @@ public record AcceptanceReport(String startedAt, List<AcceptanceOutcome> outcome
             // Weaving's rows, named by its own in-game acceptance plan.
             new Covered("weaving: protocol, RAG and services",
                     List.of(
-                            "W-ENV-01", "W-ENV-02", "W-ENV-03",
+                            "W-ENV-01", "W-ENV-02", "W-ENV-03", "W-SES-01", "W-SES-02", "W-SES-03", "W-SES-04", "W-SES-05",
                             "W-REQ-01", "W-REQ-02", "W-REQ-03", "W-REQ-04", "W-REQ-05", "W-REQ-06",
                             "W-REQ-07", "W-REQ-08", "W-REQ-09", "W-REQ-10", "W-REQ-11", "W-REQ-12",
                             "W-REQ-13",

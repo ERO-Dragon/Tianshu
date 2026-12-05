@@ -127,7 +127,7 @@ class AcceptanceRunnerTest {
                 "ACC-DLG-1", "ACC-DLG-2", "ACC-DLG-3", "ACC-DLG-4", "ACC-DLG-5", "ACC-DLG-6",
                 "ACC-PRS-1", "ACC-PRS-2", "ACC-PRS-3", "ACC-PRS-4", "ACC-PRS-5", "ACC-PRS-6",
                 // Named by weaving's in-game acceptance plan.
-                "W-ENV-01", "W-ENV-02", "W-ENV-03",
+                "W-ENV-01", "W-ENV-02", "W-ENV-03", "W-SES-01", "W-SES-02", "W-SES-03", "W-SES-04", "W-SES-05",
                 "W-REQ-01", "W-REQ-02", "W-REQ-03", "W-REQ-04", "W-REQ-05", "W-REQ-06",
                 "W-REQ-07", "W-REQ-08", "W-REQ-09", "W-REQ-10", "W-REQ-11", "W-REQ-12", "W-REQ-13",
                 "W-RAG-01", "W-RAG-02", "W-RAG-03", "W-RAG-04", "W-RAG-05", "W-RAG-06", "W-RAG-07",
