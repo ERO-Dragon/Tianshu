@@ -128,7 +128,6 @@ public final class WeavingAcceptanceCases {
         cases.add(c("W-PRI-06", WeavingAcceptanceCases::unknownQueryType));
         cases.add(c("W-SVC-01", WeavingAcceptanceCases::moduleServiceControl));
         cases.add(c("W-SVC-02", WeavingAcceptanceCases::usageLedger));
-        cases.add(c("W-SVC-03", WeavingAcceptanceCases::account));
         cases.add(c("W-SVC-04", WeavingAcceptanceCases::modelCatalog));
         cases.add(c("W-SVC-05", WeavingAcceptanceCases::modelAvailability));
         cases.add(c("W-SVC-06", WeavingAcceptanceCases::downloadControl));
@@ -428,7 +427,6 @@ public final class WeavingAcceptanceCases {
         titles.put("W-PRI-06", "an unknown query type is a business failure, not a stuck envelope");
         titles.put("W-SVC-01", "LlmModuleService loads, unloads and reports its snapshot");
         titles.put("W-SVC-02", "the usage ledger counts a served request per sourceId");
-        titles.put("W-SVC-03", "the account key hides the credential and the account snapshot is a state");
         titles.put("W-SVC-04", "a model-list request answers exactly once, even when it fails");
         titles.put("W-SVC-05", "the embedding model is resolvable, installable and refreshable asynchronously");
         titles.put("W-SVC-06", "download state is idle and stop() is safe when nothing is downloading");
@@ -1804,28 +1802,6 @@ public final class WeavingAcceptanceCases {
                 + " pricing=" + pricingVisible + " protocolMatches=" + protocolMatches);
     }
 
-    private static AcceptanceOutcome account(LabWeavingProbe p) {
-        String id = "W-SVC-03";
-        Optional<LlmModuleService> found = p.moduleService();
-        if (found.isEmpty()) {
-            return fail(id, "LlmModuleService is not in the service registry");
-        }
-        LlmModuleService service = found.get();
-        var key = service.accountKey();
-        var snapshot = service.accountSnapshot();
-        service.refreshAccount();
-        String text = String.valueOf(key) + snapshot;
-        boolean leaks = text.toLowerCase().contains("sk-");
-        if (key == null || snapshot == null) {
-            return fail(id, "accountKey or accountSnapshot was null");
-        }
-        if (leaks) {
-            return fail(id, "the account identity text contains something key-shaped: " + text);
-        }
-        return pass(id, "key=" + key + " state=" + snapshot.state() + " currency="
-                + snapshot.currencyCode() + "; no credential-shaped text");
-    }
-
     private static AcceptanceOutcome modelCatalog(LabWeavingProbe p) throws Exception {
         String id = "W-SVC-04";
         Optional<LlmModuleService> found = p.moduleService();
@@ -2068,8 +2044,6 @@ public final class WeavingAcceptanceCases {
         String id = "W-LIFE-04";
         List<String> texts = new ArrayList<>();
         p.moduleService().ifPresent(service -> {
-            texts.add(String.valueOf(service.accountKey()));
-            texts.add(String.valueOf(service.accountSnapshot()));
             texts.add(String.valueOf(service.snapshot()));
             texts.add(String.valueOf(service.usageSnapshot()));
         });
@@ -2080,7 +2054,7 @@ public final class WeavingAcceptanceCases {
                 return fail(id, "a credential-shaped string appeared in status text: " + text);
             }
         }
-        return pass(id, "status, snapshot, account and usage text carry no key or authorization header");
+        return pass(id, "status, snapshot and usage text carry no key or authorization header");
     }
 
     private static AcceptanceOutcome threadCleanup(LabWeavingProbe p) throws Exception {

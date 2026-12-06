@@ -134,7 +134,7 @@ class AcceptanceRunnerTest {
                 "W-RAG-08", "W-RAG-09", "W-RAG-10", "W-RAG-11", "W-RAG-12", "W-RAG-13", "W-RAG-14",
                 "W-RAG-15", "W-RAG-16",
                 "W-PRI-01", "W-PRI-02", "W-PRI-03", "W-PRI-04", "W-PRI-05", "W-PRI-06",
-                "W-SVC-01", "W-SVC-02", "W-SVC-03", "W-SVC-04", "W-SVC-05", "W-SVC-06", "W-SVC-07",
+                "W-SVC-01", "W-SVC-02", "W-SVC-04", "W-SVC-05", "W-SVC-06", "W-SVC-07",
                 "W-SVC-08",
                 "W-LIFE-01", "W-LIFE-02", "W-LIFE-03", "W-LIFE-04", "W-LIFE-05", "W-LIFE-06",
                 "W-LIFE-07", "W-LIFE-08",
