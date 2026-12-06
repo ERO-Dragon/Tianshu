@@ -24,7 +24,6 @@ import com.rheinmetal.tianshu.client.settings.session.SettingsValidationResult;
 import com.rheinmetal.tianshu.api.assembly.ModuleRuntimeServices;
 import com.rheinmetal.tianshu.weaving.LlmModelService;
 import com.rheinmetal.tianshu.weaving.LlmModuleService;
-import com.rheinmetal.tianshu.weaving.account.LlmAccountSnapshot;
 import com.rheinmetal.tianshu.weaving.catalog.LlmModelCatalogKeySource;
 import com.rheinmetal.tianshu.weaving.catalog.LlmModelCatalogResult;
 import com.rheinmetal.tianshu.weaving.settings.LlmBuiltinProviders;
@@ -32,9 +31,7 @@ import com.rheinmetal.tianshu.weaving.settings.WeavingConfiguration;
 import com.rheinmetal.tianshu.weaving.settings.WeavingContextTiers;
 import com.rheinmetal.tianshu.weaving.settings.WeavingModelEntry;
 import com.rheinmetal.tianshu.weaving.settings.WeavingModelSpec;
-import com.rheinmetal.tianshu.weaving.usage.LlmPricing;
 import com.rheinmetal.tianshu.weaving.usage.LlmUsageCounter;
-import com.rheinmetal.tianshu.weaving.usage.LlmUsageSnapshot;
 import com.rheinmetal.tianshu.weaving.model.LlmModelInfo;
 import com.rheinmetal.tianshu.model.ModelAvailabilitySnapshot;
 import com.rheinmetal.tianshu.model.ModelDownloadProgress;
@@ -119,30 +116,16 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                 .build());
     }
 
-    /**
-     * The page: the enable switch, then the two columns.
-     *
-     * <p>The vector model is <em>optional</em>, not a gate: chat is a cloud lane and answers without
-     * retrieval, so the provider and usage columns are always built. Without the embedding file only
-     * retrieval-dependent features are unavailable, which the vector-model section states in its own
-     * hint row. The section sits at the top of the left column because it is the local half of the
-     * lane, above the cloud profile beside it.</p>
-     */
     private void buildPanel(ModuleSettingsPanel panel, ModuleSettingsContext context, LlmSettingsDraft draft) {
         panel.enable("llm.enabled", llm("enabled"), draft.enabled);
-        if (draft.moduleService == null) {
-            buildLeftColumn(panel, context, draft);
-            return;
-        }
         panel.columns("llm.panel.layout", 0.45D, 0.55D, columns -> columns
-                .column(0, left -> buildLeftColumn(left, context, draft))
-                .column(1, right -> buildStatsColumn(right, draft)));
-    }
-
-    /** Left column: the optional vector model first, then the cloud profile. */
-    private void buildLeftColumn(ModuleSettingsPanel panel, ModuleSettingsContext context, LlmSettingsDraft draft) {
-        buildEmbeddingSection(panel, context, draft);
-        buildProviderColumn(panel, context, draft);
+                .column(0, left -> buildProviderColumn(left, context, draft))
+                .column(1, right -> {
+                    buildEmbeddingSection(right, context, draft);
+                    if (draft.moduleService != null) {
+                        right.status("llm.usage.overall", llm("section.usage_overall"), draft::buildOverallUsageStatus);
+                    }
+                }));
     }
 
     /**
@@ -196,25 +179,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                         draft::buildEditorOptions,
                         actions -> draft.buildEditorActions(context, actions),
                         draft::buildEditorStatus);
-    }
-
-    /**
-     * Right column: usage statistics. Token counts come from the local ledger. Money is split by its
-     * source and the two halves are never merged into one figure:
-     * <ul>
-     *   <li>today's spend / cumulative spend are the ledger's sums for the local natural day and for its whole
-     *       lifetime, tagged as a local figure.</li>
-     *   <li>remaining balance is whatever the provider's account API answered, tagged as an API figure; an
-     *       unwired or failed query is reported as such and never rendered as zero.</li>
-     * </ul>
-     */
-    private void buildStatsColumn(ModuleSettingsPanel panel, LlmSettingsDraft draft) {
-        panel.status("llm.usage.modules", llm("section.usage_modules"), draft::buildModuleUsageStatus)
-                .status("llm.usage.overall", llm("section.usage_overall"), draft::buildOverallUsageStatus)
-                .status("llm.usage.spend", llm("section.usage_spend"), draft::buildSpendStatus)
-                .status("llm.usage.balance", llm("section.usage_balance"), draft::buildBalanceStatus)
-                .actions("llm.usage.actions", llm("section.usage_actions"), draft.enabled::get, actions -> actions
-                        .button("llm.usage.refresh", llm("action.refresh_usage"), draft::refreshUsage));
     }
 
     private static final class LlmSettingsDraft implements com.rheinmetal.tianshu.client.settings.session.ModuleSettingsSession {
@@ -283,9 +247,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     availabilitySnapshot = modelService.modelAvailability();
                     refreshSettingsScreen();
                 }));
-            }
-            if (moduleService != null) {
-                moduleService.refreshAccount(this::requestUsageRefresh);
             }
         }
 
@@ -446,6 +407,15 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             return modelEditor != null;
         }
 
+        /** Global save can finish an edit to a listed provider. Only the form can add a new one. */
+        private boolean editingExistingProvider() {
+            return editing() && modelEditor.entryId() != null;
+        }
+
+        private EditorPlan pageEditorPlan() {
+            return editingExistingProvider() ? editorPlan() : null;
+        }
+
         private void cancelEditing() {
             modelPicker = null;
             if (modelEditor == null) {
@@ -576,7 +546,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             return provider == null ? common("dash") : UiText.key(provider.labelKey());
         }
 
-        /** Whether the entry behind the form already holds a credential; the value itself is never read. */
+        /** Checks for a staged or stored credential without exposing it to the form. */
         private boolean apiKeyConfigured(String entryId) {
             if (entryId == null || entryId.isBlank()) {
                 return false;
@@ -610,14 +580,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         /**
          * The open form expressed as the change it would make, or why it cannot be applied.
          *
-         * <p>Pure on purpose. {@link #validate()} is polled while the page renders (the load button asks
-         * it whether loading is possible), so it may not move a form into the draft; therefore the
-         * judgment and the write are separate: this method only describes the change, {@link #commitEditor}
-         * performs it. That is what lets the page-level save finish an open edit instead of refusing it,
-         * and it keeps both save paths — the form's own save and the page's save — applying the same thing.
-         *
-         * <p>The catalog is validated in both modes, because a provider may serve more models than the
-         * one its profile documents.
+         * Both form confirmation and page validation can inspect this plan without changing the draft.
          *
          * @return {@code null} while no form is open
          */
@@ -764,34 +727,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         private boolean storedApiKeyPresent(String modelId) {
             String stored = config.getLlmApiKey(modelId);
             return stored != null && !stored.isBlank();
-        }
-
-        private boolean hasApiKey(WeavingModelEntry entry) {
-            if (entry == null) {
-                return false;
-            }
-            if (pendingApiKeys.containsKey(entry.id())) {
-                return true;
-            }
-            return !retiredApiKeyIds.contains(entry.id()) && storedApiKeyPresent(entry.id());
-        }
-
-        /**
-         * Whether one provider will have a credential once the page save ran: what the draft holds, plus
-         * — for that provider only — the key typed into the form that the same click is about to apply.
-         * Without the second half, a key the player just typed would be reported as missing simply
-         * because the checks run before the form is applied.
-         */
-        private boolean hasApiKey(WeavingModelEntry entry, EditorPlan plan) {
-            if (entry == null) {
-                return false;
-            }
-            if (plan != null && plan.applicable()
-                    && plan.entry().id().equals(entry.id())
-                    && !plan.apiKey().isEmpty()) {
-                return true;
-            }
-            return hasApiKey(entry);
         }
 
         // ---------------------------------------------------------------- model picker
@@ -1009,30 +944,8 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
 
         // ---------------------------------------------------------------- usage statistics
 
-        private void buildModuleUsageStatus(StatusTemplate status) {
-            LlmUsageSnapshot usage = moduleService.usageSnapshot();
-            Map<String, LlmUsageCounter> byModule = usage.byModule();
-            if (byModule.isEmpty()) {
-                status.row("llm.usage.modules.empty", llm("row.usage_modules_empty"), () -> common("dash"));
-                return;
-            }
-            for (Map.Entry<String, LlmUsageCounter> entry : byModule.entrySet()) {
-                // One snapshot for the whole group, so the rows of one rebuild always agree.
-                LlmUsageCounter counter = entry.getValue() == null ? LlmUsageCounter.zero() : entry.getValue();
-                status.row("llm.usage.module." + entry.getKey(), LlmUsageValueFormat.sourceLabel(entry.getKey()),
-                        () -> llm("row.module_tokens",
-                                LlmUsageValueFormat.tokens(counter.inputTokens()),
-                                LlmUsageValueFormat.tokens(counter.cacheHitInputTokens()),
-                                LlmUsageValueFormat.tokens(counter.outputTokens())));
-            }
-        }
-
-        /**
-         * Global figures. The hit total is shown on purpose: it is the denominator the per-module hit
-         * tokens are supposed to add up to, which makes the accounting rule checkable in game.
-         */
         private void buildOverallUsageStatus(StatusTemplate status) {
-            LlmUsageCounter total = moduleService.usageSnapshot().total();
+            LlmUsageCounter total = moduleService.totalUsage();
             status.row("llm.usage.overall.ratio", llm("row.cache_hit_ratio"),
                             () -> LlmUsageValueFormat.ratio(total.hitRatio()))
                     .row("llm.usage.overall.input", llm("row.input_tokens"),
@@ -1043,62 +956,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                             () -> LlmUsageValueFormat.tokens(total.outputTokens()))
                     .row("llm.usage.overall.requests", llm("row.requests"),
                             () -> LlmUsageValueFormat.count(total.requests()));
-        }
-
-        /**
-         * today's spend and cumulative spend from the local ledger.
-         *
-         * <p>The {@code today} bucket is cut by the local natural day and is zeroed when the day rolls
-         * over (see {@link com.rheinmetal.tianshu.weaving.usage.LlmUsageLedger}), so no timezone,
-         * provider calendar or extra bookkeeping is involved here: {@code todayCostMicros} of the same
-         * snapshot is what the row shows.
-         */
-        private void buildSpendStatus(StatusTemplate status) {
-            LlmUsageSnapshot usage = moduleService.usageSnapshot();
-            LlmPricing pricing = moduleService.usagePricing();
-            status.row("llm.usage.spend.today", llm("row.today_cost"),
-                            () -> LlmUsageValueFormat.localEstimate(usage.todayCostMicros(pricing)))
-                    .row("llm.usage.spend.total", llm("row.total_cost"),
-                            () -> LlmUsageValueFormat.localEstimate(usage.totalCostMicros(pricing)));
-        }
-
-        /**
-         * remaining balance: what the provider's account API answered, with the currency it stated.
-         *
-         * <p>Only the provider can answer this, so the row reports the state of the query when there is no
-         * figure — never a zero. A missing credential or an unusable endpoint is reported here without
-         * even asking, because that is what the player has to fix.
-         */
-        private void buildBalanceStatus(StatusTemplate status) {
-            status.row("llm.usage.balance.value", llm("row.balance"), this::balanceText);
-        }
-
-        private UiText balanceText() {
-            LlmAccountSnapshot account = moduleService.accountSnapshot();
-            if (trimmed(config.getLlmRemoteApiKey()).isEmpty()) {
-                return llm("balance.missing_credential");
-            }
-            if (!isHttpUrl(trimmed(config.getLlmRemoteBaseUrl()))) {
-                return llm("balance.missing_endpoint");
-            }
-            return LlmUsageValueFormat.providerAmount(account, account.balanceMicros());
-        }
-
-        /**
-         * Asks the provider for fresh account figures and re-reads the ledger.
-         *
-         * <p>Non-blocking: the probe owns the threading, so a slow endpoint can only leave the rows as they
-         * are. The answer repaints them when it lands instead of being polled, which is what turns the
-         * balance row from the in-flight state… into a figure without a second click.
-         */
-        private void refreshUsage() {
-            moduleService.refreshAccount(this::requestUsageRefresh);
-            refreshSettingsScreen();
-        }
-
-        /** Repaints the rows once a provider answer was stored; the probe calls this on its own thread. */
-        private void requestUsageRefresh() {
-            runOnClient(this::refreshSettingsScreen);
         }
 
         // ---------------------------------------------------------------- session contract
@@ -1112,15 +969,8 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         public boolean dirty() {
             return enabled.dirty()
                     || cloudSettingsDirty()
-                     // The load target is draft state (the engine restarts on save), so a changed
-                     // target counts as an unsaved edit; otherwise switching CPU/GPU would leave the
-                     // page looking clean and the save button dark.
-                    // looking clean and the save button dark.
                     || positionStaged()
-                    // An open form is unsaved state of this module. Counting it here is what makes the
-                    // page-level save reach this session at all: without it, a credential typed into the
-                    // form would leave the session "clean" and the save would be skipped entirely.
-                    || modelEditor != null;
+                    || editingExistingProvider();
         }
 
         /** The cloud profile half of the draft: providers, the active one, their credentials and ladders. */
@@ -1138,21 +988,20 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             // The vector model is optional, so a missing embedding file is never a reason to refuse a
             // cloud profile: chat answers without retrieval, and only retrieval-dependent features stay
             // off until the model is downloaded.
-            // An open form is not a reason to refuse the page save. save is expected to finish the job,
-            // so the form is judged here as the change it would make — and applied by save(), never by
-            // this method, which the load button polls while the page renders. A form that cannot be
-            // applied fails with its own reason, which is more actionable than "an editor is open"; a
-            // form that can be applied loses nothing, because save() commits it instead of dropping it.
-            EditorPlan plan = editorPlan();
+            EditorPlan plan = pageEditorPlan();
             if (plan != null && !plan.applicable()) {
                 return SettingsValidationResult.failure(plan.failure());
             }
             if (!enabled.get()) {
                 return SettingsValidationResult.successful();
             }
-            WeavingModelEntry active = plannedActiveEntry(activeEntry(), plan);
+            WeavingModelEntry active = activeEntry();
             if (active == null) {
                 return SettingsValidationResult.failure(llm("validation.model_list_empty"));
+            }
+            boolean editingActive = plan != null && plan.entry().id().equals(active.id());
+            if (editingActive) {
+                active = plan.entry();
             }
             if (!isHttpUrl(active.baseUrl())) {
                 return SettingsValidationResult.failure(llm("validation.invalid_base_url"));
@@ -1160,8 +1009,10 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             if (active.modelId().isBlank()) {
                 return SettingsValidationResult.failure(llm("validation.missing_model"));
             }
-            if (!hasApiKey(active, plan)) {
-                return SettingsValidationResult.failure(missingApiKeyMessage(active, plan));
+            boolean keyInPlan = plan != null && !plan.apiKey().isEmpty();
+            if (!(editingActive && keyInPlan) && !apiKeyConfigured(active.id())) {
+                return SettingsValidationResult.failure(keyInPlan
+                        ? llm("validation.api_key_not_applied") : llm("validation.missing_api_key"));
             }
             if (!validContextWindow(active.contextWindowTokens())) {
                 return SettingsValidationResult.failure(contextWindowRangeMessage());
@@ -1169,48 +1020,15 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             return SettingsValidationResult.successful();
         }
 
-        /**
-         * Why the provider that will be in use has no credential, said precisely.
-         *
-         * <p>"No key" and "a key you have not applied" are different situations with different fixes: the
-         * first asks the player to paste a key, the second asks them to save the form they already typed
-         * it into. A key typed into the form of <em>another</em> provider is not a key of this one, and
-         * reporting it as missing would send the player looking for a field they already filled in.
-         */
-        private UiText missingApiKeyMessage(WeavingModelEntry active, EditorPlan plan) {
-            ModelEditorBuffer editor = modelEditor;
-            boolean typedButUnused = editor != null
-                    && !trimmed(editor.apiKey()).isEmpty()
-                    && (plan == null || !plan.applicable() || !plan.entry().id().equals(active.id()));
-            return typedButUnused ? llm("validation.api_key_not_applied") : llm("validation.missing_api_key");
-        }
-
-        /**
-         * The active provider as it will be once the page save ran: when the open form is that provider,
-         * the checks above judge what is going to be stored instead of the state the player replaced.
-         */
-        private WeavingModelEntry plannedActiveEntry(WeavingModelEntry active, EditorPlan plan) {
-            if (active == null || plan == null || !plan.applicable()) {
-                return active;
-            }
-            return plan.entry().id().equals(active.id()) ? plan.entry() : active;
-        }
-
         @Override
         public SettingsSaveResult save() {
-            // The page-level save commits the form the player still has open before it writes, so one
-            // click finishes both the edit and the save. validate() has already judged exactly this plan,
-            // so the failure here is only reachable when save() is called without validating first.
-            // The picker needs no handling here: it is a window over this page, so it is either already
-            // closed by the time save can be pressed, or its selection was not confirmed and is not state.
-            EditorPlan pendingPlan = editorPlan();
+            EditorPlan pendingPlan = pageEditorPlan();
             if (pendingPlan != null) {
                 if (!pendingPlan.applicable()) {
                     return SettingsSaveResult.failure(pendingPlan.failure(), SettingsSaveResult.FailureType.VALIDATION);
                 }
                 commitEditor(pendingPlan);
             }
-            // Read after the commit: a provider the form just added is part of this save.
             boolean cloudSettingsChanged = cloudSettingsDirty();
             // Only a staged position is written. A save that never touched the button must not rewrite the
             // key from whatever this page happened to read first, which is what turned a stale page into a
@@ -1242,8 +1060,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             for (String entryId : retiredCompatibilityIds) {
                 if (!pendingCompatibility.containsKey(entryId)) transaction.write(() -> config.getLlmWireCompat(entryId),
                         value -> config.setLlmWireCompat(entryId, value), null);
-                transaction.write(() -> config.getLlmBalanceSpec(entryId),
-                        value -> config.setLlmBalanceSpec(entryId, value), null);
             }
             pendingCompatibility.forEach((id, compat) -> transaction.write(() -> config.getLlmWireCompat(id),
                     value -> config.setLlmWireCompat(id, value), compat));

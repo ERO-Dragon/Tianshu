@@ -1,10 +1,6 @@
 package com.rheinmetal.tianshu.weaving;
 
 import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat;
-import com.rheinmetal.tianshu.weaving.account.LlmAccountKey;
-import com.rheinmetal.tianshu.weaving.account.LlmAccountProbe;
-import com.rheinmetal.tianshu.weaving.account.LlmAccountQuery;
-import com.rheinmetal.tianshu.weaving.account.LlmAccountSnapshot;
 import com.rheinmetal.tianshu.weaving.catalog.LlmModelCatalogClient;
 import com.rheinmetal.tianshu.weaving.catalog.LlmModelCatalogKeySource;
 import com.rheinmetal.tianshu.weaving.catalog.LlmModelCatalogResult;
@@ -14,6 +10,7 @@ import com.rheinmetal.tianshu.weaving.runtime.LlmControlResult;
 import com.rheinmetal.tianshu.weaving.runtime.LlmRuntimeSnapshot;
 import com.rheinmetal.tianshu.weaving.runtime.LlmRuntimeState;
 import com.rheinmetal.tianshu.weaving.usage.LlmPricing;
+import com.rheinmetal.tianshu.weaving.usage.LlmUsageCounter;
 import com.rheinmetal.tianshu.weaving.usage.LlmUsageLedger;
 import com.rheinmetal.tianshu.weaving.usage.LlmUsageSnapshot;
 
@@ -30,7 +27,6 @@ public final class LlmModuleService {
 
     private final WeavingConfiguration config;
     private final LlmUsageLedger usageLedger;
-    private final LlmAccountQuery accountQuery = new LlmAccountQuery();
     private final AtomicReference<LlmModelCatalogClient> modelCatalogClient =
             new AtomicReference<>(LlmModelCatalogClient.NOT_WIRED);
     private final AtomicReference<LlmRuntimeState> state = new AtomicReference<>(LlmRuntimeState.STOPPED);
@@ -159,59 +155,18 @@ public final class LlmModuleService {
         return usageLedger.snapshot();
     }
 
-    /**
-     * Prices the ledger is read against, taken from configuration. Amounts must be hidden rather
-     * than shown as zero when {@link LlmPricing#configured()} is false.
-     */
+    /** Aggregate counters for readers that do not need the per-module breakdown. */
+    public LlmUsageCounter totalUsage() {
+        return usageLedger.totalUsage();
+    }
+
+    /** Configured token rates for local cost estimates. */
     public LlmPricing usagePricing() {
         return new LlmPricing(
                 LlmPricing.microsFromPrice(config.getLlmUsageCacheMissInputPricePerMillion()),
                 LlmPricing.microsFromPrice(config.getLlmUsageCacheHitInputPricePerMillion()),
                 LlmPricing.microsFromPrice(config.getLlmUsageOutputPricePerMillion())
         );
-    }
-
-    /**
-     * Identity of the account the configured endpoint is billed to. The credential is reduced to a
-     * fingerprint here, so neither the key nor a value derived from it can be read back out.
-     */
-    public LlmAccountKey accountKey() {
-        return LlmAccountKey.of(config.getLlmRemoteBaseUrl(), config.getLlmRemoteApiKey());
-    }
-
-    /**
-     * Binds the provider-side account probe that answers balance and cost queries. Until one is
-     * bound every read reports "not wired", which the HUD renders as a placeholder.
-     */
-    public void bindAccountProbe(LlmAccountProbe probe) {
-        accountQuery.bindProbe(probe);
-    }
-
-    /**
-     * Newest provider answer for the configured account. The amounts are authoritative provider
-     * figures; local price conversion never flows into this snapshot.
-     */
-    public LlmAccountSnapshot accountSnapshot() {
-        return accountQuery.snapshot(accountKey());
-    }
-
-    /**
-     * Requests fresh provider figures. Non-blocking and rate limited, so it is safe to call from a
-     * UI refresh tick: the probe owns the threading and a failure can only change the snapshot's
-     * state, never the rendered amounts of another row.
-     */
-    public void refreshAccount() {
-        accountQuery.refresh(accountKey());
-    }
-
-    /**
-     * Same, and runs {@code onAnswer} once the figures are stored.
-     *
-     * <p>That is what lets a page repaint when the answer arrives instead of polling the snapshot: the
-     * callback runs on the probe's thread, so a display marshals it to its own.
-     */
-    public void refreshAccount(Runnable onAnswer) {
-        accountQuery.refresh(accountKey(), onAnswer);
     }
 
     /**

@@ -35,6 +35,7 @@ import java.util.function.Consumer;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -131,6 +132,11 @@ class LlmUsageWiringTest {
 
         assertEquals(1L, snapshot.module("module.dubhe").requests());
         assertEquals(1_000_000L, snapshot.total().inputTokens());
+        assertEquals(snapshot.total(), moduleService.totalUsage());
+        ledger.record("module.other", 10L, 0L, 0L, 4L, false);
+        assertEquals(2L, moduleService.totalUsage().requests());
+        assertEquals(1L, snapshot.total().requests());
+        assertFalse(snapshot.byModule().containsKey("module.other"));
         assertThrows(UnsupportedOperationException.class, () -> snapshot.byModule().clear());
         assertTrue(moduleService.usagePricing().configured(), "default prices must produce a configured pricing");
         assertEquals(8_040_000L, snapshot.totalCostMicros(moduleService.usagePricing()));

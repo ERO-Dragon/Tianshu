@@ -6,7 +6,7 @@ import java.time.Duration;
 /**
  * The module's one HTTP transport.
  *
- * <p>Every weaving client — inference, account balance, model catalog — talks through this
+ * <p>Every weaving client — inference and model catalog — talks through this
  * {@link HttpClient}. One per process rather than one per client is what keeps a session from leaving a
  * selector thread and a connection pool behind every time the lane is rebuilt: the lane is rebuilt on
  * each world entry and on each start retry, and the neutral modules still compile against Java 17, where

@@ -12,18 +12,13 @@ import java.math.RoundingMode;
  *
  * <p>One currency unit is whatever the configured prices are denominated in — the same unit for all
  * three prices, never mixed. The configured defaults are DeepSeek's mainland-China list price, so
- * the unit is CNY; the display layer decides how to render the amount.
+ * the default unit is CNY.
  *
  * <p>Money is held as an integer count of "micro units" (1e-6 of one currency unit) so that
  * accumulating many requests never drifts. The {@code double} accepted by {@link #microsFromPrice}
  * is quantised exactly once, there.
  *
- * <p><strong>These prices never produce an authoritative amount.</strong> The provider answers
- * balance and cost questions itself (see {@code function.llm.account}), and those answers are what
- * the HUD shows as accurate. Anything derived from this record is a local estimate kept next to
- * them for reconciliation only: it must be labelled as an estimate wherever it is displayed, must
- * not be added to, compared for equality with, or used to correct a provider figure, and must never
- * be described as a bill.
+ * <p>Costs derived from this record are local estimates at the configured rates.
  */
 public record LlmPricing(
         long inputMissMicrosPerMillion,
@@ -38,18 +33,18 @@ public record LlmPricing(
         outputMicrosPerMillion = Math.max(0L, outputMicrosPerMillion);
     }
 
-    /** All prices zero: no price has been configured, so no amount may be shown at all. */
+    /** All rates are zero, representing unconfigured pricing. */
     public static LlmPricing free() {
         return new LlmPricing(0L, 0L, 0L);
     }
 
-    /** Whether any price is configured; when false the UI must hide amounts instead of showing 0. */
+    /** Whether at least one rate is configured for cost estimation. */
     public boolean configured() {
         return inputMissMicrosPerMillion > 0L || inputHitMicrosPerMillion > 0L || outputMicrosPerMillion > 0L;
     }
 
     /**
-     * @param pricePerMillion price for one million tokens, in the currency the player sees
+     * @param pricePerMillion price for one million tokens in the configured currency
      * @return the same price expressed in micro units
      */
     public static long microsFromPrice(double pricePerMillion) {

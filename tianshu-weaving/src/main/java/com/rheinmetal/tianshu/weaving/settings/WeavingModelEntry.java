@@ -10,9 +10,7 @@ import java.util.Map;
  *
  * <p>A provider serves several models, so this value carries a {@link #models()} list and names one of
  * them as {@link #activeModelId()}. The single-model accessors {@link #modelId()} and
- * {@link #contextWindowTokens()} keep reporting the <em>active</em> model, which is why every caller
- * written against the old single-model entry (the chat path, the runtime inspector, the account key)
- * keeps working unchanged while the list grows underneath it.
+ * {@link #contextWindowTokens()} report the active model to single-model callers.
  *
  * <p>The credential is deliberately <em>not</em> part of this value: entries get serialised, logged
  * and rendered, so the API key is stored separately and looked up by {@link #id()}.

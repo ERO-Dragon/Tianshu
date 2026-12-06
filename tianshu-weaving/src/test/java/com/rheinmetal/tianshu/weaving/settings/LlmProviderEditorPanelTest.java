@@ -123,18 +123,24 @@ final class LlmProviderEditorPanelTest {
     }
 
     @Test
-    void theColumnIsTheOptionalVectorModelThenTheCloudProfile() throws Exception {
+    void rightColumnShowsEmbeddingAboveOverallUsage() throws Exception {
         try (Harness harness = new Harness(gameDirectory)) {
-            assertEquals(List.of(EMBEDDING_GROUP, PROVIDERS_LIST, EDITOR_GROUP),
-                    harness.leftColumnIds(),
-                    "the column is the vector model, the provider list (with its own add button) and the editor");
+            assertEquals(List.of(EMBEDDING_GROUP, "llm.usage.overall"),
+                    harness.column(1).stream().map(SettingsTemplateModel::id).toList());
+        }
+    }
+
+    @Test
+    void leftColumnContainsTheProviderListAndItsEditor() throws Exception {
+        try (Harness harness = new Harness(gameDirectory)) {
+            assertEquals(List.of(PROVIDERS_LIST, EDITOR_GROUP), harness.leftColumnIds());
             assertEquals("llm.providers.add.button",
                     harness.providers().footerActions().get(0).id(),
                     "the add button belongs to the provider list, not to a section of its own");
 
             harness.runProviderAction("llm.provider.edit");
 
-            assertEquals(List.of(EMBEDDING_GROUP, PROVIDERS_LIST, EDITOR_GROUP),
+            assertEquals(List.of(PROVIDERS_LIST, EDITOR_GROUP),
                     harness.leftColumnIds(),
                     "opening a form adds no section: the catalog is a layer, not a part of the page");
             assertEquals(0, harness.layerHost().opens(),
@@ -145,8 +151,7 @@ final class LlmProviderEditorPanelTest {
     @Test
     void thePageIsTheEnableSwitchAndTheTwoColumns() throws Exception {
         try (Harness harness = new Harness(gameDirectory)) {
-            assertEquals(List.of("llm.enabled", "llm.panel.layout"), harness.topLevelIds(),
-                    "the vector model sits inside the left column, so it is not a page-level row");
+            assertEquals(List.of("llm.enabled", "llm.panel.layout"), harness.topLevelIds());
         }
     }
 
@@ -183,8 +188,6 @@ final class LlmProviderEditorPanelTest {
                     "so is the add button in the list footer");
             assertFalse(harness.template(EDITOR_GROUP).enabled().getAsBoolean(),
                     "and the editor section");
-            assertFalse(harness.template("llm.usage.actions").enabled().getAsBoolean(),
-                    "the usage refresh is disabled too");
         }
     }
 
@@ -273,18 +276,58 @@ final class LlmProviderEditorPanelTest {
     }
 
     @Test
-    void editingKeepsStoredEndpointCompatibilityAndBalance() throws Exception {
+    void editingKeepsStoredEndpointCompatibility() throws Exception {
         try (Harness harness = new Harness(gameDirectory)) {
             String id = harness.firstProvider().id();
             LlmWireCompat compat = new LlmWireCompat(false, LlmWireCompat.MaxTokensField.MAX_COMPLETION_TOKENS);
-            LlmBalanceSpec balance = new LlmBalanceSpec(LlmBalanceSpec.BalanceWire.MOONSHOT, "/balance");
             harness.access().setLlmWireCompat(id, compat);
-            harness.access().setLlmBalanceSpec(id, balance);
             harness.runProviderAction("llm.provider.edit");
             harness.typeEditorText("llm.editor.api_key", TYPED_KEY);
             assertTrue(harness.session().save().success());
             assertEquals(compat, harness.access().getLlmWireCompat(id));
-            assertEquals(balance, harness.access().getLlmBalanceSpec(id));
+        }
+    }
+
+    @Test
+    void globalSaveOnlyIncludesANewProviderAfterTheFormIsSaved() throws Exception {
+        try (Harness harness = new Harness(gameDirectory,
+                access -> access.setLlmApiKey(WeavingModelEntry.LEGACY_ID, "existing-key"))) {
+            SettingsCoordinator page = harness.context.settingsCoordinator();
+            var original = harness.access().getLlmModels();
+            harness.footerAction("llm.providers.add.button").action().run();
+            assertFalse(page.canSave());
+            page.saveAll();
+            assertEquals(0, harness.access().saveCount());
+            assertEquals(original, harness.providers().items().get());
+
+            var mode = (SettingsTemplateModel.SelectEntry<?>) harness.editor().options().stream()
+                    .filter(option -> option.id().equals("llm.editor.mode")).findFirst().orElseThrow();
+            harness.setEditorSelect(mode.id(), mode.values().get(1));
+            harness.typeEditorText("llm.editor.api_key", TYPED_KEY);
+            harness.setEditorSelect("llm.editor.context_window", Integer.valueOf(-1));
+            harness.typeEditorText("llm.editor.context_window_custom", "1000");
+            assertFalse(page.canSave());
+            harness.runEditorAction("llm.editor.save");
+            assertFalse(page.canSave());
+
+            harness.runEmbeddingAction("llm.embedding.position");
+            assertTrue(page.canSave());
+            assertTrue(page.saveAll().success());
+            assertEquals(WeavingConfiguration.EMBEDDING_GPU_LAYERS_CPU, harness.access().getLlmEmbeddingGpuLayers());
+            assertEquals(original, harness.access().getLlmModels());
+            assertTrue(harness.editorOpen());
+            assertFalse(page.canSave());
+
+            harness.typeEditorText("llm.editor.context_window_custom", "300000");
+            harness.runEditorAction("llm.editor.save");
+            assertFalse(harness.editorOpen());
+            assertTrue(page.canSave());
+            assertEquals(original, harness.access().getLlmModels());
+            assertTrue(page.saveAll().success());
+            var saved = harness.access().getLlmModels();
+            assertEquals(original.size() + 1, saved.size());
+            assertEquals(TYPED_KEY, harness.access().getLlmApiKey(saved.get(original.size()).id()));
+            assertFalse(page.canSave());
         }
     }
 
@@ -303,7 +346,6 @@ final class LlmProviderEditorPanelTest {
             String id = harness.access().getLlmModels().get(1).id();
             assertEquals(new LlmReasoningProfile(LlmReasoningWire.OPENAI_EFFORT, false, List.of("low", "high"), 0),
                     harness.access().getLlmModels().get(1).activeModel().reasoning());
-            assertNull(harness.access().getLlmBalanceSpec(id));
             assertNull(harness.access().getLlmWireCompat(id));
 
             harness.runProviderAction(1, "llm.provider.edit");
@@ -454,7 +496,7 @@ final class LlmProviderEditorPanelTest {
             assertTrue(picker.statusKey().isEmpty(), "and nothing to report before the player asks");
 
             assertTrue(harness.editorOpen(), "the form stays where it was while the layer is open");
-            assertEquals(List.of(EMBEDDING_GROUP, PROVIDERS_LIST, EDITOR_GROUP),
+            assertEquals(List.of(PROVIDERS_LIST, EDITOR_GROUP),
                     harness.leftColumnIds(),
                     "the page under the layer is untouched");
         }
@@ -912,18 +954,17 @@ final class LlmProviderEditorPanelTest {
             return providers.items().get().get(0);
         }
 
-        /** The left column, which is where the providers, the add button and the editor live. */
-        private List<SettingsTemplateModel> leftColumn() {
+        private List<SettingsTemplateModel> column(int index) {
             for (SettingsTemplateModel template : templates()) {
                 if (template instanceof SettingsTemplateModel.Columns columns) {
-                    return columns.columns().get(0);
+                    return columns.columns().get(index);
                 }
             }
             return fail("the page has no columns layout");
         }
 
         private List<String> leftColumnIds() {
-            return leftColumn().stream().map(SettingsTemplateModel::id).toList();
+            return column(0).stream().map(SettingsTemplateModel::id).toList();
         }
 
         /** Top-level row ids in render order; a columns group counts as one row. */
@@ -1174,7 +1215,6 @@ final class LlmProviderEditorPanelTest {
         private final Map<String, String> apiKeys = new LinkedHashMap<>();
         private final Map<String, LlmReasoningProfile> reasoningProfiles = new LinkedHashMap<>();
         private final Map<String, LlmWireCompat> wireCompat = new LinkedHashMap<>();
-        private final Map<String, LlmBalanceSpec> balanceSpecs = new LinkedHashMap<>();
         private boolean enabled = true;
         private String customName = "";
         private List<WeavingModelEntry> models;
@@ -1295,20 +1335,6 @@ final class LlmProviderEditorPanelTest {
                 wireCompat.remove(entryId);
             } else {
                 wireCompat.put(entryId, compat);
-            }
-        }
-
-        @Override
-        public LlmBalanceSpec getLlmBalanceSpec(String entryId) {
-            return balanceSpecs.get(entryId);
-        }
-
-        @Override
-        public void setLlmBalanceSpec(String entryId, LlmBalanceSpec spec) {
-            if (spec == null) {
-                balanceSpecs.remove(entryId);
-            } else {
-                balanceSpecs.put(entryId, spec);
             }
         }
 

@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.weaving.usage;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -70,9 +69,13 @@ public final class LlmUsageLedger {
         return byModule.getOrDefault(sourceId, LlmUsageCounter.zero());
     }
 
+    public synchronized LlmUsageCounter totalUsage() {
+        return total;
+    }
+
     public synchronized LlmUsageSnapshot snapshot() {
         rolloverIfNeeded();
-        return new LlmUsageSnapshot(new HashMap<>(byModule), total, today, todayEpochDay);
+        return new LlmUsageSnapshot(byModule, total, today, todayEpochDay);
     }
 
     /** Clears the today bucket when the date changes; the running total is unaffected. */

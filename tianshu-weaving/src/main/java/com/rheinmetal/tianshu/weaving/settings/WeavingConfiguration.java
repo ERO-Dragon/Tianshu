@@ -60,20 +60,12 @@ public interface WeavingConfiguration {
      * Cache hits and misses are priced separately because a cached prompt costs about 1/50 of a fresh
      * one (0.04 vs 2.00), and charging both alike would overstate the bill several dozen times over.
      *
-     * These are defaults only. The provider may change list prices; the amount shown to the player is
-     * whatever the configured numbers are denominated in, so changing the denomination is a config
-     * edit, not a code edit.
-     *
-     * These prices feed the local estimate only. Balance and cost displayed as authoritative come
-     * from the provider's own account answer (see {@code function.llm.account}); this arithmetic
-     * exists for reconciliation and is labelled as an estimate in the HUD. It must never be
-     * presented as a bill, and a provider figure must never be corrected with it, because a balance
-     * difference also carries grants and refunds that token pricing cannot see.
+     * The local estimate uses the configured rates and their denomination.
      */
     double DEFAULT_LLM_USAGE_CACHE_MISS_INPUT_PRICE_PER_MILLION = 2.00D;
     double DEFAULT_LLM_USAGE_CACHE_HIT_INPUT_PRICE_PER_MILLION = 0.04D;
     double DEFAULT_LLM_USAGE_OUTPUT_PRICE_PER_MILLION = 8.00D;
-    /** Accepted range for a configured price; zero means "do not show an amount". */
+    /** Accepted range for each individual token rate. */
     double MIN_LLM_USAGE_PRICE_PER_MILLION = 0.0D;
     double MAX_LLM_USAGE_PRICE_PER_MILLION = 10_000.0D;
 
@@ -90,7 +82,7 @@ public interface WeavingConfiguration {
 
     /**
      * Base URL of the <em>active</em> model. This is the legacy single-model accessor: the chat path,
-     * the settings page and the account key all keep reading it, so an implementation that stores a
+     * and the settings page keep reading it, so an implementation that stores a
      * model list has to report the active entry's value here. The default reports the single model
      * this profile knows, which is by definition the active one.
      */
@@ -183,15 +175,6 @@ public interface WeavingConfiguration {
      */
     default LlmWireCompat getLlmWireCompat() {
         return LlmWireCompat.DEFAULT;
-    }
-
-    /**
-     * Where the active entry's remaining balance is read from, as configured for that entry or
-     * inherited from its provider profile. The default is "this provider publishes none", because a
-     * bare port (tests, tooling) has no profile to read.
-     */
-    default LlmBalanceSpec getLlmBalanceSpec() {
-        return LlmBalanceSpec.NONE;
     }
 
     default String getLlmEmbeddingModelName() {

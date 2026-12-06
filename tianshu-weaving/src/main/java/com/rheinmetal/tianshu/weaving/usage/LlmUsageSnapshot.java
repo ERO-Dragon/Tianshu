@@ -5,7 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Read-only view of the usage ledger, consumed by the HUD.
+ * Immutable snapshot of usage by module, the running total and today's total.
  *
  * <p>Per-module data stops at tokens and never reaches money: the provider only reports how much of
  * <em>this</em> request it served from cache, so cache hits cannot be attributed back to the module
@@ -38,9 +38,7 @@ public record LlmUsageSnapshot(
     /**
      * Cost of today in micro units; returns -1 when no price is configured.
      *
-     * <p>This is a <strong>local estimate</strong> computed from {@link LlmPricing}, not a bill: the
-     * authoritative amount is whatever the provider reports. The display layer keeps the two apart
-     * and labels this one as an estimate.
+     * <p>The estimate uses the rates supplied by the caller.
      */
     public long todayCostMicros(LlmPricing pricing) {
         return costMicros(pricing, today);

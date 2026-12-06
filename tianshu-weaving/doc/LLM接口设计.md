@@ -283,7 +283,7 @@ record LLMRuntimeSnapshotPayload(
 - 向映迹报告 `llm.model.load`（加载）、`llm.runtime.reconnecting` / `llm.runtime.error`（氛围状态）；映迹缺席时完全旁路。请求本身不产生映迹活动，那属于调用方的一轮对话。
 - 取消或线程中断会中止底层 HTTP 交换，而不是让读者线程继续读到超时；中断标志会被恢复，交给上层决定。
 - 每个请求还会在 scheduled lane 上挂一个截止任务：供应商接上流后若不再发字节，截止到点会关闭响应体并按 `REMOTE_LLM_STREAM_TIMEOUT` 报失败，不会让读者线程一直阻塞在 `readLine()` 上。
-- **内置提供商预设**：DeepSeek、OpenAI、xAI（Grok）、Google Gemini、通义千问（DashScope 兼容模式）、Moonshot Kimi、智谱 GLM。每个预设固定一个默认模型和一小份常用模型清单，端点、窗口、默认模型、推理梯子、请求兼容开关与余额接口都是数据；玩家可在表单里切换模型，或用“选择模型…”从端点实时拉取。
+- **内置提供商预设**：DeepSeek、OpenAI、xAI（Grok）、Google Gemini、通义千问（DashScope 兼容模式）、Moonshot Kimi、智谱 GLM。每个预设固定一个默认模型和一小份常用模型清单，端点、窗口、默认模型、推理梯子、请求兼容开关都是数据；玩家可在表单里切换模型，或用“选择模型…”从端点实时拉取。
   - 预设在 `com/rheinmetal/tianshu/weaving/settings/llm_providers.json`，不是 Java 常量：上游改名只改数据，后续刷新预设也可以只替换资源。
   - 预设的模型清单/窗口取自 DeepSeek Harness 的 provider catalog（2026-11 快照），非官方承诺；上游改 ID 时用自定义模式覆盖即可。
   - 只有 OpenAI 与 Gemini 预设携带 `OPENAI_EFFORT` 推理梯子；xAI / Qwen / Kimi / GLM 不猜 `reasoning_effort`，梯子为“无控制”，玩家可在自定义模式自行声明。
@@ -296,27 +296,11 @@ record LLMRuntimeSnapshotPayload(
 
 调用方负责业务提示词、人格、记忆、RAG 注入与上下文裁剪，以及工具授权、执行、结果裁剪、轮次上限和重试策略。任务调度、优先级和抢占由宿主及调用方决定。
 
-## 7. 用量与余额
+## 7. 用量统计
 
 纯协议调用方发送 `LLM.PRIMITIVE_QUERY`，指定 `queryType=USAGE`。结果的 `usage` 只含信封来源模组在当前账本生命周期内的累计计数，包括有用量记录的请求数、输入与输出 token、命中与未命中 token、上报缓存分项的请求数。进程重启后重新累计。
 
-进程内调用方通过 `LlmModuleService.usageSnapshot()` 读取按来源模组累计的用量。推理终态的 `usage` 属于单次调用。
+进程内调用方通过 `LlmModuleService.usageSnapshot()` 读取按来源模组累计的用量；只需要全局总计时调用 `totalUsage()`。设置页使用全局总计。推理终态的 `usage` 属于单次调用。
 
 - 每个请求结束后按 envelope 的 `sourceId` 记入本地账本：请求数、输入 / 输出 token、缓存命中断言（供应商报告才有）。
 - 本地计价按配置的每百万 token 单价估算，仅供对账，**不是账单**。
-- 剩余余额来自供应商账户接口；**没有可用接口时显示“未知”，绝不以 0 代替**。
-
-余额也是**条目数据**（`LlmBalanceSpec`，配置键 `balance`，形如 `wire;/path`），读取顺序：条目覆盖 → 内置提供商 profile → `NONE`。
-
-| wire | 端点 | 回答 | 币种 |
-|---|---|---|---|
-| `DEEPSEEK` | `GET {origin}/user/balance` | `balance_infos[].total_balance` | 回答里声明的货币，优先 CNY |
-| `MOONSHOT` | `GET {baseUrl}/users/me/balance` | `data.available_balance` | USD（文档定义） |
-| `OPENAI_BILLING` | `GET {baseUrl}/dashboard/billing/subscription` + `…/usage` | 上限 − 已用（`total_usage` 是**美分**） | USD |
-| `NONE` | 无 | 报“该平台不提供余额查询接口” | — |
-
-- 内置预设里只有 DeepSeek 与 Kimi 带 `balance`；OpenAI / xAI / Gemini / 通义 / 智谱没有公开的余额接口，保持 `NONE`，不借别人的端点。
-- 自定义模式可以选这四种形状并覆盖路径（留空用该形状的默认路径）：中转站只要实现了上面某一种回答就能出余额，不需要改代码。
-- 路径只能是相对路径（以 `/` 开头、不含 `://`）：密钥只会发往条目自己配置的地址。
-- 余额查询失败一律报“未知”：401/403 是“密钥被拒绝”，其它状态是“提供商返回错误”，读不懂是“结构无法识别”，连不上是“网络请求失败”。诊断行只带状态与币种，**不带金额、不带密钥**。
-- 超上限的账单型余额夹到 0（“没有余量”），不显示负数。
