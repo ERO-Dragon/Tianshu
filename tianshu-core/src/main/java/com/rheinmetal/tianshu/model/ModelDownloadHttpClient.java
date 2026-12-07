@@ -14,7 +14,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -26,12 +26,38 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Executes model-download HTTP requests while keeping source selection outside transport. */
 public final class ModelDownloadHttpClient {
     private static final int BUFFER_SIZE = 8192;
+    // An unreachable address can consume this budget once per DNS address. Give a connected
+    // mirror its full header deadline, even when probing TCP reachability should be quick.
+    private static final int SOURCE_PROBE_CONNECT_MILLIS = 300;
     private static final long CONTROL_POLL_MILLIS = 100L;
     private static final Pattern CONTENT_RANGE = Pattern.compile("bytes\\s+(\\d+)-(\\d+)/(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern UNSATISFIED_CONTENT_RANGE = Pattern.compile("bytes\\s+\\*/(\\d+)", Pattern.CASE_INSENSITIVE);
 
     private final IGameEnvironment env;
     private final Set<ModelDownloadResponse> activeConnections = ConcurrentHashMap.newKeySet();
+
+    // Each synchronous batch owns its connections. Cancellation still reaches requests from any thread.
+    private final ThreadLocal<ModelDownloadResponse.Transport> batchTransport = new ThreadLocal<>();
+
+    @FunctionalInterface
+    interface TransferBatch {
+        void run() throws IOException;
+    }
+
+    void withReusableConnections(TransferBatch batch) throws IOException {
+        if (batchTransport.get() != null) {
+            batch.run();
+            return;
+        }
+        try (var transport = new ModelDownloadResponse.Transport()) {
+            batchTransport.set(transport);
+            try {
+                batch.run();
+            } finally {
+                batchTransport.remove();
+            }
+        }
+    }
 
     public ModelDownloadHttpClient(IGameEnvironment env) {
         this.env = Objects.requireNonNull(env, "env");
@@ -407,59 +433,44 @@ public final class ModelDownloadHttpClient {
     ) throws IOException {
         List<URI> sources = validateCandidates(candidates);
         RetryPolicy retryPolicy = Objects.requireNonNull(policy, "policy");
-        List<IOException> sourceFailures = new ArrayList<>();
-        for (int index = 0; index < sources.size(); index++) {
-            URI candidate = sources.get(index);
-            boolean fastFallback = retryPolicy.sourceTimeoutMillis() > 0 && index + 1 < sources.size();
-            RetryPolicy attemptPolicy = fastFallback ? retryPolicy : retryPolicy.withSourceTimeout(0);
-            IOException sourceFailure = null;
-            for (int attempt = 1; attempt <= retryPolicy.maxAttempts(); attempt++) {
+        // Probe alternate sources promptly, but keep a slow source's remaining attempts. A mirror
+        // that already served other files may need the normal header timeout for this one.
+        record Attempt(URI source, int number) {}
+        var pending = new ArrayDeque<Attempt>();
+        sources.forEach(source -> pending.addLast(new Attempt(source, 1)));
+        IOException aggregate = new IOException("MODEL_DOWNLOAD_ALL_SOURCES_FAILED sources=" + sources.size());
+        while (!pending.isEmpty()) {
+            Attempt attempt = pending.removeFirst();
+            boolean probe = retryPolicy.sourceTimeoutMillis() > 0 && sources.size() > 1
+                    && attempt.number() == 1 && (!pending.isEmpty() || retryPolicy.maxAttempts() > 1);
+            RetryPolicy timeouts = probe ? retryPolicy : retryPolicy.withSourceTimeout(0);
+            checkControl(control);
+            if (attempt.number() > 1) {
+                awaitBackoff(retryPolicy.backoffMillis(), control);
+            }
+            try {
+                return new Fetched<>(operation.run(attempt.source(), timeouts), attempt.source());
+            } catch (DownloadCancelledException cancelled) {
+                throw cancelled;
+            } catch (IOException failure) {
                 checkControl(control);
-                try {
-                    return new Fetched<>(operation.run(candidate, attemptPolicy), candidate);
-                } catch (DownloadCancelledException cancelled) {
-                    throw cancelled;
-                } catch (IOException failure) {
-                    checkControl(control);
-                    if (isLocalStorageFailure(failure)) {
-                        // The source had nothing to do with it — a full disk, a read-only directory, a file the native
-                        // runtime still holds open. Retrying re-downloads the whole file for a failure that is not
-                        // about the network, and then reports "all sources failed", which sends the user to check
-                        // their connection. Fail now, with a code that names the real problem.
-                        throw new IOException("MODEL_DOWNLOAD_LOCAL_STORAGE_FAILED file=" + failure.getMessage(), failure);
-                    }
-                    IOException attemptFailure = new IOException(
-                            "MODEL_DOWNLOAD_SOURCE_ATTEMPT_FAILED source=" + candidate
-                                    + " attempt=" + attempt,
-                            failure
-                    );
-                    if (sourceFailure == null) {
-                        sourceFailure = new IOException(
-                                "MODEL_DOWNLOAD_SOURCE_FAILED source=" + candidate,
-                                attemptFailure
-                        );
+                if (isLocalStorageFailure(failure)) {
+                    throw new IOException("MODEL_DOWNLOAD_LOCAL_STORAGE_FAILED file=" + failure.getMessage(), failure);
+                }
+                aggregate.addSuppressed(new IOException("MODEL_DOWNLOAD_SOURCE_ATTEMPT_FAILED source="
+                        + attempt.source() + " attempt=" + attempt.number(), failure));
+                env.warn("MODEL_DOWNLOAD_RETRY source=" + attempt.source()
+                        + " attempt=" + attempt.number() + "/" + retryPolicy.maxAttempts()
+                        + " cause=" + failure.getMessage());
+                if (attempt.number() < retryPolicy.maxAttempts()) {
+                    Attempt retry = new Attempt(attempt.source(), attempt.number() + 1);
+                    if (probe && failure instanceof SourceUnavailableException) {
+                        pending.addLast(retry);
                     } else {
-                        sourceFailure.addSuppressed(attemptFailure);
-                    }
-                    env.warn("MODEL_DOWNLOAD_RETRY source=" + candidate
-                            + " attempt=" + attempt + "/" + retryPolicy.maxAttempts()
-                            + " cause=" + failure.getMessage());
-                    if (fastFallback && failure instanceof SourceUnavailableException) {
-                        break;
-                    }
-                    if (attempt < retryPolicy.maxAttempts()) {
-                        awaitBackoff(retryPolicy.backoffMillis(), control);
+                        pending.addFirst(retry);
                     }
                 }
             }
-            if (sourceFailure != null) {
-                sourceFailures.add(sourceFailure);
-            }
-        }
-
-        IOException aggregate = new IOException("MODEL_DOWNLOAD_ALL_SOURCES_FAILED sources=" + sources.size());
-        for (IOException failure : sourceFailures) {
-            aggregate.addSuppressed(failure);
         }
         throw aggregate;
     }
@@ -473,8 +484,8 @@ public final class ModelDownloadHttpClient {
         for (int redirects = 0; redirects <= 10; redirects++) {
             int startup = policy.sourceTimeoutMillis();
             ModelDownloadResponse connection = new ModelDownloadResponse(target,
-                    startup == 0 ? policy.connectTimeoutMillis() : Math.min(startup, policy.connectTimeoutMillis()),
-                    startup == 0 ? policy.readTimeoutMillis() : Math.min(startup, policy.readTimeoutMillis()));
+                    policy.effectiveConnectTimeoutMillis(),
+                    startup == 0 ? policy.readTimeoutMillis() : Math.min(startup, policy.readTimeoutMillis()), batchTransport.get());
             activeConnections.add(connection);
             try {
                 if (resume != null && redirects == 0) {
@@ -703,6 +714,11 @@ public final class ModelDownloadHttpClient {
     ) {
         public RetryPolicy(int maxAttempts, int connectTimeoutMillis, int readTimeoutMillis, long backoffMillis) {
             this(maxAttempts, connectTimeoutMillis, readTimeoutMillis, backoffMillis, 0);
+        }
+
+        int effectiveConnectTimeoutMillis() {
+            return sourceTimeoutMillis == 0 ? connectTimeoutMillis
+                    : Math.min(connectTimeoutMillis, Math.min(sourceTimeoutMillis, SOURCE_PROBE_CONNECT_MILLIS));
         }
 
         RetryPolicy withSourceTimeout(int millis) {

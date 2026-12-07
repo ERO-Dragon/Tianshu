@@ -14,9 +14,17 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 public class HuggingFaceDownloader {
@@ -26,6 +34,7 @@ public class HuggingFaceDownloader {
     private static final String MAIN_REVISION = "main";
     private static final int FILE_CONNECT_TIMEOUT_MILLIS = 15_000;
     private static final int FILE_READ_TIMEOUT_MILLIS = 120_000;
+    private static final int MAX_FILE_TRANSFERS = 4;
     private static final long FILE_RETRY_BACKOFF_MILLIS = 1_000L;
     private static final Gson GSON = new Gson();
     private static final int SOURCE_TIMEOUT_MILLIS = 3_000;
@@ -143,6 +152,13 @@ public class HuggingFaceDownloader {
             DownloadControl control,
             DownloadProgressListener progress
     ) throws Exception {
+        http.withReusableConnections(() -> downloadRepositoryFiles(repoId, targetDir, revision,
+                skipExisting, maxRetries, control, progress, file -> !shouldSkipFile(file.path())));
+    }
+
+    private void downloadRepositoryFiles(String repoId, Path targetDir, String revision, boolean skipExisting,
+                                         int maxRetries, DownloadControl control, DownloadProgressListener progress,
+                                         Predicate<RepositoryFile> include) throws IOException {
         Objects.requireNonNull(repoId, "repoId");
         Objects.requireNonNull(targetDir, "targetDir");
         Objects.requireNonNull(revision, "revision");
@@ -152,43 +168,107 @@ public class HuggingFaceDownloader {
         env.info("HF_REPOSITORY_RESOLVE repo=" + repoId + " preferred=" + preferredBase);
         checkControl(control);
         RepositoryTree tree = fetchFileTree(preferredBase, repoId, revision, control);
-        preferredBase = tree.baseUrl();
-        List<RepositoryFile> toDownload = tree.files().stream().filter(file -> !shouldSkipFile(file.path())).toList();
-        long totalBytes = totalBytes(toDownload);
-        long completedBytes = 0L;
+        List<RepositoryFile> files = tree.files().stream().filter(include).toList();
+        var targets = new HashSet<Path>();
+        for (var file : files) {
+            Path target = targetDir.resolve(file.path()).normalize();
+            ensureWithinTarget(target, targetDir);
+            if (!targets.add(target)) {
+                throw new IOException("HF_DUPLICATE_FILE path=" + file.path());
+            }
+        }
+        long total = totalBytes(files);
         if (progress != null) {
-            progress.onFileListResolved(toDownload.size());
-            progress.onOverallProgress(completedBytes, totalBytes);
+            progress.onFileListResolved(files.size());
+            progress.onOverallProgress(0L, total);
+        }
+        var nextFile = new AtomicInteger();
+        var source = new AtomicReference<>(tree.baseUrl());
+        var transferred = new RepositoryProgress(files, total, progress);
+        ModelDownloadHttpClient.TransferBatch worker = () -> {
+            int index;
+            while ((index = nextFile.getAndIncrement()) < files.size()) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IOException("HF_DOWNLOAD_INTERRUPTED");
+                }
+                checkControl(control);
+                var file = files.get(index);
+                Path target = targetDir.resolve(file.path()).normalize();
+                int current = index;
+                if (!skipExisting || !existingFileIsUsable(target, file)) {
+                    String used = source.get();
+                    String answering = downloadRepositoryFile(used, repoId, revision, file, target, maxRetries, control,
+                            (bytes, length) -> transferred.update(current, bytes, length));
+                    source.compareAndSet(used, answering);
+                }
+                long length = Files.size(target);
+                transferred.update(current, length, length);
+            }
+        };
+        if (files.size() <= MAX_FILE_TRANSFERS) {
+            worker.run();
+            return;
+        }
+        runFileTransfers(worker);
+    }
+
+    private void runFileTransfers(ModelDownloadHttpClient.TransferBatch worker) throws IOException {
+        var workers = Executors.newFixedThreadPool(MAX_FILE_TRANSFERS);
+        var completions = new ExecutorCompletionService<Void>(workers);
+        boolean interrupted = false;
+        try {
+            for (int i = 0; i < MAX_FILE_TRANSFERS; i++) {
+                completions.submit(() -> {
+                    http.withReusableConnections(worker);
+                    return null;
+                });
+            }
+            for (int i = 0; i < MAX_FILE_TRANSFERS; i++) {
+                completions.take().get();
+            }
+        } catch (ExecutionException failed) {
+            Throwable cause = failed.getCause();
+            if (cause instanceof IOException io) throw io;
+            if (cause instanceof RuntimeException runtime) throw runtime;
+            if (cause instanceof Error error) throw error;
+            throw new IOException(cause);
+        } catch (InterruptedException cancelled) {
+            interrupted = true;
+            throw new IOException("HF_DOWNLOAD_INTERRUPTED", cancelled);
+        } finally {
+            workers.shutdownNow();
+            // Callers may remove staging immediately after return. Join every writer even on cancellation.
+            while (!workers.isTerminated()) {
+                try {
+                    workers.awaitTermination(1, TimeUnit.SECONDS);
+                } catch (InterruptedException cancelled) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private static final class RepositoryProgress {
+        private final List<RepositoryFile> files;
+        private final long total;
+        private final DownloadProgressListener listener;
+        private final long[] received;
+        private long downloaded;
+
+        RepositoryProgress(List<RepositoryFile> files, long total, DownloadProgressListener listener) {
+            this.files = files;
+            this.total = total;
+            this.listener = listener;
+            this.received = new long[files.size()];
         }
 
-        for (int index = 0; index < toDownload.size(); index++) {
-            checkControl(control);
-            RepositoryFile repositoryFile = toDownload.get(index);
-            String filePath = repositoryFile.path();
-            int fileIndex = index + 1;
-            Path localPath = targetDir.resolve(filePath).normalize();
-            ensureWithinTarget(localPath, targetDir);
-            if (skipExisting && existingFileIsUsable(localPath, repositoryFile)) {
-                notifySkipped(progress, filePath, fileIndex, toDownload.size(), completedBytes, totalBytes, repositoryFile.size());
-                completedBytes += knownSize(repositoryFile.size(), Files.size(localPath));
-                continue;
-            }
-            long fileStartBytes = completedBytes;
-            preferredBase = downloadRepositoryFile(
-                    preferredBase,
-                    repoId,
-                    revision,
-                    repositoryFile,
-                    localPath,
-                    maxRetries,
-                    control,
-                    progress,
-                    fileIndex,
-                    toDownload.size(),
-                    fileStartBytes,
-                    totalBytes
-            );
-            completedBytes += knownSize(repositoryFile.size(), Files.size(localPath));
+        synchronized void update(int index, long bytes, long length) {
+            if (listener == null) return;
+            downloaded += bytes - received[index];
+            received[index] = bytes;
+            listener.onFileProgress(files.get(index).path(), index + 1, files.size(), bytes, length);
+            listener.onOverallProgress(downloaded, total);
         }
     }
 
@@ -202,52 +282,9 @@ public class HuggingFaceDownloader {
             DownloadControl control,
             DownloadProgressListener progress
     ) throws Exception {
-        Objects.requireNonNull(vocoderDir, "vocoderDir");
-        Files.createDirectories(vocoderDir);
-        String preferredBase = preferredBaseSupplier.get();
-        checkControl(control);
-        RepositoryTree tree = fetchFileTree(preferredBase, VOCODER_REPO, MAIN_REVISION, control);
-        preferredBase = tree.baseUrl();
-        List<RepositoryFile> toDownload = tree.files()
-                .stream()
-                .filter(file -> file.path().toLowerCase(Locale.ROOT).endsWith(".onnx"))
-                .filter(file -> !shouldSkipFile(file.path()))
-                .toList();
-        long totalBytes = totalBytes(toDownload);
-        long completedBytes = 0L;
-        if (progress != null) {
-            progress.onFileListResolved(toDownload.size());
-            progress.onOverallProgress(completedBytes, totalBytes);
-        }
-        for (int index = 0; index < toDownload.size(); index++) {
-            checkControl(control);
-            RepositoryFile repositoryFile = toDownload.get(index);
-            String filePath = repositoryFile.path();
-            int fileIndex = index + 1;
-            Path localPath = vocoderDir.resolve(filePath).normalize();
-            ensureWithinTarget(localPath, vocoderDir);
-            if (existingFileIsUsable(localPath, repositoryFile)) {
-                notifySkipped(progress, filePath, fileIndex, toDownload.size(), completedBytes, totalBytes, repositoryFile.size());
-                completedBytes += knownSize(repositoryFile.size(), Files.size(localPath));
-                continue;
-            }
-            long fileStartBytes = completedBytes;
-            preferredBase = downloadRepositoryFile(
-                    preferredBase,
-                    VOCODER_REPO,
-                    MAIN_REVISION,
-                    repositoryFile,
-                    localPath,
-                    maxRetries,
-                    control,
-                    progress,
-                    fileIndex,
-                    toDownload.size(),
-                    fileStartBytes,
-                    totalBytes
-            );
-            completedBytes += knownSize(repositoryFile.size(), Files.size(localPath));
-        }
+        http.withReusableConnections(() -> downloadRepositoryFiles(VOCODER_REPO, vocoderDir, MAIN_REVISION,
+                true, maxRetries, control, progress,
+                file -> file.path().toLowerCase(Locale.ROOT).endsWith(".onnx") && !shouldSkipFile(file.path())));
     }
 
     public void downloadSingleFile(
@@ -625,10 +662,6 @@ public class HuggingFaceDownloader {
             total += file.size();
         }
         return total;
-    }
-
-    private static long knownSize(long metadataSize, long actualSize) {
-        return actualSize > 0L ? actualSize : Math.max(0L, metadataSize);
     }
 
     private static long readSize(JsonObject node) {

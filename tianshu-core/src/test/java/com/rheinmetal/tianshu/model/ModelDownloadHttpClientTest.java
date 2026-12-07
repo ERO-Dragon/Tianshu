@@ -146,6 +146,44 @@ class ModelDownloadHttpClientTest {
         }
     }
 
+    @Test
+    void retriesSlowMirrorWhenNeitherSourceAnswersTheStartupProbe() throws Exception {
+        HttpServer mirror = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        HttpServer official = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var mirrorRequests = new AtomicInteger();
+        var officialRequests = new AtomicInteger();
+        mirror.createContext("/file", exchange -> {
+            try (exchange) {
+                mirrorRequests.incrementAndGet();
+                delayResponse();
+                exchange.sendResponseHeaders(200, 1);
+                exchange.getResponseBody().write('m');
+            }
+        });
+        official.createContext("/file", exchange -> {
+            try (exchange) {
+                officialRequests.incrementAndGet();
+                delayResponse();
+                exchange.sendResponseHeaders(503, -1);
+            }
+        });
+        mirror.start();
+        official.start();
+        try {
+            var candidates = List.of(URI.create("http://127.0.0.1:" + mirror.getAddress().getPort() + "/file"),
+                    URI.create("http://127.0.0.1:" + official.getAddress().getPort() + "/file"));
+            var policy = new ModelDownloadHttpClient.RetryPolicy(2, 2000, 3000, 0, 200);
+            var target = tempDir.resolve("dictionary");
+            client().download(candidates, target, policy, null, null);
+            assertEquals("m", Files.readString(target));
+            assertEquals(2, mirrorRequests.get());
+            assertEquals(1, officialRequests.get());
+        } finally {
+            official.stop(0);
+            mirror.stop(0);
+        }
+    }
+
     private static void delayResponse() throws IOException {
         try {
             Thread.sleep(650);

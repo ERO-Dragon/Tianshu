@@ -5,7 +5,16 @@ import com.rheinmetal.tianshu.testkit.FakeGameEnvironment;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.sun.net.httpserver.HttpServer;
+
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +28,89 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class HuggingFaceDownloaderTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    void repositoryListingAndSmallFilesReuseOneConnection() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        Set<Integer> clientPorts = ConcurrentHashMap.newKeySet();
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                clientPorts.add(exchange.getRemoteAddress().getPort());
+                String body = exchange.getRequestURI().getPath().startsWith("/api/")
+                        ? "[{\"type\":\"file\",\"path\":\"a_dict\"},{\"type\":\"file\",\"path\":\"b_dict\"}]"
+                        : "data";
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            var env = new FakeGameEnvironment();
+            var downloader = new HuggingFaceDownloader(env, new ModelDownloadSourcePolicy(base, base),
+                    new ModelDownloadHttpClient(env), () -> base);
+            downloader.downloadModelFiles("org/model", tempDir, "main", true, 1);
+            assertEquals("data", Files.readString(tempDir.resolve("a_dict")));
+            assertEquals("data", Files.readString(tempDir.resolve("b_dict")));
+            assertEquals(1, clientPorts.size());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void overlapsFileTransfersAndReportsTheirCombinedBytes() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var handlers = Executors.newCachedThreadPool();
+        server.setExecutor(handlers);
+        var overlap = new CountDownLatch(2);
+        String tree = java.util.stream.IntStream.range(0, 8)
+                .mapToObj(i -> "{\"type\":\"file\",\"path\":\"file" + i + "\",\"size\":4}")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String body = tree;
+                if (!exchange.getRequestURI().getPath().startsWith("/api/")) {
+                    overlap.countDown();
+                    try {
+                        if (!overlap.await(2, TimeUnit.SECONDS)) {
+                            exchange.sendResponseHeaders(503, -1);
+                            return;
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    body = "data";
+                }
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            var env = new FakeGameEnvironment();
+            var downloader = new HuggingFaceDownloader(env, new ModelDownloadSourcePolicy(base, base),
+                    new ModelDownloadHttpClient(env), () -> base);
+            var received = new AtomicLong();
+            downloader.downloadModelFiles("org/model", tempDir, "main", true, 1, null,
+                    new HuggingFaceDownloader.DownloadProgressListener() {
+                        public void onOverallProgress(long bytes, long total) {
+                            assertTrue(bytes >= received.getAndSet(bytes) && bytes <= total);
+                        }
+                    });
+            assertEquals(32L, received.get());
+            for (int i = 0; i < 8; i++) {
+                assertEquals("data", Files.readString(tempDir.resolve("file" + i)));
+            }
+        } finally {
+            server.stop(0);
+            handlers.shutdownNow();
+        }
+    }
 
     @Test
     void fallsBackIndependentlyForRepositoryTreeAndFile() throws Exception {
