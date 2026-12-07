@@ -7,14 +7,17 @@ import com.rheinmetal.tianshu.echo.runtime.TtsControlResult;
 import com.rheinmetal.tianshu.echo.runtime.TtsFailure;
 import com.rheinmetal.tianshu.echo.runtime.TtsFailureCode;
 
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
+import java.nio.file.StandardCopyOption;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Predicate;
+import java.util.Set;
 
 public final class TtsVoiceCloneRegistry {
     private static final int MAX_IMPORTED_AUDIO_BYTES = 20 * 1024 * 1024;
@@ -22,7 +25,8 @@ public final class TtsVoiceCloneRegistry {
     private final IGameEnvironment env;
     private final EchoConfiguration config;
     private final TtsReferenceAudioLoader referenceAudioLoader = new TtsReferenceAudioLoader();
-    private final Map<String, TtsVoiceCloneProfile> profiles = new ConcurrentHashMap<>();
+    private final Map<String, TtsVoiceCloneProfile> profiles = new LinkedHashMap<>();
+    private final Set<Path> importedSamples = new HashSet<>();
 
     public TtsVoiceCloneRegistry(IGameEnvironment env, EchoConfiguration config) {
         this.env = env;
@@ -42,26 +46,12 @@ public final class TtsVoiceCloneRegistry {
         if (existing != null && !owner.equals(existing.ownerModuleId())) {
             return reject(TtsControlAction.LOAD_VOICE, "TTS voice belongs to another module: " + normalizedVoiceId);
         }
-        Path samplePath = resolveSamplePath(sampleNameOrPath);
-        if (samplePath == null) {
-            return reject(TtsControlAction.LOAD_VOICE, "TTS voice sample is not available: " + normalize(sampleNameOrPath));
-        }
         try {
-            TtsReferenceAudio referenceAudio = referenceAudioLoader.loadMono(samplePath);
-            if (referenceAudio.samples().length == 0) {
-                return TtsControlResult.rejected(
-                        TtsControlAction.LOAD_VOICE,
-                        TtsFailure.of(TtsFailureCode.VOICE_CLONE_UNAVAILABLE, "TTS voice sample is empty: " + samplePath.getFileName())
-                );
+            Path samplePath = resolveSamplePath(sampleNameOrPath);
+            if (samplePath == null) {
+                return reject(TtsControlAction.LOAD_VOICE, "TTS voice sample is not available: " + normalize(sampleNameOrPath));
             }
-            TtsVoiceCloneProfile profile = new TtsVoiceCloneProfile(
-                    normalizedVoiceId,
-                    owner,
-                    samplePath,
-                    referenceAudio,
-                    referenceText
-            );
-            profiles.put(normalizedVoiceId, profile);
+            register(new TtsVoiceCloneProfile(normalizedVoiceId, owner, samplePath, readSample(samplePath), referenceText));
             return TtsControlResult.accepted(TtsControlAction.LOAD_VOICE, 1);
         } catch (Exception exception) {
             if (env != null) {
@@ -74,7 +64,7 @@ public final class TtsVoiceCloneRegistry {
         }
     }
 
-    public TtsControlResult unload(String voiceId, String ownerModuleId) {
+    public synchronized TtsControlResult unload(String voiceId, String ownerModuleId) {
         String normalizedVoiceId = normalizeVoiceId(voiceId);
         if (normalizedVoiceId.isBlank()) {
             return reject(TtsControlAction.UNLOAD_VOICE, "TTS voice id is empty");
@@ -90,52 +80,46 @@ public final class TtsVoiceCloneRegistry {
         if (!owner.isBlank() && !existing.ownerModuleId().isBlank() && !owner.equals(existing.ownerModuleId())) {
             return reject(TtsControlAction.UNLOAD_VOICE, "TTS voice belongs to another module: " + normalizedVoiceId);
         }
-        if (!profiles.remove(normalizedVoiceId, existing)) {
-            return TtsControlResult.rejected(TtsControlAction.UNLOAD_VOICE, TtsFailure.of(
-                    TtsFailureCode.REQUEST_NOT_FOUND,
-                    "TTS voice is not registered: " + normalizedVoiceId
-            ));
-        }
+        profiles.remove(normalizedVoiceId);
         releaseSample(existing);
         return TtsControlResult.accepted(TtsControlAction.UNLOAD_VOICE, 1);
     }
 
-    public TtsControlResult clear(String ownerModuleId) {
+    public synchronized TtsControlResult clear(String ownerModuleId) {
         String owner = normalizeOwner(ownerModuleId);
-        Predicate<TtsVoiceCloneProfile> shouldRemove = profile -> owner.isBlank() || owner.equals(profile.ownerModuleId());
-        Map<String, TtsVoiceCloneProfile> removed = new LinkedHashMap<>();
-        profiles.entrySet().removeIf(entry -> {
-            if (!shouldRemove.test(entry.getValue())) {
-                return false;
-            }
-            removed.put(entry.getKey(), entry.getValue());
-            return true;
-        });
-        removed.values().forEach(this::releaseSample);
+        List<TtsVoiceCloneProfile> removed = profiles.values().stream()
+                .filter(profile -> owner.isBlank() || owner.equals(profile.ownerModuleId()))
+                .toList();
+        for (TtsVoiceCloneProfile profile : removed) {
+            profiles.remove(profile.voiceId());
+            releaseSample(profile);
+        }
         return TtsControlResult.accepted(TtsControlAction.CLEAR_VOICE_CACHE, removed.size());
     }
 
-    /**
-     * Drops the audio file an import created. A profile can point at a sample the caller placed in the
-     * library itself, so only files this owner's import directory holds are deleted, and only once no
-     * other profile still references them.
-     */
+    private TtsReferenceAudio readSample(Path sample) throws Exception {
+        TtsReferenceAudio audio = referenceAudioLoader.loadMono(sample);
+        if (audio.isEmpty()) {
+            throw new IOException("TTS voice sample is empty: " + sample.getFileName());
+        }
+        return audio;
+    }
+
+    private void register(TtsVoiceCloneProfile profile) {
+        TtsVoiceCloneProfile previous = profiles.put(profile.voiceId(), profile);
+        if (previous != null && !previous.samplePath().equals(profile.samplePath())) {
+            releaseSample(previous);
+        }
+    }
+
     private void releaseSample(TtsVoiceCloneProfile profile) {
-        if (profile == null || profile.samplePath() == null || config == null) {
-            return;
-        }
-        Path sample = profile.samplePath().toAbsolutePath().normalize();
-        Path ownerDirectory = ownerVoiceDirectory(profile.ownerModuleId());
-        if (!sample.startsWith(ownerDirectory)) {
-            return;
-        }
-        boolean referenced = profiles.values().stream().anyMatch(other -> other.samplePath() != null
-                && other.samplePath().toAbsolutePath().normalize().equals(sample));
-        if (referenced) {
+        Path sample = profile.samplePath();
+        if (!importedSamples.contains(sample) || profiles.values().stream().anyMatch(other -> sample.equals(other.samplePath()))) {
             return;
         }
         try {
             Files.deleteIfExists(sample);
+            importedSamples.remove(sample);
         } catch (Exception exception) {
             if (env != null) {
                 env.warn("TTS voice sample could not be deleted: " + sample);
@@ -171,12 +155,15 @@ public final class TtsVoiceCloneRegistry {
         try {
             Path ownerDir = ownerVoiceDirectory(owner);
             Files.createDirectories(ownerDir);
-            Path target = importTarget(ownerDir, existing, safeFileName);
-            writeImportedAudio(target, audio);
-            TtsControlResult loadResult = load(normalizedVoiceId, owner, target.toString(), referenceText);
-            if (!loadResult.accepted()) {
-                Files.deleteIfExists(target);
-                return TtsControlResult.rejected(TtsControlAction.IMPORT_VOICE, loadResult.failure());
+            Path staged = Files.createTempFile(ownerDir, null, ".tmp");
+            try {
+                Files.write(staged, audio);
+                TtsReferenceAudio decoded = readSample(staged);
+                Path target = installSample(staged, ownerDir, safeFileName, existing);
+                importedSamples.add(target);
+                register(new TtsVoiceCloneProfile(normalizedVoiceId, owner, target, decoded, referenceText));
+            } finally {
+                Files.deleteIfExists(staged);
             }
             return TtsControlResult.accepted(TtsControlAction.IMPORT_VOICE, 1);
         } catch (Exception exception) {
@@ -190,36 +177,20 @@ public final class TtsVoiceCloneRegistry {
         }
     }
 
-    /**
-     * Re-importing a voice replaces its file instead of adding another copy: a caller that re-sends the
-     * same audio must not accumulate one file per attempt.
-     */
-    private Path importTarget(Path ownerDir, TtsVoiceCloneProfile existing, String fileName) {
-        if (existing != null && existing.samplePath() != null) {
-            Path previous = existing.samplePath().toAbsolutePath().normalize();
-            if (previous.startsWith(ownerDir) && Files.isRegularFile(previous)) {
-                return previous;
-            }
-        }
-        return uniqueTarget(ownerDir, fileName);
-    }
-
-    private static void writeImportedAudio(Path target, byte[] audio) throws java.io.IOException {
-        try {
-            Files.write(target, audio, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
-                    StandardOpenOption.WRITE);
-        } catch (Exception exception) {
-            // A failed import must not leave a half-written file behind.
+    private Path installSample(Path staged, Path ownerDir, String fileName, TtsVoiceCloneProfile previous)
+            throws IOException {
+        if (previous != null && previous.samplePath().startsWith(ownerDir) && importedSamples.contains(previous.samplePath())
+                && profiles.values().stream().noneMatch(other -> other != previous && other.samplePath().equals(previous.samplePath()))) {
             try {
-                Files.deleteIfExists(target);
-            } catch (Exception ignored) {
-                // The write failure is the one worth reporting.
+                return Files.move(staged, previous.samplePath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                // Install alongside the previous file; register releases it once the new profile is live.
             }
-            throw exception;
         }
+        return Files.move(staged, uniqueTarget(ownerDir, fileName));
     }
 
-    public Optional<TtsVoiceCloneProfile> resolve(String voiceId) {
+    public synchronized Optional<TtsVoiceCloneProfile> resolve(String voiceId) {
         String normalizedVoiceId = normalizeVoiceId(voiceId);
         if (normalizedVoiceId.isBlank()) {
             return Optional.empty();
@@ -227,7 +198,8 @@ public final class TtsVoiceCloneRegistry {
         TtsVoiceCloneProfile profile = profiles.get(normalizedVoiceId);
         if (profile == null || !Files.isRegularFile(profile.samplePath())) {
             if (profile != null) {
-                profiles.remove(normalizedVoiceId, profile);
+                profiles.remove(normalizedVoiceId);
+                importedSamples.remove(profile.samplePath());
             }
             return Optional.empty();
         }

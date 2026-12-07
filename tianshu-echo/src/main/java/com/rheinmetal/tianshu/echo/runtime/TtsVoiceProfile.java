@@ -15,7 +15,7 @@ public record TtsVoiceProfile(
 
     public TtsVoiceProfile {
         voiceId = voiceId == null ? "" : voiceId.trim();
-        speed = speed <= 0.0f ? 1.0f : Math.max(0.1f, Math.min(5.0f, speed));
+        speed = !Float.isFinite(speed) || speed <= 0.0f ? 1.0f : Math.max(0.1f, Math.min(5.0f, speed));
         speakerId = Math.max(0, speakerId);
         voiceSample = voiceSample == null ? "" : voiceSample.trim();
         referenceAudio = referenceAudio == null ? new float[0] : referenceAudio.clone();

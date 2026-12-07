@@ -8,6 +8,10 @@ public record TtsReferenceAudio(float[] samples, int sampleRate) {
         sampleRate = Math.max(1, sampleRate);
     }
 
+    public boolean isEmpty() {
+        return samples.length == 0;
+    }
+
     @Override
     public float[] samples() {
         return Arrays.copyOf(samples, samples.length);

@@ -249,8 +249,8 @@ public final class TtsPlaybackController {
         slot.pumpScheduled = true;
         ProtocolTaskState state = executorManager.submit(playbackTaskSpec(slot.session, "pump"), () -> pump(slot)).state();
         if (state == ProtocolTaskState.REJECTED) {
-            slot.pumpScheduled = false;
             env.warn("TTS playback task was rejected");
+            failPlayback(slot);
         }
     }
 
@@ -298,8 +298,9 @@ public final class TtsPlaybackController {
                 TtsRuntimeFailurePolicy.rethrowFatal(throwable);
                 env.error("TTS playback command failed", throwable);
                 synchronized (this) {
-                    slot.pumpScheduled = false;
-                    cancelSlot(slot, "playback command failed");
+                    if (slot == activeSlot) {
+                        failPlayback(slot);
+                    }
                 }
                 return;
             }
@@ -311,6 +312,21 @@ public final class TtsPlaybackController {
                 }
                 return;
             }
+        }
+    }
+
+    private void failPlayback(PlaybackSlot slot) {
+        slot.cancelled = true;
+        slot.pumpScheduled = false;
+        slot.audio.clear();
+        slot.cancelPreviewQueue();
+        slots.remove(slot.session);
+        activeSlot = null;
+        bridgeTransitionPending = true;
+        try {
+            listener.onPlaybackFinished(slot.session, IAudioBridge.PlaybackOutcome.FAILED);
+        } finally {
+            submitStopCommand();
         }
     }
 

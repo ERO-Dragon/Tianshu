@@ -27,6 +27,26 @@ class TransportCloudTtsBackendTest {
             new TtsCloudProfile("edge", "wss://example.invalid/v1", "zh-CN-XiaoxiaoNeural", 1_000L);
 
     @Test
+    void aTruncatedUtteranceCannotChangeTheNextUtterancesPcm() throws Exception {
+        byte[] mp3;
+        try (var fixture = getClass().getResourceAsStream("/cloud/edge-sample.mp3")) {
+            mp3 = java.util.Objects.requireNonNull(fixture).readAllBytes();
+        }
+        List<byte[]> chunks = new ArrayList<>();
+        chunks.add(java.util.Arrays.copyOf(mp3, mp3.length / 2));
+        var backend = new TransportCloudTtsBackend(new FakeTransport(chunks), new JLayerMp3Decoder());
+        backend.initialize(PROFILE);
+        backend.synthesize(request("first"), ignored -> {});
+
+        chunks.set(0, mp3);
+        var actual = new java.io.ByteArrayOutputStream();
+        backend.synthesize(request("next"), actual::writeBytes);
+        var expected = new java.io.ByteArrayOutputStream();
+        new JLayerMp3Decoder().decode(mp3, expected::writeBytes);
+        assertArrayEquals(expected.toByteArray(), actual.toByteArray());
+    }
+
+    @Test
     void decodedChunksReachTheSinkInOrder() {
         FakeTransport transport = new FakeTransport(List.of(new byte[]{1}, new byte[]{2}, new byte[]{3}));
         List<byte[]> pcm = new ArrayList<>();

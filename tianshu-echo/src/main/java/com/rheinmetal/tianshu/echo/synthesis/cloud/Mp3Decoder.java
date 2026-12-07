@@ -17,4 +17,7 @@ public interface Mp3Decoder {
      * @throws RuntimeException when the bytes are not decodable
      */
     void decode(byte[] encoded, Consumer<byte[]> pcmSink);
+
+    /** Releases any partial frame and history at the end of an utterance. */
+    default void reset() { }
 }

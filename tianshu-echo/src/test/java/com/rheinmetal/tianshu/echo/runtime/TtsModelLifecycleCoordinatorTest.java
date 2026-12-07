@@ -271,12 +271,14 @@ class TtsModelLifecycleCoordinatorTest {
 
         coordinator.finishExclusivePreview("request-1", restored::countDown, null);
         assertTrue(engine.awaitRestoreStarted());
+        assertFalse(coordinator.canBeginPreview());
         assertEquals(List.of(false), List.copyOf(availability),
                 "the lane is still owned while the restore is in flight");
 
         engine.releaseRestore();
 
         assertTrue(restored.await(2L, TimeUnit.SECONDS), "the restore never finished");
+        assertTrue(coordinator.canBeginPreview());
         assertEquals(List.of(false, true), List.copyOf(availability),
                 "availability must come back exactly once, when the lane is free");
     }

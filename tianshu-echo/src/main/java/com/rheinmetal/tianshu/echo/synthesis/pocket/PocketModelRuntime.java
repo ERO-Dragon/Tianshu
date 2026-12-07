@@ -15,7 +15,6 @@ import java.nio.FloatBuffer;
 import java.nio.LongBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
@@ -175,48 +174,44 @@ final class PocketModelRuntime implements AutoCloseable {
             }
         }
 
-        Map<String, OnnxTensor> feeds = new HashMap<>();
-        List<OnnxTensor> owned = new ArrayList<>();
-        feeds.put("cond", own(owned, OnnxTensor.createTensor(environment, FloatBuffer.wrap(condFlat), new long[]{1, t, DIM})));
-        feeds.put("mask", own(owned, OnnxTensor.createTensor(environment, FloatBuffer.wrap(mask), new long[]{1, 1, t, tk})));
-        feeds.put("offset", own(owned, OnnxTensor.createTensor(environment, FloatBuffer.wrap(new float[]{off}), new long[]{1})));
-        for (int layer = 0; layer < LAYERS; layer++) {
-            feeds.put("k_past_" + layer, own(owned, stateTensor(state.keys[layer], off)));
-            feeds.put("v_past_" + layer, own(owned, stateTensor(state.values[layer], off)));
-        }
-        try (OrtSession.Result result = require("flowlm_prefill").run(feeds)) {
+        try (TensorInputs inputs = new TensorInputs()) {
+            inputs.feeds.put("cond", OnnxTensor.createTensor(environment, FloatBuffer.wrap(condFlat), new long[]{1, t, DIM}));
+            inputs.feeds.put("mask", OnnxTensor.createTensor(environment, FloatBuffer.wrap(mask), new long[]{1, 1, t, tk}));
+            inputs.feeds.put("offset", OnnxTensor.createTensor(environment, FloatBuffer.wrap(new float[]{off}), new long[]{1}));
             for (int layer = 0; layer < LAYERS; layer++) {
-                state.writeKeys(layer, off, (float[][][][]) result.get("k_new_" + layer).orElseThrow().getValue());
-                state.writeValues(layer, off, (float[][][][]) result.get("v_new_" + layer).orElseThrow().getValue());
+                inputs.feeds.put("k_past_" + layer, stateTensor(state.keys[layer], off));
+                inputs.feeds.put("v_past_" + layer, stateTensor(state.values[layer], off));
             }
-        } finally {
-            closeAll(owned);
+            try (OrtSession.Result result = require("flowlm_prefill").run(inputs.feeds)) {
+                for (int layer = 0; layer < LAYERS; layer++) {
+                    state.writeKeys(layer, off, (float[][][][]) result.get("k_new_" + layer).orElseThrow().getValue());
+                    state.writeValues(layer, off, (float[][][][]) result.get("v_new_" + layer).orElseThrow().getValue());
+                }
+            }
         }
         state.offset = tk;
     }
 
     Step step(float[] latent, float[] noise, State state) throws Exception {
         int off = state.offset;
-        Map<String, OnnxTensor> feeds = new HashMap<>();
-        List<OnnxTensor> owned = new ArrayList<>();
-        feeds.put("latent", own(owned, OnnxTensor.createTensor(environment, FloatBuffer.wrap(latent), new long[]{1, 1, LATENT_DIM})));
-        feeds.put("noise", own(owned, OnnxTensor.createTensor(environment, FloatBuffer.wrap(noise), new long[]{1, LATENT_DIM})));
-        feeds.put("offset", own(owned, OnnxTensor.createTensor(environment, FloatBuffer.wrap(new float[]{off}), new long[]{1})));
-        for (int layer = 0; layer < LAYERS; layer++) {
-            feeds.put("k_past_" + layer, own(owned, stateTensor(state.keys[layer], off)));
-            feeds.put("v_past_" + layer, own(owned, stateTensor(state.values[layer], off)));
-        }
-        try (OrtSession.Result result = require("flowlm_step").run(feeds)) {
+        try (TensorInputs inputs = new TensorInputs()) {
+            inputs.feeds.put("latent", OnnxTensor.createTensor(environment, FloatBuffer.wrap(latent), new long[]{1, 1, LATENT_DIM}));
+            inputs.feeds.put("noise", OnnxTensor.createTensor(environment, FloatBuffer.wrap(noise), new long[]{1, LATENT_DIM}));
+            inputs.feeds.put("offset", OnnxTensor.createTensor(environment, FloatBuffer.wrap(new float[]{off}), new long[]{1}));
             for (int layer = 0; layer < LAYERS; layer++) {
-                state.writeKeys(layer, off, (float[][][][]) result.get("k_new_" + layer).orElseThrow().getValue());
-                state.writeValues(layer, off, (float[][][][]) result.get("v_new_" + layer).orElseThrow().getValue());
+                inputs.feeds.put("k_past_" + layer, stateTensor(state.keys[layer], off));
+                inputs.feeds.put("v_past_" + layer, stateTensor(state.values[layer], off));
             }
-            state.offset++;
-            float[] next = ((float[][]) result.get("latent_out").orElseThrow().getValue())[0];
-            float eos = ((float[][]) result.get("eos_logit").orElseThrow().getValue())[0][0];
-            return new Step(next, eos > 0.0f);
-        } finally {
-            closeAll(owned);
+            try (OrtSession.Result result = require("flowlm_step").run(inputs.feeds)) {
+                for (int layer = 0; layer < LAYERS; layer++) {
+                    state.writeKeys(layer, off, (float[][][][]) result.get("k_new_" + layer).orElseThrow().getValue());
+                    state.writeValues(layer, off, (float[][][][]) result.get("v_new_" + layer).orElseThrow().getValue());
+                }
+                state.offset++;
+                float[] next = ((float[][]) result.get("latent_out").orElseThrow().getValue())[0];
+                float eos = ((float[][]) result.get("eos_logit").orElseThrow().getValue())[0][0];
+                return new Step(next, eos > 0.0f);
+            }
         }
     }
 
@@ -269,25 +264,19 @@ final class PocketModelRuntime implements AutoCloseable {
         }
     }
 
-    private OnnxTensor stateTensor(float[] state, int length) throws OrtException {
+    private OnnxTensor stateTensor(FloatBuffer state, int length) throws OrtException {
         return OnnxTensor.createTensor(
                 environment,
-                FloatBuffer.wrap(Arrays.copyOf(state, length * HEADS * HEAD_DIM)),
+                state.slice(0, length * HEADS * HEAD_DIM),
                 new long[]{1, length, HEADS, HEAD_DIM});
     }
 
-    private static OnnxTensor own(List<OnnxTensor> owned, OnnxTensor tensor) {
-        owned.add(tensor);
-        return tensor;
-    }
+    private static final class TensorInputs implements AutoCloseable {
+        private final Map<String, OnnxTensor> feeds = new HashMap<>();
 
-    private static void closeAll(List<OnnxTensor> owned) {
-        for (OnnxTensor tensor : owned) {
-            try {
-                tensor.close();
-            } catch (Exception ignored) {
-                // A failed close must not hide the inference failure that brought us here.
-            }
+        @Override
+        public void close() {
+            feeds.values().forEach(OnnxTensor::close);
         }
     }
 
@@ -320,16 +309,17 @@ final class PocketModelRuntime implements AutoCloseable {
     }
 
     static final class State {
-        final float[][] keys = new float[LAYERS][];
-        final float[][] values = new float[LAYERS][];
+        final FloatBuffer[] keys = new FloatBuffer[LAYERS];
+        final FloatBuffer[] values = new FloatBuffer[LAYERS];
         final int capacity;
         int offset;
 
         State(int capacity) {
             this.capacity = capacity;
+            int bytes = Math.multiplyExact(capacity, HEADS * HEAD_DIM * Float.BYTES);
             for (int layer = 0; layer < LAYERS; layer++) {
-                keys[layer] = new float[capacity * HEADS * HEAD_DIM];
-                values[layer] = new float[capacity * HEADS * HEAD_DIM];
+                keys[layer] = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder()).asFloatBuffer();
+                values[layer] = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder()).asFloatBuffer();
             }
         }
 
@@ -341,13 +331,11 @@ final class PocketModelRuntime implements AutoCloseable {
             write(values[layer], off, out);
         }
 
-        private static void write(float[] target, int off, float[][][][] out) {
+        private static void write(FloatBuffer target, int off, float[][][][] out) {
             int t = out[0].length;
             for (int i = 0; i < t; i++) {
                 for (int head = 0; head < HEADS; head++) {
-                    for (int dim = 0; dim < HEAD_DIM; dim++) {
-                        target[(off + i) * HEADS * HEAD_DIM + head * HEAD_DIM + dim] = out[0][i][head][dim];
-                    }
+                    target.put(((off + i) * HEADS + head) * HEAD_DIM, out[0][i][head], 0, HEAD_DIM);
                 }
             }
         }
@@ -371,47 +359,45 @@ final class PocketModelRuntime implements AutoCloseable {
         float[] a1v = new float[0];
 
         float[] decode(PocketModelRuntime runtime, float[] latent, int t) throws Exception {
-            Map<String, OnnxTensor> feeds = new HashMap<>();
-            List<OnnxTensor> owned = new ArrayList<>();
-            feeds.put("latent", own(owned, OnnxTensor.createTensor(runtime.environment,
-                    FloatBuffer.wrap(latent), new long[]{t, LATENT_DIM})));
-            feeds.put("up_partial", own(owned, tensor(runtime, up, new long[]{512, 16})));
-            feeds.put("d0_prev", own(owned, tensor(runtime, d0, new long[]{512, 6})));
-            feeds.put("d2_partial", own(owned, tensor(runtime, d2, new long[]{256, 6})));
-            feeds.put("d3a_prev", own(owned, tensor(runtime, d3, new long[]{256, 2})));
-            feeds.put("d5_partial", own(owned, tensor(runtime, d5, new long[]{128, 5})));
-            feeds.put("d6a_prev", own(owned, tensor(runtime, d6, new long[]{128, 2})));
-            feeds.put("d8_partial", own(owned, tensor(runtime, d8, new long[]{64, 4})));
-            feeds.put("d9a_prev", own(owned, tensor(runtime, d9, new long[]{64, 2})));
-            feeds.put("d11_prev", own(owned, tensor(runtime, d11, new long[]{64, 2})));
-            feeds.put("a0_offset", own(owned, OnnxTensor.createTensor(runtime.environment,
-                    LongBuffer.wrap(new long[]{a0Offset}), new long[]{})));
-            feeds.put("a0_k", own(owned, tensor(runtime, a0k, new long[]{a0Offset, 8, 64})));
-            feeds.put("a0_v", own(owned, tensor(runtime, a0v, new long[]{a0Offset, 8, 64})));
-            feeds.put("a1_offset", own(owned, OnnxTensor.createTensor(runtime.environment,
-                    LongBuffer.wrap(new long[]{a1Offset}), new long[]{})));
-            feeds.put("a1_k", own(owned, tensor(runtime, a1k, new long[]{a1Offset, 8, 64})));
-            feeds.put("a1_v", own(owned, tensor(runtime, a1v, new long[]{a1Offset, 8, 64})));
-            try (OrtSession.Result result = runtime.require("mimi_decode_int8").run(feeds)) {
-                float[] audio = ((float[][][]) result.get("audio").orElseThrow().getValue())[0][0];
-                up = flatten((float[][]) result.get("up_partial_out").orElseThrow().getValue());
-                d0 = flatten((float[][]) result.get("d0_prev_out").orElseThrow().getValue());
-                d2 = flatten((float[][]) result.get("d2_partial_out").orElseThrow().getValue());
-                d3 = flatten((float[][]) result.get("d3a_prev_out").orElseThrow().getValue());
-                d5 = flatten((float[][]) result.get("d5_partial_out").orElseThrow().getValue());
-                d6 = flatten((float[][]) result.get("d6a_prev_out").orElseThrow().getValue());
-                d8 = flatten((float[][]) result.get("d8_partial_out").orElseThrow().getValue());
-                d9 = flatten((float[][]) result.get("d9a_prev_out").orElseThrow().getValue());
-                d11 = flatten((float[][]) result.get("d11_prev_out").orElseThrow().getValue());
-                a0Offset = ((long[]) result.get("a0_offset_out").orElseThrow().getValue())[0];
-                a1Offset = ((long[]) result.get("a1_offset_out").orElseThrow().getValue())[0];
-                a0k = flatten3((float[][][]) result.get("a0_k_out").orElseThrow().getValue());
-                a0v = flatten3((float[][][]) result.get("a0_v_out").orElseThrow().getValue());
-                a1k = flatten3((float[][][]) result.get("a1_k_out").orElseThrow().getValue());
-                a1v = flatten3((float[][][]) result.get("a1_v_out").orElseThrow().getValue());
-                return audio;
-            } finally {
-                closeAll(owned);
+            try (TensorInputs inputs = new TensorInputs()) {
+                inputs.feeds.put("latent", OnnxTensor.createTensor(runtime.environment,
+                        FloatBuffer.wrap(latent), new long[]{t, LATENT_DIM}));
+                inputs.feeds.put("up_partial", tensor(runtime, up, new long[]{512, 16}));
+                inputs.feeds.put("d0_prev", tensor(runtime, d0, new long[]{512, 6}));
+                inputs.feeds.put("d2_partial", tensor(runtime, d2, new long[]{256, 6}));
+                inputs.feeds.put("d3a_prev", tensor(runtime, d3, new long[]{256, 2}));
+                inputs.feeds.put("d5_partial", tensor(runtime, d5, new long[]{128, 5}));
+                inputs.feeds.put("d6a_prev", tensor(runtime, d6, new long[]{128, 2}));
+                inputs.feeds.put("d8_partial", tensor(runtime, d8, new long[]{64, 4}));
+                inputs.feeds.put("d9a_prev", tensor(runtime, d9, new long[]{64, 2}));
+                inputs.feeds.put("d11_prev", tensor(runtime, d11, new long[]{64, 2}));
+                inputs.feeds.put("a0_offset", OnnxTensor.createTensor(runtime.environment,
+                        LongBuffer.wrap(new long[]{a0Offset}), new long[]{}));
+                inputs.feeds.put("a0_k", tensor(runtime, a0k, new long[]{a0Offset, 8, 64}));
+                inputs.feeds.put("a0_v", tensor(runtime, a0v, new long[]{a0Offset, 8, 64}));
+                inputs.feeds.put("a1_offset", OnnxTensor.createTensor(runtime.environment,
+                        LongBuffer.wrap(new long[]{a1Offset}), new long[]{}));
+                inputs.feeds.put("a1_k", tensor(runtime, a1k, new long[]{a1Offset, 8, 64}));
+                inputs.feeds.put("a1_v", tensor(runtime, a1v, new long[]{a1Offset, 8, 64}));
+                try (OrtSession.Result result = runtime.require("mimi_decode_int8").run(inputs.feeds)) {
+                    float[] audio = ((float[][][]) result.get("audio").orElseThrow().getValue())[0][0];
+                    up = flatten((float[][]) result.get("up_partial_out").orElseThrow().getValue());
+                    d0 = flatten((float[][]) result.get("d0_prev_out").orElseThrow().getValue());
+                    d2 = flatten((float[][]) result.get("d2_partial_out").orElseThrow().getValue());
+                    d3 = flatten((float[][]) result.get("d3a_prev_out").orElseThrow().getValue());
+                    d5 = flatten((float[][]) result.get("d5_partial_out").orElseThrow().getValue());
+                    d6 = flatten((float[][]) result.get("d6a_prev_out").orElseThrow().getValue());
+                    d8 = flatten((float[][]) result.get("d8_partial_out").orElseThrow().getValue());
+                    d9 = flatten((float[][]) result.get("d9a_prev_out").orElseThrow().getValue());
+                    d11 = flatten((float[][]) result.get("d11_prev_out").orElseThrow().getValue());
+                    a0Offset = ((long[]) result.get("a0_offset_out").orElseThrow().getValue())[0];
+                    a1Offset = ((long[]) result.get("a1_offset_out").orElseThrow().getValue())[0];
+                    a0k = flatten3((float[][][]) result.get("a0_k_out").orElseThrow().getValue());
+                    a0v = flatten3((float[][][]) result.get("a0_v_out").orElseThrow().getValue());
+                    a1k = flatten3((float[][][]) result.get("a1_k_out").orElseThrow().getValue());
+                    a1v = flatten3((float[][][]) result.get("a1_v_out").orElseThrow().getValue());
+                    return audio;
+                }
             }
         }
 

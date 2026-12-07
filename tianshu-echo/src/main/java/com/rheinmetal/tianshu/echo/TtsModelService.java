@@ -38,7 +38,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public class TtsModelService {
@@ -66,9 +65,10 @@ public class TtsModelService {
     private final ModuleExecutionAccess executorManager;
     private final TtsModelDownloadCoordinator downloadCoordinator;
     private final Consumer<ModuleStatus> moduleStatusSink;
-    private final AtomicReference<DownloadTask> activeDownload = new AtomicReference<>();
-    private final AtomicReference<ProtocolTaskHandle> activeDownloadHandle = new AtomicReference<>();
-    private final AtomicReference<DownloadStatus> downloadStatus = new AtomicReference<>(DownloadStatus.idle());
+    private volatile DownloadTask activeDownload;
+    private ProtocolTaskHandle activeDownloadHandle;
+    private boolean downloadStarted;
+    private volatile DownloadStatus downloadStatus = DownloadStatus.idle();
     private final ModelAvailabilityRefresher availabilityRefresher;
     private final ModelDeletionRunner deletionRunner;
 
@@ -444,7 +444,7 @@ public class TtsModelService {
             }
             return;
         }
-        if (activeDownload.get() != null) {
+        if (activeDownload != null) {
             publishFailed("tianshu.runtime.module.tts.download_busy");
             if (callback != null) {
                 callback.onComplete(false);
@@ -458,7 +458,7 @@ public class TtsModelService {
         return deletionRunner.isDeleting();
     }
 
-    public void downloadModel(TtsModelInfo info, String proxyUrl, ModelDownloadCallback callback) {
+    public void downloadModel(TtsModelInfo info, ModelDownloadCallback callback) {
         if (info == null) {
             if (callback != null) {
                 callback.onError("tianshu.gui.tts.failure.invalid_request");
@@ -484,16 +484,19 @@ public class TtsModelService {
             }
             return;
         }
-        DownloadTask task = new DownloadTask(safeModelName(info), modelDir, hasModelContent(info), downloadCoordinator.newSession());
-        if (!activeDownload.compareAndSet(null, task)) {
-            publishFailed("tianshu.runtime.module.tts.download_busy");
-            if (callback != null) {
-                callback.onError("tianshu.gui.tts.failure.download_busy");
+        DownloadTask task = new DownloadTask(safeModelName(info), modelDir, hasModelContent(info), downloadCoordinator.newSession(), callback);
+        synchronized (this) {
+            if (activeDownload != null) {
+                publishFailed("tianshu.runtime.module.tts.download_busy");
+                if (callback != null) {
+                    callback.onError("tianshu.gui.tts.failure.download_busy");
+                }
+                return;
             }
-            return;
+            activeDownload = task;
+            updateDownload(true, false, false, task.modelName(), ModelDownloadProgress.stage(ModelDownloadStage.CHECKING_NETWORK, 0, "download.prepare"));
+            publishWaiting("tianshu.runtime.module.tts.download_started");
         }
-        updateDownload(true, false, false, task.modelName(), ModelDownloadProgress.stage(ModelDownloadStage.CHECKING_NETWORK, 0, "download.prepare"));
-        publishWaiting("tianshu.runtime.module.tts.download_started");
         ProtocolTaskHandle handle = executorManager.submit(
                 ProtocolTaskSpec.builder()
                         .moduleId(TtsModuleId.VALUE)
@@ -502,38 +505,36 @@ public class TtsModelService {
                         .maxConcurrency(1)
                         .queueCapacity(1)
                         .build(),
-                () -> runDownloadModel(task, info, proxyUrl, callback)
+                () -> runDownloadModel(task, info, callback)
         );
-        if (activeDownload.get() == task) {
-            activeDownloadHandle.set(handle);
-            if (task.session().isCancelled()) {
-                handle.cancel("model_download_cancelled");
-            }
-        } else {
-            handle.cancel("model_download_already_finished");
-        }
-        if (handle.state() == ProtocolTaskState.REJECTED) {
-            activeDownload.compareAndSet(task, null);
-            updateDownload(false, false, false, task.modelName(), ModelDownloadProgress.stage(ModelDownloadStage.CANCELLING, 0, "download.queue_full"));
-            publishFailed("tianshu.runtime.module.tts.download_queue_full");
-            if (callback != null) {
-                callback.onError("tianshu.gui.tts.failure.download_queue_full");
+        synchronized (this) {
+            if (!isCurrentTask(task)) {
+                handle.cancel("model_download_already_finished");
+            } else if (handle.state() == ProtocolTaskState.REJECTED) {
+                finishTask(task);
+                updateDownload(false, false, false, task.modelName(), ModelDownloadProgress.stage(ModelDownloadStage.CANCELLING, 0, "download.queue_full"));
+                publishFailed("tianshu.runtime.module.tts.download_queue_full");
+                if (callback != null) {
+                    callback.onError("tianshu.gui.tts.failure.download_queue_full");
+                }
+            } else {
+                activeDownloadHandle = handle;
             }
         }
     }
 
     public DownloadStatus downloadStatus() {
-        return downloadStatus.get();
+        return downloadStatus;
     }
 
     public boolean isDownloadPaused() {
-        DownloadTask task = activeDownload.get();
+        DownloadTask task = activeDownload;
         return task != null && task.session().isPaused();
     }
 
-    public void pauseDownload() {
-        DownloadTask task = activeDownload.get();
-        DownloadStatus current = downloadStatus.get();
+    public synchronized void pauseDownload() {
+        DownloadTask task = activeDownload;
+        DownloadStatus current = downloadStatus;
         if (task == null || current.cancelling()) {
             return;
         }
@@ -542,9 +543,9 @@ public class TtsModelService {
         publishWaiting("tianshu.runtime.module.tts.download_paused");
     }
 
-    public void resumeDownload() {
-        DownloadTask task = activeDownload.get();
-        DownloadStatus current = downloadStatus.get();
+    public synchronized void resumeDownload() {
+        DownloadTask task = activeDownload;
+        DownloadStatus current = downloadStatus;
         if (task == null || current.cancelling()) {
             return;
         }
@@ -554,30 +555,47 @@ public class TtsModelService {
     }
 
     public void cancelDownload() {
-        DownloadTask task = activeDownload.get();
-        DownloadStatus current = downloadStatus.get();
-        if (task == null) {
-            return;
-        }
-        task.session().cancel();
-        ProtocolTaskHandle handle = activeDownloadHandle.get();
-        if (handle != null) {
-            handle.cancel("model_download_cancelled");
-        }
-        updateDownload(true, false, true, task.modelName(), withStage(current.progress(), ModelDownloadStage.CANCELLING));
-        publishWaiting("tianshu.runtime.module.tts.download_cancelling");
+        cancelDownload(false);
     }
 
-    /** Cancels an in-flight model transfer when the owning module stops. */
     public void stop() {
-        DownloadTask task = activeDownload.get();
-        if (task != null) {
-            task.session().cancelKeepingPartial();
-        }
+        cancelDownload(true);
     }
 
-    private void runDownloadModel(DownloadTask task, TtsModelInfo info, String proxyUrl, ModelDownloadCallback callback) {
+    private void cancelDownload(boolean keepPartial) {
+        DownloadTask task;
+        synchronized (this) {
+            task = activeDownload;
+            if (task == null || task.session().isCancelled()) {
+                return;
+            }
+            DownloadStatus current = downloadStatus;
+            updateDownload(true, false, true, task.modelName(), withStage(current.progress(), ModelDownloadStage.CANCELLING));
+            publishWaiting("tianshu.runtime.module.tts.download_cancelling");
+            if (keepPartial) {
+                task.session().cancelKeepingPartial();
+            } else {
+                task.session().cancel();
+            }
+            if (downloadStarted) {
+                return; // The running worker owns cleanup until its last file write returns.
+            }
+            if (activeDownloadHandle != null) {
+                activeDownloadHandle.cancel("model_download_cancelled");
+            }
+        }
+        finishDownloadCancelled(task, task.callback());
+    }
+
+    private void runDownloadModel(DownloadTask task, TtsModelInfo info, ModelDownloadCallback callback) {
+        synchronized (this) {
+            if (!isCurrentTask(task)) {
+                return;
+            }
+            downloadStarted = true;
+        }
         try {
+            task.session().awaitReady();
             if (task.hadModelContent()) {
                 finishDownloadComplete(task, callback);
                 return;
@@ -586,7 +604,7 @@ public class TtsModelService {
             Files.createDirectories(stagingDir);
 
             if (info.downloadUri != null && !info.downloadUri.isBlank()) {
-                downloadArchiveModel(task, info, stagingDir, proxyUrl, callback);
+                downloadArchiveModel(task, info, stagingDir, callback);
             } else if (TtsModelInfo.ENGINE_MOSS.equals(info.getEngineType())) {
                 downloadMossModel(task, info, stagingDir, callback);
             } else {
@@ -655,20 +673,20 @@ public class TtsModelService {
         emitProgress(task, callback, ModelDownloadStage.MATERIALIZING, 0, "model.materialize");
     }
 
-    private void downloadArchiveModel(DownloadTask task, TtsModelInfo info, Path modelDir, String proxyUrl, ModelDownloadCallback callback) throws Exception {
+    private void downloadArchiveModel(DownloadTask task, TtsModelInfo info, Path modelDir, ModelDownloadCallback callback) throws Exception {
         Files.createDirectories(modelDir);
         URI archiveUri = requireHttpUri(info.downloadUri, "tts.download.invalid_archive_uri");
-        URI proxyBaseUri = optionalHttpUri(proxyUrl, "tts.download.invalid_proxy_uri");
         String archiveName = archiveName(archiveUri);
         Path archivePath = modelDir.resolve(archiveName);
 
         emitProgress(task, callback, ModelDownloadStage.DOWNLOADING, 0, "archive.download");
-        task.session().downloadArchive(archiveUri, proxyBaseUri, proxyBaseUri != null, archivePath, 5, 60_000, (downloaded, total) -> {
+        task.session().downloadArchive(archiveUri, archivePath, 5, 60_000, (downloaded, total) -> {
             long effectiveTotal = total > 0L ? total : Math.max(0L, info.size);
             int percent = effectiveTotal > 0L
                     ? (int) Math.min(100L, downloaded * 100L / effectiveTotal)
                     : 0;
-            emitProgressBytes(task, callback, ModelDownloadStage.DOWNLOADING, percent, downloaded, effectiveTotal, "archive.download");
+            emitProgress(task, callback, ModelDownloadProgress.bytes(
+                    ModelDownloadStage.DOWNLOADING, percent, downloaded, effectiveTotal, "archive.download"));
         });
 
         task.session().awaitReady();
@@ -707,14 +725,7 @@ public class TtsModelService {
     }
 
     private void emitProgress(DownloadTask task, ModelDownloadCallback callback, ModelDownloadStage stage, int percent, String detailCode) {
-        if (!isCurrentTask(task) || task.session().isCancelled()) {
-            return;
-        }
-        ModelDownloadProgress progress = ModelDownloadProgress.stage(stage, percent, detailCode);
-        updateDownload(true, task.session().isPaused(), false, task.modelName(), progress);
-        if (callback != null) {
-            callback.onProgress(progress);
-        }
+        emitProgress(task, callback, ModelDownloadProgress.stage(stage, percent, detailCode));
     }
 
     private void emitByteProgress(
@@ -730,32 +741,24 @@ public class TtsModelService {
         int percent = effectiveTotal > 0L
                 ? startPercent + (int) Math.min(endPercent - startPercent, downloadedBytes * (long) (endPercent - startPercent) / effectiveTotal)
                 : startPercent;
-        emitProgressBytes(task, callback, ModelDownloadStage.DOWNLOADING, percent, downloadedBytes, effectiveTotal, detailCode);
+        emitProgress(task, callback, ModelDownloadProgress.bytes(
+                ModelDownloadStage.DOWNLOADING, percent, downloadedBytes, effectiveTotal, detailCode));
     }
 
-    private void emitProgressBytes(
-            DownloadTask task,
-            ModelDownloadCallback callback,
-            ModelDownloadStage stage,
-            int percent,
-            long downloadedBytes,
-            long totalBytes,
-            String detailCode
-    ) {
-        if (!isCurrentTask(task) || task.session().isCancelled()) {
-            return;
+    private void emitProgress(DownloadTask task, ModelDownloadCallback callback, ModelDownloadProgress progress) {
+        synchronized (this) {
+            if (!isCurrentTask(task) || task.session().isCancelled()) {
+                return;
+            }
+            updateDownload(true, task.session().isPaused(), false, task.modelName(), progress);
         }
-        ModelDownloadProgress progress = ModelDownloadProgress.bytes(
-                stage, percent, downloadedBytes, totalBytes, detailCode
-        );
-        updateDownload(true, task.session().isPaused(), false, task.modelName(), progress);
         if (callback != null) {
             callback.onProgress(progress);
         }
     }
 
     private void updateDownload(boolean downloading, boolean paused, boolean cancelling, String modelName, ModelDownloadProgress progress) {
-        downloadStatus.set(new DownloadStatus(downloading, paused, cancelling, modelName, progress));
+        downloadStatus = new DownloadStatus(downloading, paused, cancelling, modelName, progress);
     }
 
     private static ModelDownloadProgress withStage(ModelDownloadProgress progress, ModelDownloadStage stage) {
@@ -783,10 +786,6 @@ public class TtsModelService {
         } catch (IllegalArgumentException failure) {
             throw new IOException(errorCode, failure);
         }
-    }
-
-    private URI optionalHttpUri(String value, String errorCode) throws IOException {
-        return value == null || value.isBlank() ? null : requireHttpUri(value, errorCode);
     }
 
     private String archiveName(URI archiveUri) {
@@ -859,53 +858,61 @@ public class TtsModelService {
     }
 
     private boolean isCurrentTask(DownloadTask task) {
-        return task != null && activeDownload.get() == task;
+        return task != null && activeDownload == task;
     }
 
     private boolean finishTask(DownloadTask task) {
-        boolean finished = task != null && activeDownload.compareAndSet(task, null);
-        if (finished) {
-            activeDownloadHandle.set(null);
+        if (!isCurrentTask(task)) {
+            return false;
         }
-        return finished;
+        activeDownload = null;
+        activeDownloadHandle = null;
+        downloadStarted = false;
+        return true;
     }
 
     private void finishDownloadComplete(DownloadTask task, ModelDownloadCallback callback) {
-        if (!finishTask(task)) {
-            return;
+        synchronized (this) {
+            if (!finishTask(task)) {
+                return;
+            }
+            availabilityRefresher.refreshNow();
+            updateDownload(false, false, false, task.modelName(), ModelDownloadProgress.stage(ModelDownloadStage.COMPLETED, 100, "download.completed"));
+            publishWaiting("tianshu.runtime.module.tts.download_complete");
         }
-        availabilityRefresher.refreshNow();
-        updateDownload(false, false, false, task.modelName(), ModelDownloadProgress.stage(ModelDownloadStage.COMPLETED, 100, "download.completed"));
-        publishWaiting("tianshu.runtime.module.tts.download_complete");
         if (callback != null) {
             callback.onComplete();
         }
     }
 
     private void finishDownloadCancelled(DownloadTask task, ModelDownloadCallback callback) {
-        if (!finishTask(task)) {
-            return;
+        synchronized (this) {
+            if (!finishTask(task)) {
+                return;
+            }
+            if (!task.session().shouldKeepPartialDownload()) {
+                cleanupIncompleteDownload(task);
+            }
+            availabilityRefresher.refreshNow();
+            int progress = downloadStatus.progress().percent();
+            updateDownload(false, false, false, task.modelName(), ModelDownloadProgress.stage(ModelDownloadStage.CANCELLING, progress, "download.cancelled"));
+            publishWaiting("tianshu.runtime.module.tts.download_cancelled");
         }
-        if (!task.session().shouldKeepPartialDownload()) {
-            cleanupIncompleteDownload(task);
-        }
-        availabilityRefresher.refreshNow();
-        int progress = downloadStatus.get().progress().percent();
-        updateDownload(false, false, false, task.modelName(), ModelDownloadProgress.stage(ModelDownloadStage.CANCELLING, progress, "download.cancelled"));
-        publishWaiting("tianshu.runtime.module.tts.download_cancelled");
         if (callback != null) {
             callback.onCancelled();
         }
     }
 
     private void finishDownloadError(DownloadTask task, ModelDownloadCallback callback, String message) {
-        if (!finishTask(task)) {
-            return;
+        synchronized (this) {
+            if (!finishTask(task)) {
+                return;
+            }
+            availabilityRefresher.refreshNow();
+            int progress = downloadStatus.progress().percent();
+            updateDownload(false, false, false, task.modelName(), ModelDownloadProgress.stage(ModelDownloadStage.CANCELLING, progress, "download.failed"));
+            publishFailed("tianshu.runtime.module.tts.download_failed");
         }
-        availabilityRefresher.refreshNow();
-        int progress = downloadStatus.get().progress().percent();
-        updateDownload(false, false, false, task.modelName(), ModelDownloadProgress.stage(ModelDownloadStage.CANCELLING, progress, "download.failed"));
-        publishFailed("tianshu.runtime.module.tts.download_failed");
         if (callback != null) {
             callback.onError(message);
         }
@@ -1016,7 +1023,8 @@ public class TtsModelService {
             String modelName,
             Path modelDir,
             boolean hadModelContent,
-            TtsModelDownloadCoordinator.DownloadSession session
+            TtsModelDownloadCoordinator.DownloadSession session,
+            ModelDownloadCallback callback
     ) {
         private DownloadTask {
             modelName = modelName == null ? "" : modelName.trim();

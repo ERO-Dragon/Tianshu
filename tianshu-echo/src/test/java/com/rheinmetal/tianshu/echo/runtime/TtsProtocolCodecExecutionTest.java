@@ -31,9 +31,14 @@ class TtsProtocolCodecExecutionTest {
 
             assertTrue(task.accepted());
             assertTrue(started.await(2L, TimeUnit.SECONDS));
-            task.cancel("test cancellation");
-            task.await(() -> false);
-            assertTrue(exited.await(100L, TimeUnit.MILLISECONDS));
+            Thread.currentThread().interrupt();
+            try {
+                task.cancelAndAwait("test cancellation");
+                assertTrue(Thread.currentThread().isInterrupted());
+                assertTrue(exited.getCount() == 0);
+            } finally {
+                Thread.interrupted();
+            }
         }
     }
 

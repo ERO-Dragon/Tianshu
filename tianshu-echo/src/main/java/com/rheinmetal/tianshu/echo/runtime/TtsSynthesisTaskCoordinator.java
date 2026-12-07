@@ -105,7 +105,7 @@ final class TtsSynthesisTaskCoordinator {
             ));
         }
         synchronized (handoffLock) {
-            if (!awaitingAcknowledgement.contains(task) || !task.consumeAcknowledgement(ownerId.trim())) {
+            if (!awaitingAcknowledgement.contains(task) || !task.ownerId.equals(ownerId.trim()) || !task.tryFinish(false)) {
                 return TtsOperationResult.rejected(TtsFailure.of(
                         TtsFailureCode.INVALID_REQUEST,
                         "TTS_AUDIO_ACK_OWNER_MISMATCH"
@@ -113,9 +113,7 @@ final class TtsSynthesisTaskCoordinator {
             }
             awaitingAcknowledgement.remove(task);
         }
-        task.notifyCompletion();
-        tasks.remove(task.request.requestId(), task);
-        scheduleNextAcknowledged();
+        releaseFinished(task, null, false);
         return TtsOperationResult.accepted(requestId.trim());
     }
 
@@ -147,20 +145,16 @@ final class TtsSynthesisTaskCoordinator {
                 () -> expire(task)
         );
         if (timeoutHandle.state() == ProtocolTaskState.REJECTED) {
-            tasks.remove(request.requestId(), task);
             return failRejected(task, TtsFailureCode.QUEUE_FULL, "TTS_SYNTHESIS_TIMEOUT_QUEUE_FULL");
         }
         task.armTimeout(timeoutHandle);
         if (task.requiresAcknowledgement()) {
             if (!enqueueAcknowledged(task)) {
-                tasks.remove(request.requestId(), task);
-                task.cancelTimeout();
                 return failRejected(task, TtsFailureCode.QUEUE_FULL, "TTS_SYNTHESIS_HANDOFF_QUEUE_FULL");
             }
             return TtsOperationResult.accepted(request.requestId());
         }
         if (!schedule(task)) {
-            tasks.remove(request.requestId(), task);
             return failRejected(task, TtsFailureCode.QUEUE_FULL, "TTS_SYNTHESIS_QUEUE_FULL");
         }
         return TtsOperationResult.accepted(request.requestId());
@@ -197,7 +191,7 @@ final class TtsSynthesisTaskCoordinator {
 
     private void runNext(SynthesisTask task) {
         try {
-            if (task.cancelled() || task.finished()) {
+            if (task.finished()) {
                 return;
             }
             if (task.expired()) {
@@ -209,7 +203,7 @@ final class TtsSynthesisTaskCoordinator {
             // unprepared fails here rather than pulling native memory in on the synthesis thread.
             if (!synthesisEngine.isInitialized()) {
                 failTask(task, TtsFailureCode.SYNTHESIS_ENGINE_UNAVAILABLE,
-                        "TTS_SYNTHESIS_ENGINE_UNAVAILABLE", false);
+                        "TTS_SYNTHESIS_ENGINE_UNAVAILABLE");
                 return;
             }
             List<String> available = task.availableText();
@@ -229,7 +223,7 @@ final class TtsSynthesisTaskCoordinator {
             }
             TtsRequest groupRequest = withText(task.request, textGroup);
             synthesisEngine.synthesize(groupRequest, new CoordinatorAudioSink(decision.mode(), task::acceptAudio));
-            if (task.cancelled() || task.finished()) {
+            if (task.finished()) {
                 return;
             }
             if (task.hasRemainingText()) {
@@ -239,30 +233,31 @@ final class TtsSynthesisTaskCoordinator {
             }
         } catch (Throwable throwable) {
             TtsFailure failure = TtsRuntimeFailurePolicy.classify(TtsFailureCode.SYNTHESIS_FAILED, throwable);
-            failTask(task, failure, false);
+            failTask(task, failure);
         }
     }
 
     private void scheduleContinuation(SynthesisTask task) {
         if (!schedule(task)) {
-            failTask(task, TtsFailureCode.QUEUE_FULL, "TTS_SYNTHESIS_CONTINUATION_QUEUE_FULL", false);
+            failTask(task, TtsFailureCode.QUEUE_FULL, "TTS_SYNTHESIS_CONTINUATION_QUEUE_FULL");
         }
     }
 
     private void finish(SynthesisTask task) {
-        if (task.cancelled() || task.finished()) {
+        if (task.finished()) {
             removeTaskState(task);
             return;
         }
         byte[] audio = task.mergedAudio();
         if (audio.length == 0) {
-            failTask(task, TtsFailureCode.SYNTHESIS_FAILED, "TTS_SYNTHESIS_EMPTY_AUDIO", false);
+            failTask(task, TtsFailureCode.SYNTHESIS_FAILED, "TTS_SYNTHESIS_EMPTY_AUDIO");
             return;
         }
         if (!task.requiresAcknowledgement()) {
             task.deliver(audio);
-            task.complete();
-            tasks.remove(task.request.requestId(), task);
+            if (task.tryFinish(false)) {
+                releaseFinished(task, null, false);
+            }
             return;
         }
         synchronized (handoffLock) {
@@ -275,7 +270,11 @@ final class TtsSynthesisTaskCoordinator {
         task.deliverRetainedAudio();
         // The delivery deadline is over; the caller now has a fixed hand-over window that cannot be
         // shortened by a slow inference.
-        task.replaceTimeout(scheduler.scheduleTimeout(task.request, HANDOVER_WINDOW, () -> expireHandover(task)));
+        ProtocolTaskHandle handover = scheduler.scheduleTimeout(
+                task.request, HANDOVER_WINDOW, () -> completeAwaitingAcknowledgement(task));
+        if (!task.replaceTimeout(handover)) {
+            completeAwaitingAcknowledgement(task);
+        }
         scheduleNextAcknowledged();
     }
 
@@ -287,14 +286,14 @@ final class TtsSynthesisTaskCoordinator {
             }
             do {
                 next = pendingAcknowledged.pollFirst();
-            } while (next != null && (next.cancelled() || next.finished()));
+            } while (next != null && next.finished());
             if (next == null) {
                 return;
             }
             activeAcknowledged = next;
         }
         if (!schedule(next)) {
-            failTask(next, TtsFailureCode.QUEUE_FULL, "TTS_SYNTHESIS_QUEUE_FULL", false);
+            failTask(next, TtsFailureCode.QUEUE_FULL, "TTS_SYNTHESIS_QUEUE_FULL");
         }
     }
 
@@ -310,7 +309,7 @@ final class TtsSynthesisTaskCoordinator {
             if (!taskRequestId.equals(normalized) && !taskRequestId.startsWith(groupPrefix)) {
                 continue;
             }
-            if (cancelTask(task, cancelReason(reason), true)) {
+            if (cancelTask(task, cancelReason(reason))) {
                 count++;
             }
         }
@@ -327,7 +326,7 @@ final class TtsSynthesisTaskCoordinator {
             if (!source.equals(task.request.source())) {
                 continue;
             }
-            if (cancelTask(task, cancelReason(reason), true)) {
+            if (cancelTask(task, cancelReason(reason))) {
                 count++;
             }
         }
@@ -341,13 +340,11 @@ final class TtsSynthesisTaskCoordinator {
             awaitingAcknowledgement.clear();
             activeAcknowledged = null;
         }
-        tasks.clear();
         int count = 0;
         for (SynthesisTask task : currentTasks) {
-            if (task.cancel(cancelReason(reason))) {
+            if (cancelTask(task, cancelReason(reason))) {
                 count++;
             }
-            scheduler.interrupt(task);
         }
         return count;
     }
@@ -356,15 +353,13 @@ final class TtsSynthesisTaskCoordinator {
         if (task == null) {
             return;
         }
-        if (completeAwaitingAcknowledgement(task)) {
-            return;
+        synchronized (handoffLock) {
+            // Once handed over, only the ACK or its own timer can finish the request.
+            if (awaitingAcknowledgement.contains(task) || !task.tryFinish(true)) {
+                return;
+            }
         }
-        if (task.expire()) {
-            tasks.remove(task.request.requestId(), task);
-            removeTaskState(task);
-            scheduler.interrupt(task);
-            scheduleNextAcknowledged();
-        }
+        releaseFinished(task, TtsFailure.of(TtsFailureCode.EXPIRED, "TTS_SYNTHESIS_EXPIRED"), true);
     }
 
     /**
@@ -374,54 +369,56 @@ final class TtsSynthesisTaskCoordinator {
      */
     private boolean completeAwaitingAcknowledgement(SynthesisTask task) {
         synchronized (handoffLock) {
-            if (!awaitingAcknowledgement.remove(task)) {
+            if (!awaitingAcknowledgement.remove(task) || !task.tryFinish(false)) {
                 return false;
             }
         }
-        tasks.remove(task.request.requestId(), task);
-        task.notifyCompletion();
-        scheduleNextAcknowledged();
+        releaseFinished(task, null, false);
         return true;
     }
 
-    /** The hand-over window is over: the caller kept the audio but never acknowledged it. */
-    private void expireHandover(SynthesisTask task) {
-        if (task == null) {
-            return;
-        }
-        if (!completeAwaitingAcknowledgement(task)) {
-            removeTaskState(task);
-        }
-    }
-
-    private boolean cancelTask(SynthesisTask task, String reason, boolean interrupt) {
-        if (task == null || !task.cancel(reason)) {
+    private boolean cancelTask(SynthesisTask task, String reason) {
+        if (!task.tryFinish(false)) {
             return false;
         }
-        tasks.remove(task.request.requestId(), task);
-        removeTaskState(task);
-        if (interrupt) {
-            scheduler.interrupt(task);
-        }
-        scheduleNextAcknowledged();
+        releaseFinished(task, TtsFailure.of(TtsFailureCode.CANCELLED, reason), true);
         return true;
     }
 
-    private void failTask(SynthesisTask task, TtsFailureCode code, String detail, boolean interrupt) {
-        failTask(task, TtsFailure.of(code, detail), interrupt);
+    private void failTask(SynthesisTask task, TtsFailureCode code, String detail) {
+        failTask(task, TtsFailure.of(code, detail));
     }
 
-    private void failTask(SynthesisTask task, TtsFailure failure, boolean interrupt) {
-        if (task == null || !task.fail(failure)) {
-            return;
+    private void failTask(SynthesisTask task, TtsFailure failure) {
+        if (task.tryFinish(false)) {
+            releaseFinished(task, failure, false);
         }
-        failureObserver.accept(failure);
+    }
+
+    private void releaseFinished(SynthesisTask task, TtsFailure failure, boolean interrupt) {
         tasks.remove(task.request.requestId(), task);
         removeTaskState(task);
         if (interrupt) {
             scheduler.interrupt(task);
         }
-        scheduleNextAcknowledged();
+        try {
+            if (failure == null) {
+                if (task.onComplete != null) {
+                    task.onComplete.run();
+                }
+            } else {
+                if (failure.code() != TtsFailureCode.CANCELLED && failure.code() != TtsFailureCode.EXPIRED) {
+                    failureObserver.accept(failure);
+                }
+                if (task.onFailure != null) {
+                    task.onFailure.accept(failure);
+                }
+            }
+        } catch (RuntimeException callbackFailure) {
+            failureObserver.accept(TtsRuntimeFailurePolicy.classify(TtsFailureCode.UNKNOWN, callbackFailure));
+        } finally {
+            scheduleNextAcknowledged();
+        }
     }
 
     private void removeTaskState(SynthesisTask task) {
@@ -436,8 +433,7 @@ final class TtsSynthesisTaskCoordinator {
 
     private TtsOperationResult failRejected(SynthesisTask task, TtsFailureCode code, String detail) {
         TtsFailure failure = TtsFailure.of(code, detail);
-        failureObserver.accept(failure);
-        task.fail(failure);
+        failTask(task, failure);
         return TtsOperationResult.rejected(failure);
     }
 
@@ -536,7 +532,6 @@ final class TtsSynthesisTaskCoordinator {
         private final List<byte[]> audioChunks = new ArrayList<>();
         private final AtomicBoolean started = new AtomicBoolean(false);
         private final AtomicBoolean finished = new AtomicBoolean(false);
-        private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private final AtomicReference<ProtocolTaskHandle> timeoutHandle = new AtomicReference<>();
         private boolean awaitingAcknowledgement;
         private byte[] retainedAudio;
@@ -569,16 +564,12 @@ final class TtsSynthesisTaskCoordinator {
             return System.currentTimeMillis() > expireAtMillis;
         }
 
-        private boolean cancelled() {
-            return cancelled.get();
-        }
-
         private boolean finished() {
             return finished.get();
         }
 
         private void start() {
-            if (!finished() && !cancelled() && started.compareAndSet(false, true) && onStarted != null) {
+            if (!finished() && started.compareAndSet(false, true) && onStarted != null) {
                 onStarted.run();
             }
         }
@@ -601,7 +592,7 @@ final class TtsSynthesisTaskCoordinator {
         }
 
         private synchronized void acceptAudio(byte[] audio) {
-            if (!cancelled() && !finished() && audio != null && audio.length > 0) {
+            if (!finished() && audio != null && audio.length > 0) {
                 audioChunks.add(audio);
             }
         }
@@ -611,13 +602,13 @@ final class TtsSynthesisTaskCoordinator {
         }
 
         private void deliver(byte[] audio) {
-            if (!cancelled() && !finished() && onAudio != null) {
+            if (!finished() && onAudio != null) {
                 onAudio.accept(audio);
             }
         }
 
         private synchronized boolean prepareAcknowledgement(byte[] audio) {
-            if (cancelled() || finished() || awaitingAcknowledgement) {
+            if (finished() || awaitingAcknowledgement) {
                 return false;
             }
             retainedAudio = audio;
@@ -629,7 +620,7 @@ final class TtsSynthesisTaskCoordinator {
         private boolean deliverRetainedAudio() {
             byte[] audio;
             synchronized (this) {
-                if (!awaitingAcknowledgement || finished() || cancelled()) {
+                if (!awaitingAcknowledgement || finished()) {
                     return false;
                 }
                 audio = retainedAudio;
@@ -638,50 +629,9 @@ final class TtsSynthesisTaskCoordinator {
             return true;
         }
 
-        private boolean consumeAcknowledgement(String acknowledgingOwnerId) {
-            synchronized (this) {
-                if (!awaitingAcknowledgement
-                        || cancelled()
-                        || !ownerId.equals(acknowledgingOwnerId)
-                        || !finished.compareAndSet(false, true)) {
-                    return false;
-                }
-                awaitingAcknowledgement = false;
-                retainedAudio = null;
-                audioChunks.clear();
-            }
-            cancelTimeout();
-            return true;
-        }
-
-        private boolean cancel(String reason) {
-            return failTerminal(TtsFailure.of(TtsFailureCode.CANCELLED, reason), true, false);
-        }
-
-        private boolean expire() {
-            return failTerminal(TtsFailure.of(TtsFailureCode.EXPIRED, "TTS_SYNTHESIS_EXPIRED"), true, true);
-        }
-
-        private void complete() {
-            if (finished.compareAndSet(false, true)) {
-                cancelTimeout();
-                clearAudio();
-                if (onComplete != null) {
-                    onComplete.run();
-                }
-            }
-        }
-
-        private boolean fail(TtsFailure failure) {
-            return failTerminal(failure, false, false);
-        }
-
-        private boolean failTerminal(TtsFailure failure, boolean markCancelled, boolean timeoutTriggered) {
+        private boolean tryFinish(boolean timeoutTriggered) {
             if (!finished.compareAndSet(false, true)) {
                 return false;
-            }
-            if (markCancelled) {
-                cancelled.set(true);
             }
             if (timeoutTriggered) {
                 timeoutHandle.set(null);
@@ -689,16 +639,7 @@ final class TtsSynthesisTaskCoordinator {
                 cancelTimeout();
             }
             clearAudio();
-            if (onFailure != null) {
-                onFailure.accept(failure == null ? TtsFailure.of(TtsFailureCode.UNKNOWN, "") : failure);
-            }
             return true;
-        }
-
-        private void notifyCompletion() {
-            if (onComplete != null) {
-                onComplete.run();
-            }
         }
 
         private synchronized void clearAudio() {
@@ -714,17 +655,13 @@ final class TtsSynthesisTaskCoordinator {
             }
         }
 
-        /**
-         * Moves the task from its delivery deadline to its hand-over deadline. A timeout that could not be
-         * scheduled is not tracked at all rather than tracked as a dead handle, so the task simply waits
-         * for its ACK instead of being expired by a timer that will never fire.
-         */
-        private void replaceTimeout(ProtocolTaskHandle handle) {
+        private boolean replaceTimeout(ProtocolTaskHandle handle) {
             cancelTimeout();
             if (handle == null || handle.state() == ProtocolTaskState.REJECTED) {
-                return;
+                return false;
             }
             armTimeout(handle);
+            return true;
         }
 
         private void cancelTimeout() {

@@ -68,7 +68,7 @@ class TtsModelDownloadEndToEndTest {
 
             CountDownLatch downloadDone = new CountDownLatch(1);
             AtomicReference<String> downloadError = new AtomicReference<>();
-            service.downloadModel(info, null, downloadCallback(downloadDone, downloadError));
+            service.downloadModel(info, downloadCallback(downloadDone, downloadError));
 
             assertTrue(downloadDone.await(AWAIT_SECONDS, TimeUnit.SECONDS), "the download never reported an outcome");
             assertNull(downloadError.get(), "the download failed: " + downloadError.get());
@@ -120,7 +120,7 @@ class TtsModelDownloadEndToEndTest {
 
             CountDownLatch downloadDone = new CountDownLatch(1);
             AtomicReference<String> downloadError = new AtomicReference<>();
-            service.downloadModel(info, null, downloadCallback(downloadDone, downloadError));
+            service.downloadModel(info, downloadCallback(downloadDone, downloadError));
             assertTrue(transferStarted.await(AWAIT_SECONDS, TimeUnit.SECONDS), "the transfer never started");
 
             AtomicBoolean deleted = new AtomicBoolean(true);
@@ -169,7 +169,7 @@ class TtsModelDownloadEndToEndTest {
 
             CountDownLatch downloadDone = new CountDownLatch(1);
             AtomicReference<String> downloadError = new AtomicReference<>();
-            service.downloadModel(info, null, downloadCallback(downloadDone, downloadError));
+            service.downloadModel(info, downloadCallback(downloadDone, downloadError));
 
             assertTrue(downloadDone.await(AWAIT_SECONDS, TimeUnit.SECONDS), "the download never reported an outcome");
             assertEquals("tianshu.gui.tts.status.download_incomplete", downloadError.get(),

@@ -28,6 +28,22 @@ class TtsSynthesisTaskCoordinatorTest {
     }
 
     @Test
+    void throwingAckCallbackReleasesItsIdAndStartsNextRequest() throws Exception {
+        var coordinator = coordinator(new ChunkEngine(), 1);
+        var delivered = new CountDownLatch(1);
+        var next = new CountDownLatch(1);
+        assertTrue(coordinator.submitAcknowledged(request("first"), 30_000L, "owner",
+                audio -> delivered.countDown(), null, () -> { throw new IllegalStateException(); }, null).accepted());
+        assertTrue(delivered.await(2, TimeUnit.SECONDS));
+        assertTrue(coordinator.submitAcknowledged(request("next"), 30_000L, "owner",
+                audio -> next.countDown(), null, null, null).accepted());
+
+        assertTrue(coordinator.acknowledge("owner", "first").accepted());
+        assertTrue(next.await(2, TimeUnit.SECONDS));
+        assertTrue(coordinator.submit(request("first"), 30_000L, audio -> {}, null, null, null).accepted());
+    }
+
+    @Test
     void fullSynthesisMergesChunksAndCompletesOnce() throws Exception {
         ChunkEngine engine = new ChunkEngine();
         TtsSynthesisTaskCoordinator coordinator = coordinator(engine);

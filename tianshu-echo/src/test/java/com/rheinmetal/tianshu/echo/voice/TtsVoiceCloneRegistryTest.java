@@ -15,6 +15,7 @@ import java.io.ByteArrayInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -150,6 +151,51 @@ class TtsVoiceCloneRegistryTest {
             assertEquals(1L, files.count(), "a re-import must not accumulate one file per attempt");
         }
         assertEquals(firstFile.normalize(), registry.resolve("create:wrench").orElseThrow().samplePath());
+    }
+
+    @Test
+    void rejectedReplacementPreservesFileAndProfile() throws Exception {
+        var config = new TestLlmSupport.FakeConfig(tempDir);
+        var registry = new TtsVoiceCloneRegistry(new FakeGameEnvironment(), config);
+        byte[] original = sineWaveBytes(16_000, 160);
+        assertTrue(registry.importVoice("sample", "owner", original, "first").accepted());
+        var previous = registry.resolve("sample").orElseThrow();
+
+        assertFalse(registry.importVoice("sample", "owner", new byte[]{0}, "second").accepted());
+
+        assertEquals(previous, registry.resolve("sample").orElseThrow());
+        assertArrayEquals(original, Files.readAllBytes(previous.samplePath()));
+        try (var entries = Files.list(previous.samplePath().getParent())) {
+            assertEquals(1, entries.count());
+        }
+    }
+
+    @Test
+    void clearingBorrowedSampleInsideOwnerDirectoryPreservesOriginal() throws Exception {
+        var config = new TestLlmSupport.FakeConfig(tempDir);
+        var registry = new TtsVoiceCloneRegistry(new FakeGameEnvironment(), config);
+        Path sample = Files.createDirectories(config.getVoiceLibraryPath().resolve("owner")).resolve("sample.wav");
+        writeSineWave(sample, 16_000, 160);
+        assertTrue(registry.load("voice", "owner", sample.toString(), "").accepted());
+
+        assertTrue(registry.clear("owner").accepted());
+
+        assertTrue(Files.isRegularFile(sample));
+    }
+
+    @Test
+    void replacingOneOfTwoReferencesPreservesTheSharedSampleUntilLastUnload() throws Exception {
+        var config = new TestLlmSupport.FakeConfig(tempDir);
+        var registry = new TtsVoiceCloneRegistry(new FakeGameEnvironment(), config);
+        byte[] original = sineWaveBytes(16_000, 160);
+        assertTrue(registry.importVoice("first", "owner", original, "").accepted());
+        Path shared = registry.resolve("first").orElseThrow().samplePath();
+        assertTrue(registry.load("second", "other", shared.toString(), "").accepted());
+        assertTrue(registry.importVoice("first", "owner", sineWaveBytes(16_000, 200), "").accepted());
+        assertArrayEquals(original, Files.readAllBytes(shared));
+        assertTrue(registry.unload("second", "other").accepted());
+        assertFalse(Files.exists(shared));
+        assertTrue(registry.resolve("first").isPresent());
     }
 
     private static void writeSineWave(Path path, int sampleRate, int frames) throws Exception {

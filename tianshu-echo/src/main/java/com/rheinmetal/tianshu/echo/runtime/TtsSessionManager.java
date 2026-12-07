@@ -42,10 +42,7 @@ public final class TtsSessionManager {
             return Optional.empty();
         }
         session.cancel(reason);
-        sessions.remove(session.request().requestId(), session);
-        if (active == session) {
-            active = null;
-        }
+        retire(session);
         return Optional.of(session);
     }
 
@@ -66,12 +63,21 @@ public final class TtsSessionManager {
     public synchronized TtsSession complete(TtsSession session) {
         if (session != null) {
             session.complete();
-            sessions.remove(session.request().requestId(), session);
+            retire(session);
         }
+        return session;
+    }
+
+    public synchronized void fail(TtsSession session, TtsFailure failure) {
+        session.fail(failure);
+        retire(session);
+    }
+
+    private void retire(TtsSession session) {
+        sessions.remove(session.request().requestId(), session);
         if (active == session) {
             active = null;
         }
-        return session;
     }
 
     public synchronized void clear() {

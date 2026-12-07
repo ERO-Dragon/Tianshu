@@ -7,18 +7,16 @@ import com.rheinmetal.tianshu.echo.runtime.TtsRuntimeFailurePolicy;
 import com.rheinmetal.tianshu.echo.runtime.TtsVoiceProfile;
 import com.rheinmetal.tianshu.echo.synthesis.LocalTtsBackend;
 import com.rheinmetal.tianshu.echo.synthesis.TtsAudioSink;
-import com.rheinmetal.tianshu.echo.synthesis.TtsBackend;
 import com.rheinmetal.tianshu.echo.synthesis.TtsCodecExecution;
 import com.rheinmetal.tianshu.echo.synthesis.TtsPcm16AudioConverter;
 import com.rheinmetal.tianshu.echo.synthesis.TtsResolvedModel;
-import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisMetrics;
+import com.rheinmetal.tianshu.echo.synthesis.TtsWaveformOutput;
 import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisMode;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
-import java.util.function.Consumer;
 
 /**
  * Pocket-TTS-ZH-4L backend. Complete-result delivery synthesizes one waveform; streaming delivery
@@ -115,77 +113,22 @@ public final class PocketTtsBackend implements LocalTtsBackend {
         interrupted = false;
         TtsVoiceProfile voice = request.voiceProfile();
         try {
-            if (sink.preferredSynthesisMode() == TtsSynthesisMode.STREAMING && codecExecution != null) {
-                synthesizeStreaming(current, request, voice, sink);
+            boolean stream = sink.preferredSynthesisMode() == TtsSynthesisMode.STREAMING && codecExecution != null;
+            var output = new TtsWaveformOutput(sink, sampleRate, request,
+                    stream ? TtsSynthesisMode.STREAMING : TtsSynthesisMode.FULL, this::isInterrupted);
+            float[][] conditioning = voiceConditioning(current, voice);
+            if (stream) {
+                current.synthesizeStreaming(request.text(), conditioning, output::write, this::isInterrupted);
             } else {
-                synthesizeFull(current, request, voice, sink);
+                float[][] audio = current.synthesizeToWaveform(request.text(), conditioning, this::isInterrupted);
+                output.write(TtsPcm16AudioConverter.downmixToMono(audio));
             }
+            output.finish();
         } catch (Throwable failure) {
             TtsRuntimeFailurePolicy.rethrowFatal(failure);
             env.error("Pocket-TTS synthesis failed requestId=" + request.requestId(), failure);
             throw new IllegalStateException("Pocket-TTS synthesis failed", failure);
         }
-    }
-
-    private void synthesizeFull(
-            PocketTtsService current,
-            TtsRequest request,
-            TtsVoiceProfile voice,
-            TtsAudioSink sink
-    ) throws Exception {
-        long startedNanos = System.nanoTime();
-        float[][] audio = current.synthesizeToWaveform(
-                request.text(), voiceConditioning(current, voice), this::isInterrupted);
-        if (interrupted) {
-            return;
-        }
-        byte[] pcm = TtsPcm16AudioConverter.fromChannels(audio);
-        if (pcm.length > 0) {
-            sink.accept(pcm);
-        }
-        sink.reportSynthesisMetrics(new TtsSynthesisMetrics(
-                TtsSynthesisMode.FULL,
-                request.text().length(),
-                pcmMillis(pcm),
-                elapsedMillis(startedNanos),
-                elapsedMillis(startedNanos)
-        ));
-    }
-
-    private void synthesizeStreaming(
-            PocketTtsService current,
-            TtsRequest request,
-            TtsVoiceProfile voice,
-            TtsAudioSink sink
-    ) throws Exception {
-        long startedNanos = System.nanoTime();
-        long[] firstAudioMillis = {0L};
-        long[] audioMillis = {0L};
-        Consumer<float[]> chunkSink = chunk -> {
-            if (interrupted) {
-                return;
-            }
-            byte[] pcm = TtsPcm16AudioConverter.fromChannels(new float[][]{chunk});
-            if (pcm.length == 0) {
-                return;
-            }
-            if (firstAudioMillis[0] == 0L) {
-                firstAudioMillis[0] = elapsedMillis(startedNanos);
-            }
-            audioMillis[0] += pcmMillis(pcm);
-            sink.accept(pcm);
-        };
-        current.synthesizeStreaming(request.text(), voiceConditioning(current, voice), chunkSink, this::isInterrupted);
-        if (interrupted) {
-            return;
-        }
-        sink.reportSynthesisMetrics(new TtsSynthesisMetrics(
-                TtsSynthesisMode.STREAMING,
-                request.text().length(),
-                audioMillis[0],
-                elapsedMillis(startedNanos),
-                firstAudioMillis[0]
-        ));
     }
 
     private synchronized float[][] voiceConditioning(PocketTtsService current, TtsVoiceProfile voice) throws Exception {
@@ -212,17 +155,6 @@ public final class PocketTtsBackend implements LocalTtsBackend {
             return conditioning;
         }
         throw new IllegalStateException("Pocket-TTS requires a reference voice sample");
-    }
-
-    private long pcmMillis(byte[] pcm) {
-        if (pcm == null || pcm.length == 0 || sampleRate <= 0) {
-            return 0L;
-        }
-        return (pcm.length / 2L) * 1000L / sampleRate;
-    }
-
-    private static long elapsedMillis(long startedNanos) {
-        return Math.max(0L, (System.nanoTime() - startedNanos) / 1_000_000L);
     }
 
     @Override

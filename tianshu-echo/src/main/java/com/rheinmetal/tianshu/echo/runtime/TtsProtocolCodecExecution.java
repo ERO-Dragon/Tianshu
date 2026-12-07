@@ -35,7 +35,7 @@ public final class TtsProtocolCodecExecution implements TtsCodecExecution {
     public Task submit(Runnable work) {
         Objects.requireNonNull(work, "work");
         CompletableFuture<Void> completion = new CompletableFuture<>();
-        AtomicBoolean started = new AtomicBoolean();
+        AtomicBoolean claimed = new AtomicBoolean();
         ProtocolTaskSpec spec = ProtocolTaskSpec.builder()
                 .moduleId(MODULE_ID)
                 .lane(ExecutionLane.AUDIO_SYNTH_FAST)
@@ -46,7 +46,9 @@ public final class TtsProtocolCodecExecution implements TtsCodecExecution {
                 .interruptible(true)
                 .build();
         ProtocolTaskHandle handle = execution.submit(spec, () -> {
-            started.set(true);
+            if (!claimed.compareAndSet(false, true)) {
+                return;
+            }
             try {
                 work.run();
                 completion.complete(null);
@@ -58,13 +60,13 @@ public final class TtsProtocolCodecExecution implements TtsCodecExecution {
         if (handle.state() == ProtocolTaskState.REJECTED) {
             completion.completeExceptionally(new RejectedExecutionException("TTS_MOSS_CODEC_EXECUTION_REJECTED"));
         }
-        return new ProtocolCodecTask(handle, completion, started);
+        return new ProtocolCodecTask(handle, completion, claimed);
     }
 
     private record ProtocolCodecTask(
             ProtocolTaskHandle handle,
             CompletableFuture<Void> completion,
-            AtomicBoolean started
+            AtomicBoolean claimed
     ) implements Task {
         @Override
         public boolean accepted() {
@@ -92,11 +94,8 @@ public final class TtsProtocolCodecExecution implements TtsCodecExecution {
                     }
                     return;
                 } catch (TimeoutException ignored) {
-                    if (handle.isDone() && !completion.isDone()) {
-                        if (!started.get()) {
-                            throw new CancellationException("TTS_MOSS_CODEC_CANCELLED_BEFORE_START");
-                        }
-                        handle.failureCause().ifPresent(completion::completeExceptionally);
+                    if (handle.isDone() && claimed.compareAndSet(false, true)) {
+                        completion.cancel(false);
                     }
                 } catch (ExecutionException failure) {
                     rethrow(failure.getCause());

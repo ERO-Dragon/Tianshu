@@ -249,7 +249,7 @@ TtsControlPayload load = new TtsControlPayload(
 
 调用方只提交协议请求。TTS 的模型、分句、合成、文件和音频 IO 不在 Minecraft 主线程执行。
 
-模型下载来源不是公共 payload。内置 catalog 负责 Hugging Face repo/revision 文件定位、HF Mirror 降级，以及 GitHub proxy 到 direct URI 降级；下载保持 staging、完整性校验、暂停/继续/取消和原子提交。外部模块不要自行拼接或覆盖 TTS 模型 URL。
+模型下载来源不是公共 payload。内置 catalog 负责 Hugging Face repo/revision 文件定位、HF Mirror 降级以及可选归档的直接下载；下载保持 staging、完整性校验、暂停/继续/取消和原子提交。外部模块不要自行拼接或覆盖 TTS 模型 URL。
 
 宿主设置页读取 `ModelDownloadProgress` 的 `stage`、`percent`、`downloadedBytes`、`totalBytes` 和 `detailCode`，再由 Client 语言资源生成可见文案。Common 不再发送自由文本下载标签。
 

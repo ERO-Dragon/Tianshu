@@ -5,10 +5,8 @@ import com.rheinmetal.tianshu.echo.runtime.TtsFailureException;
 import com.rheinmetal.tianshu.echo.runtime.TtsRequest;
 import com.rheinmetal.tianshu.echo.synthesis.TtsAudioSink;
 
-import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 
 /**
  * The cloud backend: transport in, PCM out.
@@ -72,6 +70,8 @@ public final class TransportCloudTtsBackend implements CloudTtsBackend {
         } catch (RuntimeException failure) {
             throw new TtsFailureException(TtsFailureCode.SYNTHESIS_FAILED,
                     "TTS cloud synthesis failed: " + failure.getMessage());
+        } finally {
+            decoder.reset();
         }
     }
 
@@ -85,6 +85,8 @@ public final class TransportCloudTtsBackend implements CloudTtsBackend {
                     sink.accept(pcm);
                 }
             });
+        } catch (TtsFailureException structured) {
+            throw structured;
         } catch (RuntimeException decodeFailure) {
             // A decoder that cannot read a chunk means the provider's bytes are not what we agreed to speak;
             // reporting it as a synthesis failure would send the player looking for a local cause.

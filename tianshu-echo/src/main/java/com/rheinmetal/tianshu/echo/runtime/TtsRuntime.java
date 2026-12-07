@@ -651,6 +651,10 @@ public final class TtsRuntime implements TtsPlaybackListener {
         return submitted;
     }
 
+    public boolean canBeginPreview() {
+        return running.get() && modelLifecycleCoordinator.canBeginPreview();
+    }
+
     public TtsOperationResult previewWithModel(
             String previewModel,
             String restoreModel,
@@ -1158,7 +1162,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
 
     private void failSession(TtsSession session, TtsFailure failure) {
         lastFailure.set(failure == null ? TtsFailure.of(TtsFailureCode.UNKNOWN, "") : failure);
-        session.fail(failure);
+        sessionManager.fail(session, failure);
         sessionStatusPublisher.accept(session);
         publishPlaybackState();
     }

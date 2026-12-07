@@ -150,6 +150,10 @@ final class TtsModelLifecycleCoordinator {
         return requestModelSwitch(SWITCH_MODEL, selection, false, completion);
     }
 
+    synchronized boolean canBeginPreview() {
+        return state == LifecycleState.IDLE;
+    }
+
     synchronized TtsOperationResult beginExclusivePreview(
             String requestId,
             TtsBackendSelection previewSelection,
@@ -158,7 +162,7 @@ final class TtsModelLifecycleCoordinator {
             Supplier<TtsOperationResult> submitPreview,
             Consumer<TtsFailure> failure
     ) {
-        if (state != LifecycleState.IDLE) {
+        if (!canBeginPreview()) {
             return rejectBusy(failure);
         }
         setStateLocked(LifecycleState.PREVIEW);

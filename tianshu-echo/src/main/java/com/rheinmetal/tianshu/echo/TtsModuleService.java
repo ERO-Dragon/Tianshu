@@ -46,6 +46,11 @@ public final class TtsModuleService {
         return current == null ? TtsRuntimeSnapshot.unbound() : current.snapshot();
     }
 
+    public boolean canBeginPreview() {
+        TtsRuntime current = runtime.get();
+        return current != null && current.canBeginPreview();
+    }
+
     /** Whether a settings preview is still the active playback, so the stop button can disappear. */
     public boolean previewActive() {
         TtsRuntime current = runtime.get();

@@ -21,8 +21,23 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class TtsPlaybackControllerTest {
+    @Test
+    void rejectedPumpReleasesTheSlotAndReportsFailure() {
+        var executor = new ProtocolExecutorManager(Runnable::run);
+        executor.close();
+        var result = new AtomicReference<IAudioBridge.PlaybackOutcome>();
+        var controller = new TtsPlaybackController(new RecordingAudioBridge(), new FakeGameEnvironment(),
+                (session, outcome) -> result.set(outcome), executor);
+        var session = session("rejected", TtsRequestSource.SYSTEM);
+        controller.enqueue(session);
+        controller.begin(session, 1_000);
+        assertEquals(IAudioBridge.PlaybackOutcome.FAILED, result.get());
+        assertFalse(controller.isBusy());
+    }
+
     @Test
     void stopAllDispatchesAudioBridgeStopOffCallerThread() throws Exception {
         ProtocolExecutorManager executors = new ProtocolExecutorManager(Runnable::run);

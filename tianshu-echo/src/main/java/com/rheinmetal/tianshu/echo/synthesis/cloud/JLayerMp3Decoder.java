@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.echo.synthesis.cloud;
 
+import com.rheinmetal.tianshu.echo.runtime.TtsFailureCode;
+import com.rheinmetal.tianshu.echo.runtime.TtsFailureException;
 import javazoom.jl.decoder.Bitstream;
 import javazoom.jl.decoder.Decoder;
 import javazoom.jl.decoder.Header;
@@ -39,9 +41,14 @@ public final class JLayerMp3Decoder implements Mp3Decoder {
     @Override
     public void decode(byte[] encoded, Consumer<byte[]> pcmSink) {
         ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-        for (byte[] frame : splitter.feed(encoded)) {
-            appendFrame(frame, pcm);
-            remember(frame);
+        try {
+            for (byte[] frame : splitter.feed(encoded)) {
+                appendFrame(frame, pcm);
+                remember(frame);
+            }
+        } catch (LinkageError missingDecoder) {
+            throw new TtsFailureException(TtsFailureCode.CLOUD_DECODER_UNAVAILABLE,
+                    missingDecoder.getMessage(), missingDecoder);
         }
         if (pcm.size() > 0) {
             pcmSink.accept(pcm.toByteArray());
@@ -88,6 +95,7 @@ public final class JLayerMp3Decoder implements Mp3Decoder {
     }
 
     /** Drops the decode history; called when the utterance is finished or cancelled. */
+    @Override
     public void reset() {
         history.clear();
         splitter.clear();

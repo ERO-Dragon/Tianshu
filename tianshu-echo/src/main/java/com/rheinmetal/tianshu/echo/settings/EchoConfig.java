@@ -15,7 +15,6 @@ public final class EchoConfig implements EchoConfiguration, EchoSettingsAccess {
 
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_PREVIEW_TEXT = "previewText";
-    private static final String KEY_GITHUB_PROXY = "githubProxyUrl";
     private static final String KEY_CUSTOM_NAME = "customTtsName";
     private static final String KEY_BACKEND_MODE = "backendMode";
     private static final String KEY_CLOUD_PROVIDER = "cloudProvider";
@@ -24,7 +23,6 @@ public final class EchoConfig implements EchoConfiguration, EchoSettingsAccess {
 
     private static final boolean DEFAULT_ENABLED = true;
     private static final String DEFAULT_PREVIEW_TEXT = "";
-    private static final String DEFAULT_GITHUB_PROXY = "https://gh-proxy.org/";
     private static final String DEFAULT_CUSTOM_NAME = "";
     private static final String DEFAULT_BACKEND_MODE = "local";
 
@@ -75,16 +73,6 @@ public final class EchoConfig implements EchoConfiguration, EchoSettingsAccess {
     }
 
     @Override
-    public String getTtsGithubProxyUrl() {
-        return store.getString(KEY_GITHUB_PROXY, DEFAULT_GITHUB_PROXY);
-    }
-
-    @Override
-    public void setTtsGithubProxyUrl(String url) {
-        store.setString(KEY_GITHUB_PROXY, url == null ? "" : url.trim());
-    }
-
-    @Override
     public void setCustomTtsName(String name) {
         store.setString(KEY_CUSTOM_NAME, name == null ? "" : name);
     }
@@ -117,11 +105,6 @@ public final class EchoConfig implements EchoConfiguration, EchoSettingsAccess {
     @Override
     public void setCloudProviderId(String providerId) {
         store.setString(KEY_CLOUD_PROVIDER, providerId == null ? "" : providerId.trim());
-    }
-
-    @Override
-    public void setCloudEndpoint(String endpoint) {
-        store.setString(KEY_CLOUD_ENDPOINT, endpoint == null ? "" : endpoint.trim());
     }
 
     @Override

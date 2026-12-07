@@ -156,17 +156,17 @@ final class PocketTtsService implements AutoCloseable {
             throw new IllegalStateException("Pocket-TTS codec lane rejected the decode task");
         }
         try {
-            generate(prepared.state(), prepared.maxFrames(), cancelled, latent -> {
-                try {
-                    queue.put(latent);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-        } finally {
-            queue.put(END_OF_STREAM);
+            generate(prepared.state(), prepared.maxFrames(),
+                    () -> cancelled.getAsBoolean() || decoderFailure.get() != null, queue::add);
+            queue.add(END_OF_STREAM);
+            task.await(cancelled);
+        } catch (Exception | Error failure) {
+            task.cancelAndAwait(failure.getClass().getSimpleName());
+            if (failure instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw failure;
         }
-        task.await(cancelled);
         Throwable failure = decoderFailure.get();
         if (failure != null) {
             throw new IllegalStateException("Pocket-TTS Mimi decode failed", failure);
@@ -183,11 +183,11 @@ final class PocketTtsService implements AutoCloseable {
             return null;
         }
 
-        int capacity = voiceConditioning.length + textTokens.length + 512;
+        int maxFrames = Math.max(32, (int) Math.ceil((textTokens.length / 3.0 + 2.0) * 12.5));
+        int capacity = Math.addExact(Math.addExact(voiceConditioning.length, textTokens.length), maxFrames);
         PocketModelRuntime.State state = runtime.newState(capacity);
         runtime.prefill(voiceConditioning, state);
         runtime.prefill(runtime.conditioner(textTokens), state);
-        int maxFrames = Math.max(32, (int) Math.ceil((textTokens.length / 3.0 + 2.0) * 12.5));
         return new Prepared(state, maxFrames);
     }
 

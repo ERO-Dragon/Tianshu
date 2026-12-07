@@ -51,8 +51,7 @@ MOSS 条目额外声明 `codecRepoId`（音频 tokenizer 仓库），下载由 `
 - revision 编码。
 - file path 逐段编码并保留目录 `/`。
 - Hugging Face 首次优先官方源，后续优先本次游戏会话中成功提供文件或清单的源。选源直接使用下载请求。
-- GitHub direct 与用户配置的 GitHub proxy 同样保留双候选；该逻辑主要供 ASR archive 使用。
-- TTS archive catalog 使用 `downloadUri`，由 `ModelArchiveDownloader` 复用同一 direct/proxy 候选策略；不保留字符串 URL 拼接入口。
+- TTS archive catalog 使用 `downloadUri`，由 `ModelArchiveDownloader` 直接下载目录指定的归档；不保留字符串 URL 拼接入口。
 
 ### 3.2 传输
 

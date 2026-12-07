@@ -109,8 +109,7 @@ final class MossStreamingDecodePipeline {
             }, () -> externalCancellation.getAsBoolean() || stopRequested.get());
         } catch (CancellationException cancellation) {
             stopRequested.set(true);
-            codecTask.cancel("TTS_MOSS_STREAMING_CANCELLED");
-            awaitCancelled(codecTask);
+            codecTask.cancelAndAwait("TTS_MOSS_STREAMING_CANCELLED");
             throwCodecFailure(codecFailure.get());
             // The audio already played; stopping because the loop kept generating silence is the end of
             // the utterance, not a cancellation the caller has to report.
@@ -119,8 +118,7 @@ final class MossStreamingDecodePipeline {
                     : MossFrameGenerationResult.cancelled(List.of(), 0);
         } catch (Throwable failure) {
             stopRequested.set(true);
-            codecTask.cancel("TTS_MOSS_GENERATION_FAILED");
-            awaitCancelled(codecTask);
+            codecTask.cancelAndAwait("TTS_MOSS_GENERATION_FAILED");
             rethrow(failure);
             throw new IllegalStateException("unreachable");
         }
@@ -128,26 +126,23 @@ final class MossStreamingDecodePipeline {
         throwCodecFailure(codecFailure.get());
         if (!result.naturallyEnded() && !result.degenerateEnded()) {
             stopRequested.set(true);
-            codecTask.cancel(result.cancelled()
+            codecTask.cancelAndAwait(result.cancelled()
                     ? "TTS_MOSS_GENERATION_CANCELLED"
                     : "TTS_MOSS_GENERATION_LIMIT_REACHED");
-            awaitCancelled(codecTask);
             throwCodecFailure(codecFailure.get());
             return result;
         }
 
         if (!offer(queue, new FrameBatch(pendingFrames, true), externalCancellation, stopRequested, codecFailure)) {
             stopRequested.set(true);
-            codecTask.cancel("TTS_MOSS_STREAMING_CANCELLED");
-            awaitCancelled(codecTask);
+            codecTask.cancelAndAwait("TTS_MOSS_STREAMING_CANCELLED");
             return MossFrameGenerationResult.cancelled(result.frames(), result.maxFrameCount());
         }
         try {
             codecTask.await(externalCancellation);
         } catch (CancellationException cancellation) {
             stopRequested.set(true);
-            codecTask.cancel("TTS_MOSS_STREAMING_CANCELLED");
-            awaitCancelled(codecTask);
+            codecTask.cancelAndAwait("TTS_MOSS_STREAMING_CANCELLED");
             throwCodecFailure(codecFailure.get());
             return MossFrameGenerationResult.cancelled(result.frames(), result.maxFrameCount());
         }
@@ -240,13 +235,6 @@ final class MossStreamingDecodePipeline {
                 Thread.currentThread().interrupt();
                 throw interrupted;
             }
-        }
-    }
-
-    private static void awaitCancelled(TtsCodecExecution.Task task) {
-        try {
-            task.await(() -> false);
-        } catch (Exception | LinkageError ignored) {
         }
     }
 

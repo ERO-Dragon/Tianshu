@@ -90,8 +90,6 @@ public final class TtsModelDownloadCoordinator {
 
         public void downloadArchive(
                 URI directUri,
-                URI proxyBaseUri,
-                boolean proxyFirst,
                 Path targetPath,
                 int maxRetries,
                 int timeoutMillis,
@@ -99,8 +97,8 @@ public final class TtsModelDownloadCoordinator {
         ) throws IOException {
             archiveDownloader.downloadGithubArchive(
                     directUri,
-                    proxyBaseUri,
-                    proxyFirst,
+                    null,
+                    false,
                     targetPath,
                     new ModelArchiveDownloader.RetryPolicy(maxRetries, timeoutMillis, timeoutMillis, 0L),
                     this::awaitReady,

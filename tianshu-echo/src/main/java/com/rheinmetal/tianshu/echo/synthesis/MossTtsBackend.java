@@ -115,14 +115,18 @@ public final class MossTtsBackend implements LocalTtsBackend {
                 env.info("MOSS-TTS synthesis interrupted after prompt preparation requestId=" + request.requestId());
                 return;
             }
-            TtsSynthesisMode mode = sink.preferredSynthesisMode();
-            if (sink.delivery() == TtsAudioDelivery.COMPLETE_RESULT) {
-                synthesizeCompleteResult(current, request, promptAudioCodes, sink);
-            } else if (mode == TtsSynthesisMode.STREAMING) {
-                synthesizeStreaming(current, request, promptAudioCodes, sink);
+            boolean complete = sink.delivery() == TtsAudioDelivery.COMPLETE_RESULT;
+            TtsSynthesisMode mode = complete ? TtsSynthesisMode.FULL : sink.preferredSynthesisMode();
+            var output = new TtsWaveformOutput(sink, sampleRate, request, mode, this::isInterrupted);
+            if (mode == TtsSynthesisMode.STREAMING) {
+                synthesizeStreaming(current, request, promptAudioCodes, output);
             } else {
-                synthesizeFull(current, request, promptAudioCodes, sink);
+                float[][] audio = complete
+                        ? current.synthesizeToWaveformResilient(request.text(), promptAudioCodes, this::isInterrupted)
+                        : current.synthesizeToWaveform(request.text(), promptAudioCodes, this::isInterrupted);
+                output.write(TtsPcm16AudioConverter.downmixToMono(audio));
             }
+            output.finish();
             if (interrupted) {
                 env.info("MOSS-TTS synthesis interrupted requestId=" + request.requestId());
             } else {
@@ -135,10 +139,7 @@ public final class MossTtsBackend implements LocalTtsBackend {
         }
     }
 
-    private void synthesizeStreaming(MossTtsService current, TtsRequest request, List<List<Integer>> promptAudioCodes, TtsAudioSink sink) throws Exception {
-        long startedNanos = System.nanoTime();
-        long[] firstAudioMillis = {0L};
-        long[] audioMillis = {0L};
+    private void synthesizeStreaming(MossTtsService current, TtsRequest request, List<List<Integer>> promptAudioCodes, TtsWaveformOutput output) throws Exception {
         current.synthesizeStreaming(request.text(), promptAudioCodes, new MossTtsService.StreamingAudioCallback() {
             @Override
             public void onChunkAudio(float[][] audio, int chunkIndex, int totalChunks) {
@@ -155,14 +156,7 @@ public final class MossTtsBackend implements LocalTtsBackend {
                 if (interrupted) {
                     return;
                 }
-                byte[] pcm = TtsPcm16AudioConverter.fromChannels(audio);
-                if (pcm.length > 0) {
-                    if (firstAudioMillis[0] == 0L) {
-                        firstAudioMillis[0] = elapsedMillis(startedNanos);
-                    }
-                    audioMillis[0] += pcmMillis(pcm);
-                    sink.accept(pcm);
-                }
+                output.write(TtsPcm16AudioConverter.downmixToMono(audio));
                 env.diagnostics().publish(DiagnosticEvent.now(
                         TtsModuleId.VALUE,
                         "MOSS_TTS_STREAM_CHUNK",
@@ -179,71 +173,6 @@ public final class MossTtsBackend implements LocalTtsBackend {
                 ));
             }
         }, this::isInterrupted);
-        sink.reportSynthesisMetrics(new TtsSynthesisMetrics(
-                TtsSynthesisMode.STREAMING,
-                request.text().length(),
-                audioMillis[0],
-                elapsedMillis(startedNanos),
-                firstAudioMillis[0]
-        ));
-    }
-
-    private void synthesizeFull(MossTtsService current, TtsRequest request, List<List<Integer>> promptAudioCodes, TtsAudioSink sink) throws Exception {
-        long startedNanos = System.nanoTime();
-        float[][] audio = current.synthesizeToWaveform(request.text(), promptAudioCodes, this::isInterrupted);
-        if (interrupted) {
-            return;
-        }
-        byte[] pcm = TtsPcm16AudioConverter.fromChannels(audio);
-        if (pcm.length > 0) {
-            sink.accept(pcm);
-        }
-        sink.reportSynthesisMetrics(new TtsSynthesisMetrics(
-                TtsSynthesisMode.FULL,
-                request.text().length(),
-                pcmMillis(pcm),
-                elapsedMillis(startedNanos),
-                elapsedMillis(startedNanos)
-        ));
-    }
-
-    private void synthesizeCompleteResult(
-            MossTtsService current,
-            TtsRequest request,
-            List<List<Integer>> promptAudioCodes,
-            TtsAudioSink sink
-    ) throws Exception {
-        long startedNanos = System.nanoTime();
-        float[][] audio = current.synthesizeToWaveformResilient(
-                request.text(),
-                promptAudioCodes,
-                this::isInterrupted
-        );
-        if (interrupted) {
-            return;
-        }
-        byte[] pcm = TtsPcm16AudioConverter.fromChannels(audio);
-        if (pcm.length > 0) {
-            sink.accept(pcm);
-        }
-        sink.reportSynthesisMetrics(new TtsSynthesisMetrics(
-                TtsSynthesisMode.FULL,
-                request.text().length(),
-                pcmMillis(pcm),
-                elapsedMillis(startedNanos),
-                elapsedMillis(startedNanos)
-        ));
-    }
-
-    private long pcmMillis(byte[] pcm) {
-        if (pcm == null || pcm.length == 0 || sampleRate <= 0) {
-            return 0L;
-        }
-        return (pcm.length / 2L) * 1000L / sampleRate;
-    }
-
-    private static long elapsedMillis(long startedNanos) {
-        return Math.max(0L, (System.nanoTime() - startedNanos) / 1_000_000L);
     }
 
     @Override
