@@ -357,7 +357,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         boolean groupActive = safeBoolean(group.enabled(), true);
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
-            renderActionEntries(group.entries(), groupActive);
+            renderActionEntries(group.entries(), group.enabled());
         });
     }
 
@@ -366,33 +366,38 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderOptionEntries(group.options(), groupActive, false);
-            renderActionEntries(group.actions(), groupActive);
+            renderActionEntries(group.actions(), group.enabled());
             renderStatusEntries(group.statuses(), groupActive);
         });
     }
 
-    private void renderActionEntries(List<SettingsTemplateModel.ActionEntry> entries, boolean groupActive) {
+    private void renderActionEntries(List<SettingsTemplateModel.ActionEntry> entries, BooleanSupplier groupEnabled) {
         int buttonX = contentX();
-        SettingsLayoutItem item = layout.row();
+        SettingsLayoutItem item = null;
         int buttonWidth = Math.min(96, contentWidth());
-        boolean hasVisibleEntry = false;
         for (SettingsTemplateModel.ActionEntry entry : safeList(entries)) {
             if (entry == null || !safeBoolean(entry.visible(), true)) {
                 continue;
             }
-            hasVisibleEntry = true;
-            if (buttonX + buttonWidth > contentX() + contentWidth()) {
+            if (item == null || buttonX + buttonWidth > contentX() + contentWidth()) {
                 item = layout.row();
                 buttonX = contentX();
             }
-            Button button = Button.builder(safeComponent(entry.label(), Component.empty()), clicked -> runActionAndRefresh(entry.action()))
-                    .pos(buttonX, item.screenY())
-                    .size(buttonWidth, SettingsLayoutMetrics.CONTROL_HEIGHT)
-                    .build();
-            addIfVisible(button, item, groupActive && safeBoolean(entry.enabled(), true));
+            if (item.visible()) {
+                BooleanSupplier enabled = () -> safeBoolean(groupEnabled, true) && safeBoolean(entry.enabled(), true);
+                Button button = Button.builder(safeComponent(entry.label(), Component.empty()), clicked -> {
+                            if (enabled.getAsBoolean()) {
+                                runActionAndRefresh(entry.action());
+                            }
+                        })
+                        .pos(buttonX, item.screenY())
+                        .size(buttonWidth, SettingsLayoutMetrics.CONTROL_HEIGHT)
+                        .build();
+                screen.addActionButton(button, enabled);
+            }
             buttonX += buttonWidth + SettingsLayoutMetrics.GAP;
         }
-        if (hasVisibleEntry) {
+        if (item != null) {
             layout.gap();
         }
     }
@@ -413,9 +418,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderListItems(group, groupActive, false, contentWidth());
-            if (!group.footerActions().isEmpty()) {
-                renderActionEntries(group.footerActions(), groupActive);
-            }
+            renderActionEntries(group.footerActions(), group.enabled());
         });
     }
 

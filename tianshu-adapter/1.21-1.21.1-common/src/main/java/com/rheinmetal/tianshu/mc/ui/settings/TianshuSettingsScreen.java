@@ -35,11 +35,13 @@ import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 public final class TianshuSettingsScreen extends Screen {
@@ -67,6 +69,7 @@ public final class TianshuSettingsScreen extends Screen {
     private int cachedLayoutHeight = -1;
     private final Map<SettingsScrollRegion, VisibleRegion> visibleRegionCache = new java.util.IdentityHashMap<>();
     private Button saveButton;
+    private final List<Runnable> actionStateUpdates = new ArrayList<>();
     private SelectionPanel<?> selectionPanel;
     private final SettingsScrollbar.Drag scrollbarDrag = new SettingsScrollbar.Drag();
     private int navigationOffset;
@@ -116,6 +119,7 @@ public final class TianshuSettingsScreen extends Screen {
         rebuildQueued = false;
         armedKeyBinding = null;
         clearWidgets();
+        actionStateUpdates.clear();
         // The scroll regions below are new objects; clips cached against the old ones are unreachable.
         visibleRegionCache.clear();
         rightPanelDecorations = List.of();
@@ -266,6 +270,19 @@ public final class TianshuSettingsScreen extends Screen {
 
     public void addSettingsWidget(AbstractWidget widget) {
         addRenderableWidget(widget);
+    }
+
+    void addActionButton(Button button, BooleanSupplier enabled) {
+        Runnable update = () -> button.active = enabled.getAsBoolean();
+        update.run();
+        actionStateUpdates.add(update);
+        addSettingsWidget(button);
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        actionStateUpdates.forEach(Runnable::run);
     }
 
     public int scrollOffsetFor(String regionId) {

@@ -106,6 +106,11 @@ tasks.withType(JavaExec).configureEach {
 }
 
 repositories {
+    // ModDev registers its mirrors during plugin application. Resolve ordinary JVM libraries
+    // from Maven Central first, so a mirror connection failure cannot block an Echo launch.
+    def central = mavenCentral()
+    remove(central)
+    addFirst(central)
 }
 
 neoForge {
@@ -225,7 +230,13 @@ neoForge {
     // The mods block below reads the feature projects' source sets. Under --configure-on-demand a project
     // that nothing else evaluates is not configured yet, and reading its source sets would fail; asking
     // for it here is the dependency the closure always had implicitly.
-    devFeatureMods.each { feature -> project.evaluationDependsOn(":tianshu-${feature}") }
+    devFeatureMods.each { feature ->
+        def featureProject = project.evaluationDependsOn(":tianshu-${feature}")
+        if (featureProject.configurations.findByName('nestedRuntimeLibraries') != null) {
+            project.dependencies.add('additionalRuntimeClasspath',
+                    project.dependencies.project(path: featureProject.path, configuration: 'nestedRuntimeLibraries'))
+        }
+    }
 
     mods {
         // One entry per mod id. The kernel mod is the adapter plus every platform-neutral module that

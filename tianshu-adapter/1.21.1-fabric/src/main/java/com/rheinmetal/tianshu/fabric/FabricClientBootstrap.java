@@ -45,7 +45,7 @@ import com.rheinmetal.tianshu.mc.host.LiveGameContext;
 import com.rheinmetal.tianshu.mc.host.LocalPresentation;
 import com.rheinmetal.tianshu.mc.host.MainThreadScheduler;
 import com.rheinmetal.tianshu.mc.host.RegistryDictionaryProvider;
-import com.rheinmetal.tianshu.mc.host.SwingFilePicker;
+import com.rheinmetal.tianshu.mc.host.NativeFilePicker;
 import com.rheinmetal.tianshu.mc.host.UiHost;
 import com.rheinmetal.tianshu.mc.event.HostKeys;
 import com.rheinmetal.tianshu.mc.host.WorldIdentityCapture;
@@ -172,7 +172,7 @@ public final class FabricClientBootstrap {
             // A client host service, like the game context beside it: a kernel tool that needs the main thread finds
             // it here; the assembly's ClientPorts are only for modules.
             TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.ClientScheduler.class, clientScheduler);
-            SwingFilePicker clientFilePicker = new SwingFilePicker(clientTexts);
+            NativeFilePicker clientFilePicker = new NativeFilePicker(clientTexts);
             session.own(clientFilePicker::close);
             UiHost clientUiHost = new UiHost(() -> settingsModule);
             NativeModelLoadQueue loadQueue = new NativeModelLoadQueue();

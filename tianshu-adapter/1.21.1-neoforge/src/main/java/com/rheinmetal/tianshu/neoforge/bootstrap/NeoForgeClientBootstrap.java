@@ -32,7 +32,7 @@ import com.rheinmetal.tianshu.integration.CoreBackedTianshuIntegrationApi;
 import com.rheinmetal.tianshu.integration.TianshuIntegrationAccess;
 import com.rheinmetal.tianshu.mc.host.ClientLanguagePolicy;
 import com.rheinmetal.tianshu.mc.host.ClientLanguageSnapshot;
-import com.rheinmetal.tianshu.mc.host.SwingFilePicker;
+import com.rheinmetal.tianshu.mc.host.NativeFilePicker;
 import com.rheinmetal.tianshu.mc.host.LocalPresentation;
 import com.rheinmetal.tianshu.mc.host.MainThreadScheduler;
 
@@ -102,7 +102,6 @@ import com.rheinmetal.tianshu.mc.host.LiveGameContext;
 import com.rheinmetal.tianshu.mc.host.LocalPresentation;
 import com.rheinmetal.tianshu.mc.host.MainThreadScheduler;
 import com.rheinmetal.tianshu.mc.host.RegistryDictionaryProvider;
-import com.rheinmetal.tianshu.mc.host.SwingFilePicker;
 import com.rheinmetal.tianshu.mc.host.UiHost;
 import com.rheinmetal.tianshu.mc.host.WorldIdentityCapture;
 import com.rheinmetal.tianshu.mc.ui.hud.HudAnchorEditorScreen;
@@ -220,7 +219,7 @@ public final class NeoForgeClientBootstrap {
             // main thread (`container.inspect` reads what the player has open) finds it here, not through the assembly,
             // which a kernel tool never sees.
             TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.ClientScheduler.class, clientScheduler);
-            SwingFilePicker clientFilePicker = new SwingFilePicker(clientTexts);
+            NativeFilePicker clientFilePicker = new NativeFilePicker(clientTexts);
             startingSession.own(clientFilePicker::close);
             UiHost clientUiHost = new UiHost(() -> settingsModule);
             // One gate for every native model load in the process: retrieval claims it as the primary
