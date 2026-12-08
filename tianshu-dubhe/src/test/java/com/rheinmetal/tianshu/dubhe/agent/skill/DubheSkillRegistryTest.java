@@ -68,13 +68,15 @@ class DubheSkillRegistryTest {
     }
 
     @Test
-    void theDirectoryKeepsRegistrationOrderSoTheAgentPromptIsStable() {
+    void theDirectoryIsGroupedByNamespaceThenSortedSoOrderDoesNotDependOnRegistration() {
         DubheSkillRegistry registry = new DubheSkillRegistry();
-        registry.register(skill("memory"));
-        registry.register(skill("research"));
+        // 故意乱序注册：目录顺序必须由 id 决定，不能由装配代码的书写次序决定（G76）。
         registry.register(skill("relay"));
+        registry.register(skill("diplomacy.threat"));
+        registry.register(skill("memory"));
+        registry.register(skill("diplomacy.bargain"));
 
-        assertEquals(List.of("memory", "research", "relay"),
+        assertEquals(List.of("diplomacy.bargain", "diplomacy.threat", "memory", "relay"),
                 registry.all().stream().map(DubheSkill::id).toList());
     }
 

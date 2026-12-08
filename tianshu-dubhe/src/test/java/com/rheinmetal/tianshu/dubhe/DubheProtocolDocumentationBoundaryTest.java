@@ -37,7 +37,7 @@ class DubheProtocolDocumentationBoundaryTest {
                 "DIALOGUE.PARTICIPANT_REGISTER",
                 "DIALOGUE.PARTICIPANT_UNREGISTER",
                 "DIALOGUE.SESSION_CONTROL",
-                "LLM.REQUEST",
+                "LLM.REQUEST_ADVANCED",
                 "LLM.PRIMITIVE_QUERY",
                 "LLM.CACHE_MANAGE",
                 "PresenceCapabilities.QUERY_CONTEXT",

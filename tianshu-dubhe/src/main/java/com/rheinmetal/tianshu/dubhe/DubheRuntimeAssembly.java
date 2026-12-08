@@ -23,7 +23,6 @@ import com.rheinmetal.tianshu.dubhe.agent.skill.book.DubheBookSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.definition.DubheSkillPackageResourceLoader;
 import com.rheinmetal.tianshu.dubhe.agent.skill.host.DubheHostToolSkills;
 import com.rheinmetal.tianshu.dubhe.agent.skill.relay.DubheRelaySkill;
-import com.rheinmetal.tianshu.dubhe.agent.skill.shared.DubheSharedSkillReader;
 import com.rheinmetal.tianshu.dubhe.agent.skill.wiki.DubheWikiSkill;
 import com.rheinmetal.tianshu.dubhe.core.maintenance.DubheRuntimeMaintenanceCoordinator;
 import com.rheinmetal.tianshu.dubhe.dialogue.activity.DubheActivityLog;
@@ -282,7 +281,8 @@ final class DubheRuntimeAssembly {
         for (var packageSkill : DubheSkillPackageResourceLoader.loadBuiltin()) {
             registry.register(packageSkill);
         }
-        registry.register(DubheSharedSkillReader.skill());
+        // 平台技能正文由宿主工具 minecraft_capability_read 读（平台对模组常驻可见，不看订阅），
+        // 因此这里不再包一层 read-shared-skill：那只是同一个调用的第二个壳。
         // 已装模组自带的手册：不联网的第一站，内容和玩家正在跑的版本天然一致。
         registry.register(DubheBookSkill.skill(inputs.promptLanguageProvider()));
         // 原版内容：手册之后，Wiki 是唯一成文来源。

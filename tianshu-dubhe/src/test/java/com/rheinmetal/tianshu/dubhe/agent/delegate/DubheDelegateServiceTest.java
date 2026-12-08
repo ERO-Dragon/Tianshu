@@ -31,10 +31,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * 委派骨架：立即返回 ticket、Complex 请求的形状、结论与失败都投递、5 秒复用与 taskId 幂等（§5 / §6）。
+ * 委派骨架：立即返回 ticket、Work 请求的形状、结论与失败都投递、5 秒复用与 taskId 幂等（§5 / §6）。
  *
  * <p><b>驱动纪律</b>（本类踩过的坑，写死在这里）：run 必须跑在<b>自己的线程</b>上。若在测试线程里内联跑
- * run，run 会阻塞等一个"只有测试线程返回后才可能回灌"的结果，于是每个用例白等 COMPLEX 的 120s 挂钟——
+ * run，run 会阻塞等一个"只有测试线程返回后才可能回灌"的结果，于是每个用例白等 Work 的 120s 挂钟——
  * 测试结论全变成 {@code ABORT_TIMEOUT}，整套 {@code check} 被拖到十分钟。内联不是"跑得快"，而是把事件
  * 通路拆掉（§12.8 同款约束）。</p>
  *
@@ -62,7 +62,7 @@ class DubheDelegateServiceTest {
 
         LLMPromptRequestPayload request = fixture.lastRequest();
         assertEquals(DubheDelegateAgentModel.TEMPERATURE, request.sampling().temperature(),
-                "Complex 请求自带采样温度（§3.2）");
+                "Work 请求自带采样温度（§3.2）");
         assertEquals(DubheDelegateAgentModel.MAX_TOKENS, request.maxTokens());
         assertTrue(request.requestId().startsWith("dubhe.agent."));
         assertEquals(ticket.taskId(), fixture.taskOf(request.requestId()));
@@ -280,7 +280,7 @@ class DubheDelegateServiceTest {
         }
 
         private void awaitRequest() {
-            await(() -> !requests.isEmpty(), "the Complex request to leave the run");
+            await(() -> !requests.isEmpty(), "the Work request to leave the run");
         }
 
         /**

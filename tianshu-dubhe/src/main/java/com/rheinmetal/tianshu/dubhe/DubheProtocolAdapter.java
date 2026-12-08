@@ -150,12 +150,18 @@ public final class DubheProtocolAdapter extends AbstractProtocolAdapter {
     }
 
 
+    /**
+     * 天枢走**高级入口**：完整历史与自己组装的工具目录都由本侧提交。
+     *
+     * <p>基础入口 {@code LLM.REQUEST} 现在要 {@code sessionId}，历史由织言保管；天枢的会话是按技能目录逐轮变化、
+     * 且要求每次请求逐字节可复现（缓存与重放），因此不能用它。两者载荷类型都是 {@code LLM_PROMPT_REQUEST}。</p>
+     */
     public TianshuEnvelope buildLlmRequest(LLMPromptRequestPayload payload) {
-        return buildRequestCapability("LLM.REQUEST", PayloadType.of("LLM_PROMPT_REQUEST"), payload);
+        return buildRequestCapability("LLM.REQUEST_ADVANCED", PayloadType.of("LLM_PROMPT_REQUEST"), payload);
     }
 
     public TianshuEnvelope buildLlmRequest(TianshuEnvelope parent, LLMPromptRequestPayload payload) {
-        return buildRequestCapability(parent, "LLM.REQUEST", PayloadType.of("LLM_PROMPT_REQUEST"), payload);
+        return buildRequestCapability(parent, "LLM.REQUEST_ADVANCED", PayloadType.of("LLM_PROMPT_REQUEST"), payload);
     }
 
     /**
@@ -171,7 +177,7 @@ public final class DubheProtocolAdapter extends AbstractProtocolAdapter {
         return build(
                 EnvelopeBuilder.requestCapability(
                                 sourceId(),
-                                "LLM.REQUEST",
+                                "LLM.REQUEST_ADVANCED",
                                 PayloadType.of("LLM_PROMPT_REQUEST"),
                                 payload
                         )
@@ -237,7 +243,7 @@ public final class DubheProtocolAdapter extends AbstractProtocolAdapter {
      * queue the player's next sentence behind it, and two delegations cannot interleave. The backlog is
      * capped at {@link #DELEGATE_RUN_QUEUE_CAPACITY} (design appendix A.2: queue limit 3).</p>
      *
-     * <p>The payload lane of the Complex envelope is {@code TASK} (design §3.2). {@code LONG} only says
+     * <p>The payload lane of the Work envelope is {@code TASK} (design §3.2). {@code LONG} only says
      * where <em>our own</em> waiting thread lives.</p>
      *
      * @throws java.util.concurrent.RejectedExecutionException when the lane refuses the task, so the caller

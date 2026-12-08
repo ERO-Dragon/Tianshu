@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.dubhe.agent.loop.DubheAgentCompactor;
 import com.rheinmetal.tianshu.dubhe.agent.loop.DubheAgentDigest;
 import com.rheinmetal.tianshu.dubhe.agent.loop.DubheAgentEntry;
 import com.rheinmetal.tianshu.dubhe.agent.loop.DubheRunCancellation;
+import com.rheinmetal.tianshu.dubhe.agent.loop.DubheRunPolicy;
 import com.rheinmetal.tianshu.dubhe.agent.loop.DubheStepFailure;
 import com.rheinmetal.tianshu.dubhe.agent.loop.DubheStepOutcome;
 import com.rheinmetal.tianshu.dubhe.agent.loop.DubheStepSignal;
@@ -26,8 +27,16 @@ import java.util.List;
  */
 public final class DubheLlmAgentCompactor implements DubheAgentCompactor {
 
-    static final int MAX_TOKENS = 800;
-    static final long TIMEOUT_MILLIS = 60_000L;
+    /**
+     * 摘要的输出上限。摘要有自己的 token 天花板（{@code digestTokens}，随窗口走），这里的额度只是
+     * "别把生成也卡住"；800 与旧的天花板贴得太紧，摘要稍长就会在到达上限前被截断。
+     */
+    static final int MAX_TOKENS = 1600;
+    /**
+     * 与对话侧的压缩同一个预算：压缩统一取 {@link DubheRunPolicy#deep()} 的时长，
+     * 不各自定一个数字——两处数字一旦分叉，调一处忘了另一处，压缩就变成"有时松有时紧"。
+     */
+    static final long TIMEOUT_MILLIS = DubheRunPolicy.deep().timeoutMillis();
     private static final String REQUEST_ID_PREFIX = "dubhe.compact.";
     private static final String REASON_COMPACT_FAILED = "delegate.compact_failed";
 

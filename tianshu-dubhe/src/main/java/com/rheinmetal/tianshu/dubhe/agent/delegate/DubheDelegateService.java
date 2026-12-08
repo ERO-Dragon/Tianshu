@@ -24,10 +24,10 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * 异步委派骨架（设计 §5 / §6）：把主对话识别出的 {@code <delegate>} 标签变成一次 Complex run，并把结论送回。
+ * 异步委派骨架（设计 §5 / §6）：把主对话识别出的 {@code <delegate>} 标签变成一次 Work run，并把结论送回。
  *
  * <p>本片<b>不含真实工具执行</b>：一步 = 提交一次模型请求 + 有界等待它的结论。循环仍是同一个
- * {@link DubheAgentLoop}，只是策略换成 {@link DubheRunPolicy#complex()}（25 步 / 120s / 无进展检测），
+ * {@link DubheAgentLoop}，只是策略换成 {@link DubheRunPolicy#deep()}（25 步 / 120s / 无进展检测），
  * 因此"步数安全阀、挂钟、无进展"三条终止条件与主对话共用同一份实现（§3.1 / §3.2）。</p>
  *
  * <p>三个通道分开（§6.1）：① 事件线登记（{@link DubheDelegateEventLedger}，每个 {@code taskId} 恰好一条）
@@ -165,7 +165,7 @@ public final class DubheDelegateService {
         }
         publishAck(ticket);
         try {
-            runSubmitter.submit(ticket.taskId(), () -> runComplex(ticket, null));
+            runSubmitter.submit(ticket.taskId(), () -> runWork(ticket, null));
         } catch (RuntimeException rejected) {
             logSink.warn("dubhe.delegate.rejected task=" + ticket.taskId() + " reason=" + messageOf(rejected));
             deliver(ticket, new DubheRunOutcome<>(
@@ -211,7 +211,7 @@ public final class DubheDelegateService {
         }
         publishAck(ticket);
         try {
-            runSubmitter.submit(ticket.taskId(), () -> runComplex(ticket, paused));
+            runSubmitter.submit(ticket.taskId(), () -> runWork(ticket, paused));
         } catch (RuntimeException rejected) {
             logSink.warn("dubhe.delegate.resume_rejected task=" + ticket.taskId() + " reason=" + messageOf(rejected));
             deliver(ticket, new DubheRunOutcome<>(
@@ -220,7 +220,7 @@ public final class DubheDelegateService {
         return ticket;
     }
 
-    /** Complex run 本体：同一个循环，策略 {@code complex()}；每一步都可能调用技能。 */
+    /** Work run 本体：同一个循环，策略 {@code deep()}；每一步都可能调用技能。 */
     /** 内部技能 + 当前档位允许的宿主工具；每次任务重新取，档位变更不需要重启。 */
     private DubheSkillRegistry toolDirectory() {
         if (hostTools == null) {
@@ -247,7 +247,7 @@ public final class DubheDelegateService {
         }
         return combined;
     }
-    private void runComplex(DubheDelegateTicket ticket, DubhePausedTask paused) {
+    private void runWork(DubheDelegateTicket ticket, DubhePausedTask paused) {
         String notice = promptRepository == null ? "" : promptRepository.softBudgetNotice();
         DubheAgentModel model = new DubheDelegateAgentModel(requestSender, promptRepository);
         DubheSkillRegistry directory = toolDirectory();
@@ -257,7 +257,7 @@ public final class DubheDelegateService {
                 : DubheAgentTurn.resumed(
                         ticket.taskId(), ticket.query(), ticket.scope(), directory, agentBudget, compactor, model,
                         notice, paused.transcript(), paused.digest());
-        DubheRunOutcome<DubheAgentAnswer> outcome = new DubheAgentLoop(DubheRunPolicy.complex())
+        DubheRunOutcome<DubheAgentAnswer> outcome = new DubheAgentLoop(DubheRunPolicy.deep())
                 .run(turn, DubheRunCancellation.none());
         int usedResumes = paused == null ? 0 : paused.resumes();
         if (shouldPause(outcome.termination(), turn.transcript(), usedResumes)) {

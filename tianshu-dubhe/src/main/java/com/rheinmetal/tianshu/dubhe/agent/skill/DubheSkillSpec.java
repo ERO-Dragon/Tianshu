@@ -54,6 +54,18 @@ public record DubheSkillSpec(
         return schema;
     }
 
+    /**
+     * 归属的命名空间：id 第一个点之前那一段，没有点就是空（G76）。
+     *
+     * <p>多技能归组用**命名空间**而不是另建一层集合：`diplomacy.bargain` 与 `diplomacy.threat` 同属
+     * `diplomacy`，看 id 就知道归哪一组，不需要第二张表去维护成员关系。完整 id 仍是唯一键——
+     * 组只是读法，不是容器。</p>
+     */
+    public String namespace() {
+        int dot = id.indexOf('.');
+        return dot <= 0 ? "" : id.substring(0, dot);
+    }
+
     public static Builder builder(String id, String description) {
         return new Builder(id, description);
     }

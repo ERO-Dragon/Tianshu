@@ -18,13 +18,13 @@ class DubheAgentLoopTest {
 
     @Test
     void simpleRunCompletesInOneStepWithoutTools() {
-        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.simple(), () -> 0L);
+        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.quick(), () -> 0L);
         AtomicInteger calls = new AtomicInteger();
 
         DubheRunOutcome<String> outcome = loop.run(context -> {
             calls.incrementAndGet();
             assertEquals(0, context.stepIndex(), "主对话第一步就是唯一一步");
-            assertEquals(DubheRunPolicy.SIMPLE_TIMEOUT_MILLIS, context.remainingMillis());
+            assertEquals(DubheRunPolicy.QUICK_TIMEOUT_MILLIS, context.remainingMillis());
                 assertEquals(CancellationScope.SELF_ONLY, context.policy().cancellationScope());
             return new DubheStepOutcome.Finished<String>("暮色森林从要塞旁的传送门进");
         }, DubheRunCancellation.none());
@@ -39,7 +39,7 @@ class DubheAgentLoopTest {
 
     @Test
     void repeatedContinuationHitsSimpleStepValveAndDegrades() {
-        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.simple(), () -> 0L);
+        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.quick(), () -> 0L);
         AtomicInteger calls = new AtomicInteger();
 
         DubheRunOutcome<String> outcome = loop.run(context -> {
@@ -48,7 +48,7 @@ class DubheAgentLoopTest {
         }, DubheRunCancellation.none());
 
         assertEquals(DubheRunTermination.ABORT_MAX_STEPS, outcome.termination());
-        assertEquals(DubheRunPolicy.SIMPLE_MAX_STEPS, outcome.steps());
+        assertEquals(DubheRunPolicy.QUICK_MAX_STEPS, outcome.steps());
         assertEquals(3, calls.get(), "安全阀在请求之前判定，撞阀后不再多发一次请求");
         assertNull(outcome.result(), "超步数返回空结果，调用方走设计 §4.1 的降级路径");
     }
@@ -56,23 +56,23 @@ class DubheAgentLoopTest {
     @Test
     void simpleRunAbortsWhenWallClockPassesDeadline() {
         AtomicLong clockNanos = new AtomicLong();
-        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.simple(), clockNanos::get);
+        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.quick(), clockNanos::get);
 
         DubheRunOutcome<String> outcome = loop.run(context -> {
-            clockNanos.addAndGet(DubheRunPolicy.SIMPLE_TIMEOUT_MILLIS * 1_000_000L);
+            clockNanos.addAndGet(DubheRunPolicy.QUICK_TIMEOUT_MILLIS * 1_000_000L);
             return new DubheStepOutcome.Continue<String>("wiki.search", "q=" + context.stepIndex());
         }, DubheRunCancellation.none());
 
         assertEquals(DubheRunTermination.ABORT_TIMEOUT, outcome.termination());
         assertEquals(1, outcome.steps());
-        assertEquals(DubheRunPolicy.SIMPLE_TIMEOUT_MILLIS, outcome.elapsedMillis());
+        assertEquals(DubheRunPolicy.QUICK_TIMEOUT_MILLIS, outcome.elapsedMillis());
         assertNull(outcome.result());
     }
 
     @Test
     void cancellationBeforeTheFirstStepReturnsTheReleaseReason() {
         DubheTurnCancellation cancellation = DubheTurnCancellation.playerInterrupted("玩家又说话了");
-        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.complex(), () -> 0L);
+        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.deep(), () -> 0L);
         AtomicInteger calls = new AtomicInteger();
 
         DubheRunOutcome<String> outcome = loop.run(context -> {
@@ -89,7 +89,7 @@ class DubheAgentLoopTest {
 
     @Test
     void complexRunAbortsAfterThreeIdenticalSteps() {
-        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.complex(), () -> 0L);
+        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.deep(), () -> 0L);
 
         DubheRunOutcome<String> outcome = loop.run(
                 context -> new DubheStepOutcome.Continue<String>("wiki.search", "{\"q\":\"twilight forest portal\"}"),
@@ -103,7 +103,7 @@ class DubheAgentLoopTest {
 
     @Test
     void complexRunToleratesMoreStepsThanSimpleBeforeConverging() {
-        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.complex(), () -> 0L);
+        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.deep(), () -> 0L);
 
         DubheRunOutcome<String> outcome = loop.run(context -> {
             if (context.stepIndex() < 5) {
@@ -113,13 +113,13 @@ class DubheAgentLoopTest {
         }, DubheRunCancellation.none());
 
         assertEquals(DubheRunTermination.COMPLETED, outcome.termination());
-        assertEquals(6, outcome.steps(), "Complex 的阀是 25 步，Simple 的 3 步不该套用到这里");
+        assertEquals(6, outcome.steps(), "Deep 的阀是 25 步，Quick 的 3 步不该套用到这里");
         assertEquals("四个圆石摆成 2x2 得到石砖", outcome.result());
     }
 
     @Test
     void stepFailureSurfacesAsFailedRun() {
-        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.complex(), () -> 0L);
+        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.deep(), () -> 0L);
         IllegalStateException failure = new IllegalStateException("wiki 网关超时");
 
         DubheRunOutcome<String> outcome = loop.run(context -> {
@@ -134,15 +134,15 @@ class DubheAgentLoopTest {
 
     @Test
     void presetsCarryTheDesignNumbers() {
-        DubheRunPolicy simple = DubheRunPolicy.simple();
-        assertEquals(DubheRunPolicy.SIMPLE_ID, simple.id());
+        DubheRunPolicy simple = DubheRunPolicy.quick();
+        assertEquals(DubheRunPolicy.QUICK_ID, simple.id());
         assertEquals(3, simple.maxSteps());
-        assertEquals(DubheRunPolicy.SIMPLE_TIMEOUT_MILLIS, simple.timeoutMillis());
+        assertEquals(DubheRunPolicy.QUICK_TIMEOUT_MILLIS, simple.timeoutMillis());
         assertFalse(simple.noProgressDetection());
         assertEquals(CancellationScope.SELF_ONLY, simple.cancellationScope());
 
-        DubheRunPolicy complex = DubheRunPolicy.complex();
-        assertEquals(DubheRunPolicy.COMPLEX_ID, complex.id());
+        DubheRunPolicy complex = DubheRunPolicy.deep();
+        assertEquals(DubheRunPolicy.DEEP_ID, complex.id());
         assertEquals(25, complex.maxSteps());
         assertEquals(120_000L, complex.timeoutMillis());
         assertTrue(complex.noProgressDetection());
@@ -154,11 +154,11 @@ class DubheAgentLoopTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new DubheRunPolicy(" ", 3, 10_000L, false, CancellationScope.SELF_ONLY));
         assertThrows(IllegalArgumentException.class,
-                () -> new DubheRunPolicy(DubheRunPolicy.SIMPLE_ID, 0, 10_000L, false, CancellationScope.SELF_ONLY));
+                () -> new DubheRunPolicy(DubheRunPolicy.QUICK_ID, 0, 10_000L, false, CancellationScope.SELF_ONLY));
         assertThrows(IllegalArgumentException.class,
-                () -> new DubheRunPolicy(DubheRunPolicy.SIMPLE_ID, 3, 0L, false, CancellationScope.SELF_ONLY));
+                () -> new DubheRunPolicy(DubheRunPolicy.QUICK_ID, 3, 0L, false, CancellationScope.SELF_ONLY));
         assertThrows(IllegalArgumentException.class,
-                () -> new DubheRunPolicy(DubheRunPolicy.SIMPLE_ID, 3, 10_000L, false, null));
+                () -> new DubheRunPolicy(DubheRunPolicy.QUICK_ID, 3, 10_000L, false, null));
 
         assertThrows(IllegalArgumentException.class,
                 () -> new DubheStepOutcome.Continue<String>("", "q=1"));

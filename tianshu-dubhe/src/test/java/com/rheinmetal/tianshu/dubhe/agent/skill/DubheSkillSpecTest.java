@@ -49,6 +49,25 @@ class DubheSkillSpecTest {
     }
 
     @Test
+    void aDottedIdCarriesItsNamespace() {
+        DubheSkillSpec spec = DubheSkillSpec.builder("diplomacy.bargain", "讨价还价")
+                .budget(DubheSkillBudget.of(1_000L))
+                .build();
+
+        assertEquals("diplomacy", spec.namespace(), "点前面那一段就是归组用的命名空间（G76）");
+        assertEquals("diplomacy.bargain", spec.id(), "完整 id 仍是唯一键，组只是读法");
+    }
+
+    @Test
+    void anIdWithoutADotHasNoNamespace() {
+        DubheSkillSpec spec = DubheSkillSpec.builder("work", "干活")
+                .budget(DubheSkillBudget.of(1_000L))
+                .build();
+
+        assertEquals("", spec.namespace(), "不归组不等于归到一个空组");
+    }
+
+    @Test
     void theSpecDoesNotShareMutableStateWithItsCaller() {
         JsonObject schema = DubheSkillSpec.emptySchema();
         DubheSkillSpec spec = valid().inputSchema(schema).build();

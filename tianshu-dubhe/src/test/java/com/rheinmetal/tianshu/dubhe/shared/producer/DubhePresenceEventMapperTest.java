@@ -77,12 +77,30 @@ class DubhePresenceEventMapperTest {
 
     /** Chat is something said, and an unknown type is a fact of its own: both stay out of the event layer. */
     @Test
-    void chatAndUnknownTypesStayOutOfTheEventLayer() {
-        assertTrue(DubhePresenceEventMapper.batch(chat("uuid-1", "甲", "在吗")).isEmpty());
+    void unknownTypesStayOutOfTheEventLayer() {
         assertTrue(DubhePresenceEventMapper.batch(
                 new PresenceWorldEventPayload(null, "mymod:custom_fact", "player", "minecraft:overworld", 1L,
                         Map.of())).isEmpty());
         assertTrue(DubhePresenceEventMapper.batch(null).isEmpty());
+    }
+
+    @Test
+    void aChatLineIsWhoSaidWhat() {
+        DubhePresenceEventMapper.Batch batch = batch(chat("uuid-1", "甲", "在吗"));
+
+        assertEquals("tianshu:chat_message", batch.kind());
+        assertEquals("tianshu.dubhe.shared.event.line.tianshu.chat_message", batch.lineKey());
+        assertEquals(1, batch.parts().size());
+        // 说话人与内容成对出现：只说"在吗"分不清是谁说的，也不知道是不是天枢自己说的。
+        assertEquals("tianshu.dubhe.shared.event.batch.pair", batch.parts().get(0).key());
+        assertEquals(2, batch.parts().get(0).args().size());
+    }
+
+    @Test
+    void aChatLineWithoutASpeakerIsNotEventWorded() {
+        DubhePresenceEventMapper.Batch batch = batch(chat("uuid-1", "", "在吗"));
+
+        assertTrue(batch.parts().isEmpty(), "没有人就没有话可说");
     }
 
     /**

@@ -32,6 +32,9 @@ public final class DubhePresenceEventMapper {
     /** Fragment template used when an occurrence happened exactly once: a count of one is noise. */
     private static final String BATCH_ENTRY_PLAIN_KEY = "tianshu.dubhe.shared.event.batch.entry.plain";
 
+    /** Fragment template for a kind whose group carries two values ("who" and "what"): a chat line. */
+    private static final String BATCH_ENTRY_PAIR_KEY = "tianshu.dubhe.shared.event.batch.pair";
+
     /** Presence event type to the kind it becomes and the values the sentence may take, first non-blank wins. */
     private static final Map<String, Rule> RULES = Map.ofEntries(
             Map.entry(PresenceWorldEventPayload.EVENT_ADVANCEMENT_UNLOCKED,
@@ -116,7 +119,12 @@ public final class DubhePresenceEventMapper {
                             PresenceWorldEventPayload.VALUE_ITEM_NAME,
                             PresenceWorldEventPayload.VALUE_ITEM_ID))),
             Map.entry(PresenceWorldEventPayload.EVENT_BOSS_ENGAGE,
-                    new Rule("tianshu:boss_engage", List.of(PresenceWorldEventPayload.VALUE_ENTITY_NAME)))
+                    new Rule("tianshu:boss_engage", List.of(PresenceWorldEventPayload.VALUE_ENTITY_NAME))),
+            Map.entry(PresenceWorldEventPayload.EVENT_CHAT_MESSAGE,
+                    new Rule("tianshu:chat_message", List.of(
+                            PresenceWorldEventPayload.VALUE_SENDER_NAME,
+                            PresenceWorldEventPayload.VALUE_TEXT),
+                            ValueShape.TEXT, Form.PAIR))
     );
 
     private DubhePresenceEventMapper() {
@@ -152,13 +160,28 @@ public final class DubhePresenceEventMapper {
         List<DubheEventText> parts = new ArrayList<>(payload.occurrences().size());
         int total = 0;
         for (PresenceWorldEventPayload.Occurrence occurrence : payload.occurrences()) {
+            total += occurrence.count();
+            if (rule.form() == Form.PAIR) {
+                // "who said what": both values word one fragment, because a chat line without its speaker is
+                // indistinguishable from the assistant's own words in the history it lands in.
+                List<String> values = rule.valueKeys().stream()
+                        .limit(2)
+                        .map(key -> occurrence.values().get(key))
+                        .map(value -> value == null ? "" : value.trim())
+                        .toList();
+                if (values.size() == 2 && !values.get(0).isBlank() && !values.get(1).isBlank()) {
+                    parts.add(DubheEventText.of(BATCH_ENTRY_PAIR_KEY, List.of(
+                            DubheEventText.Arg.value(values.get(0)),
+                            DubheEventText.Arg.value(values.get(1)))));
+                }
+                continue;
+            }
             String detail = rule.valueKeys().stream()
                     .map(occurrence.values()::get)
                     .filter(value -> value != null && !value.isBlank())
                     .map(String::trim)
                     .findFirst()
                     .orElse("");
-            total += occurrence.count();
             if (detail.isEmpty()) {
                 // A kind with no detail words itself as a whole sentence ("opened a container"); its groups add up to
                 // one line with the total count instead of a fragment each.
@@ -196,13 +219,25 @@ public final class DubhePresenceEventMapper {
         DIMENSION
     }
 
+    /** How many of the rule's values word one fragment. */
+    private enum Form {
+        /** One value: the preferred non-blank one ("count + name" on a repeat). */
+        SINGLE,
+        /** Two values that belong together, both required: "who said what". */
+        PAIR
+    }
+
     /**
      * One row of the table: the kind, which values of the event may word the line in preference order, and how
      * that value is meant to be read.
      */
-    private record Rule(String kind, List<String> valueKeys, ValueShape shape) {
+    private record Rule(String kind, List<String> valueKeys, ValueShape shape, Form form) {
         private Rule(String kind, List<String> valueKeys) {
-            this(kind, valueKeys, ValueShape.TEXT);
+            this(kind, valueKeys, ValueShape.TEXT, Form.SINGLE);
+        }
+
+        private Rule(String kind, List<String> valueKeys, ValueShape shape) {
+            this(kind, valueKeys, shape, Form.SINGLE);
         }
     }
 }

@@ -231,14 +231,14 @@ class DubheAgentTurnWiringTest {
         await(() -> runtime.llmRequest.get() != null, 5_000L, "the CHAT request");
 
         // No answer is ever delivered: only the loop's own deadline can retire this turn.
-        await(() -> !runtime.sessionControls.isEmpty(), DubheRunPolicy.SIMPLE_TIMEOUT_MILLIS + 5_000L,
+        await(() -> !runtime.sessionControls.isEmpty(), DubheRunPolicy.QUICK_TIMEOUT_MILLIS + 5_000L,
                 "the loop deadline to expire the turn");
         long elapsed = System.currentTimeMillis() - startedAt;
 
         assertEquals(DialogueReleaseReason.EXPIRED, runtime.sessionControls.get(0).reason());
-        assertTrue(elapsed >= DubheRunPolicy.SIMPLE_TIMEOUT_MILLIS - 500L,
+        assertTrue(elapsed >= DubheRunPolicy.QUICK_TIMEOUT_MILLIS - 500L,
                 "the fallback must not fire before the loop budget is spent");
-        assertTrue(elapsed < DubheRunPolicy.SIMPLE_TIMEOUT_MILLIS + 5_000L,
+        assertTrue(elapsed < DubheRunPolicy.QUICK_TIMEOUT_MILLIS + 5_000L,
                 "the turn retires at the loop deadline, not at the envelope expiry");
         assertEquals(0, orchestrator.pollRescuedTurns(), "a deadline is not a poll rescue");
         assertEquals(1, runtime.sessionControls.size());
@@ -360,7 +360,7 @@ class DubheAgentTurnWiringTest {
 
     @Test
     void runFailureKeepsTheOriginalThrowable() {
-        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.simple());
+        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.quick());
         IllegalStateException boom = new IllegalStateException("llm provider unavailable");
 
         DubheRunOutcome<String> outcome = loop.run(context -> {
@@ -518,7 +518,7 @@ class DubheAgentTurnWiringTest {
             delegate.registerModule(new ModuleDescriptor(
                     "module.llm.test",
                     List.of(new CapabilityDescriptor(
-                            "LLM.REQUEST",
+                            "LLM.REQUEST_ADVANCED",
                             PayloadType.of("LLM_PROMPT_REQUEST"),
                             LLMPromptRequestPayload.class,
                             BrokerType.BOUNDED_QUEUE,

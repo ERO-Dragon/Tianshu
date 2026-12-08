@@ -163,7 +163,9 @@ public final class DubheAgentTurn implements DubheStepSource<DubheAgentAnswer> {
                 .map(call -> new LLMToolCallPayload(call.id(), call.skillId(), call.arguments().toString()))
                 .toList();
         if (!reply.text().isBlank() || !replay.isEmpty()) {
-            transcript.append(DubheAgentEntry.assistant(reply.text(), replay));
+            // 推理跟着这一轮一起进历史，下一轮原样回传；它是提供方状态，不参与判定也不展示。
+            transcript.append(DubheAgentEntry.assistant(
+                    reply.text(), replay, reply.thinking(), reply.continuation()));
         }
         if (calls.isEmpty()) {
             return new DubheStepOutcome.Finished<>(new DubheAgentAnswer(reply.report(), List.copyOf(usedSkills)));

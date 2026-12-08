@@ -56,6 +56,11 @@
       "states": {
         "FREQUENT": "weakened"
       }
+    },    "tianshu:chat_message": {
+      "tier": "FREQUENT",
+      "states": {
+        "FREQUENT": "weakened"
+      }
     },
     "tianshu:rare_item": {
       "tier": "RARE",

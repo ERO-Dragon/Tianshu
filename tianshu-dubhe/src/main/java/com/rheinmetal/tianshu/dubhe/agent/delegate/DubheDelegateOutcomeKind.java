@@ -15,7 +15,7 @@ public enum DubheDelegateOutcomeKind {
     OK("delegate_ok", null),
     /** 失败或"没查全"：必须出声一句（§6.2）。 */
     FAILED("delegate_failed", "dubhe.runtime.delegate.failed"),
-    /** 撞 COMPLEX 的 120s 挂钟（§3.2 / A.1）。 */
+    /** 撞 Work 的 120s 挂钟（§3.2 / A.1）。 */
     TIMEOUT("delegate_timeout", "dubhe.runtime.delegate.timeout"),
     /** 本地状态机取消（§5.3；不是模型工具，§7.4）。 */
     CANCELLED("delegate_cancelled", "dubhe.runtime.delegate.cancelled"),

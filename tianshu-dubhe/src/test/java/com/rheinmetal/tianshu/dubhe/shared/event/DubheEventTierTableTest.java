@@ -16,11 +16,11 @@ class DubheEventTierTableTest {
     void builtinTableShipsTheDocumentedKinds() {
         DubheEventTierTable table = DubheEventTierTable.builtin();
 
-        assertEquals(27, table.size(), "only kinds with a producer are listed; chat stays a presence world event type");
+        assertEquals(28, table.size(), "only kinds with a producer are listed; chat is one of them since 2026-12-06");
         assertEquals(6, table.count(DubheEventTier.RARE));
         assertEquals(10, table.count(DubheEventTier.NORMAL));
-        assertEquals(11, table.count(DubheEventTier.FREQUENT));
-        assertEquals(10, table.count(DubheEventState.WEAKENED));
+        assertEquals(12, table.count(DubheEventTier.FREQUENT));
+        assertEquals(11, table.count(DubheEventState.WEAKENED));
         assertEquals(2, table.count(DubheEventState.EMPHASIS), "the shipped emphasis set is the actionable warnings");
         assertEquals(15, table.count(DubheEventState.NORMAL));
     }

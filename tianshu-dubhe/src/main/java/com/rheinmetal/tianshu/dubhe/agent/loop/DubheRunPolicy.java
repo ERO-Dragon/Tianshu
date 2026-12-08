@@ -5,7 +5,7 @@ import com.rheinmetal.tianshu.protocol.CancellationScope;
 /**
  * 一次 Agent 运行的策略参数（不可变值对象），对应《Dubhe_Agent与技能》§3.2。
  *
- * <p>只有 {@link #simple()} 与 {@link #complex()} 两个预设，参数是闭集：调用方只能选预设，
+ * <p>只有 {@link #quick()} 与 {@link #deep()} 两个预设，参数是闭集：调用方只能选预设，
  * 不得覆盖步数或时长上限（设计不变量 A8）。</p>
  *
  * <p>与 {@code DubheRuntimePolicy} 的分工：后者是各协议客户端的 I/O 超时，本类是运行期循环的
@@ -18,7 +18,7 @@ import com.rheinmetal.tianshu.protocol.CancellationScope;
  * @param id                  策略标识，落埋点用（不参与任何判定）
  * @param maxSteps            步数安全阀；1 步 = 1 次模型请求（设计 §3.1）
  * @param timeoutMillis       整轮挂钟上限
- * @param noProgressDetection 是否启用"连续相同一步即中止"（只有 Complex 启用，设计 §3.4）
+ * @param noProgressDetection 是否启用"连续相同一步即中止"（只有 Deep 启用，设计 §3.4）
  */
 public record DubheRunPolicy(
         String id,
@@ -27,25 +27,25 @@ public record DubheRunPolicy(
         boolean noProgressDetection,
         CancellationScope cancellationScope
 ) {
-    public static final String SIMPLE_ID = "simple";
-    public static final String COMPLEX_ID = "complex";
+    public static final String QUICK_ID = "quick";
+    public static final String DEEP_ID = "deep";
 
-    /** Simple 步数安全阀：正常 1 步内终止，余量留给"输出不合契约"的修复（设计 §3.2）。 */
-    public static final int SIMPLE_MAX_STEPS = 3;
+    /** Quick 步数安全阀：正常 1 步内终止，余量留给"输出不合契约"的修复（设计 §3.2）。 */
+    public static final int QUICK_MAX_STEPS = 3;
 
-    /** Simple 时长上限：撞到它说明卡住了，不是慢（设计 §3.2）。 */
+    /** Quick 时长上限：撞到它说明卡住了，不是慢（设计 §3.2）。 */
     /**
-     * A simple turn may include up to three tool round-trips (each one model call), so one 10-second request budget
+     * A quick run may include up to three tool round-trips (each one model call), so one 10-second request budget
      * would abort a healthy tool turn. The ceiling only bounds a stuck turn; a normal turn still ends on its first
      * answer.
      */
-    public static final long SIMPLE_TIMEOUT_MILLIS = 30_000L;
+    public static final long QUICK_TIMEOUT_MILLIS = 30_000L;
 
-    /** Complex 步数安全阀（设计 §3.2）。 */
-    public static final int COMPLEX_MAX_STEPS = 25;
+    /** Deep 步数安全阀（设计 §3.2）。 */
+    public static final int DEEP_MAX_STEPS = 25;
 
-    /** Complex 时长上限：与 03 文档的压缩超时取同值，TASK 车道上只该有一个挂钟数字。 */
-    public static final long COMPLEX_TIMEOUT_MILLIS = 120_000L;
+    /** Deep 时长上限：与 03 文档的压缩超时取同值，TASK 车道上只该有一个挂钟数字。 */
+    public static final long DEEP_TIMEOUT_MILLIS = 120_000L;
 
     public DubheRunPolicy {
         if (id == null || id.isBlank()) {
@@ -63,31 +63,31 @@ public record DubheRunPolicy(
     }
 
     /**
-     * 主对话与压缩用的预设：3 步 / 30 秒、无无进展检测。
+     * 小档（quick）：对话（Chat）与记忆压缩共用。3 步 / 30 秒、无无进展检测。
      *
      * <p>这是运行期公共原语，不是 AX 专属：任何模块只要需要"一次带结构化输出的模型调用加一个
      * 安全阀"，都用它（设计 §3.6）。</p>
      */
-    public static DubheRunPolicy simple() {
+    public static DubheRunPolicy quick() {
         return new DubheRunPolicy(
-                SIMPLE_ID,
-                SIMPLE_MAX_STEPS,
-                SIMPLE_TIMEOUT_MILLIS,
+                QUICK_ID,
+                QUICK_MAX_STEPS,
+                QUICK_TIMEOUT_MILLIS,
                 false,
                 CancellationScope.SELF_ONLY
         );
     }
 
     /**
-     * 异步委派用的预设：25 步 / 120 秒、连续 3 步相同调用即中止。
+     * 大档（deep）：执行代理（Work）用。25 步 / 120 秒、连续 3 步相同调用即中止。
      *
      * <p>只通过异步委派触发，因此它派生的子请求归它统一取消。</p>
      */
-    public static DubheRunPolicy complex() {
+    public static DubheRunPolicy deep() {
         return new DubheRunPolicy(
-                COMPLEX_ID,
-                COMPLEX_MAX_STEPS,
-                COMPLEX_TIMEOUT_MILLIS,
+                DEEP_ID,
+                DEEP_MAX_STEPS,
+                DEEP_TIMEOUT_MILLIS,
                 true,
                 CancellationScope.CHILDREN
         );

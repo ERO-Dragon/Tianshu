@@ -43,7 +43,7 @@ public record DubheAgentReport(String result, String block, String need, boolean
     }
 
     /**
-     * The one line simple speaks and appends to history: the result, or the block reason when nothing was done,
+     * The one line Chat speaks and appends to history: the result, or the block reason when nothing was done,
      * with the pending decision appended when there is one.
      */
     public String speech() {
@@ -90,7 +90,7 @@ public record DubheAgentReport(String result, String block, String need, boolean
         if (DubheAgentTokenEstimator.estimate(text) <= MAX_TOKENS) {
             return text;
         }
-        // Simple head trim: the report is short by design, so a cut here already means the model misbehaved.
+        // Coarse head trim: the report is short by design, so a cut here already means the model misbehaved.
         int end = text.length();
         while (end > 0 && DubheAgentTokenEstimator.estimate(text.substring(0, end)) > MAX_TOKENS) {
             end -= Math.max(1, end / 20);

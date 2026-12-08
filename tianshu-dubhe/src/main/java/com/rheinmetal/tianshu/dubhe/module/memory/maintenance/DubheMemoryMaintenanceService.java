@@ -4,11 +4,13 @@ import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmClient;
 import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmPrimitiveClient;
 import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmRagClient;
 import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmRequestHandler;
+import com.rheinmetal.tianshu.dubhe.agent.loop.DubheRunPolicy;
 import com.rheinmetal.tianshu.dubhe.DubheProtocolAdapter;
 import com.rheinmetal.tianshu.dubhe.DubheTurnCancellation;
 import com.rheinmetal.tianshu.dubhe.shared.failure.DubheFailureCause;
 import com.rheinmetal.tianshu.dubhe.module.memory.compression.DubheMemoryCompressedEvent;
 import com.rheinmetal.tianshu.dubhe.module.memory.compression.DubheMemoryCompressedPreference;
+import com.rheinmetal.tianshu.dubhe.module.memory.compression.DubheDialogueCompressionAgent;
 import com.rheinmetal.tianshu.dubhe.module.memory.compression.DubheMemoryCompressionParser;
 import com.rheinmetal.tianshu.dubhe.module.memory.compression.DubheMemoryCompressionResult;
 import com.rheinmetal.tianshu.dubhe.module.memory.preference.DubhePlayerPreference;
@@ -92,11 +94,6 @@ public final class DubheMemoryMaintenanceService {
         this.maintenanceObserver = observer == null ? MaintenanceObserver.NONE : observer;
     }
 
-    /** 一段式压缩的输出预算：三要素共用（摘要无长度上限，事件链受它约束）。 */
-    private static final int COMPACT_MAX_TOKENS = 4096;
-    /** 抽取类任务要稳定复述：低温度。 */
-    private static final float COMPACT_TEMPERATURE = 0.2F;
-
     private static final String SOURCE_KIND_COMPACT_EVENT = "compact_event";
 
     private final DubheProtocolAdapter adapter;
@@ -107,7 +104,7 @@ public final class DubheMemoryMaintenanceService {
     private final DubheMemoryRagProjectionService ragProjectionService;
     private final DubheMemoryTaskPromptRepository promptRepository;
     private final BooleanSupplier thinkingEnhancement;
-    private final DubheMemoryCompressionParser compressionParser = new DubheMemoryCompressionParser();
+    private final DubheDialogueCompressionAgent compressionAgent;
     private final DubheWorldEventMemoryLinker worldEventLinker = new DubheWorldEventMemoryLinker(null);
     private final DubheMemoryDerivedMaintenanceService derivedMaintenanceService;
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -170,6 +167,9 @@ public final class DubheMemoryMaintenanceService {
         this.thinkingEnhancement = thinkingEnhancement == null ? () -> false : thinkingEnhancement;
         this.ragProjectionService = ragClient == null ? null : new DubheMemoryRagProjectionService(this.memorySystem, ragClient);
         this.promptRepository = promptRepository == null ? new DubheMemoryTaskPromptRepository(null, null) : promptRepository;
+        this.compressionAgent = new DubheDialogueCompressionAgent(
+                this.llmClient, this.primitiveClient, this.promptRepository, DubheRunPolicy.deep());
+        this.compressionAgent.observeThinkingEnhancement(this.thinkingEnhancement);
         this.derivedMaintenanceService = new DubheMemoryDerivedMaintenanceService(this.memorySystem);
     }
 
@@ -308,7 +308,7 @@ public final class DubheMemoryMaintenanceService {
      * @return 是否产出了摘要块
      */
     /** One compaction attempt; a thrown failure is treated like an empty result so the retry path covers it. */
-    private DubheCompactionOutcome attemptCompaction(DubheScope scope, DubheRawTurnBatch batch) {
+    private DubheDialogueCompressionAgent.Outcome attemptCompaction(DubheScope scope, DubheRawTurnBatch batch) {
         try {
             return compact(batch, scope.worldId(), previousUnitSummary(scope, batch)).join();
         } catch (RuntimeException failure) {
@@ -316,7 +316,7 @@ public final class DubheMemoryMaintenanceService {
         }
     }
 
-    private static boolean incomplete(DubheCompactionOutcome outcome) {
+    private static boolean incomplete(DubheDialogueCompressionAgent.Outcome outcome) {
         return outcome == null || outcome.result() == null || outcome.result().isEmpty();
     }
     private boolean compactUnit(
@@ -327,7 +327,7 @@ public final class DubheMemoryMaintenanceService {
             long generation
     ) {
         publishStartedStatus(startedStatusPublished);
-        DubheCompactionOutcome outcome = attemptCompaction(scope, batch);
+        DubheDialogueCompressionAgent.Outcome outcome = attemptCompaction(scope, batch);
         if (incomplete(outcome)) {
             // One silent retry: the raw window was never consumed, so a transient failure costs one call only.
             outcome = attemptCompaction(scope, batch);
@@ -404,38 +404,15 @@ public final class DubheMemoryMaintenanceService {
         return true;
     }
 
-    /**
-     * 一次 TASK 车道调用，产出三要素。
-     *
-     * <p>请求 = {@code system(规则+schema) + raw 轮次 + 指令}：system 与指令都是每次压缩逐字节相同的
-     * 常量段，raw 轮次每行带 1-based 序号（{@code turnRefs} 抄的就是这个序号）。</p>
-     */
-    private CompletableFuture<DubheCompactionOutcome> compact(DubheRawTurnBatch batch, String worldId,
-                                                              String previousSummary) {
-        CompletableFuture<DubheCompactionOutcome> future = new CompletableFuture<>();
-        TianshuEnvelope envelope = llmClient.submitDetached(compactionRequest(batch, worldId, previousSummary), new DubheLlmRequestHandler() {
-            @Override
-            public void onResult(LLMPromptResultPayload payload) {
-                String text = cleanModelTaskText(payload == null ? "" : payload.text());
-                if (payload == null || !payload.isCompleted() || text.isBlank()) {
-                    // 把"为什么没成"交给词表：记忆维护失败的原因和对话失败是同一套原因。
-                    reportFailure(DubheFailureCause.classify(
-                            payload == null ? null : payload.errorCode(),
-                            payload == null ? null : payload.errorMessage()
-                    ));
-                    future.complete(null);
-                    return;
-                }
-                DubheMemoryCompressionResult result = compressionParser.parse(text, batch);
-                future.complete(new DubheCompactionOutcome(result, completionTokenCount(payload, result.summary())));
+    /** 一次压缩交给压缩子代理；失败原因由这里记账，子代理不做策略。 */
+    private CompletableFuture<DubheDialogueCompressionAgent.Outcome> compact(DubheRawTurnBatch batch, String worldId,
+                                                                   String previousSummary) {
+        return compressionAgent.compact(batch, worldId, previousSummary).thenApply(attempt -> {
+            if (attempt.failure() != null) {
+                reportFailure(attempt.failure());
             }
-
-            @Override
-            public void onCancelled(DubheTurnCancellation cancellation) {
-                future.complete(null);
-            }
-        }, Duration.ofSeconds(TASK_STAGE_TIMEOUT_SECONDS));
-        return withTaskTimeout(future, envelope, null);
+            return attempt.outcome();
+        });
     }
 
     /** The newest unit wholly before this batch; blank for the first unit of the session. */
@@ -447,45 +424,6 @@ public final class DubheMemoryMaintenanceService {
                 .map(DubheStmBlock::content)
                 .orElse("");
     }
-    private LLMPromptRequestPayload compactionRequest(DubheRawTurnBatch batch, String worldId,
-                                                               String previousSummary) {
-        List<DubheRawTurn> turns = batch.turns();
-        StringBuilder rendered = new StringBuilder();
-        for (int index = 0; index < turns.size(); index++) {
-            String line = promptRepository.compactTurnLine(turns.get(index), index + 1);
-            if (!line.isBlank()) {
-                rendered.append(line).append('\n');
-            }
-        }
-        List<LLMPromptRequestPayload.MessageItemPayload> messages = new ArrayList<>();
-        String system = promptRepository.compactSystemPrompt();
-        if (!system.isBlank()) {
-            messages.add(LLMPromptRequestPayload.MessageItemPayload.system(system));
-        }
-        String previous = promptRepository.compactPreviousSummary(previousSummary);
-        if (!previous.isBlank()) {
-            // Right after system and before the raw unit: exactly one predecessor summary (G34).
-            messages.add(LLMPromptRequestPayload.MessageItemPayload.user(previous));
-        }
-        if (!rendered.isEmpty()) {
-            messages.add(LLMPromptRequestPayload.MessageItemPayload.user(rendered.toString().stripTrailing()));
-        }
-        String instruction = promptRepository.compactInstruction(worldId, turns.size());
-        if (!instruction.isBlank()) {
-            messages.add(LLMPromptRequestPayload.MessageItemPayload.user(instruction));
-        }
-        int reasoningTier = thinkingEnhancement.getAsBoolean() ? 2 : 1;
-        return new LLMPromptRequestPayload(
-                "dubhe.memory.compact." + batch.stmId(),
-                messages,
-                false,
-                false,
-                COMPACT_MAX_TOKENS,
-                reasoningTier,
-                new LLMPromptRequestPayload.SamplingPayload(COMPACT_TEMPERATURE, null, null, null)
-        );
-    }
-
     private DubheStmBlock toStmBlock(
             DubheScope scope,
             DubheRawTurnBatch batch,
@@ -587,18 +525,7 @@ public final class DubheMemoryMaintenanceService {
                 .anyMatch(event -> stmId.equals(event.stmId()));
     }
 
-    private <T> CompletableFuture<T> withTaskTimeout(CompletableFuture<T> future, TianshuEnvelope envelope, T fallback) {
-        future.orTimeout(TASK_STAGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .exceptionally(error -> {
-                    if (envelope != null) {
-                        llmClient.cancelRequest(envelope.envelopeId(), DubheTurnCancellation.expired("AX memory task timed out"));
-                    }
-                    return fallback;
-                });
-        return future.exceptionally(error -> fallback);
-    }
-
-    private CompletableFuture<VectorRebuildResult> rebuildMissingVectors(DubheScope scope, AtomicBoolean startedStatusPublished, long generation) {
+        private CompletableFuture<VectorRebuildResult> rebuildMissingVectors(DubheScope scope, AtomicBoolean startedStatusPublished, long generation) {
         CompletableFuture<VectorRebuildResult> done = new CompletableFuture<>();
         primitiveClient.requestStatus("dubhe.memory.embedding.status", status -> {
             if (!isCurrent(generation)) {
@@ -719,19 +646,6 @@ public final class DubheMemoryMaintenanceService {
                 .toList();
     }
 
-    private int completionTokenCount(LLMPromptResultPayload payload, String text) {
-        int completionTokens = payload == null || payload.usage() == null ? 0 : payload.usage().completionTokens();
-        if (completionTokens > 0) {
-            return completionTokens;
-        }
-        OptionalInt counted = primitiveClient.countTokens("dubhe.memory.stm.token", text);
-        return counted.orElse(0);
-    }
-
-    private String cleanModelTaskText(String text) {
-        return text == null ? "" : text.strip();
-    }
-
     private List<DubheEventVector> toVectors(List<DubheMemoryEvent> events, LLMPrimitiveResultPayload result, String fallbackModelName, String fallbackNamespace) {
         List<DubheEventVector> vectors = new ArrayList<>();
         List<LLMPrimitiveResultPayload.EmbedResultPayload> embeds = result.embedResults();
@@ -763,10 +677,6 @@ public final class DubheMemoryMaintenanceService {
 
     private boolean embeddingUsable(LLMRuntimeSnapshotPayload snapshot) {
         return snapshot != null && snapshot.embeddingAvailable() && !snapshot.embeddingNamespace().isBlank();
-    }
-
-    /** 一次压缩调用的产出：解析结果 + 本次 completion 的 token 数（用于 STM 的记账字段）。 */
-    private record DubheCompactionOutcome(DubheMemoryCompressionResult result, int completionTokens) {
     }
 
     private record VectorRebuildResult(String embeddingNamespace, int rebuiltVectors) {

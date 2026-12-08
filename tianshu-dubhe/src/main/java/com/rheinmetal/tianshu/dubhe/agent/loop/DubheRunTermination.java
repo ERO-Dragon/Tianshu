@@ -10,10 +10,10 @@ public enum DubheRunTermination {
     /** 显式完成：拿到了结构化结果（设计 §3.2 终止条件 ①）。 */
     COMPLETED,
 
-    /** 撞步数安全阀。Simple 与 Complex 都可能，差的是上限值。 */
+    /** 撞步数安全阀。Quick 与 Deep 都可能，差的是上限值。 */
     ABORT_MAX_STEPS,
 
-    /** 连续 3 步相同工具加相同参数，判定无进展（只有 Complex 会启用，设计 §3.4）。 */
+    /** 连续 3 步相同工具加相同参数，判定无进展（只有 Deep 会启用，设计 §3.4）。 */
     ABORT_NO_PROGRESS,
 
     /** 撞时长上限。 */

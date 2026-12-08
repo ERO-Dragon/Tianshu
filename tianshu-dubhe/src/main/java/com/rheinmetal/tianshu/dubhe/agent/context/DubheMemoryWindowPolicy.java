@@ -14,7 +14,7 @@ package com.rheinmetal.tianshu.dubhe.agent.context;
  * <pre>
  *   system（恒定，不占预算）  →  摘要块  →  压缩窗口  →  保持窗口  →  尾部（状态 / 检索 / 输入）
  * </pre>
- * <p>The runtime classification (simple vs. complex) decides who starts a turn and how it ends; it
+ * <p>The runtime classification (chat vs. work) decides who starts a turn and how it ends; it
  * does not move payload between these segments, so no budget field here is per-classification except
  * the TASK instruction/payload split, which is a TASK-lane layout of its own.</p>
  *

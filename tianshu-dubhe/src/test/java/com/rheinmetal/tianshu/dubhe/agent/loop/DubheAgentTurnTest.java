@@ -56,7 +56,7 @@ class DubheAgentTurnTest {
     }
 
     private static DubheRunOutcome<DubheAgentAnswer> run(DubheAgentTurn turn) {
-        return new DubheAgentLoop(DubheRunPolicy.simple()).run(turn, null);
+        return new DubheAgentLoop(DubheRunPolicy.quick()).run(turn, null);
     }
 
     @Test
@@ -146,7 +146,7 @@ class DubheAgentTurnTest {
                 DubheAgentContextBudget.forWindow(32_768), null, alwaysSame);
 
         DubheRunOutcome<DubheAgentAnswer> outcome =
-                new DubheAgentLoop(DubheRunPolicy.complex()).run(turn, null);
+                new DubheAgentLoop(DubheRunPolicy.deep()).run(turn, null);
 
         assertEquals(DubheRunTermination.ABORT_NO_PROGRESS, outcome.termination());
     }

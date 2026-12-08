@@ -9,7 +9,7 @@ package com.rheinmetal.tianshu.dubhe.agent.loop;
 public enum DubheRunExpiry {
     /** 不是超时终态。 */
     NONE,
-    /** ① {@code DubheRunPolicy} 自己的截止时间（Simple 10s / Complex 120s）。 */
+    /** ① {@code DubheRunPolicy} 自己的截止时间（Quick 30s / Deep 120s）。 */
     LOOP_DEADLINE,
     /** ② provider 信封过期（{@code DubheLlmClient} 自身判定，与 AX 的截止时间无关）。 */
     LLM_ENVELOPE,

@@ -5,7 +5,7 @@ metadata:
   owner: dubhe
   version: "2"
 ---
-玩家让你"动手办点事"时用本技能。你没有实体，不驱动任何身体；工具调用方式与三档语义**以舟楫公共技能 `tianshu:player-tools` 为准**（用 `minecraft:capability.read` 读它），本技能只写工作场景的顺序与边界。
+玩家让你"动手办点事"时用本技能。你没有实体，不驱动任何身体；工具调用方式与三档语义**以舟楫公共技能 `tianshu:player-tools` 为准**（用工具 `minecraft_capability_read` 读它，参数 `{"id":"tianshu:player-tools"}`），本技能只写工作场景的顺序与边界。
 
 ## 决策顺序
 
@@ -25,6 +25,6 @@ metadata:
 ## 参考（按需读）
 
 - 失败与拒绝怎么说：`references/boundaries.md`
-- 工具清单、三档细节、全权动作：读舟楫公共技能 `tianshu:player-tools`，不要在本技能里重复。
+- 工具清单、三档细节、全权动作：用 `minecraft_capability_read` 读舟楫公共技能 `tianshu:player-tools`，不要在本技能里重复。
 
 读法：带参数 `{"reference": "references/boundaries.md"}` 再调用一次本技能。

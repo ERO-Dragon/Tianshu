@@ -56,6 +56,7 @@
   "tianshu.dubhe.shared.event.batch.more.entity": "等许多实体",
   "tianshu.dubhe.shared.event.batch.more.other": "等",
   "tianshu.dubhe.shared.event.batch.join": "、",
+  "tianshu.dubhe.shared.event.batch.pair": "%1$s：%2$s",
   "tianshu.dubhe.shared.event.value.weather.rain": "下雨",
   "tianshu.dubhe.shared.event.value.weather.thunder": "雷暴",
   "tianshu.dubhe.shared.event.value.weather.clear": "放晴",

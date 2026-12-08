@@ -61,9 +61,21 @@ public final class DubheSkillRegistry {
         return List.copyOf(resolved);
     }
 
-    /** The directory, in registration order. */
+    /**
+     * The directory: 同名空间相邻，组内按 id 排 (G76).
+     *
+     * <p>顺序不取注册顺序，是因为注册顺序取决于装配代码的书写次序——那是实现细节，改动一次就会让整份
+     * 目录逐字节变化，前缀缓存全废。改成"命名空间优先、再按 id"之后，顺序由 id 决定，与谁先注册无关，
+     * 而且同族的技能在目录里挨在一起（模型读起来是一组，不是散落的十行）。</p>
+     */
     public synchronized List<DubheSkill> all() {
-        return List.copyOf(skills.values());
+        List<DubheSkill> ordered = new ArrayList<>(skills.values());
+        ordered.sort(java.util.Comparator
+                // 有组的在前：组是显式的组织意图，"散装"放最后当尾货。
+                .comparingInt((DubheSkill skill) -> skill.spec().namespace().isEmpty() ? 1 : 0)
+                .thenComparing(skill -> skill.spec().namespace())
+                .thenComparing(DubheSkill::id));
+        return List.copyOf(ordered);
     }
 
     public synchronized int size() {

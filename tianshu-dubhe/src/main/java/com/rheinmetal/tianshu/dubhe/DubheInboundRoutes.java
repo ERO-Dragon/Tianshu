@@ -124,12 +124,11 @@ final class DubheInboundRoutes {
         DubheRuntime runtime = currentRuntime.get();
         DubheScope scope = runtime == null ? null : runtime.scope();
         if (PresenceWorldEventPayload.EVENT_CHAT_MESSAGE.equals(payload.eventType())) {
-            // 一条聊天是"有人说了话"，不是"要记住的事实"：它属于近期对话。
+            // 一条聊天同时是两件事：**说出口的话**（进近期对话，模型按顺序读）与**世界里发生的事**
+            // （进事件层，按档位决定出不出声）。两处各有各的用途，所以它不短路，继续走事件层。
             if (runtime != null && scope != null && scope.writable()) {
                 chatMessageMapper.turns(scope, payload).forEachOrdered(turn -> runtime.recordUtterance(scope, turn));
             }
-            context.complete(envelope.envelopeId());
-            return;
         }
         // 一条事实只有一个落点：能翻成事件类型的走事件层（它自己写历史，并按档位决定出不出声），
         // 其余类型作为记忆附件留给压缩链路。一个载荷带一秒窗口的多组出现，合成一行提交。

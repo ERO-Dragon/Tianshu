@@ -307,7 +307,7 @@ ASR 活动状态不参与上述任何决策。
 
 | 符号 | 值 | 用途 |
 |---|---|---|
-| `"LLM.REQUEST"` | `LLM.REQUEST` | 一次对话生成 |
+| `"LLM.REQUEST_ADVANCED"` | `LLM.REQUEST_ADVANCED` | 一次对话生成（高级入口：提交完整历史与工具目录；基础入口 `LLM.REQUEST` 要会话 ID，天枢不用） |
 | `"LLM.PRIMITIVE_QUERY"` | `LLM.PRIMITIVE_QUERY` | 原语查询（向量/计算类） |
 | `"LLM.CACHE_MANAGE"` | `LLM.CACHE_MANAGE` | 缓存管理 |
 | `PresenceCapabilities.QUERY_CONTEXT` | `PRESENCE.QUERY_CONTEXT` | 向映迹索取上下文事实 |

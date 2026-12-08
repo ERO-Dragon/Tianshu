@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * 一步的"一次性信号槽"：回调负责 {@link #complete}，循环线程负责 {@link #await}。
  *
- * <p>这是 {@link DubheAgentLoop} 的配套原语，<b>两种 Run 共用一份实现</b>：主对话的 Simple 步
- * （{@code core.turn}）与异步委派的 Complex 步（{@code core.delegate}）都只是"提交一次模型请求 +
+ * <p>这是 {@link DubheAgentLoop} 的配套原语，<b>两种 Run 共用一份实现</b>：主对话（Chat）的步
+ * （{@code core.turn}）与异步委派（Work）的步（{@code core.delegate}）都只是"提交一次模型请求 +
  * 有界等待它的信号"，差别在策略参数而不在等待机制（设计 §3.1 / §5.2 / §12.2）。</p>
  *
  * <p>一次性语义：只有第一次 {@code complete} 生效。这样"provider 在 submit 里同步回灌"与"回灌晚于

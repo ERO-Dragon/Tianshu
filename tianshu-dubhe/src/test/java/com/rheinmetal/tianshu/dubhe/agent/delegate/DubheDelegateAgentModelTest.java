@@ -7,6 +7,7 @@ import com.rheinmetal.tianshu.dubhe.agent.loop.DubheRunCancellation;
 import com.rheinmetal.tianshu.dubhe.agent.loop.DubheStepOutcome;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillBudget;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillSpec;
+import com.rheinmetal.tianshu.weaving.contract.LLMContinuation;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptResultPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
@@ -18,6 +19,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DubheDelegateAgentModelTest {
@@ -107,5 +109,75 @@ class DubheDelegateAgentModelTest {
                 LLMPromptResultPayload.failed("req", "provider_down", "boom"), captured);
 
         assertInstanceOf(DubheStepOutcome.Rejected.class, model.next(request()));
+    }
+
+    @Test
+    void theWorkRequestAsksForReasoningBecauseItHasToReplayIt() {
+        List<LLMPromptRequestPayload> captured = new ArrayList<>();
+        DubheDelegateAgentModel model = modelThatAnswers(
+                LLMPromptResultPayload.completed("req", "{\"result\":\"好\"}"), captured);
+
+        model.next(request());
+
+        // 带 tools 时 DeepSeek 要求把 reasoning_content 传回，Anthropic / Gemini 要带签名的原始片段：
+        // 不索取就没有可回传的内容，所以 Work 这一侧必须是 true。
+        assertTrue(captured.get(0).captureThinkingContent());
+    }
+
+    @Test
+    void theCapturedReasoningTravelsBackOnTheSameAssistantMessage() {
+        List<LLMPromptRequestPayload> captured = new ArrayList<>();
+        LLMContinuation continuation = new LLMContinuation(
+                "deepseek",
+                List.of("step-1"),
+                List.of(new LLMContinuation.SignedPart("c1", "思考原文", true, "sig-1")));
+        DubheDelegateAgentModel model = modelThatAnswers(
+                LLMPromptResultPayload.completed("req", "", "思考原文", LLMPromptResultPayload.TokenUsagePayload.empty(),
+                        List.of(new LLMToolCallPayload("c2", "echo", "{}")))
+                        .withContinuation(continuation),
+                captured);
+
+        DubheStepOutcome<DubheAgentModelReply> outcome = model.next(request());
+
+        DubheStepOutcome.Finished<?> finished = assertInstanceOf(DubheStepOutcome.Finished.class, outcome);
+        DubheAgentModelReply reply = (DubheAgentModelReply) finished.result();
+        assertEquals("思考原文", reply.thinking());
+        assertEquals(continuation, reply.continuation());
+
+        // 下一轮把这一轮写回历史后，助手消息必须带着同一份推理与同一份续接状态。
+        List<DubheAgentEntry> replayed = List.of(
+                new DubheAgentEntry(DubheAgentEntry.Kind.BRIEF, "问题"),
+                DubheAgentEntry.assistant("", List.of(new LLMToolCallPayload("c2", "echo", "{}")),
+                        "思考原文", continuation));
+        List<LLMPromptRequestPayload> second = new ArrayList<>();
+        DubheDelegateAgentModel followUp = modelThatAnswers(
+                LLMPromptResultPayload.completed("req", "{\"result\":\"好\"}"), second);
+        followUp.next(new DubheAgentRequest("task-2", "问题", replayed, List.of(ECHO), 5_000L,
+                DubheRunCancellation.none(), ""));
+
+        LLMPromptRequestPayload.MessageItemPayload assistant = second.get(0).messages().get(1);
+        assertEquals("assistant", assistant.role());
+        assertEquals("思考原文", assistant.thinkingContent());
+        assertEquals(continuation, assistant.continuation());
+    }
+
+    @Test
+    void theWrapUpNoticeComesAfterTheTranscriptSoEarlierMessagesStayAPrefix() {
+        List<LLMPromptRequestPayload> captured = new ArrayList<>();
+        DubheDelegateAgentModel model = modelThatAnswers(
+                LLMPromptResultPayload.completed("req", "{\"result\":\"好\"}"), captured);
+        DubheAgentRequest withNotice = new DubheAgentRequest(
+                "task-3", "问题", request().transcript(), List.of(ECHO), 5_000L,
+                DubheRunCancellation.none(), "该收尾了");
+
+        model.next(withNotice);
+
+        List<LLMPromptRequestPayload.MessageItemPayload> messages = captured.get(0).messages();
+        int last = messages.size() - 1;
+        assertEquals("该收尾了", messages.get(last).content(), "提醒是最后一句");
+        for (int i = 0; i < last; i++) {
+            assertNotEquals("该收尾了", messages.get(i).content(),
+                    "提醒插在中间会把整段历史右移，那一步的前缀就全废了");
+        }
     }
 }

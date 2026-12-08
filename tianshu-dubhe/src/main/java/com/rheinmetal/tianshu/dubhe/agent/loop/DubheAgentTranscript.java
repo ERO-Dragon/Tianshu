@@ -74,7 +74,9 @@ public final class DubheAgentTranscript {
         String text = entry.kind() == DubheAgentEntry.Kind.TOOL_RESULT
                 ? clamp(entry.text(), budget.toolResultTokens())
                 : entry.text();
-        entries.add(new DubheAgentEntry(entry.kind(), text, entry.toolCallId(), entry.toolCalls()));
+        entries.add(new DubheAgentEntry(
+                entry.kind(), text, entry.toolCallId(), entry.toolCalls(),
+                entry.thinking(), entry.continuation()));
     }
 
     public synchronized int estimatedTokens() {

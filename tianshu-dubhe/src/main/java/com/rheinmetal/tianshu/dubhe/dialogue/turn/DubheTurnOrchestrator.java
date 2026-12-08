@@ -497,7 +497,7 @@ public final class DubheTurnOrchestrator implements DubheTurnPipeline {
     }
 
     /**
-     * Runs the single main-dialogue step of one turn under {@link DubheRunPolicy#simple()} (§12.2).
+     * Runs the single main-dialogue step of one turn under {@link DubheRunPolicy#quick()} (§12.2).
      *
      * <p>The loop owns only the step count, the deadline and the terminal fallback; the step itself is
      * "submit the CHAT request, then wait for its signal with a bounded timeout". Everything the player
@@ -510,7 +510,7 @@ public final class DubheTurnOrchestrator implements DubheTurnPipeline {
             DubheLlmRequestHandler handler,
             DubheStepSignal<LLMPromptResultPayload> step
     ) {
-        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.simple());
+        DubheAgentLoop loop = new DubheAgentLoop(DubheRunPolicy.quick());
         DubheRunOutcome<LLMPromptResultPayload> outcome = loop.run(
                 context -> nextStep(execution, deliveryEnvelope, llmPayload, handler, step, context),
                 DubheRunCancellation.of(

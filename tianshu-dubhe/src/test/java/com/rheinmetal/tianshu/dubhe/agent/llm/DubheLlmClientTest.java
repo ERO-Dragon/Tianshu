@@ -314,7 +314,7 @@ class DubheLlmClientTest {
         return new ModuleDescriptor(
                 "module.llm.test",
                 List.of(new CapabilityDescriptor(
-                        "LLM.REQUEST",
+                        "LLM.REQUEST_ADVANCED",
                         PayloadType.of("LLM_PROMPT_REQUEST"),
                         LLMPromptRequestPayload.class,
                         BrokerType.BOUNDED_QUEUE,
