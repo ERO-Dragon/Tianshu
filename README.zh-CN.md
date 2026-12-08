@@ -13,7 +13,7 @@
 ## 它能给你什么
 
 - **离线开口** — 默认使用本机模型：下载一次就在本机合成，之后不需要联网。云端后端是可选项，需要联网。
-- **按机器挑声音** — 四款模型从 178 MB 到 764 MB：最轻的几乎立刻出声，最重的更接近真人。
+- **按机器挑声音** — 四款模型从 203 MB 到 764 MB：最轻的几乎立刻出声，最重的更接近真人。
 - **换成你的声音** — 支持克隆的模型可以导入一段 WAV 当参考音色，播报就换成那个声音。
 - **边写边念** — 把文本按句喂进来，第一句合成完就开始播，不用等整段写完。
 - **只要音频也行** — 也可以只拿回一段 PCM，自己决定怎么播、什么时候播。
@@ -31,19 +31,18 @@
 
 | 模型 | 语言 | 体积 | 质量 | 性能 | 推荐 | 自定义音色 |
 |---|---|---|---|---|---|---|
-| **PocketTTS ZH 4L** | 中 | 178 MB | 7/10 | 9/10 | 9/10 | ✔ |
+| **PocketTTS ZH 6L** | 中 | 233 MB | 7/10 | 9/10 | 9/10 | ✔ |
 | **MOSS-TTS Nano 100M** | 中 / 英 | 764 MB | 9/10 | 4/10 | 8/10 | ✔ |
 | **MeloTTS zh/en** | 中 / 英 | 231 MB | 7/10 | 8/10 | 7/10 | — |
-| **Kokoro zh/en v1.1** | 中 / 英 | 427 MB | 8/10 | 8/10 | 6/10 | — |
+| **PocketTTS EN (int8)** | 英 | 203 MB | 6/10 | 8/10 | 6/10 | ✔ |
 
-三个分数与设置页的排序用的是同一份数据，按推荐度排列。日常首选 PocketTTS——体积最小、速度最快，也支持克隆（仅中文）；要更好的音质选 MOSS，代价是 CPU 占用；MeloTTS 与 Kokoro 体积与性能居中，Kokoro 的多音色与中英混读更稳。
+中文和英文 PocketTTS 可以分别下载，都支持 WAV 音色。需要用同一个模型朗读中英文时，可以选择 MeloTTS 或 MOSS。
 
 模型在设置页里下载，支持暂停、恢复、取消与删除；服务端支持 Range 时可以跨启动续传。模型按需下载，下载后离线可用。
 
 ## 音色、语速与设置
 
 - 语速 0.1–5.0，可即时试听。
-- 多音色模型可以用音色编号切换（Kokoro 内置多套声音）。
 - 支持克隆的模型：把 WAV 加进音色库，选它作为克隆音色；当前模型不支持克隆时设置页会直接提示。
 - 流式合成默认开启，可以关掉换成整段合成。
 - 显式指定的音色不存在时请求会直接失败，不会悄悄换成另一个声音。
@@ -63,9 +62,9 @@
 
 语音模型来自 Hugging Face 上的公开项目，按需下载，版权归各自作者所有：
 
-- Kokoro — `csukuangfj/kokoro-multi-lang-v1_1`
+- 英文 PocketTTS 基于 Kyutai 的权重（CC BY 4.0），由 KevinAHM 的工具导出为 ONNX。 [Kyutai](https://huggingface.co/kyutai/pocket-tts) · [sherpa-onnx / csukuangfj2](https://huggingface.co/csukuangfj2/sherpa-onnx-pocket-tts-int8-2026-01-26)
 - MeloTTS — `csukuangfj/vits-melo-tts-zh_en`
 - MOSS-TTS Nano — `OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX`（音频 tokenizer 为 `MOSS-Audio-Tokenizer-Nano-ONNX`）
-- PocketTTS — `hustfyb/pocket-tts-zh-4l-onnx`
+- PocketTTS — `RheinMetal/PocketTTS-ZH-6L-ONNX`
 
 运行时来自公开项目：sherpa-onnx（k2-fsa）、ONNX Runtime（Microsoft，经百工提供）。

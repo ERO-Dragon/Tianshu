@@ -3,7 +3,6 @@ package com.rheinmetal.tianshu.echo.playback;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -20,30 +19,34 @@ class TtsPreviewAudioQueueTest {
         byte[] first = new byte[100];
         byte[] second = new byte[100];
 
-        assertEquals(TtsPreviewAudioQueue.OfferResult.ACCEPTED, queue.offer(first, Duration.ofMillis(50), () -> false));
+        assertEquals(first.length, queue.offer(first, 0, Duration.ofMillis(50), () -> false));
         assertEquals(50L, queue.bufferedMillis());
         queue.finish();
         assertArrayEquals(first, queue.poll().audio());
         assertEquals(TtsPreviewAudioQueue.PollResult.FINISHED, queue.poll().result());
         assertTrue(queue.canStart());
-        assertEquals(TtsPreviewAudioQueue.OfferResult.REJECTED, queue.offer(second, Duration.ofMillis(1), () -> false));
+        assertEquals(0, queue.offer(second, 0, Duration.ofMillis(1), () -> false));
     }
 
     @Test
     void blocksAtMaxDurationAndCancellationReleasesProducer() throws Exception {
         TtsPreviewAudioQueue queue = new TtsPreviewAudioQueue(new TtsPreviewPlaybackPolicy(100L, 100L, 1_000));
-        queue.offer(new byte[200], Duration.ofMillis(50), () -> false);
-        CountDownLatch started = new CountDownLatch(1);
-        AtomicReference<TtsPreviewAudioQueue.OfferResult> result = new AtomicReference<>();
+        byte[] sentence = new byte[600];
+        int accepted = queue.offer(sentence, 0, Duration.ZERO, () -> false);
+        assertEquals(200, accepted);
+        CountDownLatch waiting = new CountDownLatch(1);
+        AtomicReference<Integer> result = new AtomicReference<>();
         Thread producer = new Thread(() -> {
-            started.countDown();
-            result.set(queue.offer(new byte[2], Duration.ofSeconds(2), () -> false));
+            result.set(queue.offer(sentence, accepted, Duration.ofSeconds(2), () -> {
+                waiting.countDown();
+                return false;
+            }));
         });
         producer.start();
-        assertTrue(started.await(1, TimeUnit.SECONDS));
-        Thread.sleep(50L);
+        assertTrue(waiting.await(1, TimeUnit.SECONDS));
         queue.cancel();
         producer.join(1_000L);
-        assertEquals(TtsPreviewAudioQueue.OfferResult.CANCELLED, result.get());
+        assertEquals(0, result.get());
+        assertEquals(0L, queue.bufferedMillis());
     }
 }

@@ -194,7 +194,6 @@ class TtsModelLifecycleCoordinatorTest {
         assertTrue(coordinator.beginExclusivePreview(
                 "request-1",
                 previewOf("preview-model"),
-                previewOf("restore-model"),
                 null,
                 null,
                 failure -> {
@@ -226,7 +225,6 @@ class TtsModelLifecycleCoordinatorTest {
         assertTrue(coordinator.beginExclusivePreview(
                 "request-1",
                 previewOf("preview-model"),
-                previewOf("restore-model"),
                 null,
                 () -> TtsOperationResult.accepted("request-1"),
                 ignored -> { }
@@ -239,7 +237,7 @@ class TtsModelLifecycleCoordinatorTest {
 
         assertEquals(1L, restored.getCount(), "a preview torn down mid-restore did not end normally");
         assertFalse(coordinator.beginExclusivePreview(
-                        "request-2", previewOf("preview-model"), previewOf("restore-model"), null, null, ignored -> { }).accepted(),
+                        "request-2", previewOf("preview-model"), null, null, ignored -> { }).accepted(),
                 "shutdown is terminal, so the coordinator must not accept a new preview afterwards");
     }
 
@@ -262,7 +260,6 @@ class TtsModelLifecycleCoordinatorTest {
         assertTrue(coordinator.beginExclusivePreview(
                 "request-1",
                 previewOf("preview-model"),
-                previewOf("restore-model"),
                 null,
                 () -> TtsOperationResult.accepted("request-1"),
                 ignored -> { }
@@ -292,12 +289,17 @@ class TtsModelLifecycleCoordinatorTest {
     }
 
     private static final class BlockingRestoreEngine implements TtsSynthesisEngine {
-    @Override
+        @Override
+        public java.util.Optional<TtsBackendSelection> activeSelection() {
+            return java.util.Optional.of(previewOf("restore-model"));
+        }
+
+        @Override
         public java.util.Optional<TtsBackendSelection> selectionFor(String modelName) {
             return java.util.Optional.of(previewOf(modelName == null ? "" : modelName));
         }
 
-                private final CountDownLatch restoreStarted = new CountDownLatch(1);
+        private final CountDownLatch restoreStarted = new CountDownLatch(1);
         private final CountDownLatch releaseRestore = new CountDownLatch(1);
 
         @Override public boolean initialize() { return true; }

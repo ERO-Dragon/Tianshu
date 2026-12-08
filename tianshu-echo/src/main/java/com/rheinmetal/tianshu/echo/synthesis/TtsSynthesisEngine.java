@@ -47,7 +47,7 @@ public interface TtsSynthesisEngine {
      *
      * <p>Model names are a settings-level concept; the load path speaks selections, because a backend is not
      * always a local model. This is the one conversion point, so callers that only hold a name (the preview
-     * path, the "running model" row) do not each re-implement the resolution rules.</p>
+     * path and model switches) share the same resolution rules.</p>
      */
     default Optional<TtsBackendSelection> selectionFor(String modelName) {
         return Optional.empty();
@@ -61,7 +61,12 @@ public interface TtsSynthesisEngine {
      * to be visible instead of being guessed from a failure bit.</p>
      */
     default String activeModelName() {
-        return "";
+        return activeSelection().map(TtsBackendSelection::label).orElse("");
+    }
+
+    /** The exact loaded backend, including cloud profile overrides; empty for an idle engine. */
+    default Optional<TtsBackendSelection> activeSelection() {
+        return Optional.empty();
     }
 
     /**

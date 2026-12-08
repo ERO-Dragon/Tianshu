@@ -28,36 +28,20 @@ public final class TtsModelSettings {
     public String selectedVoiceSample = "";
 
     public static TtsModelSettings load(Path modelDir) {
-        return load(modelDir, null);
-    }
-
-    /**
-     * Settings of a model directory where the catalog supplies the voice for a directory that has never
-     * been configured. A file the player saved always wins, including an explicit {@code speakerId} of 0.
-     */
-    public static TtsModelSettings load(Path modelDir, TtsModelInfo info) {
         if (modelDir == null) {
-            return defaults(info);
+            return new TtsModelSettings();
         }
         Path file = modelDir.resolve(SETTINGS_FILE);
         if (!Files.exists(file)) {
-            return defaults(info);
+            return new TtsModelSettings();
         }
         try {
             String json = Files.readString(file);
             TtsModelSettings result = GSON.fromJson(json, TtsModelSettings.class);
-            return result != null ? result : defaults(info);
+            return result != null ? result : new TtsModelSettings();
         } catch (Exception malformed) {
-            return defaults(info);
+            return new TtsModelSettings();
         }
-    }
-
-    private static TtsModelSettings defaults(TtsModelInfo info) {
-        TtsModelSettings settings = new TtsModelSettings();
-        if (info != null) {
-            settings.speakerId = info.getDefaultSpeakerId();
-        }
-        return settings;
     }
 
     public static void save(Path modelDir, TtsModelSettings settings) {

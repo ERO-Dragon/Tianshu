@@ -1,22 +1,24 @@
 [
   {
-    "name": "kokoro-multi-lang-v1_1",
-    "displayName": "Kokoro zh/en v1.1",
-    "id": "csukuangfj/kokoro-multi-lang-v1_1",
-    "engine": "kokoro",
-    "lang": ["zh", "en"],
-    "modelFiles": ["model.onnx"],
-    "dataDir": "espeak-ng-data",
-    "lexiconFiles": ["lexicon-gb-en.txt", "lexicon-us-en.txt", "lexicon-zh.txt"],
-    "ruleFsts": ["date-zh.fst", "number-zh.fst", "phone-zh.fst"],
-    "voicesFile": "voices.bin",
-    "defaultSpeakerId": 3,
-    "speakerIdByScript": { "LATIN": 0 },
-    "synthesisQualityScore": 8,
-    "performanceScore": 8,
-    "recommendationScore": 6,
-    "size": 426581541,
-    "downloadUri": null
+    "name": "PocketTTS-EN-ONNX",
+    "displayName": "PocketTTS EN (int8)",
+    "author": "Kyutai / csukuangfj2",
+    "id": "csukuangfj2/sherpa-onnx-pocket-tts-int8-2026-01-26",
+    "engine": "sherpa-pocket",
+    "previewTextKey": "tianshu.gui.tts.preview.english_text",
+    "lang": ["en"],
+    "pocketFiles": {
+      "lmFlow": "lm_flow.int8.onnx",
+      "lmMain": "lm_main.int8.onnx",
+      "encoder": "encoder.onnx",
+      "decoder": "decoder.int8.onnx",
+      "textConditioner": "text_conditioner.onnx",
+      "vocab": "vocab.json",
+      "tokenScores": "token_scores.json"
+    },
+    "defaultVoiceSample": "test_wavs/bria.wav",
+    "supportsVoiceClone": true,
+    "size": 203215714
   },
   {
     "name": "vits-melo-tts-zh_en",
@@ -49,10 +51,12 @@
     "downloadUri": null
   },
   {
-    "name": "PocketTTS-ZH-4L-ONNX",
-    "displayName": "PocketTTS ZH 4L",
-    "id": "hustfyb/pocket-tts-zh-4l-onnx",
+    "name": "PocketTTS-ZH-6L-ONNX",
+    "displayName": "PocketTTS ZH 6L",
+    "id": "RheinMetal/PocketTTS-ZH-6L-ONNX",
     "engine": "pocket",
+    "decoderContextFrames": 250,
+    "bundledVoiceSample": "Edge-zh-CN-XiaoxiaoNeural.wav",
     "lang": ["zh"],
     "modelFiles": [
       "conditioner.onnx",
@@ -60,16 +64,16 @@
       "flowlm_step.onnx",
       "flowlm_shared.data",
       "mimi_encode.onnx",
-      "mimi_decode_int8.onnx",
+      "mimi_decode.onnx",
+      "runtime.json",
       "ort_glue.npz",
       "tokenizer.model"
     ],
     "supportsVoiceClone": true,
-    "defaultVoiceSample": "kefu.wav",
     "synthesisQualityScore": 7,
     "performanceScore": 9,
     "recommendationScore": 9,
-    "size": 177487469,
+    "size": 233494513,
     "downloadUri": null
   }
 ]

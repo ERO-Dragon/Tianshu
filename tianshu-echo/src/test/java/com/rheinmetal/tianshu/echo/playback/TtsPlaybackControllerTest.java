@@ -12,12 +12,15 @@ import com.rheinmetal.tianshu.protocol.Priority;
 import com.rheinmetal.tianshu.protocol.runtime.ProtocolExecutorManager;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -110,6 +113,39 @@ class TtsPlaybackControllerTest {
     }
 
     @Test
+    void previewStreamsAnOversizedSentenceAfterAShortPrefixWithoutLosingSamples() throws Exception {
+        try (var executors = new ProtocolExecutorManager(Runnable::run)) {
+            var bridge = new RecordingAudioBridge();
+            var controller = new TtsPlaybackController(bridge, new FakeGameEnvironment(), (session, outcome) -> {}, executors);
+            var session = session("sentence", TtsRequestSource.PREVIEW);
+            var expected = new byte[6400];
+            new Random(1L).nextBytes(expected);
+            controller.enqueue(session);
+            controller.begin(session, 1000);
+            assertTrue(controller.feed(session, java.util.Arrays.copyOf(expected, 40)));
+            assertTrue(controller.feed(session, java.util.Arrays.copyOfRange(expected, 40, expected.length)));
+            controller.finish(session);
+            assertTrue(bridge.finishCalled.await(2, TimeUnit.SECONDS));
+            assertArrayEquals(expected, bridge.received.toByteArray());
+        }
+    }
+
+    @Test
+    void emptyPreviewFailsWithoutStartingTheDevice() {
+        try (var executors = new ProtocolExecutorManager(Runnable::run)) {
+            var bridge = new RecordingAudioBridge();
+            var result = new AtomicReference<IAudioBridge.PlaybackOutcome>();
+            var controller = new TtsPlaybackController(bridge, new FakeGameEnvironment(), (session, outcome) -> result.set(outcome), executors);
+            var session = session("empty", TtsRequestSource.PREVIEW);
+            controller.enqueue(session);
+            controller.begin(session, 24000);
+            controller.finish(session);
+            assertEquals(IAudioBridge.PlaybackOutcome.FAILED, result.get());
+            assertEquals(0, bridge.startCount);
+        }
+    }
+
+    @Test
     void normalSpeechStillStartsAtBegin() throws Exception {
         ProtocolExecutorManager executors = new ProtocolExecutorManager(Runnable::run);
         RecordingAudioBridge audioBridge = new RecordingAudioBridge();
@@ -142,6 +178,7 @@ class TtsPlaybackControllerTest {
         private final AtomicReference<String> stopThread = new AtomicReference<>();
         private final CountDownLatch startCalled = new CountDownLatch(1);
         private final CountDownLatch finishCalled = new CountDownLatch(1);
+        private final ByteArrayOutputStream received = new ByteArrayOutputStream();
         private int startCount;
         private int feedCount;
         private int finishCount;
@@ -153,7 +190,7 @@ class TtsPlaybackControllerTest {
         @Override public void startStreamRecording(Consumer<byte[]> onAudioChunk) { }
         @Override public void stopStreamRecording() { }
         @Override public void startTtsPlayback(int sampleRate) { startCount++; startCalled.countDown(); }
-        @Override public void feedTtsAudio(byte[] audio) { feedCount++; }
+        @Override public void feedTtsAudio(byte[] audio) { received.writeBytes(audio); feedCount++; }
         @Override public void finishTtsPlayback() { finishCount++; finishCalled.countDown(); }
         @Override public void setOnPlaybackFinished(Runnable callback) { }
 

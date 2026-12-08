@@ -655,9 +655,13 @@ public final class TtsRuntime implements TtsPlaybackListener {
         return running.get() && modelLifecycleCoordinator.canBeginPreview();
     }
 
+    public boolean previewActive() {
+        return sessionManager.active().filter(session -> !session.isTerminal()
+                && TtsRequestSource.PREVIEW.equals(session.request().source())).isPresent();
+    }
+
     public TtsOperationResult previewWithModel(
             String previewModel,
-            String restoreModel,
             TtsRequest request,
             Runnable onComplete,
             Consumer<TtsFailure> onFailure
@@ -671,19 +675,12 @@ public final class TtsRuntime implements TtsPlaybackListener {
             fail(onFailure, failure);
             return TtsOperationResult.rejected(failure);
         }
-        TtsBackendSelection restoreSelection = synthesisEngine.selectionFor(restoreModel).orElse(null);
-        return previewWithSelection(preview.get(), restoreSelection, request, onComplete, onFailure);
+        return previewWithSelection(preview.get(), request, onComplete, onFailure);
     }
 
-    /**
-     * Speaks {@code request} with an explicit selection and returns to {@code restoreModel} afterwards.
-     *
-     * <p>The restore stays a model name on purpose: it is the configured value to go back to, and a
-     * selection that did not resolve would be indistinguishable from "nothing to restore".</p>
-     */
+    /** The lifecycle coordinator owns the switch and restoration for a single preview. */
     public TtsOperationResult previewWithSelection(
             TtsBackendSelection previewSelection,
-            TtsBackendSelection restoreSelection,
             TtsRequest request,
             Runnable onComplete,
             Consumer<TtsFailure> onFailure
@@ -707,7 +704,6 @@ public final class TtsRuntime implements TtsPlaybackListener {
         return modelLifecycleCoordinator.beginExclusivePreview(
                 request.requestId(),
                 previewSelection,
-                restoreSelection,
                 () -> stopAll("model preview"),
                 () -> submit(
                         request,
@@ -838,6 +834,9 @@ public final class TtsRuntime implements TtsPlaybackListener {
             sessionStatusPublisher.accept(session);
             publishPlaybackState();
             synthesisEngine.synthesize(session.request(), new RuntimeAudioSink(session, mode));
+            if (session.isTerminal()) {
+                return;
+            }
             env.diagnostics().publish(DiagnosticEvent.now(
                     TtsModuleId.VALUE,
                     "SYNTHESIS_COMPLETED",

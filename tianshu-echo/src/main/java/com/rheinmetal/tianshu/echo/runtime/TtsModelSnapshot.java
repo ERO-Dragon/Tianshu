@@ -12,7 +12,6 @@ public record TtsModelSnapshot(
         String tier,
         String performance,
         boolean supportsVoiceClone,
-        boolean supportsSpeakerSelection,
         boolean downloadPaused,
         String modelDirectory,
         long updatedAtMillis
@@ -29,6 +28,6 @@ public record TtsModelSnapshot(
     }
 
     public static TtsModelSnapshot unconfigured() {
-        return new TtsModelSnapshot(false, false, false, false, "", "", "", "", "", "", false, false, false, "", System.currentTimeMillis());
+        return new TtsModelSnapshot(false, false, false, false, "", "", "", "", "", "", false, false, "", System.currentTimeMillis());
     }
 }

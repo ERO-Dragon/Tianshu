@@ -149,8 +149,8 @@ public final class DefaultTtsSynthesisEngine implements TtsSynthesisEngine {
     }
 
     @Override
-    public String activeModelName() {
-        return modelSelection.currentModelName();
+    public Optional<TtsBackendSelection> activeSelection() {
+        return Optional.ofNullable(loadedSelection);
     }
 
     /**

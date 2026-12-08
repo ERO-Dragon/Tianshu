@@ -86,41 +86,44 @@ public final class TtsPlaybackController {
         PlaybackSlot slot;
         synchronized (this) {
             slot = slots.get(session);
-        }
-        if (audio == null || audio.length == 0 || slot == null || slot.cancelled || slot.finishRequested || session.isTerminal()) {
-            return false;
-        }
-        if (slot.previewQueue != null) {
-            long offerStartedNanos = System.nanoTime();
-            TtsPreviewAudioQueue.OfferResult result = slot.previewQueue.offer(audio, Duration.ofSeconds(30), session::isTerminal);
-            long blockedMillis = Math.max(0L, (System.nanoTime() - offerStartedNanos) / 1_000_000L);
-            if (result != TtsPreviewAudioQueue.OfferResult.ACCEPTED) {
+            if (audio == null || audio.length == 0 || slot == null || slot.cancelled || slot.finishRequested || session.isTerminal()) {
                 return false;
             }
+            if (slot.previewQueue == null) {
+                slot.audio.addLast(audio);
+                if (slot == activeSlot) {
+                    schedulePump(slot);
+                }
+                return true;
+            }
+        }
+        return feedPreview(slot, audio);
+    }
+
+    private boolean feedPreview(PlaybackSlot slot, byte[] audio) {
+        int offset = 0;
+        while (offset < audio.length) {
+            long started = System.nanoTime();
+            int accepted = slot.previewQueue.offer(audio, offset, Duration.ofSeconds(30), slot.session::isTerminal);
             synchronized (this) {
-                if (slot.cancelled || session.isTerminal()) {
+                if (slot.cancelled || slot.finishRequested || slot.session.isTerminal()) {
                     return false;
                 }
+                if (accepted == 0) {
+                    failPlayback(slot);
+                    return false;
+                }
+                offset += accepted;
                 if (slot.firstChunkAtMillis == 0L) {
                     slot.firstChunkAtMillis = System.currentTimeMillis();
                 }
                 slot.chunkCount++;
-                slot.generatedPcmMillis += slot.previewQueue.audioDurationMillis(audio);
-                slot.backpressureMillis += blockedMillis;
+                slot.generatedPcmBytes += accepted;
+                slot.backpressureMillis += (System.nanoTime() - started) / 1_000_000L;
                 slot.lowestQueueMillis = Math.min(slot.lowestQueueMillis, slot.previewQueue.bufferedMillis());
                 if (slot == activeSlot) {
                     schedulePump(slot);
                 }
-            }
-            return true;
-        }
-        synchronized (this) {
-            if (slot.cancelled || slot.finishRequested || session.isTerminal()) {
-                return false;
-            }
-            slot.audio.addLast(audio);
-            if (slot == activeSlot) {
-                schedulePump(slot);
             }
         }
         return true;
@@ -133,6 +136,10 @@ public final class TtsPlaybackController {
         }
         slot.finishRequested = true;
         if (slot.previewQueue != null) {
+            if (slot.chunkCount == 0) {
+                failPlayback(slot);
+                return;
+            }
             slot.previewQueue.finish();
         }
         session.transition(TtsSessionState.DRAINING);
@@ -263,7 +270,7 @@ public final class TtsPlaybackController {
                     return;
                 }
                 if (!slot.startIssued) {
-                    if (slot.previewQueue != null && !slot.previewQueue.canStart()) {
+                    if (slot.previewQueue != null && (slot.chunkCount == 0 || !slot.previewQueue.canStart())) {
                         slot.pumpScheduled = false;
                         return;
                     }
@@ -321,12 +328,19 @@ public final class TtsPlaybackController {
         slot.audio.clear();
         slot.cancelPreviewQueue();
         slots.remove(slot.session);
-        activeSlot = null;
-        bridgeTransitionPending = true;
+        boolean active = activeSlot == slot;
+        if (active) {
+            activeSlot = null;
+            bridgeTransitionPending = true;
+        }
         try {
             listener.onPlaybackFinished(slot.session, IAudioBridge.PlaybackOutcome.FAILED);
         } finally {
-            submitStopCommand();
+            if (active) {
+                submitStopCommand();
+            } else {
+                activateNextIfPossible();
+            }
         }
     }
 
@@ -387,7 +401,7 @@ public final class TtsPlaybackController {
                 Map.of(
                         "requestId", slot.session.request().requestId(),
                         "chunkCount", Integer.toString(slot.chunkCount),
-                        "generatedPcmMillis", Long.toString(slot.generatedPcmMillis),
+                        "generatedPcmMillis", Long.toString(slot.previewQueue.audioDurationMillis(slot.generatedPcmBytes)),
                         "bufferedMillis", Long.toString(slot.previewQueue.bufferedMillis()),
                         "underrunCount", Integer.toString(slot.underrunCount),
                         "finishRequested", Boolean.toString(slot.finishRequested)
@@ -405,7 +419,7 @@ public final class TtsPlaybackController {
                 slot.firstChunkAtMillis,
                 slot.startedAtMillis,
                 slot.chunkCount,
-                slot.generatedPcmMillis,
+                slot.previewQueue.audioDurationMillis(slot.generatedPcmBytes),
                 slot.lowestQueueMillis == Long.MAX_VALUE ? 0L : slot.lowestQueueMillis,
                 slot.backpressureMillis,
                 slot.underrunCount
@@ -480,7 +494,7 @@ public final class TtsPlaybackController {
         private long firstChunkAtMillis;
         private long startedAtMillis;
         private int chunkCount;
-        private long generatedPcmMillis;
+        private long generatedPcmBytes;
         private long lowestQueueMillis = Long.MAX_VALUE;
         private long backpressureMillis;
         private int underrunCount;

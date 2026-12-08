@@ -1,29 +1,38 @@
 package com.rheinmetal.tianshu.echo.synthesis.pocket;
 
+import ai.onnxruntime.OnnxJavaType;
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
+import ai.onnxruntime.TensorInfo;
+import com.google.gson.Gson;
+import com.google.gson.annotations.SerializedName;
 import com.rheinmetal.tianshu.api.IGameEnvironment;
 import com.rheinmetal.tianshu.core.runtime.InferenceResourcePolicy;
 import com.rheinmetal.tianshu.foundry.nativelib.NativeLibraryLoader;
 import com.sentencepiece.SentencePieceProcessor;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.LongBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Enumeration;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * ONNX Runtime assembly for the Pocket-TTS-ZH-4L delivery.
+ * ONNX Runtime assembly for the Chinese Pocket-TTS delivery.
  *
  * <p>The four FlowLM/Mimi graphs and the conditioner are owned by one instance; the glue tensors
  * (speaker projection, latent statistics and voice BOS) come from {@code ort_glue.npz}. Prompt
@@ -33,18 +42,23 @@ final class PocketModelRuntime implements AutoCloseable {
     static final int SAMPLE_RATE = 24_000;
     static final int DIM = 1024;
     static final int LATENT_DIM = 32;
-    static final int LAYERS = 4;
+    private record Layout(int layers, int heads, @SerializedName("head_dim") int headDim,
+                          @SerializedName("latent_dim") int latentDim, @SerializedName("sample_rate") int sampleRate,
+                          int hop, @SerializedName("decoder_state") Map<String, long[]> decoderState) {}
     static final int HEADS = 16;
     static final int HEAD_DIM = 64;
     private static final int MIMI_FRAME_SIZE = 1920;
 
     private final IGameEnvironment env;
     private final Path modelDir;
+    private final int historyFrames;
     private final InferenceResourcePolicy resourcePolicy;
     private final Map<String, OrtSession> sessions = new HashMap<>();
     private OrtEnvironment environment;
     private SentencePieceProcessor tokenizer;
     private Glue glue;
+    private Layout layout;
+    private double silencePower;
     /**
      * Set only after every session, the tokenizer and the glue tensors are in place. Replacing the
      * old "sessions is not empty" test with an explicit flag is what stops a half-finished init from
@@ -52,9 +66,11 @@ final class PocketModelRuntime implements AutoCloseable {
      */
     private boolean initialized;
 
-    PocketModelRuntime(IGameEnvironment env, Path modelDir, InferenceResourcePolicy resourcePolicy) {
+    PocketModelRuntime(IGameEnvironment env, Path modelDir, int decoderContextFrames, InferenceResourcePolicy resourcePolicy) {
         this.env = env;
         this.modelDir = modelDir;
+        if (decoderContextFrames < 1) throw new IllegalArgumentException("Missing Pocket decoder context window");
+        this.historyFrames = decoderContextFrames - 1;
         this.resourcePolicy = resourcePolicy == null ? InferenceResourcePolicy.systemDefault() : resourcePolicy;
     }
 
@@ -65,20 +81,30 @@ final class PocketModelRuntime implements AutoCloseable {
         try {
             NativeLibraryLoader.ensureLoaded();
             environment = OrtEnvironment.getEnvironment();
+            try (var reader = Files.newBufferedReader(modelDir.resolve("runtime.json"))) {
+                layout = new Gson().fromJson(reader, Layout.class);
+            }
+            if (layout == null || layout.layers() < 1 || layout.heads() != HEADS || layout.headDim() != HEAD_DIM
+                    || layout.latentDim() != LATENT_DIM || layout.sampleRate() != SAMPLE_RATE
+                    || layout.hop() != MIMI_FRAME_SIZE || layout.decoderState() == null) {
+                throw new IllegalStateException("Unsupported Pocket runtime layout");
+            }
             int threads = resourcePolicy.pocketTtsThreads();
-            for (String name : List.of("conditioner", "flowlm_prefill", "flowlm_step", "mimi_encode", "mimi_decode_int8")) {
+            for (String name : List.of("conditioner", "flowlm_prefill", "flowlm_step", "mimi_encode", "mimi_decode")) {
                 // SessionOptions is only read while a session is built, so it is released here: keeping it
                 // until close(), or losing it on the exception path, leaks one native config object per
                 // graph on every load.
                 try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
                     options.setIntraOpNumThreads(threads);
                     sessions.put(name, environment.createSession(
-                            modelDir.resolve(fileName(name)).toString(), options));
+                            modelDir.resolve(name + ".onnx").toString(), options));
                 }
             }
+            validateGraphLayout();
             tokenizer = new SentencePieceProcessor(modelDir.resolve("tokenizer.model"));
             glue = Glue.load(modelDir.resolve("ort_glue.npz"));
             env.info("Pocket-TTS runtime initialized: threads=" + threads);
+            silencePower = measureCodecSilence();
             initialized = true;
         } catch (Exception | Error failure) {
             // A partially built runtime must not survive: release what it did create so the next
@@ -88,15 +114,51 @@ final class PocketModelRuntime implements AutoCloseable {
         }
     }
 
-    private static String fileName(String session) {
-        return switch (session) {
-            case "conditioner" -> "conditioner.onnx";
-            case "flowlm_prefill" -> "flowlm_prefill.onnx";
-            case "flowlm_step" -> "flowlm_step.onnx";
-            case "mimi_encode" -> "mimi_encode.onnx";
-            case "mimi_decode_int8" -> "mimi_decode_int8.onnx";
-            default -> throw new IllegalArgumentException("Unknown Pocket session: " + session);
-        };
+    private void validateGraphLayout() throws OrtException {
+        for (String graph : List.of("flowlm_prefill", "flowlm_step")) {
+            OrtSession session = require(graph);
+            if (session.getInputNames().size() != 3L + 2L * layout.layers()) {
+                throw new IllegalStateException("Unexpected Pocket layer count in " + graph);
+            }
+            boolean step = graph.equals("flowlm_step");
+            Set<String> inputs = new HashSet<>(step ? List.of("latent", "noise", "offset") : List.of("cond", "mask", "offset"));
+            Set<String> outputs = new HashSet<>(step ? List.of("latent_out", "eos_logit") : List.of("hidden"));
+            for (int layer = 0; layer < layout.layers(); layer++) {
+                for (String key : List.of("k", "v")) {
+                    inputs.add(key + "_past_" + layer);
+                    outputs.add(key + "_new_" + layer);
+                }
+            }
+            if (!session.getInputNames().equals(inputs) || !session.getOutputNames().equals(outputs)) {
+                throw new IllegalStateException("Unexpected Pocket cache names in " + graph);
+            }
+        }
+
+        OrtSession decoder = require("mimi_decode");
+        var inputs = decoder.getInputInfo();
+        var outputs = decoder.getOutputInfo();
+        if (inputs.size() != layout.decoderState().size() + 1 || !inputs.containsKey("latent") || !outputs.containsKey("audio")) {
+            throw new IllegalStateException("Unexpected Pocket decoder state count");
+        }
+        for (var entry : layout.decoderState().entrySet()) {
+            String name = entry.getKey();
+            var input = inputs.get(name);
+            var output = outputs.get(name + "_out");
+            long[] shape = entry.getValue();
+            if (name.equals("latent") || shape == null || input == null || output == null
+                    || !(input.getInfo() instanceof TensorInfo in) || !(output.getInfo() instanceof TensorInfo out)) {
+                throw new IllegalStateException("Missing Pocket decoder state: " + name);
+            }
+            long[] expected = in.getShape();
+            OnnxJavaType type = expected.length == 0 ? OnnxJavaType.INT64 : OnnxJavaType.FLOAT;
+            if (expected.length == 3 && expected[0] == -1) expected[0] = 0;
+            if (!Arrays.equals(shape, expected) || in.type != type || out.type != type
+                    || out.getShape().length != shape.length
+                    || !(shape.length == 0 || (shape.length == 2 && shape[0] > 0 && shape[1] > 0)
+                    || (shape.length == 3 && shape[0] == 0 && shape[1] > 0 && shape[2] > 0))) {
+                throw new IllegalStateException("Unsupported Pocket decoder state: " + name);
+            }
+        }
     }
 
     int sampleRate() {
@@ -153,7 +215,7 @@ final class PocketModelRuntime implements AutoCloseable {
     }
 
     State newState(int capacity) {
-        return new State(capacity);
+        return new State(capacity, layout.layers());
     }
 
     void prefill(float[][] conditioning, State state) throws Exception {
@@ -178,12 +240,12 @@ final class PocketModelRuntime implements AutoCloseable {
             inputs.feeds.put("cond", OnnxTensor.createTensor(environment, FloatBuffer.wrap(condFlat), new long[]{1, t, DIM}));
             inputs.feeds.put("mask", OnnxTensor.createTensor(environment, FloatBuffer.wrap(mask), new long[]{1, 1, t, tk}));
             inputs.feeds.put("offset", OnnxTensor.createTensor(environment, FloatBuffer.wrap(new float[]{off}), new long[]{1}));
-            for (int layer = 0; layer < LAYERS; layer++) {
+            for (int layer = 0; layer < state.keys.length; layer++) {
                 inputs.feeds.put("k_past_" + layer, stateTensor(state.keys[layer], off));
                 inputs.feeds.put("v_past_" + layer, stateTensor(state.values[layer], off));
             }
             try (OrtSession.Result result = require("flowlm_prefill").run(inputs.feeds)) {
-                for (int layer = 0; layer < LAYERS; layer++) {
+                for (int layer = 0; layer < state.keys.length; layer++) {
                     state.writeKeys(layer, off, (float[][][][]) result.get("k_new_" + layer).orElseThrow().getValue());
                     state.writeValues(layer, off, (float[][][][]) result.get("v_new_" + layer).orElseThrow().getValue());
                 }
@@ -198,12 +260,12 @@ final class PocketModelRuntime implements AutoCloseable {
             inputs.feeds.put("latent", OnnxTensor.createTensor(environment, FloatBuffer.wrap(latent), new long[]{1, 1, LATENT_DIM}));
             inputs.feeds.put("noise", OnnxTensor.createTensor(environment, FloatBuffer.wrap(noise), new long[]{1, LATENT_DIM}));
             inputs.feeds.put("offset", OnnxTensor.createTensor(environment, FloatBuffer.wrap(new float[]{off}), new long[]{1}));
-            for (int layer = 0; layer < LAYERS; layer++) {
+            for (int layer = 0; layer < state.keys.length; layer++) {
                 inputs.feeds.put("k_past_" + layer, stateTensor(state.keys[layer], off));
                 inputs.feeds.put("v_past_" + layer, stateTensor(state.values[layer], off));
             }
             try (OrtSession.Result result = require("flowlm_step").run(inputs.feeds)) {
-                for (int layer = 0; layer < LAYERS; layer++) {
+                for (int layer = 0; layer < state.keys.length; layer++) {
                     state.writeKeys(layer, off, (float[][][][]) result.get("k_new_" + layer).orElseThrow().getValue());
                     state.writeValues(layer, off, (float[][][][]) result.get("v_new_" + layer).orElseThrow().getValue());
                 }
@@ -232,6 +294,20 @@ final class PocketModelRuntime implements AutoCloseable {
         return out;
     }
 
+    /** Measure the installed encoder/decoder pair once, using an independent decoder state. */
+    private double measureCodecSilence() throws Exception {
+        float[][] frames = encodeVoice(new float[4 * frameSize()]);
+        var state = new MimiState();
+        float[] decoded = null;
+        for (float[] frame : frames) {
+            decoded = state.decode(frame, 1);
+        }
+        if (decoded == null || decoded.length == 0) throw new IllegalStateException("Empty Mimi calibration");
+        double energy = 0;
+        for (float sample : decoded) energy += sample * (double) sample;
+        return energy / decoded.length;
+    }
+
     StreamingDecoder openStreamingDecoder() {
         return new StreamingDecoder();
     }
@@ -242,6 +318,7 @@ final class PocketModelRuntime implements AutoCloseable {
      */
     final class StreamingDecoder {
         private final MimiState mimi = new MimiState();
+        private final PocketSilenceExpander expander = new PocketSilenceExpander(silencePower, SAMPLE_RATE);
         private boolean first = true;
 
         float[] decode(List<float[]> latents) throws Exception {
@@ -252,7 +329,8 @@ final class PocketModelRuntime implements AutoCloseable {
                     latent[i * LATENT_DIM + c] = latents.get(i)[c] * glue.latentStd[c] + glue.latentMean[c];
                 }
             }
-            float[] chunk = mimi.decode(PocketModelRuntime.this, latent, t);
+            float[] chunk = mimi.decode(latent, t);
+            expander.process(chunk);
             if (first) {
                 int fade = Math.min(120, chunk.length);
                 for (int i = 0; i < fade; i++) {
@@ -309,15 +387,17 @@ final class PocketModelRuntime implements AutoCloseable {
     }
 
     static final class State {
-        final FloatBuffer[] keys = new FloatBuffer[LAYERS];
-        final FloatBuffer[] values = new FloatBuffer[LAYERS];
+        final FloatBuffer[] keys;
+        final FloatBuffer[] values;
         final int capacity;
         int offset;
 
-        State(int capacity) {
+        State(int capacity, int layers) {
+            keys = new FloatBuffer[layers];
+            values = new FloatBuffer[layers];
             this.capacity = capacity;
             int bytes = Math.multiplyExact(capacity, HEADS * HEAD_DIM * Float.BYTES);
-            for (int layer = 0; layer < LAYERS; layer++) {
+            for (int layer = 0; layer < layers; layer++) {
                 keys[layer] = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder()).asFloatBuffer();
                 values[layer] = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder()).asFloatBuffer();
             }
@@ -341,91 +421,61 @@ final class PocketModelRuntime implements AutoCloseable {
         }
     }
 
-    private static final class MimiState {
-        float[] up = new float[512 * 16];
-        float[] d0 = new float[512 * 6];
-        float[] d2 = new float[256 * 6];
-        float[] d3 = new float[256 * 2];
-        float[] d5 = new float[128 * 5];
-        float[] d6 = new float[128 * 2];
-        float[] d8 = new float[64 * 4];
-        float[] d9 = new float[64 * 2];
-        float[] d11 = new float[64 * 2];
-        long a0Offset;
-        long a1Offset;
-        float[] a0k = new float[0];
-        float[] a0v = new float[0];
-        float[] a1k = new float[0];
-        float[] a1v = new float[0];
+    private final class MimiState {
+        // Carry only the finite receptive field. RoPE offsets remain absolute as the window slides.
+        private final Map<String, float[]> buffers = new HashMap<>();
+        private final Map<String, Long> offsets = new HashMap<>();
 
-        float[] decode(PocketModelRuntime runtime, float[] latent, int t) throws Exception {
+        MimiState() {
+            layout.decoderState().forEach((name, shape) -> {
+                if (shape.length == 0) {
+                    offsets.put(name, 0L);
+                } else {
+                    int elements = 1;
+                    for (long dimension : shape) elements = Math.multiplyExact(elements, Math.toIntExact(dimension));
+                    buffers.put(name, new float[elements]);
+                }
+            });
+        }
+
+        float[] decode(float[] latent, int frames) throws Exception {
             try (TensorInputs inputs = new TensorInputs()) {
-                inputs.feeds.put("latent", OnnxTensor.createTensor(runtime.environment,
-                        FloatBuffer.wrap(latent), new long[]{t, LATENT_DIM}));
-                inputs.feeds.put("up_partial", tensor(runtime, up, new long[]{512, 16}));
-                inputs.feeds.put("d0_prev", tensor(runtime, d0, new long[]{512, 6}));
-                inputs.feeds.put("d2_partial", tensor(runtime, d2, new long[]{256, 6}));
-                inputs.feeds.put("d3a_prev", tensor(runtime, d3, new long[]{256, 2}));
-                inputs.feeds.put("d5_partial", tensor(runtime, d5, new long[]{128, 5}));
-                inputs.feeds.put("d6a_prev", tensor(runtime, d6, new long[]{128, 2}));
-                inputs.feeds.put("d8_partial", tensor(runtime, d8, new long[]{64, 4}));
-                inputs.feeds.put("d9a_prev", tensor(runtime, d9, new long[]{64, 2}));
-                inputs.feeds.put("d11_prev", tensor(runtime, d11, new long[]{64, 2}));
-                inputs.feeds.put("a0_offset", OnnxTensor.createTensor(runtime.environment,
-                        LongBuffer.wrap(new long[]{a0Offset}), new long[]{}));
-                inputs.feeds.put("a0_k", tensor(runtime, a0k, new long[]{a0Offset, 8, 64}));
-                inputs.feeds.put("a0_v", tensor(runtime, a0v, new long[]{a0Offset, 8, 64}));
-                inputs.feeds.put("a1_offset", OnnxTensor.createTensor(runtime.environment,
-                        LongBuffer.wrap(new long[]{a1Offset}), new long[]{}));
-                inputs.feeds.put("a1_k", tensor(runtime, a1k, new long[]{a1Offset, 8, 64}));
-                inputs.feeds.put("a1_v", tensor(runtime, a1v, new long[]{a1Offset, 8, 64}));
-                try (OrtSession.Result result = runtime.require("mimi_decode_int8").run(inputs.feeds)) {
-                    float[] audio = ((float[][][]) result.get("audio").orElseThrow().getValue())[0][0];
-                    up = flatten((float[][]) result.get("up_partial_out").orElseThrow().getValue());
-                    d0 = flatten((float[][]) result.get("d0_prev_out").orElseThrow().getValue());
-                    d2 = flatten((float[][]) result.get("d2_partial_out").orElseThrow().getValue());
-                    d3 = flatten((float[][]) result.get("d3a_prev_out").orElseThrow().getValue());
-                    d5 = flatten((float[][]) result.get("d5_partial_out").orElseThrow().getValue());
-                    d6 = flatten((float[][]) result.get("d6a_prev_out").orElseThrow().getValue());
-                    d8 = flatten((float[][]) result.get("d8_partial_out").orElseThrow().getValue());
-                    d9 = flatten((float[][]) result.get("d9a_prev_out").orElseThrow().getValue());
-                    d11 = flatten((float[][]) result.get("d11_prev_out").orElseThrow().getValue());
-                    a0Offset = ((long[]) result.get("a0_offset_out").orElseThrow().getValue())[0];
-                    a1Offset = ((long[]) result.get("a1_offset_out").orElseThrow().getValue())[0];
-                    a0k = flatten3((float[][][]) result.get("a0_k_out").orElseThrow().getValue());
-                    a0v = flatten3((float[][][]) result.get("a0_v_out").orElseThrow().getValue());
-                    a1k = flatten3((float[][][]) result.get("a1_k_out").orElseThrow().getValue());
-                    a1v = flatten3((float[][][]) result.get("a1_v_out").orElseThrow().getValue());
-                    return audio;
+                inputs.feeds.put("latent", OnnxTensor.createTensor(environment,
+                        FloatBuffer.wrap(latent), new long[]{frames, LATENT_DIM}));
+                for (var entry : buffers.entrySet()) {
+                    String name = entry.getKey();
+                    float[] data = entry.getValue();
+                    long[] shape = layout.decoderState().get(name).clone();
+                    if (shape[0] == 0) shape[0] = data.length / (shape[1] * shape[2]);
+                    inputs.feeds.put(name, OnnxTensor.createTensor(environment, FloatBuffer.wrap(data), shape));
+                }
+                for (var entry : offsets.entrySet()) {
+                    inputs.feeds.put(entry.getKey(), OnnxTensor.createTensor(environment,
+                            LongBuffer.wrap(new long[]{entry.getValue()}), new long[0]));
+                }
+                try (OrtSession.Result result = require("mimi_decode").run(inputs.feeds)) {
+                    buffers.replaceAll((name, previous) -> {
+                        FloatBuffer buffer = output(result, name + "_out").getFloatBuffer();
+                        long[] shape = layout.decoderState().get(name);
+                        if (shape[0] == 0) {
+                            int keep = Math.toIntExact(historyFrames * shape[1] * shape[2]);
+                            buffer.position(Math.max(0, buffer.limit() - keep));
+                        }
+                        float[] samples = previous.length == buffer.remaining() ? previous : new float[buffer.remaining()];
+                        buffer.get(samples);
+                        return samples;
+                    });
+                    offsets.replaceAll((name, previous) -> output(result, name + "_out").getLongBuffer().get());
+                    FloatBuffer pcm = output(result, "audio").getFloatBuffer();
+                    float[] samples = new float[pcm.remaining()];
+                    pcm.get(samples);
+                    return samples;
                 }
             }
         }
 
-        private static OnnxTensor tensor(PocketModelRuntime runtime, float[] flat, long[] shape) throws OrtException {
-            return OnnxTensor.createTensor(runtime.environment, FloatBuffer.wrap(flat), shape);
-        }
-
-        private static float[] flatten(float[][] value) {
-            int width = value[0].length;
-            float[] out = new float[value.length * width];
-            for (int i = 0; i < value.length; i++) {
-                System.arraycopy(value[i], 0, out, i * width, width);
-            }
-            return out;
-        }
-
-        private static float[] flatten3(float[][][] value) {
-            int size = value.length * value[0].length * value[0][0].length;
-            float[] out = new float[size];
-            int index = 0;
-            for (float[][] first : value) {
-                for (float[] second : first) {
-                    for (float sample : second) {
-                        out[index++] = sample;
-                    }
-                }
-            }
-            return out;
+        private static OnnxTensor output(OrtSession.Result result, String name) {
+            return (OnnxTensor) result.get(name).orElseThrow();
         }
     }
 
@@ -445,31 +495,38 @@ final class PocketModelRuntime implements AutoCloseable {
         static Glue load(Path npz) throws Exception {
             try (ZipFile zip = new ZipFile(npz.toFile())) {
                 return new Glue(
-                        readNpy(zip, "bos_before_voice.npy"),
-                        readNpy(zip, "emb_mean.npy"),
-                        readNpy(zip, "emb_std.npy"),
-                        readNpy(zip, "speaker_proj.npy"));
+                        readNpy(zip, "bos_before_voice.npy", 1, 1, DIM),
+                        readNpy(zip, "emb_mean.npy", LATENT_DIM),
+                        readNpy(zip, "emb_std.npy", LATENT_DIM),
+                        readNpy(zip, "speaker_proj.npy", DIM, LATENT_DIM));
             }
         }
 
-        private static float[] readNpy(ZipFile zip, String name) throws Exception {
-            Enumeration<? extends ZipEntry> entries = zip.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                if (!entry.getName().equals(name)) {
-                    continue;
+        private static float[] readNpy(ZipFile zip, String name, int... shape) throws IOException {
+            ZipEntry entry = zip.getEntry(name);
+            if (entry == null) throw new IOException("Missing Pocket glue tensor: " + name);
+            int elements = Arrays.stream(shape).reduce(1, Math::multiplyExact);
+            int dataBytes = elements * Float.BYTES;
+            try (var input = zip.getInputStream(entry)) {
+                byte[] prefix = input.readNBytes(10);
+                if (prefix.length != 10 || prefix[0] != (byte) 0x93
+                        || !"NUMPY".equals(new String(prefix, 1, 5, StandardCharsets.US_ASCII))
+                        || prefix[6] != 1 || prefix[7] != 0) {
+                    throw new IOException("Unsupported NPY format: " + name);
                 }
-                byte[] bytes = zip.getInputStream(entry).readAllBytes();
-                int headerLength = ByteBuffer.wrap(bytes, 8, 2).order(ByteOrder.LITTLE_ENDIAN).getShort() & 0xffff;
-                int dataOffset = 10 + headerLength;
-                float[] values = new float[(bytes.length - dataOffset) / 4];
-                ByteBuffer.wrap(bytes, dataOffset, values.length * 4)
-                        .order(ByteOrder.LITTLE_ENDIAN)
-                        .asFloatBuffer()
-                        .get(values);
+                int headerLength = Short.toUnsignedInt(ByteBuffer.wrap(prefix).order(ByteOrder.LITTLE_ENDIAN).getShort(8));
+                String header = new String(input.readNBytes(headerLength), StandardCharsets.US_ASCII).replaceAll("\\s+", "");
+                String dimensions = Arrays.toString(shape).replaceAll("[\\[\\] ]", "") + (shape.length == 1 ? "," : "");
+                if (entry.getSize() != 10L + headerLength + dataBytes || !header.contains("'descr':'<f4'")
+                        || !header.contains("'fortran_order':False") || !header.contains("'shape':(" + dimensions + ")")) {
+                    throw new IOException("Invalid Pocket glue tensor layout: " + name);
+                }
+                byte[] data = input.readNBytes(dataBytes);
+                if (data.length != dataBytes || input.read() != -1) throw new IOException("Invalid Pocket glue tensor size: " + name);
+                float[] values = new float[elements];
+                ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(values);
                 return values;
             }
-            throw new IllegalStateException("Missing Pocket glue tensor: " + name);
         }
     }
 

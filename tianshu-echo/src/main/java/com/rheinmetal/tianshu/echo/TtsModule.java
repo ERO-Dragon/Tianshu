@@ -58,7 +58,6 @@ public final class TtsModule implements TianshuManagedModule {
     private TtsRuntime ttsRuntime;
     private TtsModuleService moduleService;
     private TtsModelService modelService;
-    private TtsVoiceLibraryService voiceLibraryService;
     private TtsVoiceCloneRegistry voiceCloneRegistry;
     private final AtomicLong lifecycleGeneration = new AtomicLong();
     private volatile ProtocolTaskHandle delayedAutoLoad;
@@ -123,7 +122,7 @@ public final class TtsModule implements TianshuManagedModule {
         modelService = new TtsModelService(env, config, runtime, this::publishModuleStatus);
         moduleService = new TtsModuleService();
         moduleService.bindModelService(modelService);
-        voiceLibraryService = new TtsVoiceLibraryService(env, config, runtime);
+        var voiceLibraryService = new TtsVoiceLibraryService(env, config, runtime);
         voiceCloneRegistry = new TtsVoiceCloneRegistry(env, config);
         context.services().register(TtsModuleService.class, moduleService);
         context.services().register(TtsModelService.class, modelService);
@@ -302,7 +301,7 @@ public final class TtsModule implements TianshuManagedModule {
                         return;
                     }
                     TtsOperationResult preparation = expectedRuntime.prepare(
-                            voiceProfile(TtsVoiceOptions.defaults(), ""),
+                            voiceProfile(TtsVoiceOptions.defaults()),
                             initialized -> {
                                 if (!destroyed && generation == lifecycleGeneration.get() && ttsRuntime == expectedRuntime) {
                                     completePreparation(context, initialized);
@@ -572,7 +571,7 @@ public final class TtsModule implements TianshuManagedModule {
                 TtsRequestSource.of(envelope.header().sourceId()),
                 policy,
                 priority,
-                voiceProfile(payload.voice(), payload.text())
+                voiceProfile(payload.voice())
         );
     }
 
@@ -587,7 +586,7 @@ public final class TtsModule implements TianshuManagedModule {
                 TtsRequestSource.of(envelope.header().sourceId()),
                 TtsPlaybackPolicy.QUEUE,
                 envelope.header().priority(),
-                voiceProfile(payload.voice(), payload.text())
+                voiceProfile(payload.voice())
         );
     }
 
@@ -607,7 +606,7 @@ public final class TtsModule implements TianshuManagedModule {
         return payload.sessionId() > 0 ? "speak:" + payload.sessionId() + ":" + payload.turnId() : "";
     }
 
-    private TtsVoiceProfile voiceProfile(TtsVoiceOptions voiceOptions, String text) {
+    private TtsVoiceProfile voiceProfile(TtsVoiceOptions voiceOptions) {
         TtsVoiceOptions options = voiceOptions == null ? TtsVoiceOptions.defaults() : voiceOptions;
         String voiceId = options.voiceId();
         if (modelService == null) {
@@ -620,7 +619,7 @@ public final class TtsModule implements TianshuManagedModule {
         // An explicit override beats the model's own choice of voice for the text at hand.
         int speakerId = options.speakerId() != null
                 ? options.speakerId()
-                : com.rheinmetal.tianshu.echo.model.TtsSpeakerSelection.select(info, text, settings.speakerId);
+                : settings.speakerId;
         String voiceSample = "";
         if (!voiceId.isBlank() && info != null && info.supportsVoiceClone()) {
             java.util.Optional<TtsVoiceCloneProfile> profile = voiceRegistry().resolve(voiceId);
@@ -638,13 +637,7 @@ public final class TtsModule implements TianshuManagedModule {
             }
         }
         if (info != null && info.supportsVoiceClone()) {
-            java.nio.file.Path resolved = null;
-            if (settings.selectedVoiceSample != null && !settings.selectedVoiceSample.isBlank() && voiceLibraryService != null) {
-                resolved = voiceLibraryService.resolveVoiceSamplePath(settings.selectedVoiceSample);
-            }
-            if (resolved == null && modelService != null) {
-                resolved = modelService.resolveVoiceSamplePath(info, settings.selectedVoiceSample);
-            }
+            java.nio.file.Path resolved = modelService.resolveVoiceSamplePath(info, settings.selectedVoiceSample);
             voiceSample = resolved == null ? "" : resolved.toString();
         }
         return new TtsVoiceProfile(voiceId, speed, speakerId, voiceSample);

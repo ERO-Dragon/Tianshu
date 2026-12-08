@@ -116,38 +116,33 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         if (!draft.runtimePage) {
             return;
         }
-        panel.actions("tts.cloud.preview", tts("section.preview"), actions -> actions
-                        .button("tts.preview.start", tts("action.preview_start"),
-                                () -> draft.startPreview(context), draft::canPreview)
-                        .button("tts.preview.stop", tts("action.preview_stop"), draft::stopPreview, draft::previewRunning))
-                .status("tts.cloud.status", tts("section.cloud_status"), status -> status
-                        .row("tts.cloud.provider", tts("row.cloud_provider"), draft::cloudProviderStatus)
-                        .row("tts.cloud.voice", tts("row.cloud_voice"), draft::cloudVoiceStatus)
-                        .row("tts.preview.status", tts("row.preview_status"), draft::previewStatus));
+        buildPreview(panel, context, draft);
+        panel.status("tts.cloud.status", tts("section.cloud_status"), status -> status
+                .row("tts.cloud.provider", tts("row.cloud_provider"), draft::cloudProviderStatus)
+                .row("tts.cloud.voice", tts("row.cloud_voice"), draft::cloudVoiceStatus));
+    }
+
+    private void buildPreview(ModuleSettingsPanel panel, ModuleSettingsContext context, TtsSettingsDraft draft) {
+        panel.compound("tts.preview", tts("section.preview"), draft::buildPreviewText,
+                actions -> actions.button("tts.preview.start", tts("action.preview_start"), () -> draft.startPreview(context), draft::canPreview)
+                        .button("tts.preview.stop", tts("action.preview_stop"), draft::stopPreview, draft::previewRunning),
+                status -> status.row("tts.preview.status", tts("row.preview_status"), draft::previewStatus));
     }
 
     private void buildSettingsColumn(ModuleSettingsPanel panel, ModuleSettingsContext context, TtsSettingsDraft draft) {
-        panel.options("tts.main", tts("section.main"), draft::buildMainOptions);
         if (!draft.runtimePage) {
+            panel.options("tts.main", tts("section.main"), draft::buildMainOptions);
             return;
         }
-        panel.actions("tts.preview", tts("section.preview"), actions -> actions
-                        .button("tts.preview.start", tts("action.preview_start"), () -> draft.startPreview(context), draft::canPreview)
-                        .button("tts.preview.stop", tts("action.preview_stop"), draft::stopPreview, draft::previewRunning))
-                .status("tts.model.status", tts("section.model_status"), status -> status
-                        .row("tts.model.name", tts("row.model"), draft::selectedModelNameStatus)
-                        .row("tts.model.running", tts("row.running_model"), draft::runningModelStatus)
-                        .row("tts.model.description", tts("row.description"), draft::selectedModelDescriptionStatus)
-                        .row("tts.model.meta", tts("row.meta"), draft::selectedModelMetaStatus)
-                        .row("tts.preview.status", tts("row.preview_status"), draft::previewStatus)
-                        .row("tts.download.status", tts("row.download_status"), draft::downloadStatus))
-                .options("tts.voice", tts("section.voice"), draft::buildVoiceOptions)
-                .actions("tts.voice.actions", tts("section.voice_actions"), actions -> actions
-                        .button("tts.voice.import", tts("action.voice_import"), draft::importVoiceSample, () -> draft.enabled.get() && draft.supportsVoiceClone() && !draft.voiceImportRunning())
-                        .button("tts.voice.folder", tts("action.voice_folder"), draft::openVoiceLibraryFolder, draft.enabled::get))
-                .status("tts.voice.status", tts("section.voice_status"), () -> true, draft::supportsVoiceClone, status -> status
-                        .row("tts.voice.selected", tts("row.voice_selected"), draft::selectedVoiceStatus)
-                        .row("tts.voice.path", tts("row.voice_library"), draft::voiceLibraryPathStatus));
+        panel.compound("tts.main", tts("section.main"), draft::buildMainOptions,
+                actions -> actions.button("tts.voice.folder", tts("action.voice_folder"), draft::openVoiceLibraryFolder, draft.enabled::get),
+                status -> status.row("tts.download.status", tts("row.download_status"), draft::downloadStatus));
+        buildPreview(panel, context, draft);
+        panel.compound("tts.voice.actions", tts("section.voice_actions"), draft.enabled::get, draft::supportsVoiceClone,
+                options -> options.select("tts.voice.sample", tts("option.voice_sample"), draft.voiceSampleOptions(),
+                        draft.selectedVoiceSample, draft::voiceSampleOptionLabel),
+                actions -> actions.button("tts.voice.import", tts("action.voice_import"), draft::importVoiceSample, () -> !draft.voiceImportRunning()),
+                status -> status.row("tts.voice.selected", tts("row.voice_selected"), draft::selectedVoiceStatus));
     }
 
     private void buildDownloadColumn(ModuleSettingsPanel panel, ModuleSettingsContext context, TtsSettingsDraft draft) {
@@ -175,7 +170,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         private final MutableSettingsValue<String> selectedModelName;
         private final MutableSettingsValue<String> previewText;
         private final MutableSettingsValue<Double> speed;
-        private final MutableSettingsValue<String> speakerId;
         private final MutableSettingsValue<String> selectedVoiceSample;
         private final MutableSettingsValue<String> backendMode;
         private final MutableSettingsValue<String> cloudProvider;
@@ -221,14 +215,13 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             this.enabled = new MutableSettingsValue<>(config::isTtsEnabled, config::setTtsEnabled);
             this.selectedModelName = new MutableSettingsValue<>(this::currentModelName, ignored -> {}, Objects::nonNull);
             TtsModelSettings settings = !runtimePage ? new TtsModelSettings() : modelSettings(resolveModel(this.selectedModelName.get()));
+            this.backendMode = new MutableSettingsValue<>(config::getTtsBackendMode, config::setTtsBackendMode, value -> value != null && !value.isBlank());
             this.previewText = new MutableSettingsValue<>(this::initialPreviewText, config::setTtsPreviewText, value -> value != null && !value.isBlank());
             this.speed = new MutableSettingsValue<>(() -> settings.speed, ignored -> {}, value -> value != null && value >= 0.1D && value <= 5.0D);
-            this.speakerId = new MutableSettingsValue<>(() -> Integer.toString(Math.max(0, settings.speakerId)), ignored -> { }, this::validSpeakerId);
             this.selectedVoiceSample = new MutableSettingsValue<>(() -> normalizeVoiceSample(settings.selectedVoiceSample), ignored -> {});
-            this.backendMode = new MutableSettingsValue<>(config::getTtsBackendMode, config::setTtsBackendMode, value -> value != null && !value.isBlank());
             this.cloudProvider = new MutableSettingsValue<>(config::getCloudProviderId, config::setCloudProviderId, Objects::nonNull);
             this.cloudVoice = new MutableSettingsValue<>(config::getCloudVoice, config::setCloudVoice, Objects::nonNull);
-            this.savedValues = List.of(enabled, selectedModelName, previewText, speed, speakerId,
+            this.savedValues = List.of(enabled, selectedModelName, previewText, speed,
                     selectedVoiceSample, backendMode, cloudProvider, cloudVoice);
             this.performanceFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
             this.qualityFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
@@ -251,8 +244,8 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         private void buildBackendModeOptions(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
             options.select("tts.backend.mode", tts("option.backend_mode"),
                     List.of(TtsCloudSettings.MODE_LOCAL, TtsCloudSettings.MODE_CLOUD),
-                    backendMode, mode -> UiText.key("tianshu.gui.tts.backend." + mode.trim().toLowerCase(Locale.ROOT)),
-                    enabled::get);
+                    backendMode::get, mode -> UiText.key("tianshu.gui.tts.backend." + mode.trim().toLowerCase(Locale.ROOT)),
+                    mode -> changePreviewSelection(() -> backendMode.set(mode)), enabled::get);
         }
 
         private void buildCloudOptions(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
@@ -263,16 +256,30 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         }
 
         private void buildMainOptions(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
-            options.select("tts.model", tts("option.model"), modelNames(), selectedModelName, this::modelOptionLabel, enabled::get)
-                    .text("tts.preview.text", tts("option.preview_text"), previewText, enabled::get);
+            options.select("tts.model", tts("option.model"), modelNames(), selectedModelName::get, this::modelOptionLabel,
+                    this::selectModel, enabled::get);
             if (runtimePage) {
                 options.slider("tts.speed", tts("option.speed"), speed, 0.5D, 2.0D, enabled::get);
+            } else {
+                buildPreviewText(options);
             }
         }
 
-        private void buildVoiceOptions(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
-            options.select("tts.voice.sample", tts("option.voice_sample"), voiceSampleOptions(), selectedVoiceSample, this::voiceSampleOptionLabel, () -> enabled.get() && supportsVoiceClone())
-                    .text("tts.voice.speaker", tts("option.speaker_id"), speakerId, () -> enabled.get() && supportsSpeakerSelection());
+        private void selectModel(String name) {
+            if (Objects.equals(selectedModelName.get(), name)) {
+                return;
+            }
+            changePreviewSelection(() -> selectedModelName.set(name));
+            if (runtimePage) {
+                TtsModelInfo info = resolveModel(name);
+                TtsModelSettings settings = info == null ? new TtsModelSettings() : modelSettings(info);
+                speed.set(settings.speed);
+                selectedVoiceSample.set(normalizeVoiceSample(settings.selectedVoiceSample));
+            }
+        }
+
+        private void buildPreviewText(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
+            options.text("tts.preview.text", tts("option.preview_text"), previewText, enabled::get);
         }
 
         private void buildDownloadFilters(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
@@ -319,9 +326,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             if (enabled.get() && !speed.valid()) {
                 return SettingsValidationResult.failure(tts("validation.invalid_speed"));
             }
-            if (enabled.get() && !speakerId.valid()) {
-                return SettingsValidationResult.failure(tts("validation.invalid_speaker_id"));
-            }
             return SettingsValidationResult.successful();
         }
 
@@ -334,7 +338,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             if (runtimePage && info != null) {
                 TtsModelSettings settings = new TtsModelSettings();
                 settings.speed = speed.get();
-                settings.speakerId = Integer.parseInt(speakerId.get().trim());
+                settings.speakerId = modelSettings(info).speakerId;
                 settings.selectedVoiceSample = NO_VOICE_SAMPLE.equals(selectedVoiceSample.get()) ? "" : selectedVoiceSample.get();
                 transaction.write(() -> modelSettings(info), value -> modelService().saveSettings(info, value), settings);
             }
@@ -360,7 +364,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                     .toList();
             List<String> values = new ArrayList<>(downloaded.size() + 2);
             values.add("");
-            String configured = config.getCustomTtsName();
             values.addAll(downloaded);
             return values;
         }
@@ -371,7 +374,8 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         }
 
         private UiText modelOptionLabel(String modelName) {
-            return modelName == null || modelName.isBlank() ? common("not_selected") : UiText.literal(modelName);
+            TtsModelInfo info = resolveModel(modelName);
+            return info == null ? common("not_selected") : UiText.literal(info.getDisplayName());
         }
 
         private TtsModelInfo resolveModel(String name) {
@@ -439,7 +443,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                 return cloudProviderEntry().filter(provider -> provider.acceptsVoiceOverride(cloudVoice.get())).isPresent();
             }
             TtsModelInfo model = resolveModel(selectedModelName.get());
-            return model != null && speakerId.valid() && isDownloaded(model);
+            return model != null && isDownloaded(model);
         }
 
         private boolean previewRunning() {
@@ -475,7 +479,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                     context.showStatus(previewStatus, 4000);
                 }
             }
-            // The renderer samples action availability when it builds the widgets.
+            // Status rows are built from the current text.
             refreshSettingsScreen();
         }
 
@@ -486,15 +490,10 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         }
 
         private TtsVoiceProfile voiceProfile(TtsModelInfo info) {
-            String sample = "";
-            if (info != null && info.supportsVoiceClone() && !NO_VOICE_SAMPLE.equals(selectedVoiceSample.get())) {
-                Path resolved = voiceLibraryService().resolveVoiceSamplePath(selectedVoiceSample.get());
-                sample = resolved == null ? "" : resolved.toString();
-            } else if (info != null && info.supportsVoiceClone()) {
-                Path resolved = modelService().resolveVoiceSamplePath(info, "");
-                sample = resolved == null ? "" : resolved.toString();
-            }
-            return new TtsVoiceProfile("", speed.get().floatValue(), Integer.parseInt(speakerId.get().trim()), sample);
+            String selected = selectedVoiceSample.get();
+            Path path = modelService().resolveVoiceSamplePath(info, NO_VOICE_SAMPLE.equals(selected) ? "" : selected);
+            String sample = path == null ? "" : path.toString();
+            return new TtsVoiceProfile("", speed.get().floatValue(), modelSettings(info).speakerId, sample);
         }
 
         private boolean supportsVoiceClone() {
@@ -502,24 +501,22 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             return info != null && info.supportsVoiceClone();
         }
 
-        private boolean supportsSpeakerSelection() {
-            TtsModelInfo info = resolveModel(selectedModelName.get());
-            return info != null && info.supportsSpeakerSelection();
-        }
-
-        private boolean validSpeakerId(String value) {
-            try {
-                return value != null && Integer.parseInt(value.trim()) >= 0;
-            } catch (NumberFormatException exception) {
-                return false;
-            }
-        }
-
         private String initialPreviewText() {
             String configured = config.getTtsPreviewText();
             return configured == null || configured.isBlank()
-                    ? textProvider.text(tts("preview.default_text"))
+                    ? defaultPreviewText()
                     : configured;
+        }
+
+        private String defaultPreviewText() {
+            TtsModelInfo info = isCloudMode() ? null : resolveModel(selectedModelName.get());
+            return textProvider.text(UiText.key(info == null ? TtsModelInfo.DEFAULT_PREVIEW_TEXT_KEY : info.getPreviewTextKey()));
+        }
+
+        private void changePreviewSelection(Runnable select) {
+            boolean usingDefault = Objects.equals(previewText.get(), defaultPreviewText());
+            select.run();
+            if (usingDefault) previewText.set(defaultPreviewText());
         }
 
         private List<String> voiceSampleOptions() {
@@ -554,47 +551,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
 
         private void openVoiceLibraryFolder() {
             voiceLibraryService().openVoiceLibraryFolderAsync();
-        }
-
-        private UiText selectedModelNameStatus() {
-            TtsModelInfo info = resolveModel(selectedModelName.get());
-            return info == null ? common("not_selected") : UiText.literal(info.name);
-        }
-
-        /**
-         * What the engine is really speaking with. A failed preview restore leaves it on the preview model
-         * while the configuration still names the old one; saying so is the only way the player can tell
-         * why the voice changed.
-         */
-        private UiText runningModelStatus() {
-            com.rheinmetal.tianshu.echo.runtime.TtsRuntimeSnapshot snapshot = ttsModuleService().snapshot();
-            String active = snapshot.activeModelName();
-            if (active.isBlank()) {
-                return common("not_selected");
-            }
-            String configured = config.getCustomTtsName();
-            if (!snapshot.modelMismatch(configured)) {
-                return UiText.literal(active);
-            }
-            return tts("status.model_mismatch", active, configured.isBlank() ? common("not_selected") : UiText.literal(configured));
-        }
-
-        private UiText selectedModelDescriptionStatus() {
-            TtsModelInfo info = resolveModel(selectedModelName.get());
-            if (info == null) {
-                return common("dash");
-            }
-            return info.getDescription().isBlank()
-                    ? tts("model.description." + info.getEngineType())
-                    : UiText.literal(info.getDescription());
-        }
-
-        private UiText selectedModelMetaStatus() {
-            TtsModelInfo info = resolveModel(selectedModelName.get());
-            if (info == null) {
-                return common("dash");
-            }
-            return tts("model.meta", languageLabel(info), sizeLabel(info.size), scoreLabel(info.getPerformanceScore()), scoreLabel(info.getSynthesisQualityScore()), scoreLabel(info.getRecommendationScore()));
         }
 
         private UiText previewStatus() {
@@ -735,7 +691,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             modelService().deleteModelAsync(info, deleted -> runOnClient(() -> {
                 if (deleted) {
                     if (!deletedModelName.isBlank() && deletedModelName.equalsIgnoreCase(selectedModelName.get())) {
-                        selectedModelName.set("");
+                        selectModel("");
                     }
                     context.showStatus(tts("message.deleted", displayName), 3000);
                     services.requestRefresh(RuntimeRefreshReason.RESOURCE_CHANGED);
@@ -878,10 +834,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             }
         }
 
-        private String scoreLabel(int score) {
-            return score + "/10";
-        }
-
         private UiText scoreBadge(int score, UiText label) {
             return UiText.key("tianshu.gui.settings.badge.score", label, score);
         }
@@ -920,19 +872,13 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         }
 
         private UiText selectedVoiceStatus() {
-            if (!supportsVoiceClone()) {
-                return tts("status.voice_clone_not_required");
-            }
             if (!NO_VOICE_SAMPLE.equals(selectedVoiceSample.get())) {
                 return UiText.literal(selectedVoiceSample.get());
             }
             TtsModelInfo info = resolveModel(selectedModelName.get());
+            if (info != null && info.bundledVoiceSample != null) return tts("status.voice_model_default", info.bundledVoiceSample);
             Path defaultSample = modelService().resolveVoiceSamplePath(info, "");
             return defaultSample == null ? common("not_selected") : tts("status.voice_model_default", defaultSample.getFileName().toString());
-        }
-
-        private UiText voiceLibraryPathStatus() {
-            return UiText.literal(config.getVoiceLibraryPath().toString());
         }
 
         private String normalizeVoiceSample(String value) {

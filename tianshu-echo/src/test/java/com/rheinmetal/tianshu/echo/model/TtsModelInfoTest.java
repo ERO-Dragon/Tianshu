@@ -21,8 +21,8 @@ class TtsModelInfoTest {
 
         assertFalse(catalog.isEmpty());
         assertNotNull(find(catalog, "MOSS-TTS-Nano-100M-ONNX"));
-        assertNotNull(find(catalog, "PocketTTS-ZH-4L-ONNX"));
-        assertNotNull(find(catalog, "kokoro-multi-lang-v1_1"));
+        assertNotNull(find(catalog, "PocketTTS-ZH-6L-ONNX"));
+        assertEquals(List.of("en"), find(catalog, "PocketTTS-EN-ONNX").lang);
     }
 
     @Test
@@ -38,8 +38,8 @@ class TtsModelInfoTest {
         List<TtsModelInfo> catalog = TtsModelInfo.loadCatalog();
 
         assertTrue(find(catalog, "MOSS-TTS-Nano-100M-ONNX").supportsVoiceClone());
-        assertTrue(find(catalog, "PocketTTS-ZH-4L-ONNX").supportsVoiceClone());
-        assertFalse(find(catalog, "kokoro-multi-lang-v1_1").supportsVoiceClone());
+        assertTrue(find(catalog, "PocketTTS-ZH-6L-ONNX").supportsVoiceClone());
+        assertTrue(find(catalog, "PocketTTS-EN-ONNX").supportsVoiceClone());
         assertFalse(find(catalog, "vits-melo-tts-zh_en").supportsVoiceClone());
     }
 
@@ -74,7 +74,7 @@ class TtsModelInfoTest {
 
     @Test
     void pocketDirectoryRequiresEveryDeclaredGraph(@TempDir Path tempDir) throws Exception {
-        TtsModelInfo info = find(TtsModelInfo.loadCatalog(), "PocketTTS-ZH-4L-ONNX");
+        TtsModelInfo info = find(TtsModelInfo.loadCatalog(), "PocketTTS-ZH-6L-ONNX");
 
         Files.createFile(tempDir.resolve("flowlm_step.onnx"));
 
@@ -88,6 +88,23 @@ class TtsModelInfoTest {
         }
 
         assertTrue(TtsModelInfo.isModelDirectoryComplete(info, tempDir));
+    }
+
+    @Test
+    void englishPocketRequiresItsNativeGraphsAndItsDefaultVoice(@TempDir Path dir) throws Exception {
+        TtsModelInfo info = find(TtsModelInfo.loadCatalog(), "PocketTTS-EN-ONNX");
+        var files = info.pocketFiles;
+        for (String file : List.of(files.lmFlow(), files.lmMain(), files.encoder(), files.decoder(),
+                files.textConditioner(), files.vocab(), files.tokenScores())) {
+            Files.createFile(dir.resolve(file));
+        }
+        assertFalse(TtsModelInfo.isModelDirectoryComplete(info, dir));
+        Path reference = dir.resolve(info.defaultVoiceSample);
+        Files.createDirectories(reference.getParent());
+        Files.createFile(reference);
+        assertTrue(TtsModelInfo.isModelDirectoryComplete(info, dir));
+        Files.delete(dir.resolve(files.encoder()));
+        assertFalse(TtsModelInfo.isModelDirectoryComplete(info, dir));
     }
 
     @Test

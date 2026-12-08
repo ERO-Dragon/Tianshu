@@ -2,11 +2,14 @@ package com.rheinmetal.tianshu.echo.playback;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 public final class TtsPreviewAudioQueue {
     private final TtsPreviewPlaybackPolicy policy;
+    private final long capacityBytes;
     private final ArrayDeque<byte[]> chunks = new ArrayDeque<>();
     private long bufferedBytes;
     private boolean finished;
@@ -14,43 +17,38 @@ public final class TtsPreviewAudioQueue {
 
     public TtsPreviewAudioQueue(TtsPreviewPlaybackPolicy policy) {
         this.policy = Objects.requireNonNull(policy, "policy");
+        this.capacityBytes = Math.max(1L, (policy.maxQueueMillis() * policy.sampleRate() + 999L) / 1000L) * Short.BYTES;
     }
 
-    public synchronized OfferResult offer(byte[] audio, Duration timeout, BooleanSupplier cancellation) {
-        if (audio == null || audio.length == 0) {
-            return OfferResult.REJECTED;
+    /** Returns bytes admitted from a non-null chunk, or zero at end of input, on timeout,
+     * interruption, cancellation, or after the queue has finished. */
+    public synchronized int offer(byte[] audio, int offset, Duration timeout, BooleanSupplier cancellation) {
+        Objects.checkFromIndexSize(offset, 0, audio.length);
+        if (offset == audio.length) {
+            return 0;
         }
-        BooleanSupplier isCancelled = cancellation == null ? () -> false : cancellation;
-        long timeoutNanos = timeout == null ? 0L : Math.max(0L, timeout.toNanos());
-        long deadline = System.nanoTime() + timeoutNanos;
-        while (!terminal() && !isCancelled.getAsBoolean()
-                && policy.bytesToMillis((int) Math.min(Integer.MAX_VALUE, bufferedBytes + audio.length)) > policy.maxQueueMillis()) {
-            if (timeoutNanos == 0L) {
-                return OfferResult.REJECTED;
-            }
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (bufferedBytes == capacityBytes && !terminal() && !cancellation.getAsBoolean()) {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0L) {
-                return OfferResult.REJECTED;
+                return 0;
             }
             try {
-                long millis = Math.max(1L, remaining / 1_000_000L);
-                int nanos = (int) Math.min(999_999L, remaining % 1_000_000L);
-                wait(millis, nanos);
+                TimeUnit.NANOSECONDS.timedWait(this, remaining);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                return OfferResult.CANCELLED;
+                return 0;
             }
         }
-        if (cancelled || isCancelled.getAsBoolean()) {
-            return OfferResult.CANCELLED;
+        if (terminal() || cancellation.getAsBoolean()) {
+            return 0;
         }
-        if (finished || policy.bytesToMillis((int) Math.min(Integer.MAX_VALUE, bufferedBytes + audio.length)) > policy.maxQueueMillis()) {
-            return OfferResult.REJECTED;
+        int count = (int) Math.min(audio.length - offset, capacityBytes - bufferedBytes);
+        if (count > 0) {
+            chunks.addLast(count == audio.length ? audio : Arrays.copyOfRange(audio, offset, offset + count));
+            bufferedBytes += count;
         }
-        chunks.addLast(audio);
-        bufferedBytes += audio.length;
-        notifyAll();
-        return OfferResult.ACCEPTED;
+        return count;
     }
 
     public synchronized Poll poll() {
@@ -64,11 +62,11 @@ public final class TtsPreviewAudioQueue {
     }
 
     public synchronized long bufferedMillis() {
-        return policy.bytesToMillis((int) Math.min(Integer.MAX_VALUE, bufferedBytes));
+        return policy.bytesToMillis(bufferedBytes);
     }
 
-    public long audioDurationMillis(byte[] audio) {
-        return audio == null ? 0L : policy.bytesToMillis(audio.length);
+    public long audioDurationMillis(long bytes) {
+        return policy.bytesToMillis(bytes);
     }
 
     public synchronized boolean canStart() {
@@ -90,8 +88,6 @@ public final class TtsPreviewAudioQueue {
     private boolean terminal() {
         return finished || cancelled;
     }
-
-    public enum OfferResult { ACCEPTED, REJECTED, CANCELLED }
 
     public enum PollResult { AUDIO, EMPTY, FINISHED }
 

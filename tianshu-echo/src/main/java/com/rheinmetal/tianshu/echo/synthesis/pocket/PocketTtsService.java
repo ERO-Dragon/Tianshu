@@ -23,7 +23,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
- * Pocket-TTS-ZH-4L synthesis: text front-end, voice prompt encoding, FlowLM generation and Mimi
+ * Chinese Pocket-TTS synthesis: text front-end, voice prompt encoding, FlowLM generation and Mimi
  * decode. The full-result and streaming paths share the same model assembly; only the decode
  * scheduling differs.
  */
@@ -38,17 +38,14 @@ final class PocketTtsService implements AutoCloseable {
     private final SentencePieceProcessor tokenizer;
     private final TtsCodecExecution codecExecution;
 
-    PocketTtsService(IGameEnvironment env, Path modelDir, InferenceResourcePolicy policy) throws Exception {
-        this(env, modelDir, policy, null);
-    }
-
     PocketTtsService(
             IGameEnvironment env,
             Path modelDir,
+            int decoderContextFrames,
             InferenceResourcePolicy policy,
             TtsCodecExecution codecExecution
     ) throws Exception {
-        this.runtime = new PocketModelRuntime(env, modelDir, policy);
+        this.runtime = new PocketModelRuntime(env, modelDir, decoderContextFrames, policy);
         runtime.initialize();
         this.tokenizer = runtime.tokenizer();
         this.codecExecution = codecExecution;
@@ -68,7 +65,7 @@ final class PocketTtsService implements AutoCloseable {
 
     private float[][] prepareVoiceFromPcm(float[] voicePcm) throws Exception {
         float[][] voiceLatents = runtime.encodeVoice(
-                padToMultiple(endOnPause(trimPrompt(voicePcm)), PocketModelRuntime.frameSize()));
+                padToMultiple(trimPrompt(voicePcm), PocketModelRuntime.frameSize()));
         return runtime.prependBos(runtime.projectVoice(voiceLatents));
     }
 
@@ -279,42 +276,11 @@ final class PocketTtsService implements AutoCloseable {
             }
         }
         if (first < 0) {
-            return audio;
+            throw new IllegalArgumentException("Pocket reference contains no audible speech");
         }
         int start = Math.max(0, (first - 1) * window);
         int end = Math.min(audio.length, (last + 1) * window);
-        return Arrays.copyOfRange(audio, start, end);
-    }
-
-    private static float[] endOnPause(float[] audio) {
-        int frame = 480;
-        int windows = audio.length / frame;
-        if (windows == 0) {
-            return audio;
-        }
-        double[] decibels = new double[windows];
-        double max = -1e9;
-        for (int i = 0; i < windows; i++) {
-            double sum = 0;
-            for (int j = 0; j < frame; j++) {
-                float value = audio[i * frame + j];
-                sum += value * value;
-            }
-            decibels[i] = 20 * Math.log10(Math.sqrt(sum / frame) + 1e-12);
-            max = Math.max(max, decibels[i]);
-        }
-        int last = 0;
-        for (int i = 0; i < windows; i++) {
-            if (decibels[i] > max - 35.0) {
-                last = i;
-            }
-        }
-        float[] trimmed = Arrays.copyOfRange(audio, 0, (last + 1) * frame);
-        int fade = Math.min(480, trimmed.length);
-        for (int i = 0; i < fade; i++) {
-            trimmed[trimmed.length - fade + i] *= (fade - i) / (float) fade;
-        }
-        return trimmed;
+        return Arrays.copyOfRange(audio, start, start + Math.min(end - start, SAMPLE_RATE * 30));
     }
 
     private static float[] padToMultiple(float[] audio, int frame) {

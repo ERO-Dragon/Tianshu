@@ -1,6 +1,10 @@
 package com.rheinmetal.tianshu.echo.synthesis;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.rheinmetal.tianshu.echo.TtsVoiceSampleResolver;
 import com.rheinmetal.tianshu.echo.model.TtsModelInfo;
+import com.rheinmetal.tianshu.echo.model.TtsModelSettings;
 import com.rheinmetal.tianshu.echo.runtime.TtsPlaybackPolicy;
 import com.rheinmetal.tianshu.echo.runtime.TtsRequest;
 import com.rheinmetal.tianshu.echo.runtime.TtsRequestSource;
@@ -8,6 +12,7 @@ import com.rheinmetal.tianshu.echo.runtime.TtsVoiceProfile;
 import com.rheinmetal.tianshu.echo.synthesis.moss.WavWriter;
 import com.rheinmetal.tianshu.protocol.Priority;
 import com.rheinmetal.tianshu.testkit.FakeGameEnvironment;
+import com.rheinmetal.tianshu.testkit.WorkspacePaths;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
@@ -15,9 +20,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -30,11 +33,10 @@ import java.util.function.BooleanSupplier;
  * installed catalog models, warms each backend once, then reports three full-synthesis runs.
  */
 class AllTtsRtfSmokeTest {
-    private static final String TEXT = "娆㈣繋鏉ュ埌鑰佸寳浜皯淇楀睍锛岃璺熸垜涓€璧风湅杩欎欢灞曞搧";
     private static final Path MODEL_BASE = Path.of(System.getProperty("tianshu.tts.modelBase",
-            Path.of("..", "..", "tianshu-adapter", "1.21.1-neoforge", "run", "config", "Tianshu", "module", "tts", "model").toString()));
+            WorkspacePaths.workspaceRoot().resolve("tianshu-adapter/1.21.1-neoforge/run/config/Tianshu/module/tts/model").toString()));
     private static final Path VOICES = Path.of(System.getProperty("tianshu.tts.voices",
-            Path.of("..", "..", "tianshu-adapter", "1.21.1-neoforge", "run", "config", "Tianshu", "module", "tts", "voices").toString()));
+            WorkspacePaths.workspaceRoot().resolve("tianshu-adapter/1.21.1-neoforge/run/config/Tianshu/module/tts/voices").toString()));
 
     @Test
     void benchmarksInstalledTtsModels() throws Exception {
@@ -46,38 +48,40 @@ class AllTtsRtfSmokeTest {
         TtsCodecExecution lane = lane(executor);
         TtsEngineProvider provider = new TtsEngineProvider(env, lane);
         try {
-            Map<String, Path> models = installedModels();
-            System.out.println("TTS_RTF models=" + models.keySet());
-            String filter = System.getProperty("tianshu.tts.models", "");
-            for (Map.Entry<String, Path> entry : models.entrySet()) {
-                if (!filter.isBlank() && !filter.contains(entry.getKey())) {
-                    continue;
+            Path shard = WorkspacePaths.require("tianshu-echo/src/main/lang/zh_cn.json");
+            JsonObject texts = JsonParser.parseString(Files.readString(shard)).getAsJsonObject();
+            List<String> filter = List.of(System.getProperty("tianshu.tts.models", "").split(","));
+            int measured = 0;
+            for (TtsModelInfo info : TtsModelInfo.loadCatalog()) {
+                if (!filter.contains("") && !filter.contains(info.name)) continue;
+                Path dir = MODEL_BASE.resolve(info.name);
+                if (TtsModelInfo.ENGINE_POCKET.equals(info.getEngineType())) {
+                    dir = Path.of(System.getProperty("tianshu.tts.pocketDir", dir.toString()));
                 }
-                benchmark(env, provider, entry.getKey(), entry.getValue());
+                if (TtsModelInfo.isModelDirectoryComplete(info, dir)) {
+                    benchmark(env, provider, info, dir, texts.get(info.getPreviewTextKey()).getAsString());
+                    measured++;
+                }
             }
+            org.junit.jupiter.api.Assertions.assertTrue(measured > 0, "No complete selected TTS models in " + MODEL_BASE);
         } finally {
             provider.shutdown();
             executor.shutdownNow();
         }
     }
 
-    private static void benchmark(FakeGameEnvironment env, TtsEngineProvider provider, String name, Path dir)
+    private static void benchmark(FakeGameEnvironment env, TtsEngineProvider provider, TtsModelInfo info, Path dir, String text)
             throws Exception {
-        TtsModelInfo info = find(name);
-        if (info == null) {
-            System.out.println("TTS_RTF skip " + name + ": missing catalog entry");
-            return;
-        }
+        String name = info.name;
         TtsResolvedModel model = new TtsResolvedModel(dir, info, null);
         long loadStart = System.nanoTime();
         TtsEngineProvider.Load load = provider.acquire(new LocalTtsBackendSelection(model), true);
         if (load.outcome() == TtsEngineProvider.Outcome.FAILED) {
-            System.out.println("TTS_RTF skip " + name + ": backend initialization failed " + env.errors);
-            return;
+            throw new IllegalStateException(name + ": backend initialization failed " + env.errors);
         }
         long loadMillis = (System.nanoTime() - loadStart) / 1_000_000L;
         TtsBackend backend = load.backend();
-        TtsVoiceProfile voice = voiceFor(name, dir);
+        TtsVoiceProfile voice = voiceFor(info, dir);
 
         try {
             backend.preloadVoice(voice);
@@ -91,7 +95,7 @@ class AllTtsRtfSmokeTest {
                 lastSink = sink;
                 long start = System.nanoTime();
                 TtsRequest request = new TtsRequest(
-                        "rtf-" + name + "-" + i, "rtf", "rtf", "rtf", TEXT,
+                        "rtf-" + name + "-" + i, "rtf", "rtf", "rtf", text,
                         TtsRequestSource.UNKNOWN, TtsPlaybackPolicy.QUEUE, Priority.NORMAL, voice);
                 backend.synthesize(request, sink);
                 long elapsed = System.nanoTime() - start;
@@ -99,6 +103,7 @@ class AllTtsRtfSmokeTest {
                     continue;
                 }
                 long audio = sink.audioMillis(backend.sampleRate());
+                org.junit.jupiter.api.Assertions.assertTrue(audio > 0, name + " delivered no PCM");
                 rtfMillis.add(elapsed / 1_000_000L);
                 firstMillis.add(sink.firstAudioMillis());
                 audioMillis.add(audio);
@@ -123,42 +128,13 @@ class AllTtsRtfSmokeTest {
     }
 
 
-    private static TtsVoiceProfile voiceFor(String name, Path dir) {
-        if ("MOSS-TTS-Nano-100M-ONNX".equals(name) || "PocketTTS-ZH-4L-ONNX".equals(name)) {
-            return new TtsVoiceProfile("", 1f, 0, VOICES.resolve("moss_sample_1.wav").toAbsolutePath().toString());
-        }
-        return new TtsVoiceProfile("", 1f, 0, "");
-    }
-
-    private static Map<String, Path> installedModels() {
-        Map<String, Path> models = new LinkedHashMap<>();
-        addIfPresent(models, "MOSS-TTS-Nano-100M-ONNX", MODEL_BASE.resolve("MOSS-TTS-Nano-100M-ONNX"));
-        addIfPresent(models, "vits-melo-tts-zh_en", MODEL_BASE.resolve("vits-melo-tts-zh_en"));
-        addIfPresent(models, "kokoro-multi-lang-v1_1", MODEL_BASE.resolve("kokoro-multi-lang-v1_1"));
-        addIfPresent(models, "PocketTTS-ZH-4L-ONNX", Path.of(System.getProperty("tianshu.tts.pocketDir",
-                Path.of("..", "libs", "pocket-tts-zh-4l-onnx").toString())));
-        return models;
-    }
-
-    private static void addIfPresent(Map<String, Path> models, String name, Path dir) {
-        if (Files.isDirectory(dir) && Files.exists(dir.resolve("tokens.txt"))) {
-            models.put(name, dir);
-        } else if (Files.isDirectory(dir) && Files.exists(dir.resolve("browser_poc_manifest.json"))) {
-            models.put(name, dir);
-        } else if (Files.isDirectory(dir) && Files.exists(dir.resolve("flowlm_step.onnx"))) {
-            models.put(name, dir);
-        } else if (Files.isDirectory(dir) && Files.exists(dir.resolve("model.onnx"))) {
-            models.put(name, dir);
-        }
-    }
-
-    private static TtsModelInfo find(String name) {
-        for (TtsModelInfo info : TtsModelInfo.loadCatalog()) {
-            if (name.equals(info.name)) {
-                return info;
-            }
-        }
-        return null;
+    private static TtsVoiceProfile voiceFor(TtsModelInfo info, Path dir) throws java.io.IOException {
+        TtsModelSettings settings = TtsModelSettings.load(dir);
+        String override = System.getProperty("tianshu.tts.reference", "");
+        Path sample = override.isBlank()
+                ? TtsVoiceSampleResolver.resolve(info, dir, VOICES, settings.selectedVoiceSample)
+                : VOICES.resolve(override).toAbsolutePath();
+        return new TtsVoiceProfile("", 1f, settings.speakerId, sample == null ? "" : sample.toString());
     }
 
     private static long average(List<Long> values) {

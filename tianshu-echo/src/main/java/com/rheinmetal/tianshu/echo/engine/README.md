@@ -22,18 +22,26 @@ TTS catalog 的模型条目以 `TtsModelInfo` 为准，常用字段包括：
 
 ```json
 {
-  "author": "csukuangfj",
-  "name": "kokoro-multi-lang-v1_0",
-  "id": "csukuangfj/kokoro-multi-lang-v1_0",
-  "size": 314572800,
-  "needVocoder": false,
-  "lang": ["en", "zh"],
-  "pinned": false,
-  "modelFiles": ["model.onnx"],
-  "dataDir": "espeak-ng-data",
-  "lexiconFiles": ["lexicon-zh.txt"],
-  "ruleFsts": ["number-zh.fst"],
-  "voicesFile": "voices.bin"
+  "name": "vits-melo-tts-zh_en",
+  "id": "csukuangfj/vits-melo-tts-zh_en",
+  "engine": "vits",
+  "lang": [
+    "zh",
+    "en"
+  ],
+  "modelFiles": [
+    "model.int8.onnx",
+    "model.onnx"
+  ],
+  "lexiconFiles": [
+    "lexicon.txt"
+  ],
+  "ruleFsts": [
+    "date.fst",
+    "new_heteronym.fst",
+    "number.fst",
+    "phone.fst"
+  ]
 }
 ```
 
@@ -72,7 +80,6 @@ MOSS 条目额外声明 `codecRepoId`（音频 tokenizer 仓库），下载由 `
 `HuggingFaceDownloader` 保留：
 
 - `/api/models/{repo}/tree/{revision}` 文件树解析。
-- `downloadModelFiles`、`downloadSingleFile` 和 `downloadVocoder` 的公开接口。
 - TTS 所需的文件过滤和 progress 回调。
 
 tree 请求与每个 file 请求都独立使用 official/mirror 候选，不能恢复成“探测一次后全程只用一个域名”。
@@ -102,8 +109,6 @@ TTS catalog 的归档字段为 `downloadUri`。旧 `downloadUrl` 字段不再解
 - `dataDir` 注入文本前端数据目录。
 - `lexiconFiles` 注入发音词典。
 - `ruleFsts` 注入文本规范化规则。
-- `voicesFile` 注入后端对应音色资源。
-- `needVocoder=true` 时通过 `downloadVocoder` 获取 Sherpa vocoder 仓库中的 ONNX 文件。
 
 下载完成不等于模型可用；resolver 和 backend 仍必须验证所有必需文件、后端类型和 native runtime。backend 只验证，不下载；缺文件的模型在初始化时结构化失败，由模型服务负责补齐。
 

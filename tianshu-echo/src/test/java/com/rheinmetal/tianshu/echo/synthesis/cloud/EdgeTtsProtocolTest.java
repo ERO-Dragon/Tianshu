@@ -53,6 +53,12 @@ class EdgeTtsProtocolTest {
     }
 
     @Test
+    void regionalVoiceKeepsItsFullLocale() {
+        assertEquals("Microsoft Server Speech Text to Speech Voice (zh-CN-liaoning, XiaobeiNeural)",
+                EdgeTtsProtocol.voiceName("zh-CN-liaoning-XiaobeiNeural"));
+    }
+
+    @Test
     void ssmlFrameRefusesABlankVoice() {
         assertThrows(IllegalArgumentException.class,
                 () -> EdgeTtsProtocol.ssmlFrame("req-1", "   ", "hello"));

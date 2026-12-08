@@ -21,7 +21,7 @@ class TtsModelSnapshotTest {
 
     @Test
     void constructorNormalizesNullableValues() {
-        TtsModelSnapshot snapshot = new TtsModelSnapshot(true, false, false, false, null, null, null, null, null, null, false, false, false, null, 0L);
+        TtsModelSnapshot snapshot = new TtsModelSnapshot(true, false, false, false, null, null, null, null, null, null, false, false, null, 0L);
 
         assertEquals("", snapshot.modelName());
         assertEquals("", snapshot.displayName());

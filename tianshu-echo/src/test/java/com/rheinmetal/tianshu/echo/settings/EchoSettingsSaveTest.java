@@ -19,6 +19,8 @@ import com.rheinmetal.tianshu.echo.runtime.TtsBackendSnapshot;
 import com.rheinmetal.tianshu.echo.runtime.TtsRequest;
 import com.rheinmetal.tianshu.echo.runtime.TtsRuntime;
 import com.rheinmetal.tianshu.echo.synthesis.CloudTtsBackendSelection;
+import com.rheinmetal.tianshu.echo.synthesis.LocalTtsBackendSelection;
+import com.rheinmetal.tianshu.echo.synthesis.TtsResolvedModel;
 import com.rheinmetal.tianshu.echo.synthesis.TtsAudioSink;
 import com.rheinmetal.tianshu.echo.synthesis.TtsBackendSelection;
 import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisEngine;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -95,9 +98,61 @@ class EchoSettingsSaveTest {
     }
 
     @Test
-    void cloudPreviewRefreshesBothButtonsAfterEachPlayback(@TempDir Path dir) throws Exception {
+    void localControlsFollowTheSelectedModelsVoiceCapabilities(@TempDir Path dir) {
         var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP), dir);
-        config.setTtsBackendMode("cloud");
+        config.setCustomTtsName("PocketTTS-ZH-6L-ONNX");
+        var env = new FakeGameEnvironment();
+        var context = new ModuleSettingsContext() {
+            final SettingsCoordinator coordinator = new SettingsCoordinator();
+            public SettingsCoordinator settingsCoordinator() { return coordinator; }
+            public void showStatus(UiText message, long durationMillis) {}
+        };
+        var scheduler = new ClientScheduler() {
+            public void execute(Runnable repaint) {}
+            public boolean isOnMainThread() { return true; }
+        };
+        try (var executors = new ProtocolExecutorManager(Runnable::run)) {
+            var models = new TtsModelService(env, config, executors);
+            var registry = new TianshuSettingsRegistry();
+            var services = new Services(Map.of(TtsModelService.class, models, TtsModuleService.class, new TtsModuleService(),
+                    TtsVoiceLibraryService.class, new TtsVoiceLibraryService(env, config, executors)));
+            new EchoSettingsRegistrySource(services, config, scheduler, null, null, ClientTextProvider.NOOP)
+                    .contribute(registry, context);
+            var panel = new ModuleSettingsPanelModel();
+            registry.categories().getFirst().panelFactory().build(panel, context);
+            var layout = (SettingsTemplateModel.Columns) panel.templates().getLast();
+            var groups = layout.columns().getFirst().stream().map(SettingsTemplateModel.CompoundGroup.class::cast).toList();
+            assertEquals(List.of("tts.main", "tts.preview", "tts.voice.actions"), groups.stream().map(SettingsTemplateModel::id).toList());
+            var main = groups.get(0);
+            assertEquals("tts.download.status", main.statuses().getFirst().id());
+            assertEquals("tts.preview.status", groups.get(1).statuses().getFirst().id());
+            var voice = groups.get(2);
+            assertEquals("tts.voice.selected", voice.statuses().getFirst().id());
+            @SuppressWarnings("unchecked")
+            var model = (SettingsTemplateModel.SelectEntry<String>) main.options().getFirst();
+            assertTrue(voice.visible().getAsBoolean());
+            model.setter().accept("PocketTTS-EN-ONNX");
+            assertTrue(voice.visible().getAsBoolean());
+            model.setter().accept("vits-melo-tts-zh_en");
+            assertFalse(voice.visible().getAsBoolean());
+            assertTrue(main.actions().stream().anyMatch(action -> action.id().equals("tts.voice.folder") && action.enabled().getAsBoolean()));
+        }
+    }
+
+    @Test
+    void cloudPreviewRefreshesBothButtonsAfterEachPlayback(@TempDir Path dir) throws Exception {
+        verifyRepeatPreview(dir, true);
+    }
+
+    @Test
+    void localPreviewRefreshesBothButtonsAfterEachPlayback(@TempDir Path dir) throws Exception {
+        verifyRepeatPreview(dir, false);
+    }
+
+    private void verifyRepeatPreview(Path dir, boolean cloud) throws Exception {
+        var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP), dir);
+        config.setTtsBackendMode(cloud ? "cloud" : "local");
+        config.setCustomTtsName("vits-melo-tts-zh_en");
         config.setTtsPreviewText("preview");
         var env = new FakeGameEnvironment();
         var clientTasks = new LinkedBlockingQueue<Runnable>();
@@ -118,16 +173,35 @@ class EchoSettingsSaveTest {
             public void showStatus(UiText message, long durationMillis) { fail(message.value()); }
         };
         try (var executors = new ProtocolExecutorManager(Runnable::run)) {
-            var runtime = new TtsRuntime(env, executors, new PreviewEngine(), new LoopbackAudioBridge(), null, null);
+            var models = new TtsModelService(env, config, executors);
+            if (!cloud) {
+                var model = models.findModelByName(config.getCustomTtsName());
+                var modelDir = models.resolveModelDir(model);
+                Files.createDirectories(modelDir);
+                Files.createFile(modelDir.resolve(model.modelFiles.getFirst()));
+                Files.createFile(modelDir.resolve("tokens.txt"));
+                for (String file : model.lexiconFiles) Files.createFile(modelDir.resolve(file));
+                for (String file : model.ruleFsts) Files.createFile(modelDir.resolve(file));
+                var scanned = new CompletableFuture<Void>();
+                models.refreshModelAvailabilityAsync(() -> scanned.complete(null));
+                scanned.get(5, TimeUnit.SECONDS);
+            }
+            var engine = new PreviewEngine(models);
+            TtsBackendSelection original = cloud
+                    ? engine.selectionFor(config.getCustomTtsName()).orElseThrow()
+                    : new CloudTtsBackendSelection(new com.rheinmetal.tianshu.echo.synthesis.cloud.TtsCloudSettings("", "", "").toProfile());
+            engine.useSelection(original);
+            var runtime = new TtsRuntime(env, executors, engine, new LoopbackAudioBridge(), null, null);
             try {
                 var ready = new CompletableFuture<Boolean>();
                 assertTrue(runtime.prepare(ready::complete).accepted());
                 assertTrue(ready.get(5, TimeUnit.SECONDS));
                 var module = new TtsModuleService();
                 module.bindRuntime(runtime);
+                module.bindModelService(models);
                 var services = new Services(Map.of(
                         TtsModuleService.class, module,
-                        TtsModelService.class, new TtsModelService(env, config, executors),
+                        TtsModelService.class, models,
                         TtsVoiceLibraryService.class, new TtsVoiceLibraryService(env, config, executors)));
                 var registry = new TianshuSettingsRegistry();
                 new EchoSettingsRegistrySource(services, config, scheduler, host, null, ClientTextProvider.NOOP)
@@ -136,15 +210,19 @@ class EchoSettingsSaveTest {
                 registry.categories().getFirst().panelFactory().build(panel, context);
                 var column = panel.templates().stream().filter(SettingsTemplateModel.Columns.class::isInstance)
                         .map(SettingsTemplateModel.Columns.class::cast).findFirst().orElseThrow().columns().getFirst();
-                var options = column.stream().filter(SettingsTemplateModel.OptionGroup.class::isInstance)
-                        .map(SettingsTemplateModel.OptionGroup.class::cast).findFirst().orElseThrow().entries();
-                assertFalse(options.stream().anyMatch(option -> option.id().equals("tts.cloud.endpoint")));
-                var rows = column.stream().filter(SettingsTemplateModel.StatusGroup.class::isInstance)
-                        .map(SettingsTemplateModel.StatusGroup.class::cast).findFirst().orElseThrow().entries();
-                assertFalse(rows.stream().anyMatch(row -> row.id().equals("tts.cloud.endpoint")));
-                var status = rows.stream().filter(row -> row.id().equals("tts.preview.status")).findFirst().orElseThrow();
-                var buttons = column.stream().filter(SettingsTemplateModel.ActionGroup.class::isInstance)
-                        .map(SettingsTemplateModel.ActionGroup.class::cast).findFirst().orElseThrow().entries();
+                if (cloud) {
+                    var options = column.stream().filter(SettingsTemplateModel.OptionGroup.class::isInstance)
+                            .map(SettingsTemplateModel.OptionGroup.class::cast).findFirst().orElseThrow().entries();
+                    assertFalse(options.stream().anyMatch(option -> option.id().equals("tts.cloud.endpoint")));
+                    var rows = column.stream().filter(SettingsTemplateModel.StatusGroup.class::isInstance)
+                            .map(SettingsTemplateModel.StatusGroup.class::cast).findFirst().orElseThrow().entries();
+                    assertFalse(rows.stream().anyMatch(row -> row.id().equals("tts.cloud.endpoint")));
+                }
+                var preview = column.stream().filter(SettingsTemplateModel.CompoundGroup.class::isInstance)
+                        .map(SettingsTemplateModel.CompoundGroup.class::cast).filter(group -> group.id().equals("tts.preview"))
+                        .findFirst().orElseThrow();
+                var status = preview.statuses().stream().filter(row -> row.id().equals("tts.preview.status")).findFirst().orElseThrow();
+                var buttons = preview.actions();
                 var start = buttons.stream().filter(b -> b.id().equals("tts.preview.start")).findFirst().orElseThrow();
                 var stop = buttons.stream().filter(b -> b.id().equals("tts.preview.stop")).findFirst().orElseThrow();
                 for (int play = 0; play < 2; play++) {
@@ -163,6 +241,7 @@ class EchoSettingsSaveTest {
                         }
                     }
                     assertTrue(start.enabled().getAsBoolean());
+                    assertEquals(Optional.of(original), engine.activeSelection());
                     assertEquals("tianshu.gui.tts.status.preview_complete", status.value().get().value());
                 }
             } finally {
@@ -172,14 +251,29 @@ class EchoSettingsSaveTest {
     }
 
     private static final class PreviewEngine implements TtsSynthesisEngine {
+        private final TtsModelService models;
+        private volatile TtsBackendSelection active;
+
+        PreviewEngine(TtsModelService models) {
+            this.models = models;
+        }
+
+        public Optional<TtsBackendSelection> activeSelection() { return Optional.ofNullable(active); }
         public boolean initialize() { return true; }
         public boolean isInitialized() { return true; }
         public boolean isAutoregressive() { return false; }
         public int sampleRate() { return 24000; }
         public TtsBackendSnapshot backendSnapshot() { return TtsBackendSnapshot.unavailable(); }
         public boolean useModel(String modelName) { return false; }
-        public boolean useSelection(TtsBackendSelection selection) { return selection instanceof CloudTtsBackendSelection; }
-        public void synthesize(TtsRequest request, TtsAudioSink sink) { sink.accept(new byte[]{1, 2}); }
+        public Optional<TtsBackendSelection> selectionFor(String name) {
+            return Optional.ofNullable(models.findModelByName(name))
+                    .map(info -> new LocalTtsBackendSelection(new TtsResolvedModel(models.resolveModelDir(info), info, null)));
+        }
+        public boolean useSelection(TtsBackendSelection selection) {
+            active = selection;
+            return true;
+        }
+        public void synthesize(TtsRequest request, TtsAudioSink sink) { sink.accept(new byte[sampleRate() * Short.BYTES * 2]); }
         public void interrupt() {}
         public void shutdown() {}
     }

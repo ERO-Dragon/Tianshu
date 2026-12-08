@@ -19,10 +19,10 @@ public record TtsPreviewPlaybackPolicy(
         return finished || bufferedMillis >= prebufferTargetMillis;
     }
 
-    public long bytesToMillis(int byteLength) {
+    public long bytesToMillis(long byteLength) {
         if (byteLength <= 0) {
             return 0L;
         }
-        return (long) byteLength * 1_000L / (sampleRate * 2L);
+        return byteLength * 1_000L / (sampleRate * 2L);
     }
 }

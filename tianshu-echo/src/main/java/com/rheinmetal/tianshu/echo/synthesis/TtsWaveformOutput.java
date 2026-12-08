@@ -38,6 +38,9 @@ public final class TtsWaveformOutput {
     public void finish() {
         if (tempo != null) tempo.finish(this::deliver, cancelled);
         if (!cancelled.getAsBoolean()) {
+            if (deliveredSamples == 0) {
+                throw new IllegalStateException("TTS produced no audio");
+            }
             sink.reportSynthesisMetrics(new TtsSynthesisMetrics(mode, textLength,
                     deliveredSamples * 1000 / sampleRate, elapsedMillis(), firstAudioMillis));
         }

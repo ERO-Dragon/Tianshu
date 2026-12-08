@@ -21,8 +21,7 @@ public class TtsModelInfo {
     public static final String PERF_LOW = "low";
     public static final String PERF_MEDIUM = "medium";
     public static final String PERF_HIGH = "high";
-    public static final String ENGINE_KOKORO = "kokoro";
-    public static final String ENGINE_MATCHA = "matcha";
+    public static final String ENGINE_SHERPA_POCKET = "sherpa-pocket";
     public static final String ENGINE_MOSS = "moss";
     public static final String ENGINE_PIPER = "piper";
     public static final String ENGINE_POCKET = "pocket";
@@ -48,7 +47,6 @@ public class TtsModelInfo {
      * 10-point performanceScore field, where higher means more performance-friendly.
      */
     public String performance;
-    public boolean needVocoder;
     public List<String> lang;
     public String engine;
     /**
@@ -56,10 +54,30 @@ public class TtsModelInfo {
      */
     public String tier;
     public List<String> modelFiles;
+    public PocketFiles pocketFiles;
+    public record PocketFiles(String lmFlow, String lmMain, String encoder, String decoder,
+                              String textConditioner, String vocab, String tokenScores) {
+        boolean complete(Path dir) {
+            return java.util.stream.Stream.of(lmFlow, lmMain, encoder, decoder, textConditioner, vocab, tokenScores)
+                    .allMatch(name -> modelFile(dir, name) != null);
+        }
+    }
+
+    /** Resolves a catalog file against its model root, including files in nested directories. */
+    public static Path modelFile(Path dir, String name) {
+        if (dir == null || name == null || name.isBlank()) return null;
+        try {
+            Path relative = Path.of(name);
+            Path file = dir.resolve(relative).normalize();
+            return !relative.isAbsolute() && file.startsWith(dir.normalize()) && Files.isRegularFile(file) ? file : null;
+        } catch (java.nio.file.InvalidPathException invalid) {
+            return null;
+        }
+    }
+
     public String dataDir;
     public List<String> lexiconFiles;
     public List<String> ruleFsts;
-    public String voicesFile;
     public String downloadUri;
     /** Second Hugging Face repository a MOSS model needs for its audio tokenizer; empty for other engines. */
     public String codecRepoId;
@@ -68,16 +86,16 @@ public class TtsModelInfo {
     public String description;
     public Boolean supportsVoiceClone;
     public String defaultVoiceSample;
-    /**
-     * Voice a multi-speaker model speaks with until the player picks another index. The index that
-     * sounds right belongs to the model, so it is catalog data rather than a caller's assumption.
-     */
-    public Integer defaultSpeakerId;
-    /**
-     * Voice per Unicode script ({@code LATIN}, {@code HAN}, ...) for a model that speaks several
-     * scripts with different voices; text whose script is not listed keeps {@link #defaultSpeakerId}.
-     */
-    public Map<String, Integer> speakerIdByScript;
+    public String bundledVoiceSample;
+    /** Mimi decoder local-attention window from the published model configuration. */
+    public int decoderContextFrames;
+    public String previewTextKey;
+
+    public static final String DEFAULT_PREVIEW_TEXT_KEY = "tianshu.gui.tts.preview.default_text";
+
+    public String getPreviewTextKey() {
+        return previewTextKey == null || previewTextKey.isBlank() ? DEFAULT_PREVIEW_TEXT_KEY : previewTextKey;
+    }
     public Integer synthesisQualityScore;
     public Integer performanceScore;
     public Integer recommendationScore;
@@ -86,12 +104,9 @@ public class TtsModelInfo {
         if (engine != null && !engine.isBlank()) return engine;
         if (name == null) return ENGINE_VITS;
         String lower = name.toLowerCase();
-        if (lower.contains(ENGINE_KOKORO)) return ENGINE_KOKORO;
-        if (lower.contains(ENGINE_MATCHA)) return ENGINE_MATCHA;
         if (lower.contains(ENGINE_MOSS)) return ENGINE_MOSS;
         if (lower.contains(ENGINE_POCKET)) return ENGINE_POCKET;
         if (lower.contains(ENGINE_PIPER)) return ENGINE_PIPER;
-        if (voicesFile != null && !voicesFile.isBlank()) return ENGINE_KOKORO;
         return ENGINE_VITS;
     }
 
@@ -135,7 +150,6 @@ public class TtsModelInfo {
         }
         return switch (getEngineType()) {
             case ENGINE_MOSS -> 4;
-            case ENGINE_MATCHA -> 6;
             default -> 8;
         };
     }
@@ -159,15 +173,6 @@ public class TtsModelInfo {
         if (supportsVoiceClone != null) return supportsVoiceClone;
         String engineType = getEngineType();
         return ENGINE_MOSS.equals(engineType) || ENGINE_POCKET.equals(engineType);
-    }
-
-    public boolean supportsSpeakerSelection() {
-        return !supportsVoiceClone() && voicesFile != null && !voicesFile.isBlank();
-    }
-
-    /** Catalog-declared default voice, {@code 0} when the entry does not name one. */
-    public int getDefaultSpeakerId() {
-        return defaultSpeakerId == null ? 0 : Math.max(0, defaultSpeakerId);
     }
 
     /*
@@ -212,6 +217,10 @@ public class TtsModelInfo {
         if (ENGINE_MOSS.equals(engineType)) {
             return mossManifestComplete(dir);
         }
+        if (ENGINE_SHERPA_POCKET.equals(engineType)) {
+            return info.pocketFiles != null && info.pocketFiles.complete(dir)
+                    && modelFile(dir, info.defaultVoiceSample) != null;
+        }
         if (ENGINE_POCKET.equals(engineType)) {
             return filesPresent(dir, info.modelFiles);
         }
@@ -227,7 +236,6 @@ public class TtsModelInfo {
         }
         return filesPresent(dir, info.lexiconFiles)
                 && filesPresent(dir, info.ruleFsts)
-                && filePresent(dir, info.voicesFile)
                 && directoryPresent(dir, info.dataDir);
     }
 
@@ -246,9 +254,6 @@ public class TtsModelInfo {
                 .allMatch(f -> Files.isRegularFile(dir.resolve(f)));
     }
 
-    private static boolean filePresent(Path dir, String file) {
-        return file == null || file.isBlank() || Files.isRegularFile(dir.resolve(file));
-    }
 
     private static boolean directoryPresent(Path dir, String directory) {
         return directory == null || directory.isBlank() || Files.isDirectory(dir.resolve(directory));

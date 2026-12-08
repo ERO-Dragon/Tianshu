@@ -24,6 +24,9 @@ public record TtsResolvedModel(Path modelDir, TtsModelInfo modelInfo, TtsBackend
         if (info != null && "moss".equals(info.getEngineType())) {
             return TtsBackendType.MOSS;
         }
+        if (info != null && TtsModelInfo.ENGINE_SHERPA_POCKET.equals(info.getEngineType())) {
+            return TtsBackendType.SHERPA_POCKET;
+        }
         if (info != null && "pocket".equals(info.getEngineType())) {
             return TtsBackendType.POCKET;
         }

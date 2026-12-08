@@ -54,7 +54,7 @@ TTS 负责两条业务链：
 | 后端资源 | `TtsSynthesisScheduler`、`TtsModelLifecycleCoordinator` | 串行占用同一个 TTS backend 资源键。 |
 | 播放桥 | `TtsPlaybackController` | 仅在 `AUDIO_IO` lane 串行执行 start/feed/finish/stop。 |
 | 音色 | `TtsVoiceCloneRegistry`、`TtsVoiceLibraryService` | 管理参考音频、owner 和结构化音色覆盖。 |
-| 后端 | `TtsBackend`、`MossTtsBackend`、`SherpaOnnxTtsBackend` | 执行具体模型推理。 |
+| 后端 | `TtsBackend`、`MossTtsBackend`、`SherpaOnnxTtsBackend`、`PocketTtsBackend` | 执行具体模型推理。 |
 
 ## 2. 文本和 Session 模型
 
@@ -188,7 +188,7 @@ TTS 复用 model 域下载能力，不重写 transport：
 - 开始前检查目标磁盘可用空间（不足 `size × 1.2` 直接拒绝并给出“空间不足”，不启动传输）。失败后的分类不依赖这个预估值：传输失败时再问一次文件系统，剩余空间不足以再来一次即判定为“空间不足”，与平台语言无关。
 - 下载与删除互斥：下载进行中拒绝删除，删除进行中拒绝下载。
 - 删除失败会继续尝试删除剩余文件；只要目录还在（即使内容不完整），设置页仍然允许再次删除。
-- 下载成功**不写** `model-settings.json`：没有该文件就代表“使用 catalog 的默认音色”，写一份默认值会把 `defaultSpeakerId` 永久压死。
+- 下载成功**不写** `model-settings.json`：没有该文件就代表“使用 catalog 的默认音色”，中文 Pocket 使用模组内置的参考录音，英文 Pocket 使用模型包的参考录音。
 - MOSS 的“已安装”除 manifest 外还要求 manifest 声明文件真实存在，且目录里有 `.onnx` 或 `.data`。
 - catalog 的 `size` 由实测文件总和校正，用于界面显示与下载前的空间预检；它不参与完整性判定。
 
@@ -202,7 +202,7 @@ TTS 原文、模型、音色和播放诊断只进入宿主集中诊断服务。D
 
 试听默认文本来自语言资源，不在 Java/config 中固定某种语言。已删除未使用的 `ttsPort`。未来 Qwen/Fish 等后端通过新的 model/backend descriptor 接入，由玩家在 GUI 显式选择，运行时不静默切换。
 
-设置页的“运行中”一行读取 `TtsRuntimeSnapshot.activeModelName()`，与配置不一致时显式标出两者：试听还原失败会让引擎停在预览模型上，这行是玩家唯一能看出“声音为什么变了”的地方。
+试听由模型生命周期协调器独占。开始前记录实际加载的后端及其音色配置，结束后恢复该选择。原先没有加载后端时释放试听后端。恢复失败通过试听失败回调和运行时故障状态上报。
 
 ## 11. 云端后端
 

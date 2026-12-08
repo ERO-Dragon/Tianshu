@@ -12,7 +12,7 @@ Echo is the text-to-speech capability on the Ferry base: it turns text into spee
 ## What it gives you
 
 - **Speaks offline** — the default path: one model download, then synthesis stays on the local machine. The cloud backend is optional and needs a connection.
-- **A voice for your machine** — four models from 178 MB to 764 MB: the lightest starts almost instantly, the heaviest sounds closest to a person.
+- **A voice for your machine** — four models from 203 MB to 764 MB: the lightest starts almost instantly, the heaviest sounds closest to a person.
 - **Your own voice** — clone-capable models accept a WAV recording as a reference voice, and speech comes out in that voice.
 - **Speaks while writing** — feed sentences as they are generated and playback starts with the first finished sentence, instead of waiting for the whole text.
 - **Audio only, if you prefer** — Echo can return PCM and let the caller decide how and when to play it.
@@ -30,19 +30,18 @@ Echo is the text-to-speech capability on the Ferry base: it turns text into spee
 
 | Model | Languages | Size | Quality | Performance | Recommendation | Custom voice |
 |---|---|---|---|---|---|---|
-| **PocketTTS ZH 4L** | Chinese | 178 MB | 7/10 | 9/10 | 9/10 | ✔ |
+| **PocketTTS ZH 6L** | Chinese | 233 MB | 7/10 | 9/10 | 9/10 | ✔ |
 | **MOSS-TTS Nano 100M** | Chinese / English | 764 MB | 9/10 | 4/10 | 8/10 | ✔ |
 | **MeloTTS zh/en** | Chinese / English | 231 MB | 7/10 | 8/10 | 7/10 | — |
-| **Kokoro zh/en v1.1** | Chinese / English | 427 MB | 8/10 | 8/10 | 6/10 | — |
+| **PocketTTS EN (int8)** | English | 203 MB | 6/10 | 8/10 | 6/10 | ✔ |
 
-The three scores are the same data the settings page sorts by, and the table is ordered by recommendation. PocketTTS is the everyday choice — smallest and fastest, and clone-capable for Chinese; MOSS sounds better at the cost of CPU; MeloTTS and Kokoro sit in between, with Kokoro stronger on multiple voices and mixed Chinese/English.
+The Chinese and English PocketTTS models download independently and both support WAV reference voices. MeloTTS and MOSS each support Chinese and English in a single model.
 
 Models are downloaded from the settings page, with pause, resume, cancel and delete; downloads can resume across restarts when the server supports Range. Models download on demand and then run offline.
 
 ## Voices, speed and settings
 
 - Speed from 0.1 to 5.0, with immediate preview.
-- Multi-speaker models can switch voices by speaker id (Kokoro ships several).
 - Clone-capable models: add a WAV to the voice library and pick it as the clone voice; the settings page says so when the current model cannot clone.
 - Streaming synthesis is on by default and can be turned off for whole-document synthesis.
 - An explicitly named voice that does not exist fails the request instead of quietly falling back to another voice.
@@ -62,9 +61,9 @@ This mod is open source under the GNU Lesser General Public License v3.0 (© 202
 
 Voice models come from public projects on Hugging Face, downloaded on demand, and remain the property of their respective authors:
 
-- Kokoro — `csukuangfj/kokoro-multi-lang-v1_1`
+- English PocketTTS uses Kyutai weights (CC BY 4.0), converted with KevinAHM’s exporter. [Kyutai](https://huggingface.co/kyutai/pocket-tts) · [sherpa-onnx / csukuangfj2](https://huggingface.co/csukuangfj2/sherpa-onnx-pocket-tts-int8-2026-01-26)
 - MeloTTS — `csukuangfj/vits-melo-tts-zh_en`
 - MOSS-TTS Nano — `OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX` (audio tokenizer: `MOSS-Audio-Tokenizer-Nano-ONNX`)
-- PocketTTS — `hustfyb/pocket-tts-zh-4l-onnx`
+- PocketTTS — `RheinMetal/PocketTTS-ZH-6L-ONNX`
 
 Runtime from public projects: sherpa-onnx (k2-fsa), ONNX Runtime (Microsoft, provided through Foundry).

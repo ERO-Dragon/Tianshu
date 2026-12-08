@@ -54,7 +54,7 @@ public final class TtsModuleService {
     /** Whether a settings preview is still the active playback, so the stop button can disappear. */
     public boolean previewActive() {
         TtsRuntime current = runtime.get();
-        return current != null && current.snapshot().previewing();
+        return current != null && current.previewActive();
     }
 
     public TtsOperationResult previewModel(String modelName, String text, TtsVoiceProfile voiceProfile, Runnable onComplete, Consumer<TtsFailure> onFailure) {
@@ -98,21 +98,19 @@ public final class TtsModuleService {
                 Priority.NORMAL,
                 voiceProfile == null ? TtsVoiceProfile.defaults() : voiceProfile
         );
-        TtsOperationResult result = current.previewWithModel(
+        return current.previewWithModel(
                 previewModel.name,
-                models.currentConfiguredModelName(),
                 request,
                 onComplete,
                 onFailure
         );
-        return result;
     }
 
     /**
      * Speaks {@code text} through a cloud provider without touching the configured local model.
      *
      * <p>It is the same exclusive-preview path as a local preview, only the selection is the cloud one; the
-     * restore name is the configured local model so leaving the panel puts the player back where they were.</p>
+     * coordinator restores the backend that owned the lane before preview.</p>
      */
     public TtsOperationResult previewCloud(
             TtsCloudProfile profile,
@@ -149,9 +147,8 @@ public final class TtsModuleService {
                 Priority.NORMAL,
                 voiceProfile == null ? TtsVoiceProfile.defaults() : voiceProfile
         );
-        // The cloud selection is what the lane should return to: in cloud mode there is no local model to restore.
         return current.previewWithSelection(new CloudTtsBackendSelection(profile),
-                new CloudTtsBackendSelection(profile), request, onComplete, onFailure);
+                request, onComplete, onFailure);
     }
 
     public TtsControlResult stopPreview(String reason) {

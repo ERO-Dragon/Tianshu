@@ -1,8 +1,7 @@
 package com.rheinmetal.tianshu.echo.synthesis;
 
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig;
-import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig;
-import com.k2fsa.sherpa.onnx.OfflineTtsMatchaModelConfig;
+import com.k2fsa.sherpa.onnx.OfflineTtsPocketModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig;
 import com.rheinmetal.tianshu.api.IGameEnvironment;
@@ -28,7 +27,7 @@ public final class SherpaOnnxTtsConfigFactory {
     }
 
     public Optional<ResolvedConfig> build(TtsResolvedModel model) {
-        if (model == null || model.backendType() != TtsBackendType.SHERPA) {
+        if (model == null || (model.backendType() != TtsBackendType.SHERPA && model.backendType() != TtsBackendType.SHERPA_POCKET)) {
             return Optional.empty();
         }
         File dir = model.modelDir().toFile();
@@ -43,73 +42,39 @@ public final class SherpaOnnxTtsConfigFactory {
         }
         OfflineTtsConfig ttsConfig = model.modelInfo() == null
                 ? buildLegacyConfig(safeDir, safeDir.getName())
-                : buildMetadataConfig(safeDir, model.modelInfo(), model.engineType(), null);
+                : buildMetadataConfig(safeDir, model.modelInfo(), model.engineType());
         if (ttsConfig == null) {
             return Optional.empty();
         }
         return Optional.of(new ResolvedConfig(ttsConfig));
     }
 
-    private OfflineTtsConfig buildMetadataConfig(File modelDir, TtsModelInfo info, String engineType, String vocoderPath) {
+    private OfflineTtsConfig buildMetadataConfig(File modelDir, TtsModelInfo info, String engineType) {
         return switch (engineType) {
-            case "kokoro" -> buildKokoroConfig(modelDir, info);
-            case "matcha" -> buildMatchaConfig(modelDir, info, vocoderPath);
+            case TtsModelInfo.ENGINE_SHERPA_POCKET -> buildPocketConfig(modelDir, info);
             default -> buildVitsMetadataConfig(modelDir, info);
         };
     }
 
-    private OfflineTtsConfig buildKokoroConfig(File modelDir, TtsModelInfo info) {
-        String modelPath = resolveModelFile(modelDir, info.modelFiles);
-        String tokensPath = findRequiredFile(modelDir, "tokens", ".txt");
-        if (modelPath == null || tokensPath == null) {
-            env.error("Kokoro model files are incomplete", null);
+    private OfflineTtsConfig buildPocketConfig(File modelDir, TtsModelInfo info) {
+        var dir = modelDir.toPath().toAbsolutePath();
+        if (!TtsModelInfo.isModelDirectoryComplete(info, dir)) {
+            env.error("Pocket TTS model files are incomplete", null);
             return null;
         }
-        OfflineTtsKokoroModelConfig.Builder kokoroBuilder = OfflineTtsKokoroModelConfig.builder()
-                .setModel(modelPath)
-                .setTokens(tokensPath);
-        if (info.voicesFile != null && !info.voicesFile.isBlank()) {
-            kokoroBuilder.setVoices(new File(modelDir, info.voicesFile).getAbsolutePath());
-        }
-        if (info.dataDir != null && !info.dataDir.isBlank()) {
-            kokoroBuilder.setDataDir(new File(modelDir, info.dataDir).getAbsolutePath());
-        }
-        if (info.lexiconFiles != null && !info.lexiconFiles.isEmpty()) {
-            kokoroBuilder.setLexicon(joinPaths(modelDir, info.lexiconFiles));
-        }
-        OfflineTtsModelConfig modelConfig = OfflineTtsModelConfig.builder()
-                .setKokoro(kokoroBuilder.build())
-                .setNumThreads(threadsFor(info.getEngineType()))
-                .setDebug(false)
+        var files = info.pocketFiles;
+        var pocket = OfflineTtsPocketModelConfig.builder()
+                .setLmFlow(dir.resolve(files.lmFlow()).toString())
+                .setLmMain(dir.resolve(files.lmMain()).toString())
+                .setEncoder(dir.resolve(files.encoder()).toString())
+                .setDecoder(dir.resolve(files.decoder()).toString())
+                .setTextConditioner(dir.resolve(files.textConditioner()).toString())
+                .setVocabJson(dir.resolve(files.vocab()).toString())
+                .setTokenScoresJson(dir.resolve(files.tokenScores()).toString())
                 .build();
-        return buildConfigWithRuleFsts(modelConfig, modelDir, info.ruleFsts);
-    }
-
-    private OfflineTtsConfig buildMatchaConfig(File modelDir, TtsModelInfo info, String vocoderPath) {
-        String modelPath = resolveModelFile(modelDir, info.modelFiles);
-        String tokensPath = findRequiredFile(modelDir, "tokens", ".txt");
-        if (modelPath == null || tokensPath == null) {
-            env.error("Matcha model files are incomplete", null);
-            return null;
-        }
-        OfflineTtsMatchaModelConfig.Builder matchaBuilder = OfflineTtsMatchaModelConfig.builder()
-                .setAcousticModel(modelPath)
-                .setTokens(tokensPath);
-        if (vocoderPath != null && !vocoderPath.isBlank()) {
-            matchaBuilder.setVocoder(vocoderPath);
-        }
-        if (info.dataDir != null && !info.dataDir.isBlank()) {
-            matchaBuilder.setDataDir(new File(modelDir, info.dataDir).getAbsolutePath());
-        }
-        if (info.lexiconFiles != null && !info.lexiconFiles.isEmpty()) {
-            matchaBuilder.setLexicon(joinPaths(modelDir, info.lexiconFiles));
-        }
-        OfflineTtsModelConfig modelConfig = OfflineTtsModelConfig.builder()
-                .setMatcha(matchaBuilder.build())
-                .setNumThreads(threadsFor(info.getEngineType()))
-                .setDebug(false)
-                .build();
-        return buildConfigWithRuleFsts(modelConfig, modelDir, info.ruleFsts);
+        var config = OfflineTtsModelConfig.builder().setPocket(pocket)
+                .setNumThreads(threadsFor(info.getEngineType())).setDebug(false).build();
+        return OfflineTtsConfig.builder().setModel(config).setMaxNumSentences(1).build();
     }
 
     private OfflineTtsConfig buildVitsMetadataConfig(File modelDir, TtsModelInfo info) {

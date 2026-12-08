@@ -107,7 +107,6 @@ class TtsModelServiceTest {
         info.modelFiles = java.util.List.of("model.onnx");
         info.lexiconFiles = java.util.List.of("lexicon.txt");
         info.ruleFsts = java.util.List.of();
-        info.voicesFile = "";
         info.dataDir = "";
         return info;
     }

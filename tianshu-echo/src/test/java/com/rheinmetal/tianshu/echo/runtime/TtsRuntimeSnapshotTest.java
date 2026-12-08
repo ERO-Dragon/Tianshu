@@ -33,31 +33,4 @@ class TtsRuntimeSnapshotTest {
         assertEquals(TtsFailureCode.UNKNOWN, snapshot.lastFailureCode());
         assertEquals("", snapshot.lastFailureMessage());
     }
-
-    @Test
-    void modelMismatchOnlyWhenAnActiveModelDisagreesWithTheConfiguration() {
-        TtsRuntimeSnapshot previewing = new TtsRuntimeSnapshot(
-                true, true, true, true, false, "kokoro-preview", TtsPlaybackState.IDLE,
-                "", "", Priority.NORMAL, TtsFailureCode.UNKNOWN, "", 0L);
-
-        assertTrue(previewing.modelMismatch("kokoro-main"));
-        assertFalse(previewing.modelMismatch("Kokoro-Preview"), "the comparison ignores case");
-        assertFalse(new TtsRuntimeSnapshot(true, true, true, true, false, "", TtsPlaybackState.IDLE,
-                "", "", Priority.NORMAL, TtsFailureCode.UNKNOWN, "", 0L).modelMismatch("kokoro-main"),
-                "an engine that cannot name its model is not a mismatch");
-    }
-
-    @Test
-    void previewingMatchesThePreviewRequestSourceRatherThanAnAbbreviation() {
-        TtsRuntimeSnapshot preview = new TtsRuntimeSnapshot(
-                true, true, true, true, false, "", TtsPlaybackState.SPEAKING,
-                "request", TtsRequestSource.PREVIEW.value(), Priority.NORMAL, TtsFailureCode.UNKNOWN, "", 0L);
-        TtsRuntimeSnapshot dialogue = new TtsRuntimeSnapshot(
-                true, true, true, true, false, "", TtsPlaybackState.SPEAKING,
-                "request", "module.dubhe", Priority.NORMAL, TtsFailureCode.UNKNOWN, "", 0L);
-
-        assertTrue(preview.previewing());
-        assertFalse(dialogue.previewing());
-        assertFalse(TtsRuntimeSnapshot.unbound().previewing());
-    }
 }

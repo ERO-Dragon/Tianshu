@@ -26,6 +26,8 @@ public class TtsVoiceLibraryService {
     private final ConcurrentLinkedQueue<Runnable> refreshCallbacks = new ConcurrentLinkedQueue<>();
     private final AtomicReference<List<String>> voiceSamples = new AtomicReference<>(List.of());
 
+    private boolean bundledSamplesInstalled;
+
     public TtsVoiceLibraryService(IGameEnvironment env, EchoConfiguration config, ModuleExecutionAccess execution) {
         this.env = env;
         this.config = config;
@@ -119,7 +121,15 @@ public class TtsVoiceLibraryService {
         }
     }
 
-    private void refreshVoiceSamples() {
+    private synchronized void refreshVoiceSamples() {
+        if (!bundledSamplesInstalled) {
+            try {
+                BundledVoiceSamples.installMissing(config.getVoiceLibraryPath());
+                bundledSamplesInstalled = true;
+            } catch (IOException failure) {
+                env.error("tts.voice_library.install_failed", failure);
+            }
+        }
         voiceSamples.set(scanVoiceSamples());
     }
 
@@ -138,22 +148,6 @@ public class TtsVoiceLibraryService {
         } catch (IOException e) {
             return Collections.emptyList();
         }
-    }
-
-    public Path resolveVoiceSamplePath(String sampleName) {
-        if (sampleName == null || sampleName.isBlank()) {
-            return null;
-        }
-        Path fileName = Path.of(sampleName).getFileName();
-        if (fileName == null) {
-            return null;
-        }
-        Path resolved = config.getVoiceLibraryPath().resolve(fileName.toString()).normalize();
-        Path root = config.getVoiceLibraryPath().normalize();
-        if (!resolved.startsWith(root) || !Files.isRegularFile(resolved)) {
-            return null;
-        }
-        return resolved;
     }
 
     private String importVoiceSample(Path source) {
@@ -201,7 +195,7 @@ public class TtsVoiceLibraryService {
         if (name == null) {
             return false;
         }
-        String lower = name.toLowerCase();
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
         return lower.endsWith(".wav") || lower.endsWith(".mp3") || lower.endsWith(".flac");
     }
 }

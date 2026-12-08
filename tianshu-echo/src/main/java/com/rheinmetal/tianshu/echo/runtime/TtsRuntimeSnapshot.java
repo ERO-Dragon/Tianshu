@@ -32,15 +32,4 @@ public record TtsRuntimeSnapshot(
     public static TtsRuntimeSnapshot unbound() {
         return new TtsRuntimeSnapshot(false, false, false, false, false, "", TtsPlaybackState.IDLE, "", "", Priority.NORMAL, TtsFailureCode.UNKNOWN, "", System.currentTimeMillis());
     }
-
-    /** Whether the engine speaks with a different model than the one the configuration names. */
-    public boolean modelMismatch(String configuredModelName) {
-        String configured = configuredModelName == null ? "" : configuredModelName.trim();
-        return !activeModelName.isEmpty() && !configured.isEmpty() && !activeModelName.equalsIgnoreCase(configured);
-    }
-
-    /** Whether the active playback belongs to a settings preview rather than to a dialogue turn. */
-    public boolean previewing() {
-        return TtsRequestSource.PREVIEW.value().equals(activeSource);
-    }
 }

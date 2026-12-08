@@ -89,11 +89,11 @@ public final class EdgeTtsProtocol {
      * catalog data.</p>
      */
     static String voiceName(String shortId) {
-        String[] parts = shortId.split("-", 3);
-        if (parts.length < 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
+        int separator = shortId.lastIndexOf('-');
+        if (shortId.indexOf('-') <= 0 || separator == shortId.indexOf('-') || separator == shortId.length() - 1) {
             return shortId;
         }
-        return "Microsoft Server Speech Text to Speech Voice (" + parts[0] + "-" + parts[1] + ", " + parts[2] + ")";
+        return "Microsoft Server Speech Text to Speech Voice (" + shortId.substring(0, separator) + ", " + shortId.substring(separator + 1) + ")";
     }
 
     /**

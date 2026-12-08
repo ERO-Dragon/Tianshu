@@ -157,7 +157,6 @@ final class TtsModelLifecycleCoordinator {
     synchronized TtsOperationResult beginExclusivePreview(
             String requestId,
             TtsBackendSelection previewSelection,
-            TtsBackendSelection restoreSelection,
             Runnable beforeSwitch,
             Supplier<TtsOperationResult> submitPreview,
             Consumer<TtsFailure> failure
@@ -167,7 +166,7 @@ final class TtsModelLifecycleCoordinator {
         }
         setStateLocked(LifecycleState.PREVIEW);
         previewRequestId = requestId == null ? "" : requestId;
-        previewRestoreSelection = restoreSelection;
+        previewRestoreSelection = synthesisEngine.activeSelection().orElse(null);
         previewRestoreScheduled = false;
         // Held for the whole preview, because the switch may still be parked in the gate when the module
         // shuts down; shutdown answers this consumer instead of dropping it.

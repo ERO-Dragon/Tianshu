@@ -2,6 +2,8 @@ package com.rheinmetal.tianshu.echo.synthesis.pocket;
 
 import com.rheinmetal.tianshu.api.IGameEnvironment;
 import com.rheinmetal.tianshu.core.runtime.InferenceResourcePolicy;
+import com.rheinmetal.tianshu.echo.runtime.TtsFailureCode;
+import com.rheinmetal.tianshu.echo.runtime.TtsFailureException;
 import com.rheinmetal.tianshu.echo.runtime.TtsRequest;
 import com.rheinmetal.tianshu.echo.runtime.TtsRuntimeFailurePolicy;
 import com.rheinmetal.tianshu.echo.runtime.TtsVoiceProfile;
@@ -16,28 +18,16 @@ import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisMode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.List;
 
 /**
- * Pocket-TTS-ZH-4L backend. Complete-result delivery synthesizes one waveform; streaming delivery
+ * Chinese Pocket-TTS backend. Complete-result delivery synthesizes one waveform; streaming delivery
  * overlaps FlowLM generation with Mimi decode on the shared codec lane.
  */
 public final class PocketTtsBackend implements LocalTtsBackend {
-    private static final List<String> REQUIRED_FILES = List.of(
-            "conditioner.onnx",
-            "flowlm_prefill.onnx",
-            "flowlm_step.onnx",
-            "flowlm_shared.data",
-            "mimi_encode.onnx",
-            "mimi_decode_int8.onnx",
-            "ort_glue.npz",
-            "tokenizer.model"
-    );
-
     private final IGameEnvironment env;
     private final TtsCodecExecution codecExecution;
     private PocketTtsService service;
-    private boolean initialized;
+    private volatile boolean initialized;
     private volatile boolean interrupted;
     private int sampleRate;
     private VoiceKey cachedVoiceKey;
@@ -54,12 +44,8 @@ public final class PocketTtsBackend implements LocalTtsBackend {
         boolean ready = false;
         try {
             Path modelDir = model.modelDir();
-            for (String required : REQUIRED_FILES) {
-                if (!Files.isRegularFile(modelDir.resolve(required))) {
-                    throw new IllegalStateException("POCKET_TTS_MODEL_INCOMPLETE: " + modelDir.resolve(required));
-                }
-            }
-            service = new PocketTtsService(env, modelDir, InferenceResourcePolicy.systemDefault(), codecExecution);
+            service = new PocketTtsService(env, modelDir, model.modelInfo().decoderContextFrames,
+                    InferenceResourcePolicy.systemDefault(), codecExecution);
             sampleRate = service.sampleRate();
             initialized = true;
             env.info("Pocket-TTS backend initialized, sampleRate=" + sampleRate + "Hz");
@@ -81,7 +67,7 @@ public final class PocketTtsBackend implements LocalTtsBackend {
 
     @Override
     public boolean isInitialized() {
-        return initialized && service != null;
+        return initialized;
     }
 
     @Override
@@ -105,7 +91,7 @@ public final class PocketTtsBackend implements LocalTtsBackend {
     }
 
     @Override
-    public void synthesize(TtsRequest request, TtsAudioSink sink) {
+    public synchronized void synthesize(TtsRequest request, TtsAudioSink sink) {
         PocketTtsService current = service;
         if (!initialized || current == null) {
             throw new IllegalStateException("Pocket-TTS backend is not initialized");
@@ -124,6 +110,8 @@ public final class PocketTtsBackend implements LocalTtsBackend {
                 output.write(TtsPcm16AudioConverter.downmixToMono(audio));
             }
             output.finish();
+        } catch (TtsFailureException failure) {
+            throw failure;
         } catch (Throwable failure) {
             TtsRuntimeFailurePolicy.rethrowFatal(failure);
             env.error("Pocket-TTS synthesis failed requestId=" + request.requestId(), failure);
@@ -131,7 +119,7 @@ public final class PocketTtsBackend implements LocalTtsBackend {
         }
     }
 
-    private synchronized float[][] voiceConditioning(PocketTtsService current, TtsVoiceProfile voice) throws Exception {
+    private float[][] voiceConditioning(PocketTtsService current, TtsVoiceProfile voice) throws Exception {
         if (voice.voiceSample() != null && !voice.voiceSample().isBlank()) {
             Path path = Path.of(voice.voiceSample()).toAbsolutePath().normalize();
             VoiceKey key = new VoiceKey(path.toString(), Files.size(path), Files.getLastModifiedTime(path).toMillis(), 0);
@@ -154,7 +142,7 @@ public final class PocketTtsBackend implements LocalTtsBackend {
             cachedVoiceConditioning = conditioning;
             return conditioning;
         }
-        throw new IllegalStateException("Pocket-TTS requires a reference voice sample");
+        throw new TtsFailureException(TtsFailureCode.VOICE_CLONE_UNAVAILABLE, "Pocket-TTS requires a reference voice sample");
     }
 
     @Override

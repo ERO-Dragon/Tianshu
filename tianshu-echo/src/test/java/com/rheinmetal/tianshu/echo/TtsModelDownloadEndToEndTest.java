@@ -204,7 +204,6 @@ class TtsModelDownloadEndToEndTest {
         info.modelFiles = List.of("model.onnx");
         info.lexiconFiles = List.of("lexicon.txt");
         info.ruleFsts = List.of();
-        info.voicesFile = "";
         info.dataDir = "";
         info.size = size;
         return info;

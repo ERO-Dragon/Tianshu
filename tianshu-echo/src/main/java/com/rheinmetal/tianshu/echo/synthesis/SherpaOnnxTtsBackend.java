@@ -1,20 +1,27 @@
 package com.rheinmetal.tianshu.echo.synthesis;
 
+import com.k2fsa.sherpa.onnx.GenerationConfig;
 import com.k2fsa.sherpa.onnx.OfflineTts;
+import com.rheinmetal.tianshu.echo.runtime.TtsVoiceProfile;
+import com.rheinmetal.tianshu.echo.voice.TtsReferenceAudio;
+import com.rheinmetal.tianshu.echo.voice.TtsReferenceAudioLoader;
 import com.rheinmetal.tianshu.api.IGameEnvironment;
 import com.rheinmetal.tianshu.echo.runtime.TtsRequest;
 import com.rheinmetal.tianshu.echo.runtime.TtsRuntimeFailurePolicy;
-import com.rheinmetal.tianshu.echo.model.TtsModelSettings;
+
+import java.nio.file.Path;
 
 public final class SherpaOnnxTtsBackend implements LocalTtsBackend {
     private final IGameEnvironment env;
     private final SherpaOnnxTtsConfigFactory configFactory;
     private OfflineTts tts;
+    private TtsBackendType backendType;
     private volatile boolean initialized;
     private volatile boolean interrupted;
     private int sampleRate;
-    private float defaultSpeed = 1.0f;
-    private int defaultSpeakerId;
+    private Path defaultReferencePath;
+    private TtsReferenceAudio defaultReference;
+    private final TtsReferenceAudioLoader audioLoader = new TtsReferenceAudioLoader();
 
     public SherpaOnnxTtsBackend(IGameEnvironment env) {
         this.env = env;
@@ -30,11 +37,14 @@ public final class SherpaOnnxTtsBackend implements LocalTtsBackend {
             if (resolvedConfig == null) {
                 return false;
             }
+            backendType = model.backendType();
+            if (backendType == TtsBackendType.SHERPA_POCKET) {
+                defaultReferencePath = model.modelDir().resolve(model.modelInfo().defaultVoiceSample).toAbsolutePath().normalize();
+                defaultReference = audioLoader.loadMono(defaultReferencePath);
+                if (defaultReference.isEmpty()) throw new IllegalArgumentException("Empty Pocket TTS reference audio");
+            }
             tts = new OfflineTts(resolvedConfig.config());
             sampleRate = tts.getSampleRate();
-            TtsModelSettings settings = TtsModelSettings.load(model.modelDir(), model.modelInfo());
-            defaultSpeed = (float) settings.speed;
-            defaultSpeakerId = settings.speakerId;
             initialized = true;
             env.info("Sherpa ONNX TTS backend initialized, sampleRate=" + sampleRate + "Hz, speakers=" + tts.getNumSpeakers());
             ready = true;
@@ -64,16 +74,20 @@ public final class SherpaOnnxTtsBackend implements LocalTtsBackend {
     }
 
     @Override
-    public void synthesize(TtsRequest request, TtsAudioSink sink) {
+    public synchronized void synthesize(TtsRequest request, TtsAudioSink sink) {
         OfflineTts current = tts;
         if (!initialized || current == null) {
             throw new IllegalStateException("Sherpa ONNX TTS backend is not initialized");
         }
         interrupted = false;
-        float speed = resolveSpeed(request);
-        int speakerId = resolveSpeakerId(request);
+        float speed = request.voiceProfile().speed();
+        int speakerId = request.voiceProfile().speakerId();
         env.info("Sherpa ONNX TTS synthesis started: " + request.text() + " (speed=" + speed + ", speaker=" + speakerId + ")");
         try {
+            if (backendType == TtsBackendType.SHERPA_POCKET) {
+                synthesizePocket(current, request, sink);
+                return;
+            }
             current.generateWithCallback(request.text(), speakerId, speed, samples -> {
                 if (interrupted) {
                     return 0;
@@ -96,6 +110,30 @@ public final class SherpaOnnxTtsBackend implements LocalTtsBackend {
         }
     }
 
+    private void synthesizePocket(OfflineTts current, TtsRequest request, TtsAudioSink sink) throws Exception {
+        TtsVoiceProfile voice = request.voiceProfile();
+        GenerationConfig generation = new GenerationConfig();
+        float[] inline = voice.referenceAudio();
+        if (inline.length > 0) {
+            generation.setReferenceAudio(inline);
+            generation.setReferenceSampleRate(voice.referenceSampleRate());
+        } else {
+            Path path = voice.voiceSample().isBlank() ? defaultReferencePath
+                    : Path.of(voice.voiceSample()).toAbsolutePath().normalize();
+            TtsReferenceAudio reference = path.equals(defaultReferencePath) ? defaultReference : audioLoader.loadMono(path);
+            if (reference.isEmpty()) throw new IllegalArgumentException("Empty Pocket TTS reference audio");
+            generation.setReferenceAudio(reference.samples());
+            generation.setReferenceSampleRate(reference.sampleRate());
+        }
+        // Keep native synthesis at its natural pace and use the same pitch-preserving tempo as Chinese Pocket.
+        var output = new TtsWaveformOutput(sink, sampleRate, request, TtsSynthesisMode.STREAMING, () -> interrupted);
+        current.generateWithConfigAndCallback(request.text(), generation, samples -> {
+            output.write(samples);
+            return interrupted ? 0 : 1;
+        });
+        output.finish();
+    }
+
     @Override
     public void interrupt() {
         interrupted = true;
@@ -108,16 +146,10 @@ public final class SherpaOnnxTtsBackend implements LocalTtsBackend {
             tts.release();
             tts = null;
         }
+        backendType = null;
+        defaultReference = null;
+        defaultReferencePath = null;
         initialized = false;
         sampleRate = 0;
-    }
-
-    private float resolveSpeed(TtsRequest request) {
-        float speed = request.voiceProfile().speed() > 0.0f ? request.voiceProfile().speed() : defaultSpeed;
-        return Math.max(0.1f, Math.min(5.0f, speed));
-    }
-
-    private int resolveSpeakerId(TtsRequest request) {
-        return Math.max(0, request.voiceProfile().speakerId() >= 0 ? request.voiceProfile().speakerId() : defaultSpeakerId);
     }
 }

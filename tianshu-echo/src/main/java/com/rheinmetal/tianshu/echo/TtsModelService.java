@@ -115,34 +115,16 @@ public class TtsModelService {
 
     public TtsModelSettings loadSettings(TtsModelInfo info) {
         Path modelDir = info == null ? resolveCurrentModelDir() : resolveModelDir(info);
-        return modelDir == null ? new TtsModelSettings() : TtsModelSettings.load(modelDir, info);
+        return modelDir == null ? new TtsModelSettings() : TtsModelSettings.load(modelDir);
     }
 
     public Path resolveVoiceSamplePath(TtsModelInfo info, String sampleNameOrPath) {
-        if (info == null) {
+        try {
+            return TtsVoiceSampleResolver.resolve(info, resolveModelDir(info), config.getVoiceLibraryPath(), sampleNameOrPath);
+        } catch (java.io.IOException failure) {
+            env.error("tts.voice_library.install_failed", failure);
             return null;
         }
-        String normalized = sampleNameOrPath == null ? "" : sampleNameOrPath.trim();
-        if (normalized.isBlank()) {
-            normalized = info.defaultVoiceSample == null ? "" : info.defaultVoiceSample.trim();
-        }
-        if (normalized.isBlank()) {
-            return null;
-        }
-        Path modelDir = resolveModelDir(info);
-        if (modelDir == null) {
-            return null;
-        }
-        Path fileName = Path.of(normalized).getFileName();
-        if (fileName == null) {
-            return null;
-        }
-        Path resolved = modelDir.resolve(fileName.toString()).normalize();
-        Path root = modelDir.normalize();
-        if (resolved.startsWith(root) && Files.isRegularFile(resolved)) {
-            return resolved;
-        }
-        return null;
     }
 
     public void saveSettings(TtsModelInfo info, TtsModelSettings settings) {
@@ -331,7 +313,6 @@ public class TtsModelService {
                 info == null ? "" : scoreTier(info.getRecommendationScore()),
                 info == null ? "" : scoreTier(info.getPerformanceScore()),
                 info != null && info.supportsVoiceClone(),
-                info != null && info.supportsSpeakerSelection(),
                 isDownloadPaused(),
                 modelDir.toString(),
                 System.currentTimeMillis()
@@ -615,9 +596,7 @@ public class TtsModelService {
                 // The declared files did not all arrive. That is a retry, not a mystery: say so.
                 throw new DownloadFailure(INCOMPLETE_TRANSFER, "tts.download.model_incomplete: " + info.getDisplayName());
             }
-            // Deliberately no settings file here: an absent file means "use the catalog default", while a
-            // file written without the catalog entry would persist speakerId 0 and override the model's own
-            // default voice for good.
+            // Per-model overrides are created when the player saves settings.
             commitStagingDownload(stagingDir, task.modelDir());
             finishDownloadComplete(task, callback);
         } catch (Exception e) {
