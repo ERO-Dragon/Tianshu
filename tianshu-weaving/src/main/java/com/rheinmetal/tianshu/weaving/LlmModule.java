@@ -422,20 +422,15 @@ public final class LlmModule implements TianshuManagedModule {
      * owning a chat model.
      */
     private void startRemoteRuntime(long generation) {
-        String missingSetting = missingRemoteSetting();
-        if (!missingSetting.isEmpty()) {
-            markRemoteFailure(missingSetting);
-            return;
-        }
         OpenAiCompatibleInferenceClient client;
         try {
             client = OpenAiCompatibleInferenceClient.fromConfiguration(config, env::warn, requestDeadline);
-        } catch (RuntimeException invalidConfiguration) {
-            env.warn("[LLM] Remote inference client rejected its configuration: " + invalidConfiguration.getMessage());
-            client = null;
+        } catch (IllegalArgumentException invalidConfiguration) {
+            rejectRemoteConfiguration(STATUS_KEY_REMOTE_INCOMPLETE, LlmFailureText.of(invalidConfiguration));
+            return;
         }
         if (client == null) {
-            markRemoteFailure(REMOTE_SETTING_API_KEY);
+            markRemoteFailure(missingRemoteSetting());
             return;
         }
         // From here on the client owns worker threads and an HTTP connection pool: any failure between
@@ -544,14 +539,19 @@ public final class LlmModule implements TianshuManagedModule {
         String statusKey = REMOTE_SETTING_API_KEY.equals(missingSetting)
                 ? STATUS_KEY_MISSING_API_KEY
                 : STATUS_KEY_REMOTE_INCOMPLETE;
-        env.warn("[LLM] Cloud LLM lane is not configured: missing " + missingSetting);
+        rejectRemoteConfiguration(statusKey, missingSetting.isEmpty() ? "REMOTE_LLM_CONFIGURATION_INCOMPLETE"
+                : "missing " + missingSetting);
+    }
+
+    private void rejectRemoteConfiguration(String statusKey, String diagnostic) {
+        env.warn("[LLM] Remote configuration rejected: " + diagnostic);
         // This failure happens before the retrieval lane was ever asked to load, so nothing will settle the
         // primary claim taken at world entry. Leaving it outstanding parks the speech lanes for the whole
         // session — the speech modules are deferred behind retrieval — which would make an unconfigured
         // cloud endpoint silence TTS and ASR. A retry that does reach the embedding engine re-claims in
         // startEmbeddingOnly(), so the permit is only given up while nothing is queued.
         engineProvider.abandonQueuedLoad();
-        reportStartFailure(statusKey, "Cloud LLM is not configured: missing " + missingSetting);
+        reportStartFailure(statusKey, diagnostic);
     }
 
     /**

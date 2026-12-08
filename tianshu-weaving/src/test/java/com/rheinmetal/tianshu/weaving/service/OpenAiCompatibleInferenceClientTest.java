@@ -161,6 +161,14 @@ class OpenAiCompatibleInferenceClientTest {
     }
 
     @Test
+    void officialMiniMaxToolHistoryIsIndependentOfTheEffortWire() {
+        var minimax = LlmBuiltinProviders.find("minimax");
+        assertTrue(client(stub(200), "test", minimax.baseUrl()).supportsThinkingHistory());
+        assertFalse(client(stub(200), "test", LlmBuiltinProviders.find("openai").baseUrl()).supportsThinkingHistory());
+        assertEquals("max", body(minimax.reasoning(), null).get("reasoning_effort").getAsString());
+    }
+
+    @Test
     void openAiTierIndexSelectsTheOfficialNameWithoutANonThinkingSlot() {
         JsonObject low = body(OPENAI_REASONING, 0);
         assertEquals("low", low.get("reasoning_effort").getAsString());

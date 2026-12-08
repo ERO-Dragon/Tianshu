@@ -54,19 +54,25 @@ final class BlackBoxDriver implements AutoCloseable {
     private final LlmModule module;
     private final ProtocolRuntime runtime;
     private final LlmModuleService moduleService;
+    private final ModuleServiceRegistry services;
     private final ModuleRuntimeState state;
     private final FakeGameEnvironment environment;
 
-    private BlackBoxDriver(LlmModule module, ProtocolRuntime runtime, LlmModuleService moduleService,
+    private BlackBoxDriver(LlmModule module, ProtocolRuntime runtime, ModuleServiceRegistry services,
                            ModuleRuntimeState state, FakeGameEnvironment environment) {
         this.module = module;
         this.runtime = runtime;
-        this.moduleService = moduleService;
+        this.services = services;
+        this.moduleService = services.require(LlmModuleService.class);
         this.state = state;
         this.environment = environment;
     }
 
     static BlackBoxDriver start(WeavingConfiguration config) throws InterruptedException {
+        return start(config, LlmRuntimeState.RUNNING);
+    }
+
+    static BlackBoxDriver start(WeavingConfiguration config, LlmRuntimeState expected) throws InterruptedException {
         FakeGameEnvironment environment = new FakeGameEnvironment();
         ProtocolRuntime runtime = new ProtocolRuntime(Runnable::run);
         ModuleServiceRegistry services = new ModuleServiceRegistry();
@@ -76,15 +82,23 @@ final class BlackBoxDriver implements AutoCloseable {
         module.prepare(new ModuleRuntimeContext(runtime, services, new TriggerRegistry(), state));
         module.start(null);
 
-        LlmModuleService moduleService = services.require(LlmModuleService.class);
-        await(() -> moduleService.snapshot().state() == LlmRuntimeState.RUNNING, 10_000L,
-                () -> "the cloud lane did not start: " + moduleService.snapshot().state()
-                        + " / " + moduleService.snapshot().failureMessage());
-        return new BlackBoxDriver(module, runtime, moduleService, state, environment);
+        var driver = new BlackBoxDriver(module, runtime, services, state, environment);
+        try {
+            await(() -> driver.moduleService.snapshot().state() == expected, 10_000L,
+                    () -> "Expected " + expected + ", observed " + driver.moduleService.snapshot());
+            return driver;
+        } catch (InterruptedException | RuntimeException | AssertionError failure) {
+            driver.close();
+            throw failure;
+        }
     }
 
     LlmModuleService moduleService() {
         return moduleService;
+    }
+
+    com.rheinmetal.tianshu.weaving.service.LLMService generationService() {
+        return services.require(com.rheinmetal.tianshu.weaving.service.LLMService.class);
     }
 
     /** Everything the module logged, for a failing integration assertion. */

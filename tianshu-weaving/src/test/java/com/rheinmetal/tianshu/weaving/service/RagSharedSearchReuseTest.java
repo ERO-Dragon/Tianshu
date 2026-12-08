@@ -45,8 +45,9 @@ class RagSharedSearchReuseTest {
                 return 4;
             }
         });
+        var executor = Executors.newSingleThreadExecutor();
         LlmRagStorageService storage = new LlmRagStorageService(
-                env, dir, "probe", false, Executors.newSingleThreadExecutor(), null, runtime);
+                env, dir, "probe", false, executor, null, runtime);
         try {
             storage.registerLibrary("uid.a", "labacc", "SHARED", List.of("probe"));
             storage.registerLibrary("uid.b", "labacc", "SHARED", List.of("probe"));
@@ -59,8 +60,15 @@ class RagSharedSearchReuseTest {
             System.out.println("[W-RAG-16] libraries=" + libraries + " query embeddings=" + calls.get());
             assertEquals(3, libraries, "all three shared libraries must be searched");
             assertEquals(1, calls.get(), "one shared search must embed the query once");
+            calls.set(0);
+            assertEquals(3, storage.searchSharedByTags(List.of("probe"), "红石", 5, 0.1F).size());
+            assertEquals(1, calls.get(), "tag selection also shares one embedding across the three libraries");
         } finally {
-            storage.shutdown();
+            try {
+                storage.shutdown();
+            } finally {
+                executor.shutdownNow();
+            }
         }
     }
 }

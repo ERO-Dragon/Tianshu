@@ -3,6 +3,8 @@ package com.rheinmetal.tianshu.weaving.catalog;
 import com.rheinmetal.tianshu.weaving.LlmModuleService;
 import com.rheinmetal.tianshu.weaving.settings.WeavingConfiguration;
 import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat;
+import static com.rheinmetal.tianshu.weaving.settings.LlmWireCompat.ApiStyle.CHAT_COMPLETIONS;
+import static com.rheinmetal.tianshu.weaving.settings.LlmWireCompat.ApiStyle.RESPONSES;
 import com.rheinmetal.tianshu.weaving.usage.LlmUsageLedger;
 import org.junit.jupiter.api.Test;
 
@@ -48,7 +50,7 @@ class LlmModelCatalogTest {
 
     @Test
     void readsTheDocumentedOpenAiList() {
-        Optional<List<String>> ids = LlmModelCatalogParser.parseModelIds(OPENAI_LIST_BODY);
+        Optional<List<String>> ids = LlmModelCatalogParser.parseModelIds(OPENAI_LIST_BODY, CHAT_COMPLETIONS);
 
         assertTrue(ids.isPresent());
         assertEquals(List.of("deepseek-flash", "deepseek-reasoner"), ids.get());
@@ -57,7 +59,7 @@ class LlmModelCatalogTest {
     @Test
     void readsABareArrayOfIdsAsWell() {
         Optional<List<String>> ids = LlmModelCatalogParser.parseModelIds(
-                "[{\"id\":\"local-model\"},{\"id\":\"other-model\"}]");
+                "[{\"id\":\"local-model\"},{\"id\":\"other-model\"}]", CHAT_COMPLETIONS);
 
         assertTrue(ids.isPresent());
         assertEquals(List.of("local-model", "other-model"), ids.get());
@@ -65,7 +67,7 @@ class LlmModelCatalogTest {
 
     @Test
     void anEmptyDataArrayIsAValidAnswerWithoutModels() {
-        Optional<List<String>> ids = LlmModelCatalogParser.parseModelIds("{\"object\":\"list\",\"data\":[]}");
+        Optional<List<String>> ids = LlmModelCatalogParser.parseModelIds("{\"object\":\"list\",\"data\":[]}", CHAT_COMPLETIONS);
 
         assertTrue(ids.isPresent());
         assertTrue(ids.get().isEmpty());
@@ -73,12 +75,26 @@ class LlmModelCatalogTest {
 
     @Test
     void aBodyThatIsNotAModelListIsUnreadable() {
-        assertTrue(LlmModelCatalogParser.parseModelIds("not json").isEmpty());
-        assertTrue(LlmModelCatalogParser.parseModelIds("").isEmpty());
-        assertTrue(LlmModelCatalogParser.parseModelIds(null).isEmpty());
-        assertTrue(LlmModelCatalogParser.parseModelIds("{\"error\":{\"message\":\"bad key\"}}").isEmpty());
-        assertTrue(LlmModelCatalogParser.parseModelIds("{\"data\":[{\"name\":\"no id\"}]}").isEmpty());
-        assertTrue(LlmModelCatalogParser.parseModelIds("{\"data\":[\"deepseek-flash\"]}").isEmpty());
+        assertTrue(LlmModelCatalogParser.parseModelIds("not json", CHAT_COMPLETIONS).isEmpty());
+        assertTrue(LlmModelCatalogParser.parseModelIds("", CHAT_COMPLETIONS).isEmpty());
+        assertTrue(LlmModelCatalogParser.parseModelIds(null, CHAT_COMPLETIONS).isEmpty());
+        assertTrue(LlmModelCatalogParser.parseModelIds("{\"error\":{\"message\":\"bad key\"}}", CHAT_COMPLETIONS).isEmpty());
+        assertTrue(LlmModelCatalogParser.parseModelIds("{\"data\":[{\"name\":\"no id\"}]}", CHAT_COMPLETIONS).isEmpty());
+        assertTrue(LlmModelCatalogParser.parseModelIds("{\"data\":[\"deepseek-flash\"]}", CHAT_COMPLETIONS).isEmpty());
+    }
+
+    @Test
+    void mixedCatalogsOnlyOfferModelsServingTheSelectedProtocol() {
+        String models = """
+                {"data":[
+                  {"id":"chat","api":{"chat-completions":{}},"recommended_api":"chat-completions"},
+                  {"id":"both","supported_endpoints":["/responses","/chat/completions"]},
+                  {"id":"responses","api":{"responses":{}},"recommended_api":"responses"},
+                  {"id":"claude","supported_endpoints":["/messages"]},
+                  {"id":"plain"}]}
+                """;
+        assertEquals(List.of("chat", "both", "plain"), LlmModelCatalogParser.parseModelIds(models, CHAT_COMPLETIONS).orElseThrow());
+        assertEquals(List.of("both", "responses", "plain"), LlmModelCatalogParser.parseModelIds(models, RESPONSES).orElseThrow());
     }
 
     @Test

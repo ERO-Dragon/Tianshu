@@ -183,7 +183,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
         this.reasoningProfile = reasoningProfile == null ? LlmReasoningProfile.NONE : reasoningProfile;
         this.thinkingHistory = this.wireCompat.apiStyle() == ApiStyle.CHAT_COMPLETIONS &&
                 (this.reasoningProfile.wire() == LlmReasoningWire.DEEPSEEK_THINKING || LlmBuiltinProviders.all().stream()
-                .anyMatch(provider -> provider.reasoning().wire() == LlmReasoningWire.DEEPSEEK_THINKING
+                .anyMatch(provider -> provider.thinkingHistory()
                         && normalizeEndpoint(base).equals(normalizeEndpoint(provider.baseUrl()))));
         this.protocol = switch (this.wireCompat.apiStyle()) {
             case CHAT_COMPLETIONS -> new ChatCompletionsGeneration(this.wireCompat, thinkingHistory);
@@ -486,7 +486,7 @@ public final class OpenAiCompatibleInferenceClient implements LlmInferenceClient
             normalized = normalized.substring(0, normalized.length() - 1);
         }
         if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
-            throw new IllegalArgumentException("REMOTE_LLM_BASE_URL_MUST_BE_HTTP: " + normalized);
+            throw new IllegalArgumentException("REMOTE_LLM_BASE_URL_MUST_BE_HTTP");
         }
         return normalized;
     }

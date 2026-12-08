@@ -34,12 +34,8 @@ final class GeminiGeneration implements GenerationProtocol {
             var parts = new JsonArray();
             if (message.role().equals("tool")) {
                 var call = previousCalls.get(message.toolCallId());
-                        var result = object("name", call.name());
-                if (!call.id().startsWith(LOCAL_ID)) result.addProperty("id", call.id());
-                result.add("response", object("output", message.content()));
-                var part = new JsonObject();
-                part.add("functionResponse", result);
-                parts.add(part);
+                if (call == null) throw new LlmRequestRejectedException("LLM_UNKNOWN_TOOL_CALL");
+                parts.add(functionResponse(call, message.content()));
             } else {
                 var calls = new HashMap<String, LLMToolCallPayload>();
                 for (var call : message.toolCalls()) {
@@ -106,9 +102,22 @@ final class GeminiGeneration implements GenerationProtocol {
         return root;
     }
 
-    private static JsonObject functionCall(LLMToolCallPayload call) {
+    private static JsonObject functionReference(LLMToolCallPayload call) {
         var function = object("name", call.name());
         if (!call.id().startsWith(LOCAL_ID)) function.addProperty("id", call.id());
+        return function;
+    }
+
+    private static JsonObject functionResponse(LLMToolCallPayload call, String output) {
+        var function = functionReference(call);
+        function.add("response", object("output", output));
+        var part = new JsonObject();
+        part.add("functionResponse", function);
+        return part;
+    }
+
+    private static JsonObject functionCall(LLMToolCallPayload call) {
+        var function = functionReference(call);
         function.add("args", requestObject(call.argumentsJson(), "LLM_INVALID_TOOL_ARGUMENTS"));
         var part = new JsonObject();
         part.add("functionCall", function);

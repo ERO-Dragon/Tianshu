@@ -6,8 +6,12 @@ import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload.MessageIt
 import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.file.Path;
 import java.util.List;
+import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NativeGenerationBlackBoxTest {
@@ -80,6 +84,73 @@ class NativeGenerationBlackBoxTest {
                 var result = driver.prompt(simpleRequest(stream)).result();
                 assertEquals("LLM_INFERENCE_FAILED", result.errorCode());
                 assertTrue(result.errorMessage().contains("REMOTE_LLM_INVALID_RESPONSE " + (stream ? "response" : "output")));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void geminiRejectsAnUnmatchedToolResultBeforeSending(boolean stream) throws Exception {
+        try (var endpoint = FakeOpenAiEndpoint.start((body, exchange) -> FakeOpenAiEndpoint.json(exchange, 200, GEMINI));
+             var driver = BlackBoxDriver.start(new BlackBoxConfig(root, endpoint.baseUrl())
+                     .wireCompat(new LlmWireCompat(true, LlmWireCompat.MaxTokensField.MAX_TOKENS, LlmWireCompat.ApiStyle.GEMINI)))) {
+            var history = List.of(MessageItemPayload.user("ask"),
+                    MessageItemPayload.assistantToolCalls("", List.of(new LLMToolCallPayload("known", "lookup", "{}"))),
+                    MessageItemPayload.toolResult("unknown", "42"));
+            var request = new LLMPromptRequestPayload("bad-tool", history, List.of(), null, stream, false, 0, null, null);
+            var response = driver.prompt(request);
+            assertEquals("LLM_UNKNOWN_TOOL_CALL", response.result().errorCode());
+            if (stream) assertEquals("FAILED", response.orderedChunks().getLast().finishType());
+            assertTrue(endpoint.requests().isEmpty());
+
+            var valid = List.of(history.getFirst(), history.get(1), MessageItemPayload.toolResult("known", "42"));
+            var retry = new LLMPromptRequestPayload("valid-tool", valid, List.of(), null, stream, false, 0, null, null);
+            assertTrue(driver.prompt(retry).result().isCompleted());
+            var turns = endpoint.onlyRequest().getAsJsonArray("contents");
+            var function = turns.get(2).getAsJsonObject().getAsJsonArray("parts")
+                    .get(0).getAsJsonObject().getAsJsonObject("functionResponse");
+            assertEquals("lookup", function.get("name").getAsString());
+            assertEquals("known", function.get("id").getAsString());
+            assertEquals("42", function.getAsJsonObject("response").get("output").getAsString());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"abcd!,1234!,true", "wrong,1234!,false", "abcd!,wrong,false"})
+    void responsesReconcileInterleavedTextAndThinkingWithTheTerminalOutput(
+            String finalText, String finalThinking, boolean consistent) throws Exception {
+        String terminal = """
+                {"type":"response.completed","response":{"status":"completed","output":[
+                {"type":"reasoning","summary":[{"type":"summary_text","text":"%s"}]},
+                {"type":"message","content":[{"type":"output_text","text":"%s"}]}]}}
+                """.formatted(finalThinking, finalText).replace("\n", "");
+        try (var endpoint = FakeOpenAiEndpoint.start((body, exchange) -> FakeOpenAiEndpoint.sse(exchange,
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ab\"}",
+                "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"12\"}",
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"cd\"}",
+                "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"34\"}",
+                "data: " + terminal));
+             var driver = BlackBoxDriver.start(new BlackBoxConfig(root, endpoint.baseUrl())
+                     .wireCompat(new LlmWireCompat(true, LlmWireCompat.MaxTokensField.MAX_TOKENS, LlmWireCompat.ApiStyle.RESPONSES)))) {
+            var request = new LLMPromptRequestPayload("deltas", List.of(MessageItemPayload.user("ask")),
+                    List.of(), null, true, true, 0, null, null);
+            var response = driver.prompt(request);
+            var chunks = response.orderedChunks();
+            var end = chunks.getLast();
+            assertEquals(1, chunks.stream().filter(LLMPromptStreamChunkPayload::finished).count());
+            assertTrue(end.finished());
+            assertEquals("", end.text());
+            assertEquals("", end.thinkingContent());
+            assertEquals(response.result().status(), end.finishType());
+            if (consistent) {
+                assertTrue(response.result().isCompleted(), response.result()::errorMessage);
+                assertEquals(finalText, response.result().text());
+                assertEquals(finalThinking, response.result().thinkingContent());
+                assertEquals(finalText, chunks.stream().map(LLMPromptStreamChunkPayload::text).collect(joining()));
+                assertEquals(finalThinking, chunks.stream().map(LLMPromptStreamChunkPayload::thinkingContent).collect(joining()));
+            } else {
+                assertEquals("LLM_INFERENCE_FAILED", response.result().errorCode());
+                assertTrue(response.result().errorMessage().contains("REMOTE_LLM_INCONSISTENT_RESPONSE"));
             }
         }
     }
@@ -160,8 +231,11 @@ class NativeGenerationBlackBoxTest {
                         assertTrue(replay.get(0).getAsJsonObject().get("thought").getAsBoolean());
                         assertEquals("signed-text", replay.get(0).getAsJsonObject().get("thoughtSignature").getAsString());
                         assertEquals("opaque", replay.get(1).getAsJsonObject().get("thoughtSignature").getAsString());
-                        assertEquals("lookup", turns.get(2).getAsJsonObject().getAsJsonArray("parts")
-                                .get(0).getAsJsonObject().getAsJsonObject("functionResponse").get("name").getAsString());
+                        var functionResponse = turns.get(2).getAsJsonObject().getAsJsonArray("parts")
+                                .get(0).getAsJsonObject().getAsJsonObject("functionResponse");
+                        assertEquals("lookup", functionResponse.get("name").getAsString());
+                        assertFalse(replay.get(1).getAsJsonObject().getAsJsonObject("functionCall").has("id"));
+                        assertFalse(functionResponse.has("id"));
                         assertTrue(sent.getAsJsonObject("generationConfig").has("responseJsonSchema"));
                     } else {
                         var items = sent.getAsJsonArray("input");

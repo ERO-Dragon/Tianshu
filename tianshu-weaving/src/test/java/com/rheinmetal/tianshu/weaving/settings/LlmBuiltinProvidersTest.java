@@ -58,13 +58,21 @@ class LlmBuiltinProvidersTest {
 
     @Test
     void theMajorOfficialProvidersArePresent() {
-        for (String id : List.of("deepseek", "openai", "xai", "google", "qwen", "moonshot", "zai")) {
+        for (String id : List.of("deepseek", "openai", "xai", "google", "qwen", "moonshot", "zai",
+                "minimax", "opencode", "commandcode")) {
             assertNotNull(LlmBuiltinProviders.find(id), "missing shipped provider: " + id);
         }
     }
 
     @Test
-    void openAiAndGoogleCarryAReasoningLadderAndTheOthersDoNotGuessOne() {
+    void presetsDeclareOnlyDocumentedReasoningLevels() {
+        var miniMax = LlmBuiltinProviders.find("minimax").reasoning();
+        assertEquals(LlmReasoningWire.OPENAI_EFFORT, miniMax.wire());
+        assertFalse(miniMax.includesNoThinking());
+        assertEquals(List.of("low", "medium", "high", "xhigh", "max"), miniMax.levels());
+        assertEquals("max", miniMax.levelName(miniMax.defaultTier()));
+        assertEquals(LlmReasoningProfile.NONE, LlmBuiltinProviders.find("opencode").reasoning());
+        assertEquals(LlmReasoningProfile.NONE, LlmBuiltinProviders.find("commandcode").reasoning());
         assertEquals(LlmReasoningWire.OPENAI_EFFORT, LlmBuiltinProviders.find("openai").reasoning().wire());
         assertEquals(LlmReasoningWire.OPENAI_EFFORT, LlmBuiltinProviders.find("google").reasoning().wire());
         assertEquals(LlmReasoningProfile.NONE, LlmBuiltinProviders.find("xai").reasoning());

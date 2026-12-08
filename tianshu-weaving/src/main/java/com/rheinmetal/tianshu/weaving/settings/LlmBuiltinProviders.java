@@ -186,7 +186,7 @@ public final class LlmBuiltinProviders {
         LlmReasoningProfile reasoning = parseReasoning(object, id, source);
         LlmWireCompat wireCompat = parseWireCompat(object, id, source);
         return new Provider(id, labelKey, baseUrl, defaultModelId, defaultModel.contextWindowTokens(),
-                reasoning, wireCompat, models);
+                reasoning, wireCompat, models, optionalBoolean(object, "thinkingHistory", false, source));
     }
 
     private static List<WeavingModelSpec> parseModels(JsonObject provider, String providerId, String source) {
@@ -366,6 +366,7 @@ public final class LlmBuiltinProviders {
      * @param reasoning          the reasoning ladder this endpoint offers
      * @param wireCompat         the optional request fields this endpoint accepts
      * @param catalog            the models the form starts with; non-empty and always contains the default
+     * @param thinkingHistory    whether the chat endpoint accepts reasoning_content in assistant tool history
      */
     public record Provider(
             String id,
@@ -375,8 +376,15 @@ public final class LlmBuiltinProviders {
             int contextWindowTokens,
             LlmReasoningProfile reasoning,
             LlmWireCompat wireCompat,
-            List<WeavingModelSpec> catalog
+            List<WeavingModelSpec> catalog,
+            boolean thinkingHistory
     ) {
+        public Provider(String id, String labelKey, String baseUrl, String defaultModelId, int contextWindowTokens,
+                        LlmReasoningProfile reasoning, LlmWireCompat wireCompat, List<WeavingModelSpec> catalog) {
+            this(id, labelKey, baseUrl, defaultModelId, contextWindowTokens, reasoning, wireCompat, catalog,
+                    reasoning != null && reasoning.wire() == LlmReasoningWire.DEEPSEEK_THINKING);
+        }
+
         public Provider {
             id = requireText(id, WeavingConfiguration.DEFAULT_LLM_PROVIDER_ID);
             labelKey = requireText(labelKey, "");

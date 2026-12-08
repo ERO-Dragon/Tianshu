@@ -100,14 +100,14 @@ public final class OpenAiCompatibleModelCatalogClient implements LlmModelCatalog
         }
         httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
                 .handle((response, error) -> error == null
-                        ? interpret(response, source, endpoint)
+                        ? interpret(response, source, endpoint, compat.apiStyle())
                         : networkFailure(error, source, endpoint))
                 .thenAccept(target::accept);
     }
 
     /** Maps one HTTP answer onto a catalog result; the body is only read on success. */
     private LlmModelCatalogResult interpret(HttpResponse<String> response, LlmModelCatalogKeySource source,
-                                            String endpoint) {
+                                            String endpoint, LlmWireCompat.ApiStyle style) {
         int status = response.statusCode();
         if (status == HTTP_UNAUTHORIZED || status == HTTP_FORBIDDEN) {
             return reportFailure(LlmModelCatalogState.UNAUTHORIZED, Integer.toString(status), source, endpoint);
@@ -115,7 +115,7 @@ public final class OpenAiCompatibleModelCatalogClient implements LlmModelCatalog
         if (status != HTTP_OK) {
             return reportFailure(LlmModelCatalogState.HTTP_ERROR, Integer.toString(status), source, endpoint);
         }
-        Optional<List<String>> modelIds = LlmModelCatalogParser.parseModelIds(response.body());
+        Optional<List<String>> modelIds = LlmModelCatalogParser.parseModelIds(response.body(), style);
         if (modelIds.isEmpty()) {
             return reportFailure(LlmModelCatalogState.MALFORMED_RESPONSE, "", source, endpoint);
         }

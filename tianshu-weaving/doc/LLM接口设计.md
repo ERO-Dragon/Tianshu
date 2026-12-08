@@ -87,7 +87,7 @@
 | 字段 | 说明 |
 |---|---|
 | `role` | 见上表；`tool` 是工具结果消息 |
-| `thinkingContent` | 助手消息的可选思考文本。已适配的 DeepSeek 接口在本轮提供工具或该助手消息含工具调用时，将其编码为 `reasoning_content` |
+| `thinkingContent` | 助手消息的可选思考文本。DeepSeek、MiniMax 官方预设在本轮提供工具或该助手消息含工具调用时，将其编码为 `reasoning_content` |
 | `content` | 可见文本；工具调用轮次里通常为空 |
 | `toolCallId` | `tool` 消息所回答的调用 id（`tool_call_id`） |
 | `toolCalls` | `assistant` 消息回放的调用列表（provider 要求在结果之前先看到它） |
@@ -283,7 +283,8 @@ record LLMRuntimeSnapshotPayload(
 - 向映迹报告 `llm.model.load`（加载）、`llm.runtime.reconnecting` / `llm.runtime.error`（氛围状态）；映迹缺席时完全旁路。请求本身不产生映迹活动，那属于调用方的一轮对话。
 - 取消或线程中断会中止底层 HTTP 交换，而不是让读者线程继续读到超时；中断标志会被恢复，交给上层决定。
 - 每个请求还会在 scheduled lane 上挂一个截止任务：供应商接上流后若不再发字节，截止到点会关闭响应体并按 `REMOTE_LLM_STREAM_TIMEOUT` 报失败，不会让读者线程一直阻塞在 `readLine()` 上。
-- **内置提供商预设**：DeepSeek、OpenAI、xAI（Grok）、Google Gemini、通义千问（DashScope 兼容模式）、Moonshot Kimi、智谱 GLM。每个预设固定一个默认模型和一小份常用模型清单，端点、窗口、默认模型、推理梯子、请求兼容开关都是数据；玩家可在表单里切换模型，或用“选择模型…”从端点实时拉取。
+- **内置提供商预设**包括 DeepSeek、OpenAI、xAI（Grok）、Google Gemini、通义千问、Moonshot Kimi、智谱 GLM 和 MiniMax。MiniMax 使用中国区 OpenAI 兼容端点，预置 M4 和 M3.1-Flash。两款模型都支持 low、medium、high、xhigh、max 五档，默认 max，强制启用思考。[MiniMax 接口文档](https://platform.minimaxi.com/docs/api-reference/text-openai-api)
+- **聚合平台预设**包括 OpenCode Console 和 Command Code。两项均使用平台 API Key 和 Chat Completions，可通过“选择模型…”拉取目录。目录包含协议元数据时，仅列出当前协议可调用的模型。两项预设均跟随模型的默认推理设置。[OpenCode 模型与端点](https://opencode.ai/docs/zen/) · [Command Code Provider API](https://commandcode.ai/docs/provider)
   - 预设在 `com/rheinmetal/tianshu/weaving/settings/llm_providers.json`，不是 Java 常量：上游改名只改数据，后续刷新预设也可以只替换资源。
   - 预设的模型清单/窗口取自 DeepSeek Harness 的 provider catalog（2026-11 快照），非官方承诺；上游改 ID 时用自定义模式覆盖即可。
   - 只有 OpenAI 与 Gemini 预设携带 `OPENAI_EFFORT` 推理梯子；xAI / Qwen / Kimi / GLM 不猜 `reasoning_effort`，梯子为“无控制”，玩家可在自定义模式自行声明。

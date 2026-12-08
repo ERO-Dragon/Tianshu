@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.rheinmetal.tianshu.weaving.settings.LlmWireCompat.ApiStyle;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -15,9 +16,8 @@ import java.util.Optional;
  *
  * <p>The documented shape is {@code {"object":"list","data":[{"id":"deepseek-chat",...}, ...]}}; see
  * https://platform.openai.com/docs/api-reference/models/list and the mirror DeepSeek publishes at
- * https://api-docs.deepseek.com/api/list-models (both read 2026-11). Only the {@code id} of each entry
- * is used: display name, window and image capability are configuration, not something a provider's
- * list answer states.
+ * https://api-docs.deepseek.com/api/list-models. Mixed catalogs can also declare the endpoints
+ * each model serves.
  *
  * <p>A bare array of {@code {"id": ...}} entries is accepted as well. Providers do drift from the
  * document, and a body that clearly is a model list should not be reported as unreadable just because
@@ -36,7 +36,7 @@ final class LlmModelCatalogParser {
      * @return the ids in provider order, possibly empty when the provider lists no model,
      *         {@link Optional#empty()} when the body is not a model list at all
      */
-    static Optional<List<String>> parseModelIds(String body) {
+    static Optional<List<String>> parseModelIds(String body, ApiStyle style) {
         if (body == null || body.isBlank()) {
             return Optional.empty();
         }
@@ -50,7 +50,7 @@ final class LlmModelCatalogParser {
             return Optional.empty();
         }
         if (root.isJsonArray()) {
-            return collect(root.getAsJsonArray());
+            return collect(root.getAsJsonArray(), style);
         }
         if (!root.isJsonObject()) {
             return Optional.empty();
@@ -60,11 +60,11 @@ final class LlmModelCatalogParser {
         if (data == null || !data.isJsonArray()) {
             return Optional.empty();
         }
-        return collect(data.getAsJsonArray());
+        return collect(data.getAsJsonArray(), style);
     }
 
     /** {@link Optional#empty()} when an element is not an object with a usable id. */
-    private static Optional<List<String>> collect(JsonArray entries) {
+    private static Optional<List<String>> collect(JsonArray entries, ApiStyle style) {
         List<String> ids = new ArrayList<>(entries.size());
         for (JsonElement entry : entries) {
             if (entry == null || !entry.isJsonObject()) {
@@ -78,8 +78,30 @@ final class LlmModelCatalogParser {
             if (modelId == null || modelId.isBlank()) {
                 return Optional.empty();
             }
-            ids.add(modelId.trim());
+            if (supports(entry.getAsJsonObject(), style)) {
+                ids.add(modelId.trim());
+            }
         }
         return Optional.of(List.copyOf(ids));
+    }
+
+    /** Command Code lists endpoint paths. OpenCode keys endpoint descriptions by protocol. */
+    private static boolean supports(JsonObject model, ApiStyle style) {
+        boolean responses = style == ApiStyle.RESPONSES;
+        JsonElement endpoints = model.get("supported_endpoints");
+        if (endpoints != null && endpoints.isJsonArray()) {
+            String path = responses ? "/responses" : "/chat/completions";
+            for (JsonElement endpoint : endpoints.getAsJsonArray()) {
+                if (endpoint.isJsonPrimitive() && path.equals(endpoint.getAsString())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        JsonElement api = model.get("api");
+        if (api != null && api.isJsonObject() && model.has("recommended_api")) {
+            return api.getAsJsonObject().has(responses ? "responses" : "chat-completions");
+        }
+        return true;
     }
 }

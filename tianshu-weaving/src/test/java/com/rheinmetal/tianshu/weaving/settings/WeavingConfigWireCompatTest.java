@@ -53,6 +53,28 @@ class WeavingConfigWireCompatTest {
     }
 
     @Test
+    void savedWireFormatsSelectOnlyTheExpectedAuthenticationHeader() throws Exception {
+        String key = "fixture";
+        var forms = java.util.Map.of(
+                "1;MAX_TOKENS", "Authorization",
+                "1;MAX_TOKENS;GEMINI", "x-goog-api-key",
+                "1;MAX_TOKENS;RESPONSES;X-Fixture-Key", "X-Fixture-Key",
+                "1;MAX_TOKENS;GEMINI;Bad Header", "Authorization");
+        for (var entry : forms.entrySet()) {
+            java.nio.file.Files.writeString(tempDir.resolve("config.properties"), "wireCompat=default=" + entry.getKey() + "\n");
+            var effective = config().getLlmWireCompat();
+            var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1/"));
+            effective.authenticate(request, key);
+            var expected = entry.getValue();
+            assertEquals(java.util.Map.of(expected, List.of(expected.equals("Authorization") ? "Bearer " + key : key)),
+                    request.build().headers().map());
+        }
+        var invalid = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () ->
+                new LlmWireCompat(true, LlmWireCompat.MaxTokensField.MAX_TOKENS, LlmWireCompat.ApiStyle.GEMINI, "Bad Header"));
+        assertEquals("LLM_INVALID_AUTH_HEADER", invalid.getMessage());
+    }
+
+    @Test
     void theActiveEntryInheritsTheShippedProviderDefault() {
         WeavingConfig config = config();
         config.setLlmModels(List.of(new WeavingModelEntry(
