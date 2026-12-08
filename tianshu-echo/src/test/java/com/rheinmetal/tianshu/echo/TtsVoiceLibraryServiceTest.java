@@ -45,7 +45,7 @@ final class TtsVoiceLibraryServiceTest {
         Path voiceDirectory = config.getVoiceLibraryPath();
         Files.createDirectories(voiceDirectory);
         Files.writeString(voiceDirectory.resolve("existing.wav"), "audio");
-        Path existingPreset = voiceDirectory.resolve("Edge-zh-CN-XiaoxiaoNeural.wav");
+        Path existingPreset = voiceDirectory.resolve("voice-zh-03.wav");
         Files.writeString(existingPreset, "player recording");
         Path importSource = tempDir.resolve("new.wav");
         Files.writeString(importSource, "new audio");
@@ -73,7 +73,7 @@ final class TtsVoiceLibraryServiceTest {
                 assertEquals(packaged.size() + 1, initial.size());
             }
             for (String name : initial) {
-                if (!name.startsWith("Edge-") || name.equals(existingPreset.getFileName().toString())) continue;
+                if (!name.startsWith("voice-") || name.equals(existingPreset.getFileName().toString())) continue;
                 try (var audio = javax.sound.sampled.AudioSystem.getAudioInputStream(voiceDirectory.resolve(name).toFile())) {
                     assertEquals(24_000f, audio.getFormat().getSampleRate());
                     assertEquals(16, audio.getFormat().getSampleSizeInBits());

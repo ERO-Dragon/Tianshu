@@ -56,7 +56,7 @@
     "id": "RheinMetal/PocketTTS-ZH-6L-ONNX",
     "engine": "pocket",
     "decoderContextFrames": 250,
-    "bundledVoiceSample": "Edge-zh-CN-XiaoxiaoNeural.wav",
+    "bundledVoiceSample": "voice-zh-03.wav",
     "lang": ["zh"],
     "modelFiles": [
       "conditioner.onnx",
