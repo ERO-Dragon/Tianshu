@@ -104,6 +104,36 @@ public final class WeavingAcceptanceCases {
         cases.add(c("W-REQ-11", WeavingAcceptanceCases::cancelStreaming));
         cases.add(c("W-REQ-12", WeavingAcceptanceCases::requestTimeout));
         cases.add(c("W-REQ-13", WeavingAcceptanceCases::concurrentCorrelation));
+        cases.add(c("W-MATRIX-08", WeavingAcceptanceCases::protocolMatrix));
+        cases.add(c("W-GEN-05", WeavingAcceptanceCases::geminiToolReplay));
+        cases.add(fixtureCase("W-GEN-03", p -> "responses".equals(System.getProperty("tianshu.lab.acceptance.phase"))
+                ? pass("W-GEN-03", WeavingSessionAcceptance.replayResponses(p)) : skip("W-GEN-03", "Requires Responses")));
+        cases.add(fixtureCase("W-SVC-09", p -> pass("W-SVC-09", WeavingSessionAcceptance.service(p))));
+        cases.add(fixtureCase("W-CON-05", p -> pass("W-CON-05", WeavingSessionAcceptance.measurements(p))));
+        cases.add(fixtureCase("W-CON-04", p -> pass("W-CON-04", WeavingSessionAcceptance.byteLimits(p))));
+        cases.add(fixtureCase("W-CON-06", p -> "recovery".equals(System.getenv("TIANSHU_LAB_SESSION_PHASE"))
+                ? pass("W-CON-06", WeavingSessionAcceptance.recovery(p))
+                : skip("W-CON-06", "Requires capacity=1 and idle=1 minute")));
+        cases.add(fixtureCase("W-CNT-06", p -> {
+            String phase = System.getenv("TIANSHU_LAB_MEDIA_PHASE");
+            if (!List.of("write", "check").contains(phase == null ? "" : phase)) return skip("W-CNT-06", "Requires media write/check launches");
+            return pass("W-CNT-06", WeavingSessionAcceptance.mediaRestart(p, phase.equals("check")));
+        }));
+        for (String id : WeavingContentAcceptance.CASES.keySet()) {
+            cases.add(fixtureCase(id, p -> pass(id, WeavingContentAcceptance.verify(id, p, System.getProperty("tianshu.lab.acceptance.phase")))));
+        }
+        for (String id : WeavingProtocolAcceptance.CASES.keySet()) {
+            if (id.equals("W-ERR-02") && "invalid-model".equals(System.getProperty("tianshu.lab.acceptance.phase"))) {
+                cases.add(c(id, p -> {
+                    if (!p.awaitModuleState(LlmRuntimeState.FAILED, CALL_TIMEOUT)) return fail(id, "Expected startup failure");
+                    var state = p.status(CALL_TIMEOUT);
+                    return !state.ready() && "tianshu.runtime.module.llm.remote_incomplete".equals(state.failureMessage())
+                            ? pass(id, "Invalid Gemini model: not ready; remote configuration failure")
+                            : fail(id, "Unexpected startup status " + state.failureMessage());
+                }));
+            } else cases.add(fixtureCase(id, p -> pass(id, WeavingProtocolAcceptance.verify(id, p))));
+        }
+        cases.add(c("W-USG-01", WeavingAcceptanceCases::usagePrimitive));
         cases.add(c("W-RAG-01", WeavingAcceptanceCases::registerLibrary));
         cases.add(c("W-RAG-02", WeavingAcceptanceCases::upsertEntry));
         cases.add(c("W-RAG-03", WeavingAcceptanceCases::patchEntry));
@@ -163,6 +193,13 @@ public final class WeavingAcceptanceCases {
                 return fail(id, "module.llm is bound but its public capability set is incomplete or ambiguous");
             }
             return body.run(boundProbe);
+        });
+    }
+
+    private static AcceptanceCase fixtureCase(String id, Body body) {
+        return c(id, p -> {
+            if (!usesProtocolFixture()) return skip(id, "Requires the protocol acceptance fixture");
+            return awaitCloud(p, CALL_TIMEOUT) ? body.run(p) : skip(id, NOT_READY);
         });
     }
 
@@ -403,6 +440,17 @@ public final class WeavingAcceptanceCases {
         titles.put("W-REQ-11", "cancelling a streaming request ends frame and result as CANCELLED");
         titles.put("W-REQ-12", "an unanswered provider becomes a timeout failure");
         titles.put("W-REQ-13", "concurrent requests keep their own text, usage and terminal state");
+        titles.put("W-MATRIX-08", "the active protocol carries base/advanced, blocking/streaming and capture on/off");
+        titles.put("W-GEN-05", "Gemini replays parallel tool results with provider and local ids");
+        titles.put("W-GEN-03", "Responses replays parallel calls, outputs and encrypted reasoning");
+        titles.put("W-SVC-09", "the Java service surface retains sessions, callbacks and measurements");
+        titles.put("W-CON-05", "context usage distinguishes measured, zero and unknown input");
+        titles.put("W-CON-04", "byte limits admit exact records and roll back oversized turns");
+        titles.put("W-CON-06", "isolated sessions recover from contention, expiration and storage errors");
+        titles.put("W-CNT-06", "media survives process restart and session continuation");
+        titles.putAll(WeavingContentAcceptance.CASES);
+        titles.putAll(WeavingProtocolAcceptance.CASES);
+        titles.put("W-USG-01", "the USAGE primitive reports the source counter and moves with a request");
         titles.put("W-RAG-01", "a library registers, updates and is discoverable by uid, modid and tags");
         titles.put("W-RAG-02", "an entry upserts with and without a vector, following embedding availability");
         titles.put("W-RAG-03", "PATCH updates only the named fields and keeps the others");
@@ -780,6 +828,202 @@ public final class WeavingAcceptanceCases {
     }
 
     // ---------------------------------------------------------------- W-REQ
+
+    /**
+     * The active protocol must carry every entry/stream/capture combination with the same contract.
+     *
+     * <p>Protocol choice is endpoint configuration, not a request field: one run exercises eight
+     * combinations against whichever protocol the launch was configured with. Responses and Gemini
+     * are re-run with their own configuration, so the row is protocol-agnostic on purpose.</p>
+     */
+    private static AcceptanceOutcome protocolMatrix(LabWeavingProbe p) throws Exception {
+        String id = "W-MATRIX-08";
+        if (!awaitCloud(p, 30_000L)) {
+            return skip(id, NOT_READY);
+        }
+        List<String> problems = new ArrayList<>();
+        List<String> checked = new ArrayList<>();
+        boolean controlled = usesProtocolFixture();
+        for (boolean managed : new boolean[]{true, false}) {
+            for (boolean stream : new boolean[]{false, true}) {
+                for (boolean capture : new boolean[]{false, true}) {
+                    String label = (managed ? "base" : "advanced") + "/" + (stream ? "stream" : "block")
+                            + "/capture=" + capture;
+                    String sessionId = null;
+                    LabWeavingProbe.Call call;
+                    var payload = prompt(newUid("lab.matrix"), "请用一句话回答：验收矩阵。", stream, 256, capture, null, null);
+                    if (managed) {
+                        var created = p.session(new LLMSessionPayload(LLMSessionPayload.Action.CREATE, null, null),
+                                CALL_TIMEOUT);
+                        sessionId = created.sessionId();
+                        if (sessionId == null || sessionId.isBlank()) {
+                            problems.add(label + " -> CREATE returned no session");
+                            continue;
+                        }
+                    }
+                    try {
+                        call = managed ? p.sessionPrompt(payload.inSession(sessionId), PROMPT_TIMEOUT)
+                                : p.advancedPrompt(payload, PROMPT_TIMEOUT);
+                        var result = call.first(LLMPromptResultPayload.class);
+                        if (result == null || !result.isCompleted() || result.text().isBlank()) {
+                            problems.add(label + " -> " + (result == null ? "no result"
+                                    : result.status() + " " + result.errorCode()));
+                            continue;
+                        }
+                        if (!call.allAnswerTheRequest() || !call.allFromWeaving()
+                                || !payload.requestId().equals(result.requestId()) || call.payloads(LLMPromptResultPayload.class).size() != 1) {
+                            problems.add(label + " -> response correlation mismatch");
+                            continue;
+                        }
+                        if (controlled && (!"matrix-text".equals(result.text()) || !(capture ? "matrix-thought" : "").equals(result.thinkingContent())
+                                || result.usage().promptTokens() != 10 || result.usage().outputTokens() != 3)) {
+                            problems.add(label + " -> fixture text, thought or token count mismatch");
+                            continue;
+                        }
+                        if (!capture && !result.thinkingContent().isEmpty()) {
+                            problems.add(label + " -> thinking present while capture is off");
+                            continue;
+                        }
+                        if (stream) {
+                            var end = call.terminalChunk();
+                            long finished = call.orderedChunks().stream()
+                                    .filter(LLMPromptStreamChunkPayload::finished).count();
+                            var chunks = call.orderedChunks();
+                            var text = new StringBuilder();
+                            var thought = new StringBuilder();
+                            for (var chunk : chunks) {
+                                text.append(chunk.text());
+                                thought.append(chunk.thinkingContent());
+                            }
+                            if (end == null || finished != 1 || !end.equals(chunks.getLast()) || !end.text().isEmpty()
+                                    || !end.thinkingContent().isEmpty()
+                                    || !result.status().equals(end.finishType())
+                                    || !end.usage().equals(result.usage()) || !result.text().contentEquals(text)
+                                    || !result.thinkingContent().contentEquals(thought)
+                                    || chunks.stream().anyMatch(chunk -> !payload.requestId().equals(chunk.requestId()))) {
+                                problems.add(label + " -> stream frame mismatch");
+                                continue;
+                            }
+                        } else if (!call.orderedChunks().isEmpty()) {
+                            problems.add(label + " -> blocking request produced a terminal frame");
+                            continue;
+                        }
+                        checked.add(label + " " + payload.requestId());
+                    } finally {
+                        if (sessionId != null) {
+                            session(p, LLMSessionPayload.Action.DELETE, sessionId);
+                        }
+                    }
+                }
+            }
+        }
+        if (!problems.isEmpty()) {
+            return fail(id, problems.size() + " combo(s) failed: " + String.join("; ", problems));
+        }
+        return pass(id, String.join(", ", checked));
+    }
+
+    private static AcceptanceOutcome geminiToolReplay(LabWeavingProbe p) throws Exception {
+        String id = "W-GEN-05";
+        if (!"gemini".equals(System.getProperty("tianshu.lab.acceptance.phase"))) {
+            return skip(id, "Select phase=gemini with the parallel-tool acceptance fixture");
+        }
+        if (!awaitCloud(p, CALL_TIMEOUT)) return skip(id, NOT_READY);
+        var user = LLMPromptRequestPayload.MessageItemPayload.user(id);
+        var tools = List.of(LLMToolSpecPayload.noArguments("first", ""), LLMToolSpecPayload.noArguments("second", ""));
+        for (boolean stream : List.of(false, true)) {
+            var opening = new LLMPromptRequestPayload(newUid(id), List.of(user), tools, "required",
+                    stream, true, 256, null, null);
+            var first = promptResult(p, opening);
+            if (first == null || !first.isCompleted() || first.toolCalls().size() != 2) return fail(id, "Expected two calls");
+            var a = first.toolCalls().get(0);
+            var b = first.toolCalls().get(1);
+            if (!a.name().equals("first") || !b.name().equals("second") || a.id().isBlank()
+                    || b.id().isBlank() || a.id().equals(b.id())) return fail(id, "Invalid call identities");
+            var assistant = first.assistantMessage();
+            var unknown = LLMPromptRequestPayload.MessageItemPayload.toolResult("unknown", "unmatched");
+            var invalid = new LLMPromptRequestPayload(newUid(id), List.of(user, assistant, unknown), tools,
+                    null, stream, true, 256, null, null);
+            var refused = p.advancedPrompt(invalid, PROMPT_TIMEOUT);
+            var error = refused.first(LLMPromptResultPayload.class);
+            if (error == null || !"LLM_UNKNOWN_TOOL_CALL".equals(error.errorCode())
+                    || (stream && (refused.terminalChunk() == null || !"FAILED".equals(refused.terminalChunk().finishType())))) {
+                return fail(id, "Expected a local unknown-call rejection");
+            }
+            var history = List.of(user, assistant, LLMPromptRequestPayload.MessageItemPayload.toolResult(b.id(), "B"),
+                    LLMPromptRequestPayload.MessageItemPayload.toolResult(a.id(), "A"));
+            var next = new LLMPromptRequestPayload(newUid(id), history, tools, "none", stream, false, 256, null, null);
+            var done = promptResult(p, next);
+            if (done == null || !done.isCompleted() || !"tool-replay-ok".equals(done.text())) {
+                return fail(id, "Gateway did not confirm both function responses");
+            }
+        }
+        return pass(id, "Blocking and streaming each rejected an unmatched id and replayed both valid results in reverse order");
+    }
+
+    private static AcceptanceOutcome usagePrimitive(LabWeavingProbe p) throws Exception {
+        String id = "W-USG-01";
+        if (!awaitCloud(p, 30_000L)) {
+            return skip(id, NOT_READY);
+        }
+        if (usesProtocolFixture()) return measuredCacheUsage(p, id);
+        var before = primitive(p, LLMPrimitiveQueryPayload.usage(newUid("lab.usage.before")));
+        if (before == null || before.usage() == null) {
+            return fail(id, "no usage counter before the request");
+        }
+        var result = promptResult(p, simplePrompt(newUid("lab.usage.request"), false));
+        if (result == null || !result.isCompleted()) {
+            return fail(id, "generation failed: " + (result == null ? "timeout" : result.errorCode()));
+        }
+        var after = primitive(p, LLMPrimitiveQueryPayload.usage(newUid("lab.usage.after")));
+        if (after == null || after.usage() == null) {
+            return fail(id, "no usage counter after the request");
+        }
+        long requests = after.usage().requests() - before.usage().requests();
+        long input = after.usage().inputTokens() - before.usage().inputTokens();
+        long output = after.usage().outputTokens() - before.usage().outputTokens();
+        if (requests != 1 || input <= 0 || output < 0) {
+            return fail(id, "delta requests=" + requests + " input=" + input + " output=" + output);
+        }
+        return pass(id, "USAGE moved by one request: input+" + input + " output+" + output
+                + ", reportedCacheRequests=" + after.usage().cacheReportedRequests());
+    }
+
+    private static boolean usesProtocolFixture() {
+        return List.of("chat", "responses", "gemini").contains(System.getProperty("tianshu.lab.acceptance.phase", ""));
+    }
+
+    private static LlmUsageCounter readUsage(LabWeavingProbe p, String owner) throws InterruptedException {
+        return p.primitiveAs(owner, LLMPrimitiveQueryPayload.usage(newUid("usage")), CALL_TIMEOUT)
+                .first(LLMPrimitiveResultPayload.class).usage();
+    }
+
+    private static AcceptanceOutcome measuredCacheUsage(LabWeavingProbe p, String id) throws Exception {
+        String a = "module.lab.usage.a";
+        String b = "module.lab.usage.b";
+        var service = p.moduleService().orElseThrow();
+        var baseline = service.usageSnapshot();
+        var zero = LlmUsageCounter.zero();
+        if (!zero.equals(readUsage(p, a)) || !zero.equals(readUsage(p, b))) return fail(id, "Requires fresh source counters");
+        for (var marker : List.of("reported", "unreported", "peer")) {
+            var payload = prompt(newUid(id), id + "/" + marker, false, 256, false, null, null);
+            var result = p.advancedPromptAs(marker.equals("peer") ? b : a, payload, PROMPT_TIMEOUT).first(LLMPromptResultPayload.class);
+            if (result == null || !result.isCompleted()) return fail(id, marker + " request failed");
+            if (marker.equals("unreported") && !zero.equals(readUsage(p, b))) return fail(id, "Unexpected attribution to B");
+        }
+        var expectedA = new LlmUsageCounter(2, 18, 4, 6, 5, 1);
+        var expectedB = new LlmUsageCounter(1, 8, 0, 0, 2, 0);
+        var actualA = readUsage(p, a);
+        var actualB = readUsage(p, b);
+        var all = service.usageSnapshot();
+        var delta = expectedA.combine(expectedB);
+        if (!expectedA.equals(actualA) || !expectedB.equals(actualB) || actualA.hitRatio() != 0.4 || actualB.hitRatio() != -1
+                || !actualA.equals(all.module(a)) || !actualB.equals(all.module(b))
+                || !baseline.total().combine(delta).equals(all.total()) || !baseline.today().combine(delta).equals(all.today())) {
+            return fail(id, "USAGE A=" + actualA + ", B=" + actualB + ", total=" + all.total() + ", today=" + all.today());
+        }
+        return pass(id, "A=" + actualA + ", hitRatio=" + actualA.hitRatio() + "; B=" + actualB + ", ratio unknown; total and today agree");
+    }
 
     private static AcceptanceOutcome blockingSuccess(LabWeavingProbe p) throws Exception {
         String id = "W-REQ-01";
@@ -2083,7 +2327,9 @@ public final class WeavingAcceptanceCases {
         if (!cloudReady(p)) {
             return skip(id, NOT_READY);
         }
-        LabWeavingProbe.Pending stream = p.advancedPromptAsync(simplePrompt("lab.life06." + System.nanoTime(), true));
+        String requestId = newUid(id);
+        var request = usesProtocolFixture() ? prompt(requestId, id, true, 256, false, null, null) : simplePrompt(requestId, true);
+        LabWeavingProbe.Pending stream = p.advancedPromptAsync(request);
         List<Long> samples = new ArrayList<>();
         long deadline = System.currentTimeMillis() + 8_000L;
         try {
@@ -2120,6 +2366,9 @@ public final class WeavingAcceptanceCases {
 
     private static AcceptanceOutcome memory(LabWeavingProbe p) throws Exception {
         String id = "W-LIFE-07";
+        if (usesProtocolFixture() && "cycles".equals(System.getenv("TIANSHU_LAB_RESOURCE_PHASE"))) {
+            return resourceCycles(p, id);
+        }
         Runtime runtime = Runtime.getRuntime();
         long before = runtime.totalMemory() - runtime.freeMemory();
         if (cloudReady(p)) {
@@ -2130,6 +2379,54 @@ public final class WeavingAcceptanceCases {
         long after = runtime.totalMemory() - runtime.freeMemory();
         return pass(id, "used heap " + (before / (1024 * 1024)) + " MB -> " + (after / (1024 * 1024))
                 + " MB around one request; no threshold was agreed, so this is a record only");
+    }
+
+    private static AcceptanceOutcome resourceCycles(LabWeavingProbe p, String id) throws Exception {
+        var service = p.moduleService().orElseThrow();
+        if (!awaitCloud(p, 30_000L)) return skip(id, NOT_READY);
+        var heap = java.lang.management.ManagementFactory.getMemoryMXBean();
+        var samples = new ArrayList<String>();
+        for (int cycle = 1; cycle <= 5; cycle++) {
+            String uid = newUid("resource");
+            long before = heap.getHeapMemoryUsage().getUsed();
+            long peak = before;
+            try {
+                cache(p, LLMCacheManagePayload.registerLibrary(uid, "labacc", "PRIVATE", List.of()));
+                var entry = upsert(p, uid, "entry", "resource-cycle", null);
+                if (entry == null || !entry.success()) return fail(id, "Failed to populate the resource-cycle library");
+                for (int i = 0; i < 8; i++) {
+                    var request = prompt(newUid(id), "resource-cycle", true, 64, false, null, null);
+                    try (var pending = p.advancedPromptAsync(request)) {
+                        var found = cache(p, LLMCacheManagePayload.searchUid(uid, "resource-cycle", 1, 0.0f));
+                        if (found == null || !hitsContain(found, "resource-cycle")
+                                || !pending.awaitPayload(LLMPromptResultPayload.class, PROMPT_TIMEOUT)) {
+                            return fail(id, "Search or generation did not finish in cycle " + cycle);
+                        }
+                        var result = pending.snapshot().first(LLMPromptResultPayload.class);
+                        if (!result.isCompleted() || !"matrix-text".equals(result.text())) return fail(id, "Unexpected generation");
+                    }
+                    peak = Math.max(peak, heap.getHeapMemoryUsage().getUsed());
+                }
+            } finally {
+                cleanup(p, uid);
+            }
+            service.unload();
+            try {
+                if (!p.awaitModuleState(LlmRuntimeState.STOPPED, 20_000L)) return fail(id, "Stop timed out");
+                long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                while (countThreads("tianshu-llm") > 0 && System.nanoTime() < until) Thread.sleep(25);
+                int workers = countThreads("tianshu-llm");
+                if (workers != 0) return fail(id, "Workers remaining after cycle " + cycle + ": " + workers);
+                samples.add(cycle + "=" + before + "/" + peak + "/" + heap.getHeapMemoryUsage().getUsed() + "/" + workers);
+            } finally {
+                service.load();
+            }
+            if (!p.awaitModuleState(LlmRuntimeState.RUNNING, 60_000L)) return fail(id, "Restart timed out");
+        }
+        var retry = promptResult(p, prompt(newUid(id), "resource-cycle", false, 64, false, null, null));
+        if (retry == null || !retry.isCompleted()) return fail(id, "Request after final restart failed");
+        return pass(id, "5 unload/reload cycles, 40 searches and 40 streams; heap bytes before/sampled peak/stopped and remaining workers: "
+                + String.join(", ", samples));
     }
 
     private static AcceptanceOutcome loaderParity(LabWeavingProbe p) {

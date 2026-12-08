@@ -229,6 +229,14 @@ final class WeavingProbeHarnessTest {
                 }
                 return;
             }
+            if (slow) {
+                try {
+                    Thread.sleep(3_000L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
             respond(exchange, 200, "application/json",
                     "{\"id\":\"probe\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,"
                             + "\"message\":{\"role\":\"assistant\",\"content\":\"你好，这是验收回答\"},"

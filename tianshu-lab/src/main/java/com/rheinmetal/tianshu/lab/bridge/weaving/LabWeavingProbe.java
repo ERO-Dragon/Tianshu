@@ -131,15 +131,19 @@ public final class LabWeavingProbe {
     // ---------------------------------------------------------------- protocol calls
 
     public Call advancedPrompt(LLMPromptRequestPayload payload, long timeoutMillis) throws InterruptedException {
-        return awaitPrompt(LlmCapabilities.LLM_REQUEST_ADVANCED, payload, timeoutMillis);
+        return advancedPromptAs(PROBE_SOURCE, payload, timeoutMillis);
+    }
+
+    public Call advancedPromptAs(String source, LLMPromptRequestPayload payload, long timeoutMillis) throws InterruptedException {
+        return awaitPrompt(source, LlmCapabilities.LLM_REQUEST_ADVANCED, payload, timeoutMillis);
     }
 
     public Call sessionPrompt(LLMPromptRequestPayload payload, long timeoutMillis) throws InterruptedException {
-        return awaitPrompt(LlmCapabilities.LLM_REQUEST, payload, timeoutMillis);
+        return awaitPrompt(PROBE_SOURCE, LlmCapabilities.LLM_REQUEST, payload, timeoutMillis);
     }
 
-    private Call awaitPrompt(String capability, LLMPromptRequestPayload payload, long timeoutMillis) throws InterruptedException {
-        Pending pending = promptAsync(capability, payload);
+    private Call awaitPrompt(String source, String capability, LLMPromptRequestPayload payload, long timeoutMillis) throws InterruptedException {
+        Pending pending = promptAsync(source, capability, payload);
         try {
             pending.awaitPayload(LLMPromptResultPayload.class, timeoutMillis);
             if (payload.stream()) {
@@ -154,15 +158,13 @@ public final class LabWeavingProbe {
 
     /** Starts a prompt without waiting, so a case can cancel it or run several at once. */
     public Pending advancedPromptAsync(LLMPromptRequestPayload payload) {
-        return promptAsync(LlmCapabilities.LLM_REQUEST_ADVANCED, payload);
+        return promptAsync(PROBE_SOURCE, LlmCapabilities.LLM_REQUEST_ADVANCED, payload);
     }
 
-    private Pending promptAsync(String capability, LLMPromptRequestPayload payload) {
-        Pending pending = prepare(capability, "LLM_PROMPT_REQUEST", payload);
+    private Pending promptAsync(String source, String capability, LLMPromptRequestPayload payload) {
+        Pending pending = prepare(source, capability, "LLM_PROMPT_REQUEST", payload, false);
         pending.expect("LLM_PROMPT_RESULT", LLMPromptResultPayload.class);
-        if (payload.stream()) {
-            pending.expect("LLM_PROMPT_STREAM_CHUNK", LLMPromptStreamChunkPayload.class);
-        }
+        pending.expect("LLM_PROMPT_STREAM_CHUNK", LLMPromptStreamChunkPayload.class);
         pending.submit();
         return pending;
     }
@@ -204,7 +206,11 @@ public final class LabWeavingProbe {
 
     /** One {@code LLM.PRIMITIVE_QUERY} call. */
     public Call primitive(LLMPrimitiveQueryPayload payload, long timeoutMillis) throws InterruptedException {
-        Pending pending = prepare(LlmCapabilities.LLM_PRIMITIVE_QUERY, "LLM_PRIMITIVE_QUERY", payload);
+        return primitiveAs(PROBE_SOURCE, payload, timeoutMillis);
+    }
+
+    public Call primitiveAs(String source, LLMPrimitiveQueryPayload payload, long timeoutMillis) throws InterruptedException {
+        Pending pending = prepare(source, LlmCapabilities.LLM_PRIMITIVE_QUERY, "LLM_PRIMITIVE_QUERY", payload, false);
         pending.expect("LLM_PRIMITIVE_RESULT", LLMPrimitiveResultPayload.class);
         pending.submit();
         try {
