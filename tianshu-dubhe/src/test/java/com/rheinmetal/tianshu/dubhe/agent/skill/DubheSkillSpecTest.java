@@ -60,7 +60,7 @@ class DubheSkillSpecTest {
 
     @Test
     void anIdWithoutADotHasNoNamespace() {
-        DubheSkillSpec spec = DubheSkillSpec.builder("work", "干活")
+        DubheSkillSpec spec = DubheSkillSpec.builder("relay", "转办")
                 .budget(DubheSkillBudget.of(1_000L))
                 .build();
 

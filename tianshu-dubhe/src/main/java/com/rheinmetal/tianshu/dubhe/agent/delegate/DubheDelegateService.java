@@ -58,6 +58,8 @@ public final class DubheDelegateService {
     private final com.rheinmetal.tianshu.dubhe.settings.DubheAutonomyConsent consent;
     /** 宿主工具目录（按当前档位动态取）；每次任务开始时并入代理工具目录。 */
     private final Supplier<List<com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill>> hostTools;
+    /** 专席路由：一次极简判定，决定这次用哪本说明书；为空表示不分专席。 */
+    private final DubheSpecialistRouter specialistRouter;
 
     /** 不带授权闸门的构造：测试与无设置的装配。 */
     public DubheDelegateService(
@@ -113,6 +115,31 @@ public final class DubheDelegateService {
             com.rheinmetal.tianshu.dubhe.settings.DubheAutonomyConsent consent,
             Supplier<List<com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill>> hostTools
     ) {
+        this(requestSender, registry, promptRepository, agentBudget, skills, compactor, eventLedger,
+                historySink, runSubmitter, deliverySink, logSink, nowMillis, consent, hostTools, null);
+    }
+
+    /**
+     * @param specialistRouter 专席路由；为空就不分专席（目录原样），装配层按有没有专席包决定传不传
+     */
+    public DubheDelegateService(
+            DubheDelegateRequestSender requestSender,
+            DubheDelegateRegistry registry,
+            DubheDelegatePromptRepository promptRepository,
+            DubheAgentContextBudget agentBudget,
+            DubheSkillRegistry skills,
+            DubheAgentCompactor compactor,
+            DubheDelegateEventLedger eventLedger,
+            DubheEventHistorySink historySink,
+            DubheDelegateRunSubmitter runSubmitter,
+            DubheDelegateDeliverySink deliverySink,
+            LogSink logSink,
+            Supplier<Long> nowMillis,
+            com.rheinmetal.tianshu.dubhe.settings.DubheAutonomyConsent consent,
+            Supplier<List<com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill>> hostTools,
+            DubheSpecialistRouter specialistRouter
+    ) {
+        this.specialistRouter = specialistRouter;
         this.requestSender = requestSender;
         this.registry = registry == null ? new DubheDelegateRegistry() : registry;
         this.promptRepository = promptRepository;
@@ -248,9 +275,26 @@ public final class DubheDelegateService {
         return combined;
     }
     private void runWork(DubheDelegateTicket ticket, DubhePausedTask paused) {
+        runWork(ticket, paused, "");
+    }
+
+    /**
+     * @param forcedSpecialist 上一个专席转交过来的目标；空串表示正常路由
+     */
+    private void runWork(DubheDelegateTicket ticket, DubhePausedTask paused, String forcedSpecialist) {
         String notice = promptRepository == null ? "" : promptRepository.softBudgetNotice();
-        DubheAgentModel model = new DubheDelegateAgentModel(requestSender, promptRepository);
-        DubheSkillRegistry directory = toolDirectory();
+        // 专席只决定"这次带哪本说明书"：路由一次、目录冻结，之后 25 步都看同一份（G72 / G81）。
+        // 暂停后的恢复沿用原身份——那时任务记录是共享的，换一本说明书会让上下文对不上（G82 的 A 情形）。
+        DubheSpecialistRouter.Decision decision;
+        if (paused != null || specialistRouter == null) {
+            decision = new DubheSpecialistRouter.Decision("", toolDirectory(), "");
+        } else if (!forcedSpecialist.isEmpty()) {
+            decision = specialistRouter.force(forcedSpecialist, toolDirectory());
+        } else {
+            decision = specialistRouter.decide(ticket.query(), toolDirectory());
+        }
+        DubheSkillRegistry directory = decision.directory();
+        DubheAgentModel model = new DubheDelegateAgentModel(requestSender, promptRepository, decision.handoffSection());
         DubheAgentTurn turn = paused == null
                 ? new DubheAgentTurn(
                         ticket.taskId(), ticket.query(), ticket.scope(), directory, agentBudget, compactor, model, notice)
@@ -264,7 +308,34 @@ public final class DubheDelegateService {
             pause(ticket, turn, usedResumes);
             return;
         }
+        // 转交：本专席说"这不是我的活"。用同一个任务目标换专席重跑一次，玩家只听到最后那份报告（G84）。
+        String handoff = handoffTarget(outcome, decision, forcedSpecialist);
+        if (!handoff.isEmpty()) {
+            runWork(ticket, null, handoff);
+            return;
+        }
         deliver(ticket, outcome);
+    }
+
+    /**
+     * 该转交给谁；空串表示不转。三种情况不转：这次没有分流、报告没提转交、目标不是专席或是自己。
+     * 上限一次——两个专席互相推就不再有第三棒，按办不了收尾。
+     */
+    private String handoffTarget(
+            DubheRunOutcome<DubheAgentAnswer> outcome, DubheSpecialistRouter.Decision decision,
+            String forcedSpecialist) {
+        if (specialistRouter == null || !decision.routed() || !forcedSpecialist.isEmpty()) {
+            return "";
+        }
+        DubheAgentAnswer answer = outcome.result();
+        if (answer == null || answer.report() == null) {
+            return "";
+        }
+        String target = answer.report().handoff();
+        if (!specialistRouter.isSpecialist(target) || target.equals(decision.specialistId())) {
+            return "";
+        }
+        return target;
     }
 
     /** 预算用尽但还有进展：停在这里等玩家说继续；续跑次数用尽则不再暂停（G48）。 */

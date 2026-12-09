@@ -12,6 +12,7 @@ import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegateEventLedger;
 import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegatePromptRepository;
 import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegateRegistry;
 import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegateService;
+import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheSpecialistRouter;
 import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheLlmAgentCompactor;
 import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmClient;
 import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmPrimitiveClient;
@@ -79,6 +80,14 @@ import java.util.List;
  * 两者变更的理由不同，混在一个文件里会让那个文件既当容器又当流程。</p>
  */
 final class DubheRuntimeAssembly {
+
+    /**
+     * 通用专席：路由判不出时落到它，路由到别的专席时它也一定在目录里。
+     *
+     * <p>它不是"默认技能"，而是"办事的基本盘"——读哪本说明书都还需要它那套通用策略（先只读确认、
+     * 全权动作要确认）。所以它不随路由消失，否则标错一次专席就连基本规矩都丢了。</p>
+     */
+    private static final String GENERAL_SPECIALIST_ID = "task";
 
     /**
      * 构造期兜底上下文预算。
@@ -184,6 +193,14 @@ final class DubheRuntimeAssembly {
 
         DubheSkillRegistry skillRegistry = skillRegistry(inputs, replyTexts);
         DubheDelegatePromptRepository delegatePrompts = new DubheDelegatePromptRepository(inputs.promptLanguageProvider());
+        // 专席 = 内置技能包。候选与说明直接取自包本身，不另写一份路由表：加一个专席就是加一个包。
+        DubheSpecialistRouter specialistRouter = new DubheSpecialistRouter(
+                llmClient::submitDetached,
+                delegatePrompts,
+                DubheSkillPackageResourceLoader.loadBuiltinDefinitions().stream()
+                        .map(definition -> definition.metadata().name())
+                        .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new)),
+                GENERAL_SPECIALIST_ID);
         DubheAgentContextBudget agentBudget =
                 DubheAgentContextBudget.forWindow(CONSTRUCTION_FALLBACK_POLICY.tier().maxTokens());
         DubheDelegateService delegateService = new DubheDelegateService(
@@ -200,7 +217,8 @@ final class DubheRuntimeAssembly {
                 inputs.env().logs(),
                 System::currentTimeMillis,
                 inputs.assistantSettings().autonomyConsent(),
-                () -> DubheHostToolSkills.fromCatalog(agentCaller(inputs)));
+                () -> DubheHostToolSkills.fromCatalog(agentCaller(inputs)),
+                specialistRouter);
 
         DubheTurnOrchestrator turnOrchestrator = new DubheTurnOrchestrator(
                 scopeProvider,

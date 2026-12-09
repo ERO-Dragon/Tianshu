@@ -62,4 +62,31 @@ class DubheAgentReportTest {
         assertEquals(report, report.clamped());
         assertFalse(report.clamped().truncated());
     }
+
+    @Test
+    void aHandoffIsAReportEvenWithoutResultOrReason() {
+        DubheAgentReport report = DubheAgentReport.fromJson("{\"handoff\":\"search\"}");
+
+        assertTrue(report.hasHandoff());
+        assertEquals("search", report.handoff());
+        assertFalse(report.hasResult(), "转交不产出对玩家的报告");
+        assertEquals("", report.speech());
+    }
+
+    @Test
+    void aHandoffMayCarryABlockSentence() {
+        DubheAgentReport report = DubheAgentReport.fromJson(
+                "{\"handoff\":\"diplomacy\",\"block\":\"这是外交的活\"}");
+
+        assertEquals("diplomacy", report.handoff());
+        assertEquals("这是外交的活", report.block());
+    }
+
+    @Test
+    void aChattyHandoffIsCutToTheIdOnly() {
+        DubheAgentReport report = DubheAgentReport.fromJson(
+                "{\"handoff\":\"search 因为这是查资料的活\"}");
+
+        assertEquals("search", report.handoff(), "id 后面的话是模型的碎嘴，不能带进路由");
+    }
 }

@@ -30,6 +30,12 @@ public final class DubheDelegatePromptRepository {
     public static final String COMPACT_INSTRUCTION = "agent.compact.user";
     /** 软预算提示：到大部分步数时要求收尾或明确说"需要继续"。 */
     public static final String SOFT_BUDGET = "agent.skill.soft_budget";
+    /** 专席路由：极简判定，输入候选与任务，输出一个 id。 */
+    public static final String ROUTE_SYSTEM = "agent.route.system";
+    public static final String ROUTE_USER = "agent.route.user";
+    public static final String ROUTE_LINE = "agent.route.line";
+    /** 转交规则 + 可转交对象清单；随任务注入，run 内恒定。 */
+    public static final String HANDOFF_SECTION = "agent.handoff.section";
     /** 玩家同意续跑的词表（逗号分隔）；它是交互识别，不是模型提示词。 */
     public static final String RESUME_ACCEPT = "agent.resume.accept";
     public static final String CONSENT_ACCEPT = "agent.consent.accept";
@@ -76,6 +82,31 @@ public final class DubheDelegatePromptRepository {
     }
     public String agentSystemPrompt() {
         return load(AGENT_SYSTEM, currentLanguage());
+    }
+
+    /** 专席路由的 system：只判定、不作答，输出一个候选 id。 */
+    public String routeSystemPrompt() {
+        return load(ROUTE_SYSTEM, currentLanguage());
+    }
+
+    /** 路由的 user 模板：候选清单 + 任务本身。 */
+    public String routeUserPrompt(String candidates, String question) {
+        return load(ROUTE_USER, currentLanguage())
+                .replace("{{candidates}}", candidates == null ? "" : candidates)
+                .replace("{{question}}", question == null ? "" : question.trim());
+    }
+
+    /** 转交这一段：规则来自资源，清单由目录现算。 */
+    public String handoffSection(String lines) {
+        return load(HANDOFF_SECTION, currentLanguage())
+                .replace("{{lines}}", lines == null ? "" : lines);
+    }
+
+    /** 候选的一行：`- id：说明`。 */
+    public String routeCandidateLine(String id, String description) {
+        return load(ROUTE_LINE, currentLanguage())
+                .replace("{{id}}", id == null ? "" : id)
+                .replace("{{description}}", description == null ? "" : description);
     }
 
     public String compactionSystemPrompt() {

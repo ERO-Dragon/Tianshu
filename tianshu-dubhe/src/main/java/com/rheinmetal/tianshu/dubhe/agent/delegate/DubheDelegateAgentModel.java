@@ -44,17 +44,31 @@ public final class DubheDelegateAgentModel implements DubheAgentModel {
 
     private final DubheDelegateRequestSender requestSender;
     private final DubheDelegatePromptRepository promptRepository;
+    private final String systemSuffix;
     private int step;
 
     public DubheDelegateAgentModel(
             DubheDelegateRequestSender requestSender,
             DubheDelegatePromptRepository promptRepository
     ) {
+        this(requestSender, promptRepository, "");
+    }
+
+    /**
+     * @param systemSuffix 本次 run 专属的 system 尾段（转交规则与可转交对象）。
+     *                     它随 run 固定、跨 run 不同：能转交给谁，取决于这次目录里还有什么。
+     */
+    public DubheDelegateAgentModel(
+            DubheDelegateRequestSender requestSender,
+            DubheDelegatePromptRepository promptRepository,
+            String systemSuffix
+    ) {
         if (requestSender == null) {
             throw new IllegalArgumentException("requestSender must not be null");
         }
         this.requestSender = requestSender;
         this.promptRepository = promptRepository;
+        this.systemSuffix = systemSuffix == null ? "" : systemSuffix.trim();
     }
 
     @Override

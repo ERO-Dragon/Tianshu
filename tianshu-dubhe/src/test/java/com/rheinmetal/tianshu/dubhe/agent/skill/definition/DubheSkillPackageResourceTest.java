@@ -26,10 +26,10 @@ class DubheSkillPackageResourceTest {
     void everyPackageLoadsWithItsOwnReferences() {
         Map<String, DubheSkillDefinition> byName = byName();
 
-        assertEquals(3, byName.size(), "work, search and diplomacy");
+        assertEquals(3, byName.size(), "task, search and diplomacy");
 
-        DubheSkillDefinition work = byName.get("work");
-        assertTrue(work.metadata().description().contains("tianshu:player-tools"));
+        DubheSkillDefinition work = byName.get("task");
+        assertTrue(work.metadata().description().contains("组合工具"), "场景做法：先找组合工具，原子工具兜底");
         assertTrue(work.body().contains("references/boundaries.md"), "the entry points at references");
         assertEquals(1, work.references().size());
         assertTrue(work.reference("references/boundaries.md").contains("失败"));
@@ -49,14 +49,14 @@ class DubheSkillPackageResourceTest {
 
     @Test
     void theAdapterProvidesProgressiveDisclosure() {
-        DubheSkill skill = skill("work");
+        DubheSkill skill = skill("task");
 
-        assertEquals("work", skill.id());
-        assertTrue(skill.spec().description().contains("替玩家干活"));
+        assertEquals("task", skill.id());
+        assertTrue(skill.spec().description().contains("场景做法"));
 
         JsonObject body = skill.executor().execute(CONTEXT, new JsonObject()).join();
         assertEquals("OK", body.get("outcome").getAsString());
-        assertTrue(body.get("body").getAsString().contains("决策顺序"));
+        assertTrue(body.get("body").getAsString().contains("先看有没有组合工具"));
 
         JsonObject args = new JsonObject();
         args.addProperty("reference", "references/boundaries.md");
@@ -90,11 +90,11 @@ class DubheSkillPackageResourceTest {
         DubheSkillRegistry registry = new DubheSkillRegistry();
         DubheSkillPackageResourceLoader.loadBuiltin().forEach(registry::register);
 
-        assertTrue(registry.find("work").isPresent());
+        assertTrue(registry.find("task").isPresent());
         assertTrue(registry.find("search").isPresent());
         assertTrue(registry.find("diplomacy").isPresent());
         assertEquals(3, registry.size());
-        assertFalse(registry.find("work").orElseThrow().spec().description().isBlank());
+        assertFalse(registry.find("task").orElseThrow().spec().description().isBlank());
     }
 
     private static Map<String, DubheSkillDefinition> byName() {

@@ -112,6 +112,20 @@ class DubheDelegateAgentModelTest {
     }
 
     @Test
+    void twoAssembliesOfTheSameTranscriptAreByteIdentical() {
+        // 同一份输入装配两次必须逐字节相同：前缀缓存按字节比，差一个字符就是全量重算；
+        // 同时也是"可复现"的验收口径——同一个 bug 能对着重放。
+        List<LLMPromptRequestPayload> first = new ArrayList<>();
+        modelThatAnswers(LLMPromptResultPayload.completed("req", "{\"result\":\"好\"}"), first).next(request());
+        List<LLMPromptRequestPayload> second = new ArrayList<>();
+        modelThatAnswers(LLMPromptResultPayload.completed("req", "{\"result\":\"好\"}"), second).next(request());
+
+        assertEquals(first.get(0).messages(), second.get(0).messages());
+        assertEquals(first.get(0).tools(), second.get(0).tools(), "工具目录顺序也必须一致（G78）");
+        assertEquals(first.get(0).maxTokens(), second.get(0).maxTokens());
+    }
+
+    @Test
     void theWorkRequestAsksForReasoningBecauseItHasToReplayIt() {
         List<LLMPromptRequestPayload> captured = new ArrayList<>();
         DubheDelegateAgentModel model = modelThatAnswers(

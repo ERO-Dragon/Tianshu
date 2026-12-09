@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "skills": [
     {
-      "name": "work",
+      "name": "task",
       "references": [
         "references/boundaries.md"
       ]
