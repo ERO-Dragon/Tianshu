@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillBudget;
+import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillContext;
 import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillSpec;
 
 import java.io.IOException;
@@ -49,6 +50,35 @@ public final class DubheNotesSkill {
         return List.of(note(notesRoot));
     }
 
+    /**
+     * 删掉一个任务的整份笔记（G95）：任务一结束就清，成功失败取消都算。
+     *
+     * <p>它是任务期内的外存，不是长期记忆——留着只会让下一次任务读到上一件事的残渣。</p>
+     */
+    public static void purge(Path notesRoot, String taskId) {
+        Path dir = taskDirectory(notesRoot, taskId);
+        if (dir == null || !Files.isDirectory(dir)) {
+            return;
+        }
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path file : files.toList()) {
+                Files.deleteIfExists(file);
+            }
+            Files.deleteIfExists(dir);
+        } catch (IOException ignored) {
+            // 删不掉不影响任务结果：留下的是任务期内的废纸，下次同名任务会覆盖。
+        }
+    }
+
+    /** 一个任务一个子目录；任务 id 不合规时拒绝落盘，绝不拼进路径。 */
+    private static Path taskDirectory(Path notesRoot, String taskId) {
+        String clean = taskId == null ? "" : taskId.trim();
+        if (!NAME.matcher(clean).matches()) {
+            return null;
+        }
+        return notesRoot.resolve(clean);
+    }
+
     static DubheSkill note(Path notesRoot) {
         JsonObject schema = new JsonObject();
         schema.addProperty("type", "object");
@@ -65,15 +95,19 @@ public final class DubheNotesSkill {
                 .inputSchema(schema)
                 .budget(DubheSkillBudget.of(10_000L))
                 .build();
-        return new DubheSkill(spec, (context, args) -> CompletableFuture.completedFuture(dispatch(notesRoot, args)));
+        return new DubheSkill(spec, (context, args) -> CompletableFuture.completedFuture(dispatch(notesRoot, context, args)));
     }
 
-    private static JsonObject dispatch(Path notesRoot, JsonObject args) {
+    private static JsonObject dispatch(Path notesRoot, DubheSkillContext context, JsonObject args) {
+        Path dir = taskDirectory(notesRoot, context == null ? "" : context.taskId());
+        if (dir == null) {
+            return failed("NO_TASK", "笔记按任务隔离，这个调用没有任务 id");
+        }
         String action = text(args, "action").toLowerCase(Locale.ROOT);
         return switch (action) {
-            case ACTION_WRITE -> store(notesRoot, args);
-            case ACTION_READ -> load(notesRoot, args);
-            case ACTION_LIST, "" -> list(notesRoot);
+            case ACTION_WRITE -> store(dir, args);
+            case ACTION_READ -> load(dir, args);
+            case ACTION_LIST, "" -> list(dir);
             default -> failed("BAD_ACTION", "action 只能是 write / read / list");
         };
     }

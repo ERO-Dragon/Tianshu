@@ -60,6 +60,8 @@ public final class DubheDelegateService {
     private final Supplier<List<com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill>> hostTools;
     /** 专席路由：一次极简判定，决定这次用哪本说明书；为空表示不分专席。 */
     private final DubheSpecialistCatalogue specialists;
+    /** 任务结束时清掉它自己的外存（G95）；为空表示这一层没接。 */
+    private final java.util.function.Consumer<String> taskCleanup;
 
     /** 不带授权闸门的构造：测试与无设置的装配。 */
     public DubheDelegateService(
@@ -116,7 +118,7 @@ public final class DubheDelegateService {
             Supplier<List<com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill>> hostTools
     ) {
         this(requestSender, registry, promptRepository, agentBudget, skills, compactor, eventLedger,
-                historySink, runSubmitter, deliverySink, logSink, nowMillis, consent, hostTools, null);
+                historySink, runSubmitter, deliverySink, logSink, nowMillis, consent, hostTools, null, null);
     }
 
     /**
@@ -137,7 +139,8 @@ public final class DubheDelegateService {
             Supplier<Long> nowMillis,
             com.rheinmetal.tianshu.dubhe.settings.DubheAutonomyConsent consent,
             Supplier<List<com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill>> hostTools,
-            DubheSpecialistCatalogue specialists
+            DubheSpecialistCatalogue specialists,
+            java.util.function.Consumer<String> taskCleanup
     ) {
         // 没有专席包时给一个空花名册：目录原样、不限制转交，省掉每一处都判空。
         this.specialists = specialists == null
@@ -157,6 +160,7 @@ public final class DubheDelegateService {
         this.nowMillis = nowMillis == null ? System::currentTimeMillis : nowMillis;
         this.consent = consent;
         this.hostTools = hostTools;
+        this.taskCleanup = taskCleanup;
     }
 
     public DubheDelegateEventLedger eventLedger() {
@@ -422,6 +426,14 @@ public final class DubheDelegateService {
                 + " appended=" + appended);
         deliverySink.publish(new DubheDelegateDelivery(
                 ticket.taskId(), kind, termination, text, kind.speechKey()));
+        // 任务到此结束：它自己的外存（G95 的任务笔记）整份删掉，成功失败取消都一样。
+        if (taskCleanup != null) {
+            try {
+                taskCleanup.accept(ticket.taskId());
+            } catch (RuntimeException refused) {
+                logSink.warn("dubhe.note.cleanup_failed task=" + ticket.taskId() + " reason=" + messageOf(refused));
+            }
+        }
     }
 
 

@@ -225,7 +225,7 @@ final class DubheRuntimeAssembly {
                 System::currentTimeMillis,
                 inputs.assistantSettings().autonomyConsent(),
                 () -> DubheHostToolSkills.fromCatalog(agentCaller(inputs)),
-                specialists);
+                specialists, taskId -> DubheNotesSkill.purge(notesRoot(inputs), taskId));
 
         DubheTurnOrchestrator turnOrchestrator = new DubheTurnOrchestrator(
                 scopeProvider,
@@ -319,9 +319,14 @@ final class DubheRuntimeAssembly {
         // 可见性由订阅决定，这里不另设名单——同一份订阅既管工具列表也管文档阅读。
         DubheCapabilityTools.skills(() -> agentCaller(inputs)).forEach(registry::register);
         // 上下文的口与入口（G95）：长材料写出去、需要时取回来，不靠一直占着窗口。
-        DubheNotesSkill.skills(new DubheStorageLayout(inputs.storageConfiguration()).root().resolve("notes"))
+        DubheNotesSkill.skills(notesRoot(inputs))
                 .forEach(registry::register);
         return registry;
+    }
+
+    /** 任务外存的根：技能按任务分子目录写，服务在任务结束时整份删掉（G95）。 */
+    private static java.nio.file.Path notesRoot(DubheRuntimeInputs inputs) {
+        return new DubheStorageLayout(inputs.storageConfiguration()).root().resolve("notes");
     }
 
     /**
