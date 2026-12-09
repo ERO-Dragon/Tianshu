@@ -67,7 +67,7 @@ echo：TTS 合成与播放（播报不调模型）
 | 提示词装配 | `dubhe/core/prompt/DubhePromptOrchestrator.java`、`DubhePromptAssemblyBuilder.java`、`module/system/DubheSystemPromptContributor.java`、其余 `*PromptContributor` |
 | 预算与窗口 | `dubhe/core/context/DubheContextBudget.java`、`DubheMemoryWindowPolicy.java` |
 | 记忆 | `dubhe/module/memory/DubheMemorySystem.java`、`module/recentdialogue/DubheRawTurnWindow.java`、`module/memory/{compression,retrieval,summary,preference}` |
-| 事件 | `dubhe/event/` 整包 + `resources/.../event/ax_event_tiers.json` |
+| 事件 | `dubhe/event/` 整包 + `resources/.../event/dubhe_event_tiers.json` |
 | 委派与运行循环 | `dubhe/core/agent/DubheAgentLoop.java`、`DubheRunPolicy.java`、`core/delegate/` |
 | 语言资源 | `resources/.../prompts/`（系统提示词 profile、提示词文本、记忆任务提示词、回复文案） |
 

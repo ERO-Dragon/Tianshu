@@ -4,9 +4,8 @@
 > 预算：摘要块 `clamp(0.05W,2048,8192)`；保留区 `clamp(0.12W,2048,49152)`；重置水位 `0.80W`。
 > 压缩单元 `clamp(0.19W,2048,8192)`；间隙 5 分钟切段、最小可压 2048；尾部固定 900。
 
-> **范围**：本文只管**对话（Chat）侧**。**执行代理（Work）侧还没有编排规范**——
-> 它现在是一份 `agent.system` + 一条 transcript + 一份工具目录，段序、预算与确定性规则都没定，
-> 已知的具体缺口记在《决策与进度》§3.2.2-6，待商讨。
+> **范围**：本文只管**对话（Chat）侧**。执行代理（Work）侧的段序、预算与确定性规则在
+> 《Agent 与技能》§2.1——它更小，因为 Work 是"取"（自己调工具查），不是"喂"。
 
 ## 1. 目标与不变量
 
@@ -244,7 +243,7 @@ TAIL = 900                                  尾部位硬上限，全档位一致
 | 资源 | 用途 |
 |---|---|
 | 系统提示词 profile | 唯一 system 文本 + 段序 |
-| `ax_prompt_texts.json` | 各段包裹键与行模板（`section.*`、`game_context.*`、`dynamic_knowledge.*`、`memory_summary.*`、`player_memory.*`、`recent_dialogue.*`） |
+| `dubhe_prompt_texts.json` | 各段包裹键与行模板（`section.*`、`game_context.*`、`dynamic_knowledge.*`、`memory_summary.*`、`player_memory.*`、`recent_dialogue.*`） |
 | 记忆任务提示词 | 压缩与抽取的规则表与 schema |
 | 回复文案 | 失败提示、拒绝、占位等对玩家说的话 |
 

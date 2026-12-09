@@ -234,7 +234,7 @@ ASR 活动状态不参与上述任何决策。
 
 天枢是**纯消费方**：注册 participant 参与 owner 竞争、读平台与他人的能力、订阅与发布状态和活动 topic，但**不向 `CapabilityCatalog` 注册任何能力**（G66）。
 
-曾经发布过 `dubhe:search`（可读技能），已撤销。理由有两条：一个 NPC 没有义务当公共检索服务；而且内部搜索技能的手册里写着工具名（`mc_book` / `mcmod` 等），一旦发布出去，调用方读得到却调不到。搜索现在是代理自己的内部技能，见[搜索](Dubhe_搜索.md)。
+天枢是纯消费方（G66）：不注册、不发布任何能力。`search` 只作为代理内部技能存在，见[搜索](Dubhe_搜索.md)。
 
 外部模块需要"查资料"时，自己接自己的源；天枢不提供这条通道。
 
@@ -272,14 +272,14 @@ ASR 活动状态不参与上述任何决策。
 
 接入方按符号查语义时用这张表；符号名即代码里的常量全限定名。
 
-### 13.1 装配与运行时
+### 14.1 装配与运行时
 
 | 符号 | 含义 |
 |---|---|
 | `TianshuModuleAssemblyContext.moduleRuntime()` | 模块装配时取得运行时访问器的唯一入口 |
 | `ModuleRuntimeAccess` | 运行时访问器：提交请求、订阅、登记活动所用 |
 
-### 13.2 天枢 自身的能力（别人调用 天枢）
+### 14.2 天枢自身的能力
 
 | 符号 | 能力名 | 含义 |
 |---|---|---|
@@ -295,7 +295,7 @@ ASR 活动状态不参与上述任何决策。
 | `"DUBHE.CONTEXT_INPUT"` | `DUBHE.CONTEXT_INPUT` |
 | `"DUBHE.EVENT_INPUT"` | `DUBHE.EVENT_INPUT` |
 
-### 13.3 入站载荷
+### 14.3 入站载荷
 
 | 符号 | 用途 |
 |---|---|
@@ -303,7 +303,7 @@ ASR 活动状态不参与上述任何决策。
 | `DialogueContextInputPayload` | 上下文型入口的载荷（来源与文本、说话人、轮次标识） |
 | `DubheWorldEventPayload` | 事件型入口的载荷（命名空间化 kind、行为三选一、已渲染句子） |
 
-### 13.4 天枢 调用的下游能力
+### 14.4 天枢调用的下游能力
 
 | 符号 | 值 | 用途 |
 |---|---|---|
@@ -317,7 +317,7 @@ ASR 活动状态不参与上述任何决策。
 | `"DIALOGUE.PARTICIPANT_UNREGISTER"` | `DIALOGUE.PARTICIPANT_UNREGISTER` | 注销参与者身份 |
 | `"DIALOGUE.SESSION_CONTROL"` | `DIALOGUE.SESSION_CONTROL` | 会话控制（结束当前会话等） |
 
-### 13.5 天枢 订阅与发布的主题
+### 14.5 天枢订阅与发布的主题
 
 订阅（天枢 听别人；只有下面这两项）：
 
