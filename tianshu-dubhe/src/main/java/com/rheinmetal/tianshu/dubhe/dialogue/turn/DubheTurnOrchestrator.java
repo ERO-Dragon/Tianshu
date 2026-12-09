@@ -7,6 +7,7 @@ import com.rheinmetal.tianshu.dubhe.agent.context.DubheMemoryWindowPolicy;
 import com.rheinmetal.tianshu.dubhe.agent.context.DubheRuntimeLlmBudget;
 import com.rheinmetal.tianshu.dubhe.agent.context.DubheRuntimeLlmBudgetResolver;
 import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegateService;
+import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegationTool;
 import com.rheinmetal.tianshu.dubhe.dialogue.gamecontext.DubheDynamicFact;
 import com.rheinmetal.tianshu.dubhe.dialogue.gamecontext.DubheDynamicFactClient;
 import com.rheinmetal.tianshu.dubhe.module.recentdialogue.DubheRecentDialogueSystem;
@@ -93,7 +94,6 @@ public final class DubheTurnOrchestrator implements DubheTurnPipeline {
     private final DubheAgentRunSubmitter agentRunSubmitter;
     /**
      * Async delegation entry point (design §5.1 step ③). {@code null} means "not wired" (tests, and hosts
-     * that run without delegation): a {@code <delegate>} tag then degrades to a plain answer, so the player
      * still hears the sentence the model said before the tag instead of silence.
      */
     private final DubheDelegateService delegateService;
@@ -748,14 +748,15 @@ public final class DubheTurnOrchestrator implements DubheTurnPipeline {
         /** 本轮开始前的历史水位；一个字都没答出来时，撤回到这里。 */
         private final int historyMark;
         private final StringBuilder streamed = new StringBuilder();
+    /** 这一轮已经交给输出层的文字；没有闸门之后它是"别重复发"的唯一记账。 */
+    private final StringBuilder emittedStream = new StringBuilder();
         /**
          * 分片闸：只放行"确定不是标签"的字符（设计 §4.1）。
          *
          * <p>压住与否由它逐片判定，而不是"首字符是不是某个符号"那种一次性判定——标签可以在任意位置、也可以
          * 被切成任意两半。</p>
          */
-        private final DubheReplyStreamGate replyGate = new DubheReplyStreamGate();
-        private boolean respondingPublished;
+            private boolean respondingPublished;
         /** 是否已经向输出层交出过内容：决定收尾时要不要补写 displayedText（中断后历史里要有已念出的话）。 */
         private boolean outputStarted;
 
@@ -779,9 +780,9 @@ public final class DubheTurnOrchestrator implements DubheTurnPipeline {
          * <p>回滚范围是本轮水位之后的一切，唯独保留期间落进来的游戏事件：那些是世界自己发生的事，
          * 与这一问成不成功无关。</p>
          */
-        /** Drops a held reply that the tool round handler intercepted; nothing of it is spoken. */
+        /** 工具轮拦截掉的一截回复：没有闸门之后它只影响记账。 */
         void discardHeldStream() {
-            replyGate.discardHeld();
+            emittedStream.setLength(0);
         }
 
         private void rollbackHistory() {
@@ -802,8 +803,6 @@ public final class DubheTurnOrchestrator implements DubheTurnPipeline {
          * 流式增量：先过闸，再出声。
          *
          * <p>主对话请求带 {@code stream=true}，所以委派标签同样是分片到达的。若把分片直接送去 TTS，等
-         * {@link #onResult} 判出这是标签时，玩家已经听到半截 {@code <delegate>} 了。闸门
-         * （{@link DubheReplyStreamGate}）负责"压住可疑前缀、判明后再放行"，这里只把它的产出交给输出层。</p>
          */
         @Override
         public void onStreamChunk(LLMPromptStreamChunkPayload payload) {
@@ -813,10 +812,9 @@ public final class DubheTurnOrchestrator implements DubheTurnPipeline {
             publishRespondingOnce();
             execution.latencyTracker().mark(DubheTurnLatencyStage.LLM_FIRST_TOKEN);
             streamed.append(payload.text());
-            String speakable = replyGate.accept(payload.text());
-            if (!speakable.isEmpty()) {
-                appendOutput(speakable, "output.stream_failed");
-            }
+            // 文本里不再有标签，分片可以原样交给输出层。
+            emittedStream.append(payload.text());
+            appendOutput(payload.text(), "output.stream_failed");
         }
 
         @Override
@@ -826,27 +824,29 @@ public final class DubheTurnOrchestrator implements DubheTurnPipeline {
                 return;
             }
             if (payload != null && payload.isCompleted()) {
-                DubheReplyContract reply = DubheReplyContract.parse(finalText(payload));
+                // 委托走正规工具调用（G96）：文本里不再有标签，所以念出去的永远是模型说的话本身。
+                String spokenText = finalText(payload);
+                DubheDelegationTool.Call delegated = DubheDelegationTool.read(payload);
                 // 先把闸里压住的部分放出去，再把终值里还没念的差额补上（流可能提前结束）。
-                releaseOutput(reply.spoken());
-                if (reply instanceof DubheReplyContract.Delegated delegated && delegateService != null) {
+                releaseOutput(spokenText);
+                if (delegated != null && delegateService != null) {
                     // 委派不是答句：标签内容绝不念给玩家（§4.1）。本轮只登记 ticket 并立即结束
                     // （§5.1 ⑤ ≤1s 出声），检索结果稍后走 §6 的投递通道回来。
                     // 收尾仍要把"标签前那句话"交出去：没有流式分片时（提供方不流式）它是唯一的出声机会。
-                    if (!completeOutput(delegated.spoken())) {
+                    if (!completeOutput(spokenText)) {
                         finish(execution, DialogueReleaseReason.OWNER_FAILED);
                         signal(new DubheStepOutcome.Rejected<>(new DubheStepFailure(resultFailureReason(payload))));
                         return;
                     }
                     // 那句话已经念出去了，历史里必须有同一句（结论随后以 <event> 条目到达）。
-                    appendAssistantVisibleText(delegated.spoken(), payload);
-                    delegateService.delegate(scope, delivery.sessionId(), delegated.query());
+                    appendAssistantVisibleText(spokenText, payload);
+                    delegateService.delegate(scope, delivery.sessionId(), delegated.goal(), delegated.specialist());
                     finish(execution, DialogueReleaseReason.OWNER_COMPLETED);
                     signal(new DubheStepOutcome.Finished<>(payload));
                     return;
                 }
                 // 委派通道没接线：退化为普通答句——只说模型自己那句话，不静默、不念标签。
-                emitAnswer(spokenAnswer(reply.spoken()), payload);
+                emitAnswer(spokenAnswer(spokenText), payload);
                 return;
             }
             if (answeredAnything(payload)) {
@@ -1028,11 +1028,7 @@ public final class DubheTurnOrchestrator implements DubheTurnPipeline {
          * @param target 这一轮最终要念的正文（已剥标签）
          */
         private void releaseOutput(String target) {
-            String tail = replyGate.flush();
-            if (!tail.isEmpty()) {
-                appendOutput(tail, "output.stream_failed");
-            }
-            String spoken = replyGate.emitted();
+            String spoken = emittedStream.toString();
             if (target.startsWith(spoken) && target.length() > spoken.length()) {
                 appendOutput(target.substring(spoken.length()), "output.final_suffix_failed");
             }

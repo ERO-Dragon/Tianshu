@@ -9,7 +9,11 @@
     },
     {
       "name": "search",
-      "references": []
+      "references": [
+        "references/book.md",
+        "references/wiki.md",
+        "references/failures.md"
+      ]
     },
     {
       "name": "diplomacy",

@@ -51,6 +51,7 @@ import com.rheinmetal.tianshu.ia.contract.DialogueDeliveryPayload;
 import com.rheinmetal.tianshu.ia.contract.DialogueSessionControlPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptRequestPayload;
 import com.rheinmetal.tianshu.weaving.contract.LLMPromptResultPayload;
+import com.rheinmetal.tianshu.weaving.contract.LLMToolCallPayload;
 import com.rheinmetal.tianshu.protocol.registry.CapabilityDescriptor;
 import com.rheinmetal.tianshu.protocol.registry.EnvelopeHandler;
 import com.rheinmetal.tianshu.protocol.registry.ModuleDescriptor;
@@ -318,9 +319,11 @@ class DubheAgentTurnWiringTest {
         await(() -> runtime.llmRequest.get() != null, 5_000L, "the CHAT request");
 
         TianshuEnvelope request = runtime.llmRequest.get();
+        String requestId = ((LLMPromptRequestPayload) request.payload()).requestId();
+        LLMToolCallPayload delegateCall = new LLMToolCallPayload(
+                "call-1", "delegate", "{\"goal\":\"铁砧怎么修复工具\",\"specialist\":\"task\"}");
         llmClient.handleResult(request.envelopeId(), LLMPromptResultPayload.completed(
-                ((LLMPromptRequestPayload) request.payload()).requestId(),
-                spokenSentence + "<delegate>铁砧怎么修复工具</delegate>"));
+                requestId, spokenSentence, "", null, List.of(delegateCall)));
 
         await(() -> !deliveries.isEmpty(), 5_000L, "the delegation acknowledgement");
         await(() -> !runtime.sessionControls.isEmpty(), 5_000L, "the turn release");

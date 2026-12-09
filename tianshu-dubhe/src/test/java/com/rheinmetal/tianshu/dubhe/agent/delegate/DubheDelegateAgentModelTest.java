@@ -35,9 +35,8 @@ class DubheDelegateAgentModelTest {
                 DubheAgentEntry.assistant("", List.of(new LLMToolCallPayload("c1", "echo", "{}"))),
                 DubheAgentEntry.toolResult("c1", "{\"fact\":1}"));
         return new DubheAgentRequest("task-1", "问题", entries, List.of(ECHO), 5_000L,
-                DubheRunCancellation.none(), "");
+                DubheRunCancellation.none());
     }
-
     private static DubheDelegateAgentModel modelThatAnswers(LLMPromptResultPayload result,
                                                             List<LLMPromptRequestPayload> captured) {
         DubheDelegateRequestSender sender = (payload, handler, timeout) -> {
@@ -167,7 +166,7 @@ class DubheDelegateAgentModelTest {
         DubheDelegateAgentModel followUp = modelThatAnswers(
                 LLMPromptResultPayload.completed("req", "{\"result\":\"好\"}"), second);
         followUp.next(new DubheAgentRequest("task-2", "问题", replayed, List.of(ECHO), 5_000L,
-                DubheRunCancellation.none(), ""));
+                DubheRunCancellation.none()));
 
         LLMPromptRequestPayload.MessageItemPayload assistant = second.get(0).messages().get(1);
         assertEquals("assistant", assistant.role());
@@ -176,22 +175,23 @@ class DubheDelegateAgentModelTest {
     }
 
     @Test
-    void theWrapUpNoticeComesAfterTheTranscriptSoEarlierMessagesStayAPrefix() {
+    void aRecordedNoticeIsReplayedWhereItWasWritten() {
         List<LLMPromptRequestPayload> captured = new ArrayList<>();
         DubheDelegateAgentModel model = modelThatAnswers(
                 LLMPromptResultPayload.completed("req", "{\"result\":\"好\"}"), captured);
-        DubheAgentRequest withNotice = new DubheAgentRequest(
-                "task-3", "问题", request().transcript(), List.of(ECHO), 5_000L,
-                DubheRunCancellation.none(), "该收尾了");
+        List<DubheAgentEntry> entries = new ArrayList<>(request().transcript());
+        entries.add(DubheAgentEntry.notice("该收尾了"));
+        entries.add(DubheAgentEntry.assistant("", List.of(new LLMToolCallPayload("c2", "echo", "{}"))));
 
-        model.next(withNotice);
+        model.next(new DubheAgentRequest("task-3", "问题", entries, List.of(ECHO), 5_000L,
+                DubheRunCancellation.none()));
 
         List<LLMPromptRequestPayload.MessageItemPayload> messages = captured.get(0).messages();
-        int last = messages.size() - 1;
-        assertEquals("该收尾了", messages.get(last).content(), "提醒是最后一句");
-        for (int i = 0; i < last; i++) {
-            assertNotEquals("该收尾了", messages.get(i).content(),
-                    "提醒插在中间会把整段历史右移，那一步的前缀就全废了");
-        }
+        long notices = messages.stream().filter(item -> "该收尾了".equals(item.content())).count();
+        assertEquals(1, notices, "提醒只写一次");
+        assertTrue(messages.stream().anyMatch(item -> "该收尾了".equals(item.content())),
+                "提醒进了记录，就一直在");
+        assertNotEquals("该收尾了", messages.get(messages.size() - 1).content(),
+                "它不再是每步重拼的临时尾注：写进记录后后面的历史照常长");
     }
 }

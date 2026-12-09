@@ -38,7 +38,15 @@ public final class DubheAgentTurn implements DubheStepSource<DubheAgentAnswer> {
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     /** At this fraction of the step budget the model is asked to wrap up or say it needs more. */
-    private static final double SOFT_BUDGET_RATIO = 0.7;
+    private static final double REPORT_RATIO = 0.7;
+    /**
+     * At this fraction of the context budget the wrap-up instruction is written into the record (G87).
+     *
+     * <p>Stopping is a prompt decision, not a kill switch: the loop says "该收尾了" in the conversation and the
+     * model finishes with a report. That is how Codex and DSH drive their agents — a request that lands in the
+     * context, not a hard cap that yanks the turn out from under them.</p>
+     */
+    private static final double WRAP_UP_TOKEN_RATIO = 0.8;
 
     private final String taskId;
     private final String question;
@@ -49,7 +57,7 @@ public final class DubheAgentTurn implements DubheStepSource<DubheAgentAnswer> {
     private final DubheAgentModel model;
     private final DubheAgentTranscript transcript;
     private final Set<String> usedSkills = new LinkedHashSet<>();
-    private final String softBudgetNotice;
+    private final String reportNotice;
     private boolean noticeSent;
 
     public DubheAgentTurn(
@@ -73,9 +81,9 @@ public final class DubheAgentTurn implements DubheStepSource<DubheAgentAnswer> {
             DubheAgentContextBudget budget,
             DubheAgentCompactor compactor,
             DubheAgentModel model,
-            String softBudgetNotice
+            String reportNotice
     ) {
-        this(taskId, question, scope, registry, budget, compactor, model, softBudgetNotice, null);
+        this(taskId, question, scope, registry, budget, compactor, model, reportNotice, null);
     }
 
     /** Resumes a paused task: the existing transcript is replayed instead of starting over (G48). */
@@ -87,14 +95,14 @@ public final class DubheAgentTurn implements DubheStepSource<DubheAgentAnswer> {
             DubheAgentContextBudget budget,
             DubheAgentCompactor compactor,
             DubheAgentModel model,
-            String softBudgetNotice,
+            String reportNotice,
             List<DubheAgentEntry> transcript,
             DubheAgentDigest digest
     ) {
         DubheAgentContextBudget effectiveBudget =
                 budget == null ? DubheAgentContextBudget.forWindow(32_768) : budget;
         return new DubheAgentTurn(taskId, question, scope, registry, effectiveBudget, compactor, model,
-                softBudgetNotice, DubheAgentTranscript.resumed(effectiveBudget, question, transcript, digest));
+                reportNotice, DubheAgentTranscript.resumed(effectiveBudget, question, transcript, digest));
     }
 
     private DubheAgentTurn(
@@ -105,7 +113,7 @@ public final class DubheAgentTurn implements DubheStepSource<DubheAgentAnswer> {
             DubheAgentContextBudget budget,
             DubheAgentCompactor compactor,
             DubheAgentModel model,
-            String softBudgetNotice,
+            String reportNotice,
             DubheAgentTranscript resumedTranscript
     ) {
         this.taskId = taskId == null ? "" : taskId.trim();
@@ -118,7 +126,7 @@ public final class DubheAgentTurn implements DubheStepSource<DubheAgentAnswer> {
         }
         this.compactor = compactor;
         this.model = model;
-        this.softBudgetNotice = softBudgetNotice == null ? "" : softBudgetNotice.trim();
+        this.reportNotice = reportNotice == null ? "" : reportNotice.trim();
         this.transcript = resumedTranscript != null
                 ? resumedTranscript
                 : new DubheAgentTranscript(this.budget, this.question);
@@ -133,10 +141,10 @@ public final class DubheAgentTurn implements DubheStepSource<DubheAgentAnswer> {
             transcript.compact(compactor);
         }
 
+        recordSoftNotice(context);
         DubheStepOutcome<DubheAgentModelReply> modelStep = model.next(new DubheAgentRequest(
                 taskId, question, transcript.entries(), directory(),
-                context.remainingMillis(), context.cancellation(), softNotice(context)));
-
+                context.remainingMillis(), context.cancellation()));
         if (modelStep instanceof DubheStepOutcome.Finished<?> finished) {
             return handleReply((DubheAgentModelReply) finished.result(), context);
         }
@@ -227,16 +235,29 @@ public final class DubheAgentTurn implements DubheStepSource<DubheAgentAnswer> {
         return normalized;
     }
 
-    private String softNotice(DubheStepContext context) {
-        if (noticeSent || softBudgetNotice.isBlank()) {
-            return "";
+    /**
+     *
+     * <p>判据两条，任一成立就写：**上下文占用**到 80%（真正花钱的是历史，不是步数）或**步数**到 70%（兜底）。
+     * 到点之后不砍掉这一轮：指令进了上下文，模型自己按它收尾——和 Codex / DSH 驱动子代理的方式一致，
+     * 硬上限只留给"模型完全不听"的跑飞情形。</p>
+     */
+    private void recordSoftNotice(DubheStepContext context) {
+        if (noticeSent || reportNotice.isBlank()) {
+            return;
         }
-        int softStep = Math.max(1, (int) Math.ceil(context.policy().maxSteps() * SOFT_BUDGET_RATIO));
-        if (context.stepIndex() + 1 < softStep) {
-            return "";
+        if (!atWrapUpPoint(context)) {
+            return;
         }
         noticeSent = true;
-        return softBudgetNotice;
+        transcript.append(DubheAgentEntry.notice(reportNotice));
+    }
+
+    private boolean atWrapUpPoint(DubheStepContext context) {
+        int reportStep = Math.max(1, (int) Math.ceil(context.policy().maxSteps() * REPORT_RATIO));
+        if (context.stepIndex() + 1 >= reportStep) {
+            return true;
+        }
+        return transcript.estimatedTokens() >= budget.budgetTokens() * WRAP_UP_TOKEN_RATIO;
     }
 
     private List<DubheSkillSpec> directory() {

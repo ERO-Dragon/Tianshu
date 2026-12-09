@@ -37,8 +37,12 @@ class DubheSkillPackageResourceTest {
 
         DubheSkillDefinition search = byName.get("search");
         assertTrue(search.metadata().description().contains("手册"), "the entry says what to try first");
-        assertTrue(search.body().contains("action=list"), "it explains how to fall back when a query misses");
-        assertTrue(search.references().isEmpty(), "no references until the mod sites exist");
+        assertTrue(search.body().contains("references/book.md"), "the entry points at the references");
+        assertEquals(3, search.references().size(), "book / wiki / failures");
+        assertTrue(search.reference("references/book.md").contains("三步退路"),
+                "查手册打不中时怎么退，写在书那篇里");
+        assertTrue(search.reference("references/failures.md").contains("没查到"),
+                "查不到怎么说，与外交的 failures 对齐");
 
         DubheSkillDefinition diplomacy = byName.get("diplomacy");
         assertEquals(5, diplomacy.references().size(), "discovery / relay / progress / permissions / failures");
@@ -76,7 +80,7 @@ class DubheSkillPackageResourceTest {
         DubheSkill diplomacy = skill("diplomacy");
 
         JsonObject entry = diplomacy.executor().execute(CONTEXT, new JsonObject()).join();
-        assertTrue(entry.get("body").getAsString().contains("完整往返"), "the entry carries one canonical round trip");
+        assertTrue(entry.get("body").getAsString().contains("最短往返"), "the entry carries one canonical round trip");
 
         JsonObject args = new JsonObject();
         args.addProperty("reference", "references/relay.md");

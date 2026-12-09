@@ -17,9 +17,7 @@ public record DubheAgentRequest(
         List<DubheAgentEntry> transcript,
         List<DubheSkillSpec> directory,
         long remainingMillis,
-        DubheRunCancellation cancellation,
-        /** A one-off system note for this step, such as the soft-budget wrap-up request; blank when none. */
-        String notice
+        DubheRunCancellation cancellation
 ) {
 
     public DubheAgentRequest {
@@ -31,6 +29,5 @@ public record DubheAgentRequest(
             throw new IllegalArgumentException("remainingMillis must be positive");
         }
         cancellation = cancellation == null ? DubheRunCancellation.none() : cancellation;
-        notice = notice == null ? "" : notice.trim();
     }
 }

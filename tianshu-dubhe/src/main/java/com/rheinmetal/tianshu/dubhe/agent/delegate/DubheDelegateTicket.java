@@ -37,6 +37,7 @@ public final class DubheDelegateTicket {
     private volatile State state = State.PENDING;
     private volatile DubheRunTermination termination;
     private volatile String reportText = "";
+    private final String specialist;
 
     DubheDelegateTicket(
             String taskId,
@@ -45,7 +46,8 @@ public final class DubheDelegateTicket {
             String query,
             DubheScope scope,
             long createdAtMillis,
-            String resumes
+            String resumes,
+            String specialist
     ) {
         this.taskId = Objects.requireNonNull(taskId, "taskId");
         this.replayKey = Objects.requireNonNull(replayKey, "replayKey");
@@ -54,6 +56,7 @@ public final class DubheDelegateTicket {
         this.scope = scope == null ? DubheScope.unknown() : scope;
         this.createdAtMillis = createdAtMillis;
         this.resumes = resumes == null ? "" : resumes.trim();
+        this.specialist = specialist == null ? "" : specialist.trim();
     }
 
     public String taskId() {
@@ -83,6 +86,11 @@ public final class DubheDelegateTicket {
     /** 被续跑的那个 ticket id；普通委派为空串。 */
     public String resumes() {
         return resumes;
+    }
+
+    /** Chat 在委托时点名的专席；空串表示没点名，按花名册的兜底走（G96）。 */
+    public String specialist() {
+        return specialist;
     }
 
     public State state() {

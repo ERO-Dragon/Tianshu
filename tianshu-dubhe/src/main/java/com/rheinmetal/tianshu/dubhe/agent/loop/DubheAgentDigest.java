@@ -1,92 +1,124 @@
 package com.rheinmetal.tianshu.dubhe.agent.loop;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonParser;
-import com.google.gson.JsonObject;
-
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * The structured progress digest written by compaction (G49).
+ * The task memo written by compaction (G92): three plain-language lines, not JSON.
  *
- * <p>It is rendered as JSON, not prose: the agent's language may change between tasks, and the fields exist so
- * "already ruled out" survives compaction — a prose summary loses that and the agent repeats the same lookup.
- * Field labels are therefore language-neutral.</p>
+ * <p>Why prose sections and not a JSON object: the agent reads this block on every step, so braces and field
+ * names are pure overhead, and a model that sees {@code {"done":[...]}} treats it as data it must decode rather
+ * than as "what I already did". Three labelled lines are cheaper to read and cheaper to write.</p>
  *
- * @param goal     what the task is trying to answer
- * @param done     steps already taken
- * @param facts    findings worth keeping
- * @param ruledOut approaches already excluded, so they are not retried
- * @param open     questions still unanswered
- * @param next     the intended next step
+ * <p>The memo is not a history: a todo that is finished leaves, and when nothing is left the whole memo
+ * disappears. Facts are kept only while they relate to an open todo — that is what keeps it from growing
+ * without bound across tasks.</p>
+ *
+ * @param todo     what is still to be done; the first entry is the task's headline goal
+ * @param progress what is already done or blocked, results only, never the process
+ * @param facts    what is known and relevant to the open todo
  */
 public record DubheAgentDigest(
-        String goal,
-        List<String> done,
-        List<String> facts,
-        List<String> ruledOut,
-        List<String> open,
-        String next
+        List<String> todo,
+        List<String> progress,
+        List<String> facts
 ) {
 
+    /** Section labels in both shipped languages; parsing accepts either, rendering uses the first. */
+    private static final List<String> TODO_LABELS = List.of("待办", "TODO");
+    private static final List<String> PROGRESS_LABELS = List.of("进度", "PROGRESS");
+    private static final List<String> FACT_LABELS = List.of("关键事实", "FACTS");
+    private static final String SEPARATOR = "；";
+    private static final String NOTHING = "无";
+
     public DubheAgentDigest {
-        goal = goal == null ? "" : goal.trim();
-        done = done == null ? List.of() : List.copyOf(done);
-        facts = facts == null ? List.of() : List.copyOf(facts);
-        ruledOut = ruledOut == null ? List.of() : List.copyOf(ruledOut);
-        open = open == null ? List.of() : List.copyOf(open);
-        next = next == null ? "" : next.trim();
+        todo = clean(todo);
+        progress = clean(progress);
+        facts = clean(facts);
     }
 
-    /** The JSON body; {@link DubheAgentTranscript} wraps it in its own tags. */
-    public String toJson() {
-        JsonObject body = new JsonObject();
-        body.addProperty("goal", goal);
-        addStrings(body, "done", done);
-        addStrings(body, "facts", facts);
-        addStrings(body, "ruledOut", ruledOut);
-        addStrings(body, "open", open);
-        body.addProperty("next", next);
-        return body.toString();
+    /** No open work: nothing left to remember, so the memo is dropped instead of carried. */
+    public boolean hasOpenWork() {
+        return !todo.isEmpty();
+    }
+
+    /** The block the agent sees, one line per section; an empty section renders as 无 rather than disappearing. */
+    public String render() {
+        return TODO_LABELS.get(0) + "：" + join(todo) + "\n"
+                + PROGRESS_LABELS.get(0) + "：" + join(progress) + "\n"
+                + FACT_LABELS.get(0) + "：" + join(facts);
     }
 
     public int tokens() {
-        return DubheAgentTokenEstimator.estimate(toJson());
+        return DubheAgentTokenEstimator.estimate(render());
     }
 
-    /** Parses a digest produced by the compaction prompt; malformed input throws. */
-    public static DubheAgentDigest fromJson(String json) {
-        JsonObject body = JsonParser.parseString(json).getAsJsonObject();
-        return new DubheAgentDigest(
-                string(body, "goal"),
-                strings(body, "done"),
-                strings(body, "facts"),
-                strings(body, "ruledOut"),
-                strings(body, "open"),
-                string(body, "next"));
+    /** Parses the memo the compaction prompt produced; input with no recognizable section throws. */
+    public static DubheAgentDigest fromText(String text) {
+        List<String> todo = new ArrayList<>();
+        List<String> progress = new ArrayList<>();
+        List<String> facts = new ArrayList<>();
+        boolean seen = false;
+        for (String rawLine : (text == null ? "" : text).split("\\R")) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (take(line, TODO_LABELS, todo)) {
+                seen = true;
+            } else if (take(line, PROGRESS_LABELS, progress)) {
+                seen = true;
+            } else if (take(line, FACT_LABELS, facts)) {
+                seen = true;
+            }
+        }
+        if (!seen) {
+            throw new IllegalArgumentException("memo has no todo/progress/facts section");
+        }
+        return new DubheAgentDigest(todo, progress, facts);
     }
 
-    private static String string(JsonObject body, String key) {
-        JsonElement value = body.get(key);
-        return value == null || value.isJsonNull() ? "" : value.getAsString();
+    private static boolean take(String line, List<String> labels, List<String> into) {
+        for (String label : labels) {
+            if (line.regionMatches(true, 0, label, 0, label.length())) {
+                String rest = line.substring(label.length()).replaceFirst("^[:：]", "");
+                into.addAll(split(rest));
+                return true;
+            }
+        }
+        return false;
     }
 
-    private static List<String> strings(JsonObject body, String key) {
-        JsonElement value = body.get(key);
-        if (value == null || !value.isJsonArray()) {
+    private static List<String> split(String value) {
+        List<String> items = new ArrayList<>();
+        for (String part : value.split("[；;\\n]")) {
+            String item = part.trim();
+            while (item.startsWith("-") || item.startsWith("•")) {
+                item = item.substring(1).trim();
+            }
+            if (!item.isEmpty() && !NOTHING.equals(item) && !"none".equals(item.toLowerCase(Locale.ROOT))) {
+                items.add(item);
+            }
+        }
+        return items;
+    }
+
+    private static String join(List<String> values) {
+        return values.isEmpty() ? NOTHING : String.join(SEPARATOR, values);
+    }
+
+    private static List<String> clean(List<String> values) {
+        if (values == null) {
             return List.of();
         }
-        List<String> result = new java.util.ArrayList<>();
-        for (JsonElement element : value.getAsJsonArray()) {
-            result.add(element.getAsString());
+        List<String> result = new ArrayList<>();
+        for (String value : values) {
+            String item = value == null ? "" : value.trim();
+            if (!item.isEmpty()) {
+                result.add(item);
+            }
         }
         return List.copyOf(result);
-    }
-
-    private static void addStrings(JsonObject body, String key, List<String> values) {
-        JsonArray array = new JsonArray();
-        values.forEach(array::add);
-        body.add(key, array);
     }
 }

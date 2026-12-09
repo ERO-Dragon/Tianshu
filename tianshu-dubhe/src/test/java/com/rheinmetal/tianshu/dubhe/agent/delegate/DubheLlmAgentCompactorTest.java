@@ -23,25 +23,22 @@ class DubheLlmAgentCompactorTest {
     }
 
     @Test
-    void theDigestIsParsedFromTheModelAnswer() {
+    void theMemoIsParsedFromTheModelAnswer() {
         List<LLMPromptRequestPayload> captured = new ArrayList<>();
         DubheDelegateRequestSender sender = (payload, handler, timeout) -> {
             captured.add(payload);
             handler.onResult(LLMPromptResultPayload.completed("req",
-                    "{\"goal\":\"问题\",\"done\":[\"查过\"],\"facts\":[\"事实\"],"
-                            + "\"ruledOut\":[\"排除\"],\"open\":[],\"next\":\"下一步\"}"));
+                    "待办：把木头搬进仓库\n进度：查过 A 箱\n关键事实：C 箱上锁"));
         };
 
-        DubheAgentDigest digest = new DubheLlmAgentCompactor(sender, prompts()).compact(
+        DubheAgentDigest memo = new DubheLlmAgentCompactor(sender, prompts()).compact(
                 "问题", null, List.of(DubheAgentEntry.assistant("中间步骤")));
 
-        assertEquals("问题", digest.goal());
-        assertEquals(List.of("查过"), digest.done());
-        assertEquals(List.of("事实"), digest.facts());
-        assertEquals(List.of("排除"), digest.ruledOut());
-        assertEquals("下一步", digest.next());
+        assertEquals(List.of("把木头搬进仓库"), memo.todo());
+        assertEquals(List.of("查过 A 箱"), memo.progress());
+        assertEquals(List.of("C 箱上锁"), memo.facts());
         List<LLMPromptRequestPayload.MessageItemPayload> messages = captured.get(0).messages();
-        assertTrue(messages.get(messages.size() - 1).content().contains("\"goal\""),
+        assertTrue(messages.get(messages.size() - 1).content().contains("中间步骤"),
                 "the evicted rounds travel as data");
     }
 

@@ -24,16 +24,13 @@ public final class DubheDelegatePromptRepository {
     private static final String BUILTIN_RESOURCE = "/com/rheinmetal/tianshu/dubhe/prompts/dubhe_agent_tasks.json";
 
     /** 带工具调用的代理任务 system；技能目录走原生 tools[]，不拼进文本。 */
+    public static final String COMPACT_SYSTEM = "agent.compact.system";
     public static final String AGENT_SYSTEM = "agent.skill.system";
     /** 任务内压缩：system 规则与携带待压缩数据的 user 模板。 */
-    public static final String COMPACT_SYSTEM = "agent.compact.system";
     public static final String COMPACT_INSTRUCTION = "agent.compact.user";
     /** 软预算提示：到大部分步数时要求收尾或明确说"需要继续"。 */
-    public static final String SOFT_BUDGET = "agent.skill.soft_budget";
+    public static final String REPORT_PROMPT = "agent.skill.report";
     /** 专席路由：极简判定，输入候选与任务，输出一个 id。 */
-    public static final String ROUTE_SYSTEM = "agent.route.system";
-    public static final String ROUTE_USER = "agent.route.user";
-    public static final String ROUTE_LINE = "agent.route.line";
     /** 转交规则 + 可转交对象清单；随任务注入，run 内恒定。 */
     public static final String HANDOFF_SECTION = "agent.handoff.section";
     /** 玩家同意续跑的词表（逗号分隔）；它是交互识别，不是模型提示词。 */
@@ -52,8 +49,8 @@ public final class DubheDelegatePromptRepository {
         this.catalog = readBuiltinCatalog();
     }
 
-    public String softBudgetNotice() {
-        return load(SOFT_BUDGET, currentLanguage());
+    public String reportNotice() {
+        return load(REPORT_PROMPT, currentLanguage());
     }
 
     /** 同意续跑的词；空白表示不做续跑识别。 */
@@ -80,38 +77,19 @@ public final class DubheDelegatePromptRepository {
     public java.util.List<String> consentAcceptWords() {
         return wordsFrom(load(CONSENT_ACCEPT, currentLanguage()));
     }
+    public String compactionSystemPrompt() {
+        return load(COMPACT_SYSTEM, currentLanguage());
+    }
+
     public String agentSystemPrompt() {
         return load(AGENT_SYSTEM, currentLanguage());
     }
 
-    /** 专席路由的 system：只判定、不作答，输出一个候选 id。 */
-    public String routeSystemPrompt() {
-        return load(ROUTE_SYSTEM, currentLanguage());
-    }
-
-    /** 路由的 user 模板：候选清单 + 任务本身。 */
-    public String routeUserPrompt(String candidates, String question) {
-        return load(ROUTE_USER, currentLanguage())
-                .replace("{{candidates}}", candidates == null ? "" : candidates)
-                .replace("{{question}}", question == null ? "" : question.trim());
-    }
-
     /** 转交这一段：规则来自资源，清单由目录现算。 */
-    public String handoffSection(String lines) {
-        return load(HANDOFF_SECTION, currentLanguage())
-                .replace("{{lines}}", lines == null ? "" : lines);
+    public String handoffSection() {
+        return load(HANDOFF_SECTION, currentLanguage());
     }
 
-    /** 候选的一行：`- id：说明`。 */
-    public String routeCandidateLine(String id, String description) {
-        return load(ROUTE_LINE, currentLanguage())
-                .replace("{{id}}", id == null ? "" : id)
-                .replace("{{description}}", description == null ? "" : description);
-    }
-
-    public String compactionSystemPrompt() {
-        return load(COMPACT_SYSTEM, currentLanguage());
-    }
 
     public String compactionInstruction(String payloadJson) {
         String template = load(COMPACT_INSTRUCTION, currentLanguage());

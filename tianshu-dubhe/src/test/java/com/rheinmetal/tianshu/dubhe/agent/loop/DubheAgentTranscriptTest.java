@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -26,7 +27,7 @@ class DubheAgentTranscriptTest {
 
     private static DubheAgentCompactor digestWriter() {
         return (goal, previous, evicted) -> new DubheAgentDigest(
-                goal, List.of("evicted=" + evicted.size()), List.of("fact"), List.of(), List.of(), "next");
+                List.of("搬木头"), List.of("evicted=" + evicted.size()), List.of("fact"));
     }
 
     @Test
@@ -65,7 +66,7 @@ class DubheAgentTranscriptTest {
 
         DubheAgentDigest result = transcript.compact((goal, previous, evicted) -> {
             calls.incrementAndGet();
-            return new DubheAgentDigest(goal, List.of(), List.of(), List.of(), List.of(), "");
+            return new DubheAgentDigest(List.of("搬木头"), List.of(), List.of());
         });
 
         assertNull(result);
@@ -85,7 +86,7 @@ class DubheAgentTranscriptTest {
 
         DubheAgentDigest digest = transcript.compact(digestWriter());
 
-        assertEquals("暮色森林怎么进", digest.goal());
+        assertEquals(List.of("搬木头"), digest.todo());
         assertEquals(1, transcript.compactions());
         assertEquals(DubheAgentEntry.Kind.BRIEF, transcript.entries().get(0).kind());
         assertEquals(DubheAgentEntry.Kind.DIGEST, transcript.entries().get(1).kind());
@@ -95,12 +96,53 @@ class DubheAgentTranscriptTest {
     }
 
     @Test
+    void overLimitHistoryIsCompactedInPassesUntilItFits() {
+        DubheAgentTranscript transcript = new DubheAgentTranscript(BUDGET, "问题");
+        for (int round = 0; round < 14; round++) {
+            transcript.append(call("call-" + round));
+            transcript.append(DubheAgentEntry.toolResult("call-" + round, text(5_000)));
+            transcript.append(DubheAgentEntry.assistant("step-" + round));
+        }
+        assertTrue(transcript.needsCompaction(), "14 轮一定超");
+
+        AtomicInteger passes = new AtomicInteger();
+        DubheAgentDigest digest = transcript.compact((goal, previous, evicted) -> {
+            passes.incrementAndGet();
+            return new DubheAgentDigest(List.of("搬木头"), List.of(), List.of());
+        });
+
+        assertNotNull(digest);
+        assertTrue(passes.get() >= 1);
+        assertEquals(passes.get(), transcript.compactions(), "每一趟都记一次，压了几趟看得见");
+        assertTrue(transcript.estimatedTokens() <= transcript.limitTokens(), "压到回到压缩点以下才停");
+    }
+
+    @Test
+    void aNoticeSurvivesCompactionAndSitsRightAfterTheDigest() {
+        DubheAgentTranscript transcript = new DubheAgentTranscript(BUDGET, "问题");
+        for (int round = 0; round < 6; round++) {
+            transcript.append(call("call-" + round));
+            transcript.append(DubheAgentEntry.toolResult("call-" + round, text(5_000)));
+            transcript.append(DubheAgentEntry.assistant("step-" + round));
+        }
+        transcript.append(DubheAgentEntry.notice("该收尾了"));
+
+        transcript.compact(digestWriter());
+
+        assertEquals(DubheAgentEntry.Kind.BRIEF, transcript.entries().get(0).kind());
+        assertEquals(DubheAgentEntry.Kind.DIGEST, transcript.entries().get(1).kind());
+        long notices = transcript.entries().stream()
+                .filter(entry -> entry.kind() == DubheAgentEntry.Kind.NOTICE)
+                .count();
+        assertEquals(1, notices, "提醒不跟着被逐出的轮次一起消失");
+    }
+
     void aSecondCompactionReceivesThePreviousDigest() {
         DubheAgentTranscript transcript = new DubheAgentTranscript(BUDGET, "问题");
         AtomicReference<DubheAgentDigest> seenPrevious = new AtomicReference<>();
         DubheAgentCompactor compactor = (goal, previous, evicted) -> {
             seenPrevious.set(previous);
-            return new DubheAgentDigest(goal, List.of(), List.of(), List.of(), List.of(), "");
+            return new DubheAgentDigest(List.of("搬木头"), List.of(), List.of());
         };
 
         for (int round = 0; round < 6; round++) {
@@ -117,7 +159,7 @@ class DubheAgentTranscriptTest {
         transcript.compact(compactor);
 
         assertEquals(2, transcript.compactions());
-        assertEquals("问题", seenPrevious.get().goal());
+        assertEquals(List.of("搬木头"), seenPrevious.get().todo());
     }
 
     @Test
@@ -129,7 +171,7 @@ class DubheAgentTranscriptTest {
         }
 
         DubheAgentCompactor bloated = (goal, previous, evicted) -> new DubheAgentDigest(
-                goal, List.of(), List.of(text(3_000)), List.of(), List.of(), "");
+                List.of("搬木头"), List.of(), List.of(text(3_000)));
 
         assertThrows(IllegalStateException.class, () -> transcript.compact(bloated));
     }

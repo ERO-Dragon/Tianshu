@@ -23,6 +23,8 @@ import java.util.List;
 public final class DubheAgentTranscript {
 
     private static final String CLAMP_MARKER = "\n…[clamped]…\n";
+    /** 一趟压缩至少要吃掉一轮；连续这么多趟还回不到压缩点，说明保留下来的部分本身就超了。 */
+    private static final int MAX_COMPACTION_PASSES = 8;
 
     private final DubheAgentContextBudget budget;
     private final String goal;
@@ -107,11 +109,31 @@ public final class DubheAgentTranscript {
             return digest;
         }
 
+        // 一轮压不回压缩点就再来一轮：压缩的单位是"整轮"，一次只能吃掉最早的 KEEP 之外的几轮，
+        // 历史很长时光靠一趟不够（旧实现遇到这种记录直接抛错，等于把能救的任务判死）。
+        for (int pass = 1; estimatedTokens() > limit; pass++) {
+            if (pass > MAX_COMPACTION_PASSES) {
+                throw new IllegalStateException("after " + MAX_COMPACTION_PASSES + " passes the transcript is still "
+                        + estimatedTokens() + " > " + limit + "; the digest or the kept rounds are too large");
+            }
+            compactOnce(compactor, limit);
+        }
+        return digest;
+    }
+
+    /** One compaction pass: evict everything before the kept window and fold it into the digest. */
+    private void compactOnce(DubheAgentCompactor compactor, int limit) {
         int firstKept = keepBoundary();
         List<DubheAgentEntry> evicted = new ArrayList<>();
+        List<DubheAgentEntry> notices = new ArrayList<>();
         for (int index = 1; index < firstKept; index++) {
             DubheAgentEntry entry = entries.get(index);
             if (entry.kind() == DubheAgentEntry.Kind.DIGEST) {
+                continue;
+            }
+            if (entry.kind() == DubheAgentEntry.Kind.NOTICE) {
+                // 提醒不是"某一步的产出"，是"之后每一步都该记得的事"（G86）：压缩留着它，位置固定在 digest 之后。
+                notices.add(entry);
                 continue;
             }
             evicted.add(entry);
@@ -133,17 +155,14 @@ public final class DubheAgentTranscript {
         List<DubheAgentEntry> kept = new ArrayList<>(entries.subList(firstKept, entries.size()));
         entries.clear();
         entries.add(new DubheAgentEntry(DubheAgentEntry.Kind.BRIEF, goal));
-        entries.add(new DubheAgentEntry(DubheAgentEntry.Kind.DIGEST, render(next)));
+        // 没有未完成事项就不写备忘录：它是"还没干完的活"，活干完就整条消失（G92）。
+        if (next.hasOpenWork()) {
+            entries.add(new DubheAgentEntry(DubheAgentEntry.Kind.DIGEST, render(next)));
+        }
+        entries.addAll(notices);
         entries.addAll(kept);
         digest = next;
         compactions++;
-
-        if (estimatedTokens() > limit) {
-            throw new IllegalStateException(
-                    "after compaction the transcript is still " + estimatedTokens() + " > " + limit
-                            + "; the digest or the recent rounds are too large");
-        }
-        return digest;
     }
 
     /** Immutable view, in request order (brief first, digest second). */
@@ -191,7 +210,7 @@ public final class DubheAgentTranscript {
     }
 
     private static String render(DubheAgentDigest value) {
-        return "<progress>" + value.toJson() + "</progress>";
+        return value.render();
     }
 
     /**

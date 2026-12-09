@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * 异步委派骨架（设计 §5 / §6）：把主对话识别出的 {@code <delegate>} 标签变成一次 Work run，并把结论送回。
+ * 异步委派骨架（设计 §5 / §6）：把主对话的 delegate 工具调用变成一次 Work run，并把结论送回。
  *
  * <p>本片<b>不含真实工具执行</b>：一步 = 提交一次模型请求 + 有界等待它的结论。循环仍是同一个
  * {@link DubheAgentLoop}，只是策略换成 {@link DubheRunPolicy#deep()}（25 步 / 120s / 无进展检测），
@@ -59,7 +59,7 @@ public final class DubheDelegateService {
     /** 宿主工具目录（按当前档位动态取）；每次任务开始时并入代理工具目录。 */
     private final Supplier<List<com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill>> hostTools;
     /** 专席路由：一次极简判定，决定这次用哪本说明书；为空表示不分专席。 */
-    private final DubheSpecialistRouter specialistRouter;
+    private final DubheSpecialistCatalogue specialists;
 
     /** 不带授权闸门的构造：测试与无设置的装配。 */
     public DubheDelegateService(
@@ -120,7 +120,7 @@ public final class DubheDelegateService {
     }
 
     /**
-     * @param specialistRouter 专席路由；为空就不分专席（目录原样），装配层按有没有专席包决定传不传
+     * @param specialists 专席花名册；为空就不分专席（目录原样），装配层按有没有专席包决定传不传
      */
     public DubheDelegateService(
             DubheDelegateRequestSender requestSender,
@@ -137,9 +137,12 @@ public final class DubheDelegateService {
             Supplier<Long> nowMillis,
             com.rheinmetal.tianshu.dubhe.settings.DubheAutonomyConsent consent,
             Supplier<List<com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkill>> hostTools,
-            DubheSpecialistRouter specialistRouter
+            DubheSpecialistCatalogue specialists
     ) {
-        this.specialistRouter = specialistRouter;
+        // 没有专席包时给一个空花名册：目录原样、不限制转交，省掉每一处都判空。
+        this.specialists = specialists == null
+                ? new DubheSpecialistCatalogue(java.util.Set.of(), "", promptRepository)
+                : specialists;
         this.requestSender = requestSender;
         this.registry = registry == null ? new DubheDelegateRegistry() : registry;
         this.promptRepository = promptRepository;
@@ -164,7 +167,7 @@ public final class DubheDelegateService {
         return registry;
     }
 
-    public DubheDelegateTicket delegate(DubheScope scope, String sessionId, String query) {
+    public DubheDelegateTicket delegate(DubheScope scope, String sessionId, String query, String specialist) {
         long now = nowMillis.get();
         String consentSource = consentAgreementSource(sessionId, query);
         if (!consentSource.isEmpty()) {
@@ -179,7 +182,7 @@ public final class DubheDelegateService {
             // 玩家换了话题：旧暂停任务作废，避免下次一句"好"续到不相干的事上。
             registry.clearPaused(sessionId);
         }
-        DubheDelegateRegistry.Reservation reservation = registry.open(scope, sessionId, query, now, consentSource);
+        DubheDelegateRegistry.Reservation reservation = registry.open(scope, sessionId, query, now, consentSource, specialist);
         DubheDelegateTicket ticket = reservation.ticket();
         if (!reservation.created()) {
             logSink.info("dubhe.delegate.replay_hit session=" + ticket.sessionId() + " task=" + ticket.taskId()
@@ -279,22 +282,20 @@ public final class DubheDelegateService {
     }
 
     /**
-     * @param forcedSpecialist 上一个专席转交过来的目标；空串表示正常路由
+    /**
+     * @param forcedSpecialist 上一个专席转交过来的目标；空串表示用票据上点名的那本
      */
     private void runWork(DubheDelegateTicket ticket, DubhePausedTask paused, String forcedSpecialist) {
-        String notice = promptRepository == null ? "" : promptRepository.softBudgetNotice();
-        // 专席只决定"这次带哪本说明书"：路由一次、目录冻结，之后 25 步都看同一份（G72 / G81）。
-        // 暂停后的恢复沿用原身份——那时任务记录是共享的，换一本说明书会让上下文对不上（G82 的 A 情形）。
-        DubheSpecialistRouter.Decision decision;
-        if (paused != null || specialistRouter == null) {
-            decision = new DubheSpecialistRouter.Decision("", toolDirectory(), "");
-        } else if (!forcedSpecialist.isEmpty()) {
-            decision = specialistRouter.force(forcedSpecialist, toolDirectory());
-        } else {
-            decision = specialistRouter.decide(ticket.query(), toolDirectory());
-        }
-        DubheSkillRegistry directory = decision.directory();
-        DubheAgentModel model = new DubheDelegateAgentModel(requestSender, promptRepository, decision.handoffSection());
+        String notice = promptRepository == null ? "" : promptRepository.reportNotice();
+        // 专席由 Chat 点名（G96），这里只负责把名字换成目录并冻结一整个任务（G72 / G81）。
+        // 恢复沿用暂停时那个专席：任务记录是在那本说明书下写出来的，换一本上下文就对不上（G81）。
+        String requested = !forcedSpecialist.isEmpty()
+                ? forcedSpecialist
+                : paused != null ? paused.specialist() : ticket.specialist();
+        String specialistId = specialists.settle(requested, toolDirectory());
+        DubheSkillRegistry directory = specialists.directory(specialistId, toolDirectory());
+        String handoffSection = specialists.handoffSection(specialistId, toolDirectory());
+        DubheAgentModel model = new DubheDelegateAgentModel(requestSender, promptRepository, handoffSection);
         DubheAgentTurn turn = paused == null
                 ? new DubheAgentTurn(
                         ticket.taskId(), ticket.query(), ticket.scope(), directory, agentBudget, compactor, model, notice)
@@ -305,11 +306,11 @@ public final class DubheDelegateService {
                 .run(turn, DubheRunCancellation.none());
         int usedResumes = paused == null ? 0 : paused.resumes();
         if (shouldPause(outcome.termination(), turn.transcript(), usedResumes)) {
-            pause(ticket, turn, usedResumes);
+            pause(ticket, turn, usedResumes, specialistId);
             return;
         }
         // 转交：本专席说"这不是我的活"。用同一个任务目标换专席重跑一次，玩家只听到最后那份报告（G84）。
-        String handoff = handoffTarget(outcome, decision, forcedSpecialist);
+        String handoff = handoffTarget(outcome, specialistId, forcedSpecialist);
         if (!handoff.isEmpty()) {
             runWork(ticket, null, handoff);
             return;
@@ -318,13 +319,12 @@ public final class DubheDelegateService {
     }
 
     /**
-     * 该转交给谁；空串表示不转。三种情况不转：这次没有分流、报告没提转交、目标不是专席或是自己。
+     * 该转交给谁；空串表示不转。三种情况不转：报告没提转交、目标不是专席或是自己。
      * 上限一次——两个专席互相推就不再有第三棒，按办不了收尾。
      */
     private String handoffTarget(
-            DubheRunOutcome<DubheAgentAnswer> outcome, DubheSpecialistRouter.Decision decision,
-            String forcedSpecialist) {
-        if (specialistRouter == null || !decision.routed() || !forcedSpecialist.isEmpty()) {
+            DubheRunOutcome<DubheAgentAnswer> outcome, String specialistId, String forcedSpecialist) {
+        if (!forcedSpecialist.isEmpty()) {
             return "";
         }
         DubheAgentAnswer answer = outcome.result();
@@ -332,7 +332,7 @@ public final class DubheDelegateService {
             return "";
         }
         String target = answer.report().handoff();
-        if (!specialistRouter.isSpecialist(target) || target.equals(decision.specialistId())) {
+        if (target.isEmpty() || target.equals(specialistId) || !specialists.isSpecialist(target)) {
             return "";
         }
         return target;
@@ -351,12 +351,13 @@ public final class DubheDelegateService {
         return transcript.compactions() > 0 || transcript.entries().size() > 2;
     }
 
-    private void pause(DubheDelegateTicket ticket, DubheAgentTurn turn, int usedResumes) {
+    private void pause(DubheDelegateTicket ticket, DubheAgentTurn turn, int usedResumes, String specialist) {
         registry.pause(new DubhePausedTask(
                 ticket.taskId(),
                 ticket.sessionId(),
                 ticket.scope(),
                 ticket.query(),
+                specialist,
                 turn.transcript().entries(),
                 turn.transcript().digest(),
                 usedResumes + 1,

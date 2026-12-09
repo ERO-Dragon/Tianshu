@@ -82,7 +82,7 @@ public final class DubheLlmAgentCompactor implements DubheAgentCompactor {
         JsonObject body = new JsonObject();
         body.addProperty("goal", goal);
         if (previous != null) {
-            body.add("previous", JsonParser.parseString(previous.toJson()));
+            body.addProperty("previous", previous.render());
         }
         JsonArray rounds = new JsonArray();
         for (DubheAgentEntry entry : evicted) {
@@ -127,7 +127,7 @@ public final class DubheLlmAgentCompactor implements DubheAgentCompactor {
             }
             try {
                 signal.complete(new DubheStepOutcome.Finished<>(
-                        DubheAgentDigest.fromJson(payload.text())));
+                        DubheAgentDigest.fromText(payload.text())));
             } catch (RuntimeException unusable) {
                 signal.complete(new DubheStepOutcome.Rejected<>(
                         new DubheStepFailure(REASON_COMPACT_FAILED, unusable)));

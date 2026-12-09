@@ -42,6 +42,8 @@ public record DubheAgentEntry(
         DIGEST,
         /** The agent's words for a step, optionally requesting tool calls. */
         ASSISTANT,
+        /** A runtime note that belongs to the record, such as the wrap-up reminder (G86). */
+        NOTICE,
         /** What a skill returned, clamped to the per-result ceiling. */
         TOOL_RESULT
     }
@@ -82,6 +84,14 @@ public record DubheAgentEntry(
 
     public static DubheAgentEntry toolResult(String toolCallId, String text) {
         return new DubheAgentEntry(Kind.TOOL_RESULT, text, toolCallId, List.of());
+    }
+
+    /**
+     * 运行时写进记录的一条提醒（G86）。它是一次性事实：进了记录就一直在，压缩也压不掉——
+     * 提醒的作用是"之后每一步都记得"，被压掉就等于没提醒。
+     */
+    public static DubheAgentEntry notice(String text) {
+        return new DubheAgentEntry(Kind.NOTICE, text);
     }
 
     public boolean hasToolCalls() {

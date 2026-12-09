@@ -10,7 +10,7 @@ import com.rheinmetal.tianshu.dubhe.shared.scope.DubheScope;
  * skill is registered, not handed over per call.</p>
  *
  * @param taskId   the ticket id, so a skill can join its own diagnostics with the delivery ledger
- * @param question the delegated question, already stripped of the {@code <delegate>} tags
+ * @param question the delegated goal, already trimmed by the delegation tool tags
  * @param scope    the player/world scope the task belongs to
  */
 public record DubheSkillContext(String taskId, String question, DubheScope scope) {

@@ -17,6 +17,7 @@ import java.util.List;
  * @param sessionId    the conversation the player must answer in
  * @param scope        where the work ran
  * @param question     the original delegated question, so a resume does not need it again
+ * @param specialist   the specialty picked for this task; a resume keeps it (G81), never re-routes
  * @param transcript   the rounds so far
  * @param digest       the progress digest, when compaction already ran
  * @param resumes      how many continuations this task has already used
@@ -27,6 +28,7 @@ public record DubhePausedTask(
         String sessionId,
         DubheScope scope,
         String question,
+        String specialist,
         List<DubheAgentEntry> transcript,
         DubheAgentDigest digest,
         int resumes,
@@ -38,6 +40,7 @@ public record DubhePausedTask(
         sessionId = sessionId == null ? "" : sessionId;
         scope = scope == null ? DubheScope.unknown() : scope;
         question = question == null ? "" : question.trim();
+        specialist = specialist == null ? "" : specialist.trim();
         transcript = transcript == null ? List.of() : List.copyOf(transcript);
         if (resumes < 0) {
             throw new IllegalArgumentException("resumes must be >= 0");

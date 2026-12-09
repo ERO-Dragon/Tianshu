@@ -162,7 +162,7 @@ class DubheAgentTurnTest {
         AtomicInteger compactions = new AtomicInteger();
         DubheAgentCompactor compactor = (goal, previous, evicted) -> {
             compactions.incrementAndGet();
-            return new DubheAgentDigest(goal, List.of(), List.of("fact"), List.of(), List.of(), "next");
+            return new DubheAgentDigest(List.of("搬木头"), List.of(), List.of("fact"));
         };
         DubheAgentTurn turn = new DubheAgentTurn("task-1", "问题", SCOPE, registry,
                 DubheAgentContextBudget.forWindow(16_384), compactor, scripted(
@@ -198,8 +198,15 @@ class DubheAgentTurnTest {
                 .run(turn, null);
 
         assertEquals(DubheRunTermination.ABORT_MAX_STEPS, outcome.termination());
-        assertEquals(1, seen.stream().filter(request -> !request.notice().isBlank()).count(),
-                "the notice is injected once, not every step");
-        assertEquals("WRAP UP", seen.get(3).notice(), "ceil(5 * 0.7) = step 4");
+        long noticeSteps = seen.stream()
+                .filter(request -> request.transcript().stream()
+                        .anyMatch(entry -> entry.kind() == DubheAgentEntry.Kind.NOTICE))
+                .count();
+        assertEquals(2, noticeSteps, "写进记录后，第 4 步和第 5 步都带着它");
+        assertEquals("WRAP UP", seen.get(3).transcript().get(seen.get(3).transcript().size() - 1).text(),
+                "ceil(5 * 0.7) = step 4");
     }
 }
+
+
+

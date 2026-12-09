@@ -12,7 +12,8 @@ import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegateEventLedger;
 import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegatePromptRepository;
 import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegateRegistry;
 import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegateService;
-import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheSpecialistRouter;
+import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheDelegationTool;
+import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheSpecialistCatalogue;
 import com.rheinmetal.tianshu.dubhe.agent.delegate.DubheLlmAgentCompactor;
 import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmClient;
 import com.rheinmetal.tianshu.dubhe.agent.llm.DubheLlmPrimitiveClient;
@@ -23,6 +24,8 @@ import com.rheinmetal.tianshu.dubhe.agent.skill.DubheSkillRegistry;
 import com.rheinmetal.tianshu.dubhe.agent.skill.book.DubheBookSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.definition.DubheSkillPackageResourceLoader;
 import com.rheinmetal.tianshu.dubhe.agent.skill.host.DubheHostToolSkills;
+import com.rheinmetal.tianshu.dubhe.agent.skill.capability.DubheCapabilityTools;
+import com.rheinmetal.tianshu.dubhe.agent.skill.notes.DubheNotesSkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.relay.DubheRelaySkill;
 import com.rheinmetal.tianshu.dubhe.agent.skill.wiki.DubheWikiSkill;
 import com.rheinmetal.tianshu.dubhe.core.maintenance.DubheRuntimeMaintenanceCoordinator;
@@ -176,7 +179,11 @@ final class DubheRuntimeAssembly {
                 promptContributors);
         DubheContextBudget contextBudget = DubheContextBudget.fromPolicy(CONSTRUCTION_FALLBACK_POLICY);
         DubheLlmPromptRequestBuilder llmRequestBuilder =
-                new DubheLlmPromptRequestBuilder(promptOrchestrator, inputs.assistantSettings());
+                new DubheLlmPromptRequestBuilder(promptOrchestrator, inputs.assistantSettings(), () -> DubheSkillPackageResourceLoader
+                        .loadBuiltinDefinitions().stream()
+                        .map(definition -> new DubheDelegationTool.Target(
+                                definition.metadata().name(), definition.metadata().description()))
+                        .toList());
         DubheRuntimeLlmBudgetResolver budgetResolver =
                 new DubheRuntimeLlmBudgetResolver(retrievalClient, CONSTRUCTION_FALLBACK_POLICY);
         DubheDynamicFactClient dynamicFactClient = new DubheDynamicFactClient(
@@ -193,14 +200,14 @@ final class DubheRuntimeAssembly {
 
         DubheSkillRegistry skillRegistry = skillRegistry(inputs, replyTexts);
         DubheDelegatePromptRepository delegatePrompts = new DubheDelegatePromptRepository(inputs.promptLanguageProvider());
-        // 专席 = 内置技能包。候选与说明直接取自包本身，不另写一份路由表：加一个专席就是加一个包。
-        DubheSpecialistRouter specialistRouter = new DubheSpecialistRouter(
-                llmClient::submitDetached,
-                delegatePrompts,
-                DubheSkillPackageResourceLoader.loadBuiltinDefinitions().stream()
-                        .map(definition -> definition.metadata().name())
-                        .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new)),
-                GENERAL_SPECIALIST_ID);
+        // 专席 = 内置技能包。候选与说明直接取自包本身，不另写一份花名册：加一个专席就是加一个包。
+        // 谁办这件事由 Chat 在委托时点名（G96），这里只负责把 id 换成目录。
+        java.util.LinkedHashSet<String> specialistIds = DubheSkillPackageResourceLoader.loadBuiltinDefinitions()
+                .stream()
+                .map(definition -> definition.metadata().name())
+                .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+        DubheSpecialistCatalogue specialists = new DubheSpecialistCatalogue(
+                specialistIds, GENERAL_SPECIALIST_ID, delegatePrompts);
         DubheAgentContextBudget agentBudget =
                 DubheAgentContextBudget.forWindow(CONSTRUCTION_FALLBACK_POLICY.tier().maxTokens());
         DubheDelegateService delegateService = new DubheDelegateService(
@@ -218,7 +225,7 @@ final class DubheRuntimeAssembly {
                 System::currentTimeMillis,
                 inputs.assistantSettings().autonomyConsent(),
                 () -> DubheHostToolSkills.fromCatalog(agentCaller(inputs)),
-                specialistRouter);
+                specialists);
 
         DubheTurnOrchestrator turnOrchestrator = new DubheTurnOrchestrator(
                 scopeProvider,
@@ -308,6 +315,12 @@ final class DubheRuntimeAssembly {
         registry.register(new DubheRelaySkill(
                 () -> agentCaller(inputs),
                 inputs.assistantSettings().autonomyConsent(), replyTexts).skill());
+        // 能力面只有两条信封（G91）：read 查说明、call 执行；能力本身不进目录。
+        // 可见性由订阅决定，这里不另设名单——同一份订阅既管工具列表也管文档阅读。
+        DubheCapabilityTools.skills(() -> agentCaller(inputs)).forEach(registry::register);
+        // 上下文的口与入口（G95）：长材料写出去、需要时取回来，不靠一直占着窗口。
+        DubheNotesSkill.skills(new DubheStorageLayout(inputs.storageConfiguration()).root().resolve("notes"))
+                .forEach(registry::register);
         return registry;
     }
 

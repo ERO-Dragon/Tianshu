@@ -49,7 +49,7 @@ class DubheDelegateServiceTest {
     void delegateReturnsImmediatelyAndTheRunSendsOneComplexRequest() {
         Fixture fixture = new Fixture();
 
-        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具");
+        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具", "");
 
         assertNotNull(ticket);
         assertEquals(1, fixture.pendingRuns.size(), "ticket 登记后立即返回，检索交给后台 run（§5.1 ⑤）");
@@ -74,7 +74,7 @@ class DubheDelegateServiceTest {
     @Test
     void aBlockOnlyReportIsSpokenAsItsHumanReason() {
         Fixture fixture = new Fixture();
-        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "暮色森林怎么进");
+        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "暮色森林怎么进", "");
         fixture.driveRun();
         fixture.awaitRequest();
 
@@ -88,7 +88,7 @@ class DubheDelegateServiceTest {
     @Test
     void okConclusionIsAppendedAsAnEventAndDeliveredOnce() {
         Fixture fixture = new Fixture();
-        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具");
+        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具", "");
         fixture.driveRun();
         fixture.awaitRequest();
 
@@ -114,7 +114,7 @@ class DubheDelegateServiceTest {
     @Test
     void failedResultIsStillDeliveredWithItsFallbackKey() {
         Fixture fixture = new Fixture();
-        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具");
+        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具", "");
         fixture.driveRun();
         fixture.awaitRequest();
 
@@ -135,8 +135,8 @@ class DubheDelegateServiceTest {
     @Test
     void replayInsideTheWindowDoesNotStartASecondRun() {
         Fixture fixture = new Fixture();
-        DubheDelegateTicket first = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具");
-        DubheDelegateTicket second = fixture.service.delegate(DubheScope.unknown(), "session", " 铁砧怎么修复工具？ ");
+        DubheDelegateTicket first = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具", "");
+        DubheDelegateTicket second = fixture.service.delegate(DubheScope.unknown(), "session", " 铁砧怎么修复工具？ ", "");
 
         assertEquals(first.taskId(), second.taskId());
         assertEquals(1, fixture.submittedRuns.get(), "5 秒窗口内复用既有 ticket，不新建 Run（A7）");
@@ -148,13 +148,13 @@ class DubheDelegateServiceTest {
     @Test
     void replayOfATerminalTicketRepublichesTheConclusionWithoutASecondEvent() {
         Fixture fixture = new Fixture();
-        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具");
+        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具", "");
         fixture.driveRun();
         fixture.awaitRequest();
         fixture.answer("{\"result\":\"铁砧可以修复工具。\"}");
         fixture.awaitTerminalDelivery(ticket);
 
-        DubheDelegateTicket again = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具");
+        DubheDelegateTicket again = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具", "");
 
         assertEquals(ticket.taskId(), again.taskId());
         assertEquals(1, fixture.submittedRuns.get(), "复用不得再起一个 Run");
@@ -166,10 +166,10 @@ class DubheDelegateServiceTest {
     @Test
     void outsideTheWindowStartsASecondRun() {
         Fixture fixture = new Fixture();
-        DubheDelegateTicket first = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具");
+        DubheDelegateTicket first = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具", "");
         fixture.clock.addAndGet(DubheDelegateRegistry.DEFAULT_REPLAY_WINDOW_MILLIS + 1L);
 
-        DubheDelegateTicket second = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具");
+        DubheDelegateTicket second = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具", "");
 
         assertNotEquals(first.taskId(), second.taskId());
         assertEquals(2, fixture.submittedRuns.get(), "窗口外一律新建——没有键级去重（§5.4）");
@@ -180,7 +180,7 @@ class DubheDelegateServiceTest {
         Fixture fixture = new Fixture();
         fixture.rejectRuns = true;
 
-        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具");
+        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "铁砧怎么修复工具", "");
 
         assertEquals(DubheRunTermination.FAILED, ticket.termination());
         assertEquals(1, fixture.ledger.size(), "车道拒绝也要写终态（§5.2 步骤 ④ / §5.3）");
@@ -197,8 +197,8 @@ class DubheDelegateServiceTest {
         consent.markPending(com.rheinmetal.tianshu.api.tool.ToolAutonomy.CONSERVATIVE);
         Fixture fixture = new Fixture(consent);
 
-        DubheDelegateTicket first = fixture.service.delegate(DubheScope.unknown(), "session", "让女仆去砍树");
-        DubheDelegateTicket retry = fixture.service.delegate(DubheScope.unknown(), "session", "同意");
+        DubheDelegateTicket first = fixture.service.delegate(DubheScope.unknown(), "session", "让女仆去砍树", "");
+        DubheDelegateTicket retry = fixture.service.delegate(DubheScope.unknown(), "session", "同意", "");
 
         assertEquals("让女仆去砍树", retry.query(), "the agreement re-runs the question that asked for consent");
         assertEquals(first.taskId(), retry.resumes(), "a consent retry is a continuation, not a new question");
@@ -352,10 +352,10 @@ class DubheDelegateServiceTest {
     void anAgreementResumesThePausedTaskAsANewTicket() {
         Fixture fixture = new Fixture();
         fixture.service.registry().pause(new DubhePausedTask(
-                "dubhe.delegate.old", "session", DubheScope.unknown(), "暮色森林怎么进",
+                "dubhe.delegate.old", "session", DubheScope.unknown(), "暮色森林怎么进", "search",
                 List.of(new DubheAgentEntry(DubheAgentEntry.Kind.BRIEF, "暮色森林怎么进")), null, 0, 1_000L));
 
-        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "继续");
+        DubheDelegateTicket ticket = fixture.service.delegate(DubheScope.unknown(), "session", "继续", "");
 
         assertEquals("dubhe.delegate.old", ticket.resumes());
         assertEquals("暮色森林怎么进", ticket.query());

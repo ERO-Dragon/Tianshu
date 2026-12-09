@@ -18,6 +18,7 @@ class DubhePausedTaskRegistryTest {
                 "session",
                 DubheScope.unknown(),
                 "暮色森林怎么进",
+                "",
                 List.of(new DubheAgentEntry(DubheAgentEntry.Kind.BRIEF, "暮色森林怎么进")),
                 null,
                 1,
@@ -35,11 +36,21 @@ class DubhePausedTaskRegistryTest {
     }
 
     @Test
+    void aResumeKeepsTheSpecialistItPausedWith() {
+        DubheDelegateRegistry registry = new DubheDelegateRegistry();
+        registry.pause(new DubhePausedTask(
+                "dubhe.delegate.old", "session", DubheScope.unknown(), "暮色森林怎么进", "search",
+                List.of(new DubheAgentEntry(DubheAgentEntry.Kind.BRIEF, "暮色森林怎么进")), null, 0, 1_000L));
+
+        assertEquals("search", registry.paused("session", 2_000L).specialist(),
+                "恢复沿用它，不重新判：记录是在那本说明书下写出来的");
+    }
+
     void aNewerPauseReplacesTheOlderOne() {
         DubheDelegateRegistry registry = new DubheDelegateRegistry();
         registry.pause(paused(1_000L));
         registry.pause(new DubhePausedTask(
-                "dubhe.delegate.new", "session", DubheScope.unknown(), "另一个问题",
+                "dubhe.delegate.new", "session", DubheScope.unknown(), "另一个问题", "diplomacy",
                 List.of(new DubheAgentEntry(DubheAgentEntry.Kind.BRIEF, "另一个问题")), null, 0, 2_000L));
 
         assertEquals("dubhe.delegate.new", registry.paused("session", 3_000L).taskId());

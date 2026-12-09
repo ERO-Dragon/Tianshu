@@ -107,15 +107,12 @@ public final class DubheDelegateAgentModel implements DubheAgentModel {
                     // The question is already the first user message.
                 }
                 case DIGEST -> messages.add(LLMPromptRequestPayload.MessageItemPayload.user(entry.text()));
+                case NOTICE -> messages.add(LLMPromptRequestPayload.MessageItemPayload.user(entry.text()));
                 case ASSISTANT -> messages.add(new LLMPromptRequestPayload.MessageItemPayload(
                         "assistant", entry.text(), "", entry.toolCalls(), entry.thinking(), entry.continuation()));
                 case TOOL_RESULT -> messages.add(new LLMPromptRequestPayload.MessageItemPayload(
                         "tool", entry.text(), entry.toolCallId(), List.of()));
             }
-        }
-        if (!request.notice().isBlank()) {
-            // 收尾提醒是**本步的**指引，位置在最后：前一步的消息序列因此正好是新请求的前缀。
-            messages.add(LLMPromptRequestPayload.MessageItemPayload.system(request.notice()));
         }
         List<LLMToolSpecPayload> tools = request.directory().stream()
                 .map(spec -> new LLMToolSpecPayload(spec.id(), spec.description(), spec.inputSchema().toString()))
