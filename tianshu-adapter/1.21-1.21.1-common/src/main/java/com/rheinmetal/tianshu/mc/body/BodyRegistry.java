@@ -81,6 +81,11 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         this(server, actionPlayers, probe, PlayerPayloadSender.NONE);
     }
 
+    /** The server this registry belongs to; a carrier-less body resolves its level through this. */
+    MinecraftServer server() {
+        return server;
+    }
+
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
                         PlayerPayloadSender payloads) {
@@ -327,9 +332,29 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 ownerModule, operator, entity, level.dimension().location().toString(), entity.position());
         if (carrier.spec() != null) {
             state.declareCapabilities(carrier.spec().capabilities());
+            applyDeclaredHealth(entity, carrier.spec().maxHealth());
         }
         bodies.put(state.id(), state);
         return view(state);
+    }
+
+    /**
+     * Gives a declared body the hit points its declaration asked for.
+     *
+     * <p>Set through the vanilla attribute rather than a field of our own, so damage, healing, death and everything that
+     * reads health see one number. Only a living carrier has the attribute; anything else keeps whatever it was built
+     * with.</p>
+     */
+    private static void applyDeclaredHealth(Entity entity, float maxHealth) {
+        if (!(entity instanceof net.minecraft.world.entity.LivingEntity living)) {
+            return;
+        }
+        var attribute = living.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
+        if (attribute == null) {
+            return;
+        }
+        attribute.setBaseValue(maxHealth);
+        living.setHealth(maxHealth);
     }
 
     /** Registry id shared by the saved record and its live entity. */
@@ -372,7 +397,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     public List<EntityActor> all() {
         List<EntityActor> views = new ArrayList<>();
         for (BodyState state : bodies.values()) {
-            if (state.loaded()) {
+            if (state.present()) {
                 views.add(view(state));
             }
         }
@@ -614,7 +639,13 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     /** Puts a body back after a restart; its entity already exists in the world. */
     public void restore(BodyState state, int activeSlot) {
-        BodyCarriers.spec(state.carrierToken()).ifPresent(spec -> state.declareCapabilities(spec.capabilities()));
+        BodyCarriers.spec(state.carrierToken()).ifPresent(spec -> {
+            state.declareCapabilities(spec.capabilities());
+            if (state.loaded()) {
+                // A record restored beside its own carrier gets the hit points it was declared with, not the default.
+                applyDeclaredHealth(state.entity(), spec.maxHealth());
+            }
+        });
         bodies.put(state.id(), state);
         if (activeSlot >= 0) {
             activeSlots.put(state.id(), activeSlot);
@@ -792,7 +823,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return Optional.empty();
         }
         BodyState state = bodies.get(id);
-        if (state == null || !state.loaded()) {
+        if (state == null || !state.present()) {
             return Optional.empty();
         }
         return Optional.of(state);
@@ -962,6 +993,17 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return entity;
         }
 
+        /**
+         * Whether this body exists right now.
+         *
+         * <p>A carrier is how a body appears in the world, not what makes it exist: a marker is a place and an owner
+         * with nothing to spawn, and it is present from the moment it is recorded until it is released.</p>
+         */
+        public boolean present() {
+            return kind == BodyKind.MARKER || loaded();
+        }
+
+        /** Whether the carrier entity is in the world; a marker never has one. */
         public boolean loaded() {
             Entity current = entity;
             return current != null && !current.isRemoved();
@@ -983,10 +1025,33 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
         public ServerLevel level() {
             Entity current = entity;
-            if (current == null) {
-                throw new IllegalStateException("body " + id + " has no loaded carrier");
+            if (current != null) {
+                return (ServerLevel) current.level();
             }
-            return (ServerLevel) current.level();
+            // No carrier: the record still names its dimension, and that is where the body is.
+            ServerLevel resolved = levelOf();
+            if (resolved == null) {
+                throw new IllegalStateException("body " + id + " names no reachable dimension");
+            }
+            return resolved;
+        }
+
+        private ServerLevel levelOf() {
+            if (dimensionId.isBlank()) {
+                return null;
+            }
+            var key = net.minecraft.resources.ResourceLocation.tryParse(dimensionId);
+            return key == null ? null : server().getLevel(net.minecraft.resources.ResourceKey.create(
+                    net.minecraft.core.registries.Registries.DIMENSION, key));
+        }
+
+        /** The server this body belongs to, taken from the carrier when there is one. */
+        private net.minecraft.server.MinecraftServer server() {
+            Entity current = entity;
+            if (current != null && current.level().getServer() != null) {
+                return current.level().getServer();
+            }
+            return BodyRuntime.current().map(BodyRegistry::server).orElse(null);
         }
 
         void attach(Entity candidate) {

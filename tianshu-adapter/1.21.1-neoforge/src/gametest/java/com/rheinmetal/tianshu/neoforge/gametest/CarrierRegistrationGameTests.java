@@ -74,6 +74,49 @@ public final class CarrierRegistrationGameTests {
     }
 
     @GameTest(template = "plaza")
+    public void aMarkerIsABodyWithoutACarrier(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "marker", at).join();
+        var id = UUID.fromString(body.id());
+        try {
+            var state = bodies.state(body.id()).orElseThrow();
+            if (state.loaded() || !state.present()) {
+                helper.fail("a marker is present without a carrier");
+                return;
+            }
+            if (level.getEntity(id) != null) {
+                helper.fail("a marker must not spawn an entity");
+                return;
+            }
+            var actor = bodies.resolve(body.id()).orElseThrow();
+            var position = actor.position();
+            if (!position.dimension().equals(level.dimension().location().toString())
+                    || Math.abs(position.x() - pos.x) > 0.001D || Math.abs(position.z() - pos.z) > 0.001D) {
+                helper.fail("a marker's position must come from its record: " + position);
+                return;
+            }
+            if (bodies.all().stream().noneMatch(candidate -> candidate.id().equals(body.id()))) {
+                helper.fail("a marker must be listed among the bodies");
+                return;
+            }
+            if (!actor.capabilities().isEmpty()) {
+                helper.fail("a marker has no capabilities");
+                return;
+            }
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        if (bodies.state(body.id()).isPresent()) {
+            helper.fail("releasing a marker must drop its record");
+            return;
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "plaza")
     public void onlyTheDeclaredBodyHasNativeMovement(GameTestHelper helper) {
         if (!BodyKind.CUSTOM.movementModes().equals(Set.of(MoveMode.WALK))
                 || !BodyKind.HUMAN.movementModes().isEmpty() || !BodyKind.MARKER.movementModes().isEmpty()) {
