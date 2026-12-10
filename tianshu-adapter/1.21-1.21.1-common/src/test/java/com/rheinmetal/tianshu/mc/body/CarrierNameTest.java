@@ -20,9 +20,19 @@ class CarrierNameTest {
     @Test
     void theBuiltInShapesAreTheirOwnTokens() {
         assertEquals(Optional.of(BodyKind.MARKER), CarrierName.builtin("marker"));
-        assertEquals(Optional.of(BodyKind.CUSTOM), CarrierName.builtin("WALKER"));
+        assertEquals(Optional.of(BodyKind.CUSTOM), CarrierName.builtin("custom"));
         assertTrue(CarrierName.builtin("lab:orb").isEmpty(), "a namespaced id is not a shape");
         assertTrue(CarrierName.builtin("nothing").isEmpty());
+    }
+
+    /**
+     * The two renames must not cost anyone their bodies: a record or a command written before the change still names
+     * the same carrier it always did.
+     */
+    @Test
+    void theOldNamesStillResolveToTheCarrierTheyUsedToName() {
+        assertEquals(Optional.of(BodyKind.CUSTOM), CarrierName.builtin("walker"));
+        assertEquals(Optional.of(BodyKind.HUMAN), CarrierName.builtin("player"));
     }
 
     @Test

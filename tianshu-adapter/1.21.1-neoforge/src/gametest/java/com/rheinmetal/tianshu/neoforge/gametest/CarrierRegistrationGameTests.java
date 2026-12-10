@@ -43,7 +43,7 @@ public final class CarrierRegistrationGameTests {
         var bodies = BodyRuntime.require();
         var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
         var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
-        var body = bodies.spawn(TianshuGameTests.MOD_ID, "player", at).join();
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
         var id = UUID.fromString(body.id());
         try {
             var player = level.getServer().getPlayerList().getPlayer(id);
@@ -52,7 +52,7 @@ public final class CarrierRegistrationGameTests {
                 helper.fail("a player body must be in the player list and in the level exactly once");
                 return;
             }
-            if (BodyKind.PLAYER.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.MOVE)) {
+            if (BodyKind.HUMAN.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.MOVE)) {
                 helper.fail("a player body has no native navigation, so it must not declare MOVE");
                 return;
             }
@@ -76,7 +76,7 @@ public final class CarrierRegistrationGameTests {
     @GameTest(template = "plaza")
     public void onlyTheDeclaredBodyHasNativeMovement(GameTestHelper helper) {
         if (!BodyKind.CUSTOM.movementModes().equals(Set.of(MoveMode.WALK))
-                || !BodyKind.PLAYER.movementModes().isEmpty() || !BodyKind.MARKER.movementModes().isEmpty()) {
+                || !BodyKind.HUMAN.movementModes().isEmpty() || !BodyKind.MARKER.movementModes().isEmpty()) {
             helper.fail("only the declared body walks natively; a marker has nothing and a player body has no navigation");
             return;
         }

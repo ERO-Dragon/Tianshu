@@ -105,7 +105,7 @@ public final class BodyPersistence {
             ListTag inventory = new ListTag();
             // A player body keeps its items in playerdata; a copy here would be a second source that silently wins
             // or loses depending on which side ran last.
-            if (state.inventory() != null && state.kind() != BodyKind.PLAYER) {
+            if (state.inventory() != null && state.kind() != BodyKind.HUMAN) {
                 for (int slot = 0; slot < MAIN_SLOTS; slot++) {
                     ItemStack stack = state.inventory().getItem(slot);
                     if (stack.isEmpty()) {
@@ -193,7 +193,7 @@ public final class BodyPersistence {
             entity = null;
         }
         // A marker has no inventory and a player body keeps its items in playerdata, so neither gets a container here.
-        Container restoredInventory = kind.get() == BodyKind.MARKER || kind.get() == BodyKind.PLAYER
+        Container restoredInventory = kind.get() == BodyKind.MARKER || kind.get() == BodyKind.HUMAN
                 ? null : new SimpleContainer(MAIN_SLOTS);
         ListTag items = tag.getList("inventory", Tag.TAG_COMPOUND);
         for (int index = 0; index < items.size() && restoredInventory != null; index++) {
@@ -211,7 +211,7 @@ public final class BodyPersistence {
         net.minecraft.world.phys.Vec3 position = tag.contains("x")
                 ? new net.minecraft.world.phys.Vec3(tag.getDouble("x"), tag.getDouble("y"), tag.getDouble("z"))
                 : (entity == null ? net.minecraft.world.phys.Vec3.ZERO : entity.position());
-        if (entity == null && kind.get() == BodyKind.PLAYER) {
+        if (entity == null && kind.get() == BodyKind.HUMAN) {
             // A player body is not stored in a level: it comes back by logging in again, at the position it left.
             // This runs on the tick after the server started, so the player list is ready to take it.
             net.minecraft.resources.ResourceLocation dimensionId =
@@ -224,7 +224,7 @@ public final class BodyPersistence {
             }
         }
         // One item source for a player body: the player's own inventory, never a container built from the record.
-        Container inventory = kind.get() == BodyKind.PLAYER
+        Container inventory = kind.get() == BodyKind.HUMAN
                 && entity instanceof net.minecraft.server.level.ServerPlayer player
                 ? player.getInventory()
                 : restoredInventory;

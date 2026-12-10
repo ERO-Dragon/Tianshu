@@ -282,7 +282,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                               ServerLevel level, Vec3 at, float yaw, float pitch) {
         BodyKind kind = carrier.kind();
         // A player body's identity is its entity UUID, so the id has to exist before the entity does.
-        UUID playerBodyId = kind == BodyKind.PLAYER ? UUID.randomUUID() : null;
+        UUID playerBodyId = kind == BodyKind.HUMAN ? UUID.randomUUID() : null;
         if (kind == BodyKind.MARKER) {
             // A marker is a name, a place and an owner, and nothing else: it has no capabilities, so there is nothing
             // an entity could be asked to do, and nobody could see or touch it. Keeping a record without an entity is
@@ -301,7 +301,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 }
                 yield walker;
             }
-            case PLAYER -> PlayerBodies.create(server, level, PlayerBodies.profile(playerBodyId));
+            case HUMAN -> PlayerBodies.create(server, level, PlayerBodies.profile(playerBodyId));
         };
         entity.moveTo(at.x, at.y, at.z, yaw, pitch);
         if (entity instanceof net.minecraft.world.entity.Mob mob) {
@@ -320,7 +320,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         Container inventory = switch (kind) {
             case MARKER -> null;
             // One source of truth for a player body: the player's own inventory, not a copy beside it.
-            case PLAYER -> ((net.minecraft.server.level.ServerPlayer) entity).getInventory();
+            case HUMAN -> ((net.minecraft.server.level.ServerPlayer) entity).getInventory();
             default -> new SimpleContainer(INVENTORY_SIZE);
         };
         BodyState state = new BodyState(entity.getUUID(), kind, carrierTokenOf(entity), inventory, playerOwner,
@@ -407,7 +407,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                     // A body whose carrier came back announces its look again; the observers never saw this entity id.
                     broadcastAppearance(state);
                 }
-            } else if (state.kind() == BodyKind.PLAYER && server.getPlayerList().getPlayer(state.id()) == null) {
+            } else if (state.kind() == BodyKind.HUMAN && server.getPlayerList().getPlayer(state.id()) == null) {
                 // A player body is not held by a chunk: it leaves the world whenever it leaves the player list (a kick,
                 // an operator removing it), and comes back by logging in again where it stopped. The player-list check
                 // keeps a body that is merely in another level from being logged in twice.
@@ -445,7 +445,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     public boolean driveInput(String bodyId, com.rheinmetal.tianshu.api.entity.BodyInput input) {
         UUID id = parse(bodyId);
         BodyState state = id == null ? null : bodies.get(id);
-        if (state == null || state.kind() != BodyKind.PLAYER || !state.loaded()) {
+        if (state == null || state.kind() != BodyKind.HUMAN || !state.loaded()) {
             return false;
         }
         heldInputs.put(id, input);
@@ -456,7 +456,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     public boolean releaseInput(String bodyId) {
         UUID id = parse(bodyId);
         BodyState state = id == null ? null : bodies.get(id);
-        if (state == null || state.kind() != BodyKind.PLAYER) {
+        if (state == null || state.kind() != BodyKind.HUMAN) {
             return false;
         }
         heldInputs.remove(id);
@@ -601,7 +601,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         return switch (kind) {
             case MARKER -> entity instanceof Marker;
                         case CUSTOM -> entity instanceof WalkerBody;
-            case PLAYER -> entity instanceof net.minecraft.server.level.ServerPlayer;
+            case HUMAN -> entity instanceof net.minecraft.server.level.ServerPlayer;
         };
     }
 

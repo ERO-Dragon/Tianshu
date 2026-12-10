@@ -31,13 +31,13 @@ public enum BodyKind {
             Set.of(MoveMode.WALK)),
 
     /**
-     * A simulated player: a real {@code ServerPlayer} in the player list, with the player's own inventory.
+     * A human: a real {@code ServerPlayer} in the player list, with the player's own inventory.
      *
      * <p>It deliberately declares no {@code MOVE}: there is no vanilla navigation to hand a destination to, so the
      * driver finds the route and presses the keys through {@code EntityInputPort}. {@code entity.move} therefore
      * answers {@code UNSUPPORTED_ACTOR} instead of pretending to walk.</p>
      */
-    PLAYER(Set.of(EntityCapability.LOOK, EntityCapability.USE, EntityCapability.PLACE,
+    HUMAN(Set.of(EntityCapability.LOOK, EntityCapability.USE, EntityCapability.PLACE,
             EntityCapability.MINE, EntityCapability.ATTACK, EntityCapability.INVENTORY), Set.of());
 
     private final Set<EntityCapability> capabilities;
@@ -71,6 +71,10 @@ public enum BodyKind {
         // save must still find its body instead of losing it to a rename.
         if ("walker".equals(name)) {
             return Optional.of(CUSTOM);
+        }
+        // Same for the body kind that used to be called player; it is the same carrier under a new name.
+        if ("player".equals(name)) {
+            return Optional.of(HUMAN);
         }
         for (BodyKind kind : values()) {
             if (kind.token().equals(name)) {
