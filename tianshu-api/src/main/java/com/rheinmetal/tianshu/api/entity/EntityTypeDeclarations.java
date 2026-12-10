@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -72,9 +73,46 @@ public final class EntityTypeDeclarations {
             float width = number(entry, index, "width", DEFAULT_WIDTH);
             float height = number(entry, index, "height", DEFAULT_HEIGHT);
             boolean fireImmune = bool(entry, index, "fireImmune", false);
-            specs.add(new EntityTypeSpec(modId, name, width, height, fireImmune));
+            Set<EntityCapability> capabilities = capabilities(entry, index);
+            specs.add(new EntityTypeSpec(modId, name, width, height, fireImmune, capabilities));
         }
         return List.copyOf(specs);
+    }
+
+    /**
+     * Reads {@code capabilities}: absent means "everything a walking carrier does", an explicit empty array means
+     * "nothing but existing", and an unknown name is refused rather than skipped.
+     *
+     * <p>A misspelled capability that fell back to the default would produce a body that can do more than declared —
+     * the opposite of what a ceiling is for.</p>
+     */
+    private static Set<EntityCapability> capabilities(JsonObject entry, int index) {
+        JsonElement value = entry.get("capabilities");
+        if (value == null || value.isJsonNull()) {
+            return EntityTypeSpec.WALKING_CAPABILITIES;
+        }
+        if (!value.isJsonArray()) {
+            throw new IllegalArgumentException("body_types.json[" + index + "].capabilities must be an array");
+        }
+        Set<EntityCapability> declared = EnumSet.noneOf(EntityCapability.class);
+        JsonArray names = value.getAsJsonArray();
+        for (int position = 0; position < names.size(); position++) {
+            JsonElement element = names.get(position);
+            if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
+                throw new IllegalArgumentException(
+                        "body_types.json[" + index + "].capabilities[" + position + "] must be a string");
+            }
+            String name = element.getAsString().trim().toUpperCase(java.util.Locale.ROOT);
+            EntityCapability capability;
+            try {
+                capability = EntityCapability.valueOf(name);
+            } catch (IllegalArgumentException unknown) {
+                throw new IllegalArgumentException("body_types.json[" + index + "].capabilities["
+                        + position + "] is not a capability: " + element.getAsString(), unknown);
+            }
+            declared.add(capability);
+        }
+        return declared;
     }
 
     private static String text(JsonObject entry, int index, String field, String fallback) {

@@ -35,6 +35,41 @@ class EntityTypeDeclarationsTest {
     }
 
     @Test
+    void aDeclarationThatSaysNothingWalksAndDoesEverythingElse() {
+        EntityTypeSpec spec = EntityTypeDeclarations.parse("lab", "[{\"name\":\"orb\"}]").get(0);
+
+        assertEquals(EntityTypeSpec.WALKING_CAPABILITIES, spec.capabilities());
+        assertTrue(spec.walks());
+    }
+
+    @Test
+    void capabilitiesNarrowWhatTheBodyCanDo() {
+        EntityTypeSpec spec = EntityTypeDeclarations.parse("lab",
+                "[{\"name\":\"signpost\",\"capabilities\":[\"LOOK\",\"INVENTORY\"]}]").get(0);
+
+        assertEquals(java.util.Set.of(EntityCapability.LOOK, EntityCapability.INVENTORY), spec.capabilities());
+        assertFalse(spec.walks(), "a signpost has no native movement");
+    }
+
+    @Test
+    void anExplicitlyEmptyCapabilityListMeansAPropAndNothingMore() {
+        EntityTypeSpec spec = EntityTypeDeclarations.parse("lab",
+                "[{\"name\":\"prop\",\"capabilities\":[]}]").get(0);
+
+        assertTrue(spec.capabilities().isEmpty());
+        assertFalse(spec.walks());
+    }
+
+    @Test
+    void aMisspelledCapabilityIsRefusedRatherThanFallingBackToTheDefault() {
+        IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class,
+                () -> EntityTypeDeclarations.parse("lab", "[{\"name\":\"orb\",\"capabilities\":[\"FLY\"]}]"));
+        assertTrue(unknown.getMessage().contains("FLY"));
+        assertThrows(IllegalArgumentException.class,
+                () -> EntityTypeDeclarations.parse("lab", "[{\"name\":\"orb\",\"capabilities\":\"MOVE\"}]"));
+    }
+
+    @Test
     void anEmptyFileMeansNoDeclarations() {
         assertTrue(EntityTypeDeclarations.parse("lab", "[]").isEmpty());
         assertTrue(EntityTypeDeclarations.parse("lab", "").isEmpty());

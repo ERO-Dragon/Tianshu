@@ -204,7 +204,7 @@ class ToolAutonomyTest {
             var player = new java.util.concurrent.atomic.AtomicReference<>(ToolAutonomy.READ_ONLY);
             var body = new java.util.concurrent.atomic.AtomicReference<>(BodyAutonomy.CHEAT);
             TianshuRuntimePorts.register(ServerAutonomyCeiling.class, player::get);
-            TianshuRuntimePorts.register(ServerBodyAutonomyCeiling.class, body::get);
+            TianshuRuntimePorts.register(ServerBodyAutonomyCeiling.class, required -> body.get().permits(required));
             var handle = TianshuTools.handle(npc, Args.class, Reply.class);
             assertTrue(CapabilityCatalog.serverTools(caller).stream().anyMatch(e -> e.toolId().equals(npc.toString())));
             assertTrue(TianshuTools.callJson(npc, new JsonObject(), caller, ToolSide.SERVER).join().get("ok").getAsBoolean());

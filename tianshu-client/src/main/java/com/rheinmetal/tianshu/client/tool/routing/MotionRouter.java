@@ -44,8 +44,8 @@ public final class MotionRouter implements EntityMotionPort {
                 .orElseGet(MotionRouter::noHandler);
     }
 
-    private static MoveOptions movementFor(EntityActor body, MoveOptions request, BodyAutonomy ceiling) {
-        if (ceiling == BodyAutonomy.CHEAT) {
+    private static MoveOptions movementFor(EntityActor body, MoveOptions request, ServerBodyAutonomyCeiling switchboard) {
+        if (switchboard.permits(BodyAutonomy.CHEAT)) {
             return request;
         }
         var nativeModes = body.nativeMovementModes();

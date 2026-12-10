@@ -96,7 +96,7 @@ public final class CapabilityExposure {
                 }
                 // Remote catalogues arrive filtered. An integrated server shares its registrations with the client.
                 return TianshuRuntimePorts.find(ServerBodyAutonomyCeiling.class)
-                        .map(host -> host.max().permits(required)).orElse(true);
+                        .map(host -> host.permits(required)).orElse(true);
             }
             JsonElement declared = attributes.get("autonomy");
             return declared == null || allowed.permits(ToolAutonomy.valueOf(
