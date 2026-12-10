@@ -29,9 +29,13 @@ import java.util.Set;
  * @param height       collision height in blocks, positive
  * @param fireImmune   whether fire and lava leave it unharmed
  * @param capabilities what this body can do; empty means it only exists and can be moved by an operator
+ * @param maxHealth    hit points this body starts with and heals to; 20 is a vanilla player
  */
 public record EntityTypeSpec(String modId, String name, float width, float height, boolean fireImmune,
-                             Set<EntityCapability> capabilities) {
+                             Set<EntityCapability> capabilities, float maxHealth) {
+
+    /** Hit points a declaration gets when it names none: a vanilla player. */
+    public static final float DEFAULT_MAX_HEALTH = 20.0F;
 
     /** The set a declaration gets when it names none: everything a living carrier with hands can do. */
     public static final Set<EntityCapability> WALKING_CAPABILITIES = Collections.unmodifiableSet(
@@ -47,15 +51,18 @@ public record EntityTypeSpec(String modId, String name, float width, float heigh
         if (!Float.isFinite(height) || height <= 0.0F) {
             throw new IllegalArgumentException("height must be positive: " + height);
         }
+        if (!Float.isFinite(maxHealth) || maxHealth <= 0.0F) {
+            throw new IllegalArgumentException("maxHealth must be positive: " + maxHealth);
+        }
         capabilities = capabilities == null
                 ? WALKING_CAPABILITIES
                 : Collections.unmodifiableSet(EnumSet.copyOf(capabilities.isEmpty()
                         ? EnumSet.noneOf(EntityCapability.class) : capabilities));
     }
 
-    /** A declaration that keeps every capability of a walking carrier. */
+    /** A declaration that keeps every capability of a walking carrier and a player's hit points. */
     public EntityTypeSpec(String modId, String name, float width, float height, boolean fireImmune) {
-        this(modId, name, width, height, fireImmune, WALKING_CAPABILITIES);
+        this(modId, name, width, height, fireImmune, WALKING_CAPABILITIES, DEFAULT_MAX_HEALTH);
     }
 
     /** Whether this body walks natively; movement is the one capability the adapter's carrier implements itself. */

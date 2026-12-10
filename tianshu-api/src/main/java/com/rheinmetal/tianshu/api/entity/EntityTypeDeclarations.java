@@ -74,7 +74,8 @@ public final class EntityTypeDeclarations {
             float height = number(entry, index, "height", DEFAULT_HEIGHT);
             boolean fireImmune = bool(entry, index, "fireImmune", false);
             Set<EntityCapability> capabilities = capabilities(entry, index);
-            specs.add(new EntityTypeSpec(modId, name, width, height, fireImmune, capabilities));
+            float maxHealth = number(entry, index, "health", EntityTypeSpec.DEFAULT_MAX_HEALTH);
+            specs.add(new EntityTypeSpec(modId, name, width, height, fireImmune, capabilities, maxHealth));
         }
         return List.copyOf(specs);
     }

@@ -70,6 +70,21 @@ class EntityTypeDeclarationsTest {
     }
 
     @Test
+    void healthDefaultsToAPlayerAndCanBeDeclaredOtherwise() {
+        assertEquals(EntityTypeSpec.DEFAULT_MAX_HEALTH,
+                EntityTypeDeclarations.parse("lab", "[{\"name\":\"orb\"}]").get(0).maxHealth());
+
+        EntityTypeSpec tough = EntityTypeDeclarations.parse("lab",
+                "[{\"name\":\"golem\",\"health\":80}]").get(0);
+        assertEquals(80.0F, tough.maxHealth());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> EntityTypeDeclarations.parse("lab", "[{\"name\":\"orb\",\"health\":0}]"));
+        assertThrows(IllegalArgumentException.class,
+                () -> EntityTypeDeclarations.parse("lab", "[{\"name\":\"orb\",\"health\":\"lots\"}]"));
+    }
+
+    @Test
     void anEmptyFileMeansNoDeclarations() {
         assertTrue(EntityTypeDeclarations.parse("lab", "[]").isEmpty());
         assertTrue(EntityTypeDeclarations.parse("lab", "").isEmpty());
