@@ -24,13 +24,15 @@ public interface EntitySpawnPort {
      */
     CompletableFuture<EntityActor> spawn(String moduleId, String kind, ActorPosition position);
 
-    /** Scoped requests require an adapter that enforces player ownership. */
-    default CompletableFuture<EntityActor> spawn(BodyController controller, String kind, ActorPosition position) {
-        if (controller.playerId() != null) {
-            return CompletableFuture.failedFuture(BodyFailure.PLAYER_DENIED.exception());
-        }
-        return spawn(controller.moduleId(), kind, position);
-    }
+    /**
+     * The same allocation, carrying who asked.
+     *
+     * <p>Deliberately not a default: a platform that drops the caller turns "this player asked for it" into "some
+     * module did", and the body is then owned by nobody in particular. Answering this question is part of supporting
+     * bodies at all, so a platform either implements it or does not implement this port.</p>
+     */
+    CompletableFuture<EntityActor> spawn(BodyController controller, String kind, ActorPosition position);
+
 
     /**
      * Removes a body this module spawned, and drops its record with it.
@@ -46,12 +48,8 @@ public interface EntitySpawnPort {
     CompletableFuture<Void> release(String moduleId, String bodyId);
 
     /** Scoped requests require an adapter that enforces player ownership. */
-    default CompletableFuture<Void> release(BodyController controller, String bodyId) {
-        if (controller.playerId() != null) {
-            return CompletableFuture.failedFuture(BodyFailure.PLAYER_DENIED.exception());
-        }
-        return release(controller.moduleId(), bodyId);
-    }
+    CompletableFuture<Void> release(BodyController controller, String bodyId);
+
 
     /**
      * Removes every body this module owns.

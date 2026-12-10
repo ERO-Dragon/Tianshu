@@ -234,7 +234,7 @@ class BodySequenceToolTest {
         nativeModes = Set.of(MoveMode.TELEPORT);
         assertTrue(envelope(steps, ToolCaller.player("p", true)).get("ok").getAsBoolean());
         nativeModes = Set.of(MoveMode.WALK);
-        TianshuRuntimePorts.register(ServerBodyAutonomyCeiling.class, () -> BodyAutonomy.CHEAT);
+        TianshuRuntimePorts.register(ServerBodyAutonomyCeiling.class, required -> true);
         assertTrue(envelope(steps, ToolCaller.player("p", true)).get("ok").getAsBoolean());
         assertEquals(MoveMode.TELEPORT, executedMode);
         assertEquals(List.of("move", "move"), order);

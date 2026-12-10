@@ -57,8 +57,21 @@ class ModuleHostKeepsBodiesForTheSaveTest {
         }
 
         @Override
+        public CompletableFuture<com.rheinmetal.tianshu.api.entity.EntityActor> spawn(
+                com.rheinmetal.tianshu.api.entity.BodyController controller, String kind,
+                com.rheinmetal.tianshu.api.entity.ActorPosition position) {
+            return spawn(controller.moduleId(), kind, position);
+        }
+
+        @Override
         public CompletableFuture<Void> release(String moduleId, String bodyId) {
             return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public CompletableFuture<Void> release(
+                com.rheinmetal.tianshu.api.entity.BodyController controller, String bodyId) {
+            return release(controller.moduleId(), bodyId);
         }
 
         @Override

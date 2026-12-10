@@ -10,9 +10,7 @@
 
 ## 1. 未解决
 
-| id | 现象 | 现状 |
-|---|---|---|
-| `PBD-PATH-1` | Human 的路线接口：执行与取消已落地，规划与实走未实机验证 | `BodyRoute`（节点是公开数据，调用方可读可改可自建）、`BodyRoutePort`（`plan` / `follow` / `current` / `cancel`）与 `EntityMotionPort.route()` 已落地；`follow` 每 tick 转向、前进、跳跃，`cancel` 释放输入。缺：真实世界里走到终点的一条证据，以及 `plan` 的实机结果——gametest 的结构区不是可行走地形 |
+暂无。
 
 ## 2. 待验（已处理，缺环境）
 
@@ -20,3 +18,4 @@
 |---|---|---|
 | `OWN-1` | 客户端驱动与释放均核对模组与申请人 UUID，换模组的拒绝已实机复核（`body.controller.mismatch`，坐标不变） | 增强后的 `=persist` → 保存退出 → `=persist-check` 待实机复跑，核对带申请人 UUID 的身体重开后 `bodyId`、归属模组、申请人都不变，且归属模组可驱动、其它模组被拒 |
 | `MOT-1` | `ActorMotion` 挂到 `ActorStatus`：位置、速度、着地、被挡、骑乘、滑翔一次读出 | 真机核对读数：疾跑、跳跃、顶着墙三种情况下 `blocked` 与 `onGround` 是否符合预期 |
+| `PBD-PATH-1` | 玩家型身体走route：真实世界一条实走证据 | 接口与执行器已落地并被 gametest 覆盖（接受路线、`current()` 可读、`cancel` 释放输入）；缺真实世界里从起点到终点的一段镜头，以及 `plan` 的实机结果（gametest 结构区不可寻路） |
