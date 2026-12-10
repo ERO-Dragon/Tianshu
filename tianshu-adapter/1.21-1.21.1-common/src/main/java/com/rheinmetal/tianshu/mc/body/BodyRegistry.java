@@ -283,15 +283,18 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         BodyKind kind = carrier.kind();
         // A player body's identity is its entity UUID, so the id has to exist before the entity does.
         UUID playerBodyId = kind == BodyKind.PLAYER ? UUID.randomUUID() : null;
+        if (kind == BodyKind.MARKER) {
+            // A marker is a name, a place and an owner, and nothing else: it has no capabilities, so there is nothing
+            // an entity could be asked to do, and nobody could see or touch it. Keeping a record without an entity is
+            // the whole of the kind.
+            BodyState marker = new BodyState(UUID.randomUUID(), kind, "", null, playerOwner, ownerModule, operator,
+                    null, level.dimension().location().toString(), new Vec3(at.x, at.y, at.z));
+            bodies.put(marker.id(), marker);
+            return view(marker);
+        }
         Entity entity = switch (kind) {
-            case MARKER -> new Marker(EntityType.MARKER, level);
-            case STAND -> {
-                ArmorStand stand = new ArmorStand(EntityType.ARMOR_STAND, level);
-                stand.setNoGravity(true);
-                stand.setSilent(true);
-                yield stand;
-            }
-            case WALKER -> {
+            case MARKER -> throw new IllegalStateException("markers are recorded before an entity is chosen");
+            case CUSTOM -> {
                 WalkerBody walker = carrier.type().create(level);
                 if (walker == null) {
                     throw BodyFailure.SPAWN_FAILED.exception();
@@ -597,8 +600,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
         return switch (kind) {
             case MARKER -> entity instanceof Marker;
-            case STAND -> entity instanceof ArmorStand;
-            case WALKER -> entity instanceof WalkerBody;
+                        case CUSTOM -> entity instanceof WalkerBody;
             case PLAYER -> entity instanceof net.minecraft.server.level.ServerPlayer;
         };
     }

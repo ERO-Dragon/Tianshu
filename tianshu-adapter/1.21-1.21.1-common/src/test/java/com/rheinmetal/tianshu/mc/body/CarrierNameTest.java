@@ -20,7 +20,7 @@ class CarrierNameTest {
     @Test
     void theBuiltInShapesAreTheirOwnTokens() {
         assertEquals(Optional.of(BodyKind.MARKER), CarrierName.builtin("marker"));
-        assertEquals(Optional.of(BodyKind.WALKER), CarrierName.builtin("WALKER"));
+        assertEquals(Optional.of(BodyKind.CUSTOM), CarrierName.builtin("WALKER"));
         assertTrue(CarrierName.builtin("lab:orb").isEmpty(), "a namespaced id is not a shape");
         assertTrue(CarrierName.builtin("nothing").isEmpty());
     }

@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * Lets a content mod draw a body in place of the carrier's own renderer.
  *
- * <p>One hook covers every built-in carrier that is a living entity: the armour stand, the walker and the simulated
+ * <p>One hook covers every built-in carrier that is a living entity: a declared body and the simulated
  * player all reach the screen through this method, so the appearance rule lives in one place instead of three
  * renderers.</p>
  *

@@ -51,7 +51,7 @@ public final class BodyCarriers {
     }
 
     public static boolean available(BodyKind kind) {
-        return kind != BodyKind.WALKER || types.containsKey(WALKER.id());
+        return kind != BodyKind.CUSTOM || types.containsKey(WALKER.id());
     }
 
     /**
@@ -69,8 +69,9 @@ public final class BodyCarriers {
      *
      * <p>Two kinds of name are accepted, and the difference is the guard:</p>
      * <ul>
-     *   <li>a built-in shape token ({@code marker}, {@code stand}, {@code walker}) — the adapter's own carriers, made
-     *       of vanilla types or of the type the adapter registers for itself, so any module may ask for one;</li>
+     *   <li>a built-in shape token ({@code marker}, {@code custom}) — the adapter's own carriers, made
+     *       of vanilla types or of the type the adapter registers for itself, so any module may ask for one;
+     *       {@code walker} is still accepted as the old spelling of {@code custom};</li>
      *   <li>a namespaced type id ({@code <module>:<name>}) — and only the module that declared it may spawn it.</li>
      * </ul>
      *
@@ -84,7 +85,7 @@ public final class BodyCarriers {
     public static Carrier resolve(String moduleId, String kind) {
         BodyKind builtin = CarrierName.builtin(kind).orElse(null);
         if (builtin != null) {
-            return new Carrier(builtin, builtin == BodyKind.WALKER ? walker() : null);
+            return new Carrier(builtin, builtin == BodyKind.CUSTOM ? walker() : null);
         }
         CarrierName.requireWellFormed(kind);
         EntityType<WalkerBody> type = types.get(kind);
@@ -92,11 +93,11 @@ public final class BodyCarriers {
             throw BodyFailure.KIND_INVALID.exception();
         }
         CarrierName.requireOwned(moduleId, kind);
-        return new Carrier(BodyKind.WALKER, type);
+        return new Carrier(BodyKind.CUSTOM, type);
     }
 
     /** The adapter's own walker, absent on a standalone Ferry that registered no entity types at all. */
-    static EntityType<WalkerBody> walker() {
+    public static EntityType<WalkerBody> walker() {
         EntityType<WalkerBody> type = types.get(WALKER.id());
         if (type == null) {
             throw BodyFailure.KIND_INVALID.exception();

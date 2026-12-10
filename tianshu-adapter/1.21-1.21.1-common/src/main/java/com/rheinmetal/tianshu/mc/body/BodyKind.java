@@ -8,27 +8,25 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The carriers this adapter can give an agent. Three are scenery or props — a point in the world, a floating stand, a
- * pathfinder mob — and the fourth is a simulated player.
+ * The carriers this adapter can give an agent: a point in the world, a declared body, and a simulated player.
  *
- * <p>Capabilities describe what the carrier is, not which tools exist yet. {@code MOVE} and {@code LOOK} are true of
- * the three movable carriers; {@code MINE}, {@code ATTACK}, {@code USE}, {@code PLACE} and {@code INVENTORY} belong to
- * the carriers with a living body and an inventory, because those actions go through a player-typed API or an entity
- * path.</p>
+ * <p>Capabilities describe what the carrier is, not which tools exist yet. A declared body can walk to a destination
+ * and act with its hands; the simulated player can act but not navigate, because vanilla has no navigation to lend a
+ * player.</p>
  */
 public enum BodyKind {
 
     /** A vanilla marker: invisible, no health, no collision, no inventory and no hands. It is repositioned. */
-    MARKER(Set.of(EntityCapability.MOVE, EntityCapability.LOOK), Set.of()),
-
-    /** A gravity-free armour stand: it carries a 36-slot inventory and can use, place, strike and break. */
-    STAND(Set.of(EntityCapability.MOVE, EntityCapability.LOOK, EntityCapability.USE, EntityCapability.PLACE,
-            EntityCapability.MINE, EntityCapability.ATTACK, EntityCapability.INVENTORY), Set.of()),
+    MARKER(Set.of(), Set.of()),
 
     /**
-     * A pathfinder mob whose native movement is walking.
+     * A body a requesting module declared, carried by the adapter's generic walking entity for now.
+     *
+     * <p>The module names it {@code <module>:<name>} and declares its size and fire immunity in
+     * {@code META-INF/tianshu/body_types.json}; it never registers an {@code EntityType} itself. The token
+     * {@code custom} asks for that same generic carrier under the adapter's own type.</p>
      */
-    WALKER(Set.of(EntityCapability.MOVE, EntityCapability.LOOK, EntityCapability.USE, EntityCapability.PLACE,
+    CUSTOM(Set.of(EntityCapability.MOVE, EntityCapability.LOOK, EntityCapability.USE, EntityCapability.PLACE,
             EntityCapability.MINE, EntityCapability.ATTACK, EntityCapability.INVENTORY),
             Set.of(MoveMode.WALK)),
 
@@ -68,8 +66,14 @@ public enum BodyKind {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
+        String name = token.trim().toLowerCase(Locale.ROOT);
+        // Records and commands written before the rename say walker; the type did not change, only its name, so an old
+        // save must still find its body instead of losing it to a rename.
+        if ("walker".equals(name)) {
+            return Optional.of(CUSTOM);
+        }
         for (BodyKind kind : values()) {
-            if (kind.token().equals(token.trim().toLowerCase(Locale.ROOT))) {
+            if (kind.token().equals(name)) {
                 return Optional.of(kind);
             }
         }

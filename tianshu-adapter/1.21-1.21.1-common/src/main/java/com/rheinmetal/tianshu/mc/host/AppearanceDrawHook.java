@@ -1,10 +1,16 @@
 package com.rheinmetal.tianshu.mc.host;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.rheinmetal.tianshu.api.ModIdentity;
+import com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent;
+import com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy;
+import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity;
+import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink;
 import com.rheinmetal.tianshu.api.entity.AppearanceId;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.entity.Entity;
 
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -14,11 +20,22 @@ import java.util.Optional;
  * renderer, and it must not carry policy of its own.</p>
  *
  * <p>A renderer that throws is unregistered and the body falls back to its default look for the rest of the session —
- * a broken model from one content mod must not take the client down frame after frame.</p>
+ * a broken model from one content mod must not take the client down frame after frame. The failure goes through the
+ * diagnostic router in a stable code, once, because the renderer is gone afterwards.</p>
  */
 public final class AppearanceDrawHook {
 
+    /** Stable code: a content mod's appearance renderer failed and was dropped. */
+    public static final String CODE_RENDERER_FAILED = "APPEARANCE_RENDERER_FAILED";
+
+    private static volatile DiagnosticSink diagnostics = DiagnosticSink.NOOP;
+
     private AppearanceDrawHook() {
+    }
+
+    /** Bound at client start, next to the environment's own sink, so a report carries this without a host logger. */
+    public static void bindDiagnostics(DiagnosticSink sink) {
+        diagnostics = sink == null ? DiagnosticSink.NOOP : sink;
     }
 
     /**
@@ -41,9 +58,9 @@ public final class AppearanceDrawHook {
                     entity, appearance, partialTick, poseStack, buffers, packedLight));
         } catch (RuntimeException broken) {
             AppearanceRenderers.unregister(appearance);
-            org.slf4j.LoggerFactory.getLogger("tianshu/appearance")
-                    .warn("appearance renderer for {} failed and was removed; the body keeps its default look",
-                            appearance, broken);
+            diagnostics.publish(DiagnosticEvent.now(ModIdentity.MOD_ID, CODE_RENDERER_FAILED,
+                    DiagnosticSeverity.WARN, DiagnosticPrivacy.PUBLIC,
+                    Map.of("appearance", appearance.toString(), "error", String.valueOf(broken.getClass()))));
             return false;
         }
     }

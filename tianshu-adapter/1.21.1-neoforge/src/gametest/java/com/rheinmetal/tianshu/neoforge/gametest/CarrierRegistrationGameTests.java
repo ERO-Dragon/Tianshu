@@ -15,7 +15,6 @@ import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.phys.Vec3;
 import java.util.UUID;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -75,10 +74,10 @@ public final class CarrierRegistrationGameTests {
     }
 
     @GameTest(template = "plaza")
-    public void onlyWalkerHasNativeMovement(GameTestHelper helper) {
-        if (!BodyKind.WALKER.movementModes().equals(Set.of(MoveMode.WALK))
-                || !BodyKind.STAND.movementModes().isEmpty() || !BodyKind.MARKER.movementModes().isEmpty()) {
-            helper.fail("only walking is native to the built-in carriers");
+    public void onlyTheDeclaredBodyHasNativeMovement(GameTestHelper helper) {
+        if (!BodyKind.CUSTOM.movementModes().equals(Set.of(MoveMode.WALK))
+                || !BodyKind.PLAYER.movementModes().isEmpty() || !BodyKind.MARKER.movementModes().isEmpty()) {
+            helper.fail("only the declared body walks natively; a marker has nothing and a player body has no navigation");
             return;
         }
         helper.succeed();
@@ -90,7 +89,7 @@ public final class CarrierRegistrationGameTests {
         var bodies = BodyRuntime.require();
         var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
         var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
-        var body = bodies.spawn(TianshuGameTests.MOD_ID, "walker", at).join();
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom", at).join();
         var id = UUID.fromString(body.id());
         var actor = ActorRef.body(body.id(), false);
         try {
@@ -124,7 +123,7 @@ public final class CarrierRegistrationGameTests {
         var registry = new BodyRegistry(level.getServer(), FakePlayer::new, null);
         var id = UUID.randomUUID();
         var position = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
-        var state = new BodyRegistry.BodyState(id, BodyKind.STAND, "minecraft:armor_stand", null, null,
+        var state = new BodyRegistry.BodyState(id, BodyKind.CUSTOM, "tianshu_ferry:walker", null, null,
                 TianshuGameTests.MOD_ID, false, null, level.dimension().location().toString(), position);
         registry.restore(state, -1);
         // Exercise more refreshes than the old replacement threshold while the chunk is already loaded.
@@ -135,7 +134,11 @@ public final class CarrierRegistrationGameTests {
             helper.fail("a missing carrier must remain pending");
             return;
         }
-        ArmorStand original = new ArmorStand(EntityType.ARMOR_STAND, level);
+        WalkerBody original = BodyCarriers.walker().create(level);
+        if (original == null) {
+            helper.fail("could not create the late carrier");
+            return;
+        }
         original.setUUID(id);
         original.setPos(position);
         original.setCustomName(Component.literal(id.toString()));

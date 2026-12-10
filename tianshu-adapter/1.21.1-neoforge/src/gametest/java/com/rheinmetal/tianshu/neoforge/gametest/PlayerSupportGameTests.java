@@ -345,7 +345,7 @@ public final class PlayerSupportGameTests {
         ActorPosition end = new ActorPosition(dimension, start.x() + 2, start.y(), start.z());
         EntitySpawnPort spawn = port(EntitySpawnPort.class, helper);
         EntityMotionPort motion = port(EntityMotionPort.class, helper);
-        var body = spawn.spawn(TianshuGameTests.MOD_ID, "walker", start).join();
+        var body = spawn.spawn(TianshuGameTests.MOD_ID, "custom", start).join();
         ActorRef actor = ActorRef.body(body.id(), false);
         MoveOptions walk = new MoveOptions(MoveMode.WALK, 0.5);
         helper.runAfterDelay(3, () -> {
@@ -379,7 +379,7 @@ public final class PlayerSupportGameTests {
         BlockPos at = helper.absolutePos(new BlockPos(0, 1, 0));
         EntityActor body;
         try {
-            body = spawn.spawn(TianshuGameTests.MOD_ID, "walker",
+            body = spawn.spawn(TianshuGameTests.MOD_ID, "custom",
                             new ActorPosition(helper.getLevel().dimension().location().toString(),
                                     at.getX() + 0.5D, at.getY(), at.getZ() + 0.5D))
                     .get(5, java.util.concurrent.TimeUnit.SECONDS);

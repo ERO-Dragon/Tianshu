@@ -169,6 +169,7 @@ public final class NeoForgeClientBootstrap {
             );
             ClientSession.Ownership diagnosticsOwnership = startingSession.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
+        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
             environment.bindLogs(diagnosticRouter);
             // A subscriber that throws is contained by the bus; report it where every other failure goes,
             // so "a key stopped working" has a line in the diagnostics log instead of a silent disappearance.

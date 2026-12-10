@@ -10,7 +10,7 @@ import java.util.Optional;
  * The names a spawn request may use, and who may use a namespaced one.
  *
  * <p>Three rules, each answered without touching the game: a token is either a built-in shape ({@code marker},
- * {@code stand}, {@code walker}) or a well-formed {@code namespace:name} id; a malformed name names nothing; and a
+ * {@code custom}, with {@code walker} as its old spelling) or a well-formed {@code namespace:name} id; a malformed name names nothing; and a
  * declared type may only be spawned by the module its namespace names. The adapter's registry supplies the one thing
  * this class cannot know — whether the id exists in this process — and
  * {@link BodyCarriers#resolve(String, String)} combines the two answers in that order.</p>

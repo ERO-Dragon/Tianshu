@@ -13,8 +13,8 @@ class BodyCarriersTest {
     void standaloneFerryRegistersNoNetworkedEntityTypes() {
         assertTrue(BodyCarriers.registrationTypes(List.of()).isEmpty());
         assertTrue(BodyCarriers.available(BodyKind.MARKER));
-        assertTrue(BodyCarriers.available(BodyKind.STAND));
-        assertFalse(BodyCarriers.available(BodyKind.WALKER));
+        assertFalse(BodyCarriers.available(BodyKind.CUSTOM));
+        assertFalse(BodyCarriers.available(BodyKind.CUSTOM));
     }
 
     @Test

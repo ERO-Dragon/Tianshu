@@ -130,6 +130,7 @@ public final class FabricClientBootstrap {
             );
             session.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
+        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
             environment.bindLogs(diagnosticRouter);
             ClientDiagnosticRouter failureReporter = diagnosticRouter;
             SignalFailures.setHandler((bus, channel, failure) ->
