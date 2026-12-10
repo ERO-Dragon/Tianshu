@@ -280,7 +280,8 @@ public final class ServerToolHandler {
             // moment the channel is usable, instead of dropping the player for joining "too early".
             SESSION.onPlayerJoin(player);
             // A player arriving after the bodies were bound was not there for the broadcast: tell them what is on show.
-            BodyRuntime.current().ifPresent(bodies -> bodies.sendAppearancesTo(player));
+            // No appearance push here: a client asks for the look of a body it cannot draw yet, so a joining player
+        // receives only the bodies it actually sees.
         }
     }
 

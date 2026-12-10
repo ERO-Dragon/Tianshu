@@ -347,7 +347,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 ownerModule, operator, entity, level.dimension().location().toString(), entity.position());
         if (carrier.spec() != null) {
             state.declareCapabilities(carrier.spec().capabilities());
-            applyDeclaredHealth(entity, carrier.spec().maxHealth());
+            applyDeclaredHealth(entity, carrier.spec().maxHealth(), false);
         }
         bodies.put(state.id(), state);
         return view(state);
@@ -360,7 +360,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * reads health see one number. Only a living carrier has the attribute; anything else keeps whatever it was built
      * with.</p>
      */
-    private static void applyDeclaredHealth(Entity entity, float maxHealth) {
+    private static void applyDeclaredHealth(Entity entity, float maxHealth, boolean keepCurrent) {
         if (!(entity instanceof net.minecraft.world.entity.LivingEntity living)) {
             return;
         }
@@ -369,7 +369,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return;
         }
         attribute.setBaseValue(maxHealth);
-        living.setHealth(maxHealth);
+        // A freshly spawned body starts at full; a restored one keeps the damage it had, clipped to the new
+        // maximum so lowering a declaration cannot leave a body above its own ceiling.
+        living.setHealth(keepCurrent ? Math.min(living.getHealth(), maxHealth) : maxHealth);
     }
 
     /** Registry id shared by the saved record and its live entity. */
@@ -475,18 +477,30 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     /** Where a body has got to on its route, if it is walking one. */
     public java.util.Optional<com.rheinmetal.tianshu.api.entity.BodyRoutePort.Progress> routeProgress(String bodyId) {
-        RouteRun run = bodyId == null ? null : routeRuns.get(parse(bodyId));
-        return run == null ? java.util.Optional.empty() : java.util.Optional.of(run.progress());
+        UUID id = parse(bodyId);
+        if (id == null) {
+            return java.util.Optional.empty();
+        }
+        // The map belongs to the server thread; reading it from one is how a caller outside the tick sees a whole
+        // progress value rather than half of a replaced one.
+        return server.submit(() -> java.util.Optional.ofNullable(routeRuns.get(id))
+                .map(RouteRun::progress)).join();
     }
 
     /** Stops a route and lets go of the keys it was holding. */
     public boolean cancelRoute(String bodyId) {
         UUID id = parse(bodyId);
-        if (id == null || routeRuns.remove(id) == null) {
+        if (id == null) {
             return false;
         }
-        releaseInput(bodyId);
-        return true;
+        // Cancelling touches the body's held input, which is a game object: it happens on the server thread.
+        return server.submit(() -> {
+            if (routeRuns.remove(id) == null) {
+                return false;
+            }
+            releaseInput(bodyId);
+            return true;
+        }).join();
     }
 
     /** One tick of steering for every body walking a route. */
@@ -499,18 +513,17 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             Map.Entry<UUID, RouteRun> entry = walking.next();
             BodyState state = bodies.get(entry.getKey());
             RouteRun run = entry.getValue();
-            if (state == null || !(state.entity() instanceof ServerPlayer player) || !player.isAlive()) {
-                run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
-                walking.remove();
+            if (run.status != com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING) {
+                // A finished route stays readable until it is replaced or cleared: "what happened" is part of the
+                // answer, and a status nobody can observe is a status nobody can act on.
                 continue;
             }
-            if (run.status != com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING) {
-                walking.remove();
+            if (state == null || !(state.entity() instanceof ServerPlayer player) || !player.isAlive()) {
+                run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
                 continue;
             }
             if (!player.level().dimension().location().toString().equals(run.route.dimension())) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
-                walking.remove();
                 continue;
             }
             while (run.node < run.route.nodes().size()) {
@@ -525,7 +538,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             if (run.node >= run.route.nodes().size()) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.ARRIVED;
                 press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
-                walking.remove();
                 continue;
             }
             var node = run.route.nodes().get(run.node);
@@ -732,22 +744,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         appearanceFor(carrier).ifPresent(packet -> payloads.send(viewer, packet));
     }
 
-    /**
-     * Re-sends every bound appearance in this player's dimension.
-     *
-     * <p>For a player who arrives after the bodies were already bound: they were not there for the broadcast, and
-     * there is no per-viewer bookkeeping to catch them up.</p>
-     */
-    public void sendAppearancesTo(ServerPlayer player) {
-        for (BodyState state : bodies.values()) {
-            Entity carrier = state.entity();
-            if (carrier == null || state.appearance() == null || carrier.level() != player.level()) {
-                continue;
-            }
-            payloads.send(player, appearancePacket(state, carrier));
-        }
-    }
-
     private static com.rheinmetal.tianshu.mc.network.AppearancePacket appearancePacket(BodyState state, Entity carrier) {
         com.rheinmetal.tianshu.api.entity.AppearanceId bound = state.appearance();
         return new com.rheinmetal.tianshu.mc.network.AppearancePacket(
@@ -827,7 +823,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             state.declareCapabilities(spec.capabilities());
             if (state.loaded()) {
                 // A record restored beside its own carrier gets the hit points it was declared with, not the default.
-                applyDeclaredHealth(state.entity(), spec.maxHealth());
+                applyDeclaredHealth(state.entity(), spec.maxHealth(), true);
             }
         });
         bodies.put(state.id(), state);

@@ -131,6 +131,9 @@ public final class FabricClientBootstrap {
             session.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
         com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
+        com.rheinmetal.tianshu.mc.host.ManagedBodies.bind(entity ->
+                entity instanceof net.minecraft.world.entity.player.Player
+                        || com.rheinmetal.tianshu.mc.body.BodyCarriers.types().contains(entity.getType()));
         com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindRequester(entityId ->
                 net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
                         new com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket(entityId)));

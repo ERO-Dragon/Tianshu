@@ -170,6 +170,9 @@ public final class NeoForgeClientBootstrap {
             ClientSession.Ownership diagnosticsOwnership = startingSession.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
         com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
+        com.rheinmetal.tianshu.mc.host.ManagedBodies.bind(entity ->
+                entity instanceof net.minecraft.world.entity.player.Player
+                        || com.rheinmetal.tianshu.mc.body.BodyCarriers.types().contains(entity.getType()));
         // Asking is one packet per body the client cannot draw yet; the answer arrives on the appearance channel.
         com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindRequester(entityId ->
                 net.neoforged.neoforge.network.PacketDistributor.sendToServer(

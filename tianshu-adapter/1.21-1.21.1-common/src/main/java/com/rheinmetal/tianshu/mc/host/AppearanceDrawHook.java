@@ -57,7 +57,7 @@ public final class AppearanceDrawHook {
         if (appearance == null) {
             // Nothing cached: ask once, and draw the default look until the answer arrives. A body first seen after
             // the broadcast is caught here, on any loader and whatever its tracking events.
-            if (ClientAppearances.shouldAsk(entity.getId())) {
+            if (ManagedBodies.isBody(entity) && ClientAppearances.shouldAsk(entity.getId())) {
                 requester.accept(entity.getId());
             }
             return false;

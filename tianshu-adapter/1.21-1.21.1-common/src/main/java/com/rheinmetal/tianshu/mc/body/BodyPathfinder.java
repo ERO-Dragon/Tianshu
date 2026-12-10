@@ -49,10 +49,17 @@ final class BodyPathfinder {
         Node startNode = new Node(start, heuristic(start, goal), 0.0D, null);
         PriorityQueue<Node> open = new PriorityQueue<>();
         Set<BlockPos> closed = new HashSet<>();
+        // Best cost reached per block: without it a grid search re-queues the same block once per approach, which is
+        // how a bounded search turns into an unbounded amount of allocation.
+        java.util.Map<BlockPos, Double> best = new java.util.HashMap<>();
         open.add(startNode);
+        best.put(start, 0.0D);
         int visits = 0;
         while (!open.isEmpty()) {
             Node current = open.poll();
+            if (current.cost > best.getOrDefault(current.pos, Double.MAX_VALUE)) {
+                continue;
+            }
             if (!closed.add(current.pos)) {
                 continue;
             }
@@ -68,6 +75,10 @@ final class BodyPathfinder {
                     continue;
                 }
                 double cost = current.cost + distance(current.pos, next);
+                if (cost >= best.getOrDefault(next, Double.MAX_VALUE)) {
+                    continue;
+                }
+                best.put(next, cost);
                 open.add(new Node(next, cost + heuristic(next, goal), cost, current));
             }
         }

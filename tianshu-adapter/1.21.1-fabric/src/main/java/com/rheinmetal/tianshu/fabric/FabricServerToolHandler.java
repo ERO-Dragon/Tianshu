@@ -207,7 +207,8 @@ public final class FabricServerToolHandler {
         // channel is usable, so joining early no longer means never getting one.
         SESSION.onPlayerJoin(player);
         // A player arriving after the bodies were bound was not there for the broadcast: tell them what is on show.
-        BodyRuntime.current().ifPresent(bodies -> bodies.sendAppearancesTo(player));
+        // No appearance push here: a client asks for the look of a body it cannot draw yet, so a joining player
+        // receives only the bodies it actually sees.
     }
 
     private static void onPlayerLogout(ServerPlayer player) {
