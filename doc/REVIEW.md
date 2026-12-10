@@ -10,7 +10,9 @@
 
 ## 1. 未解决
 
-暂无。
+| id | 问题 |
+|---|---|
+| `ACC-USE-1` | 验收台自身：`replant_oak` 参考工作流把目标方块算到 6 格外，`entity.interact` 示例抛出的异常消息为 null | 两个高度不同的世界都复现；平台侧 `entity.move` 爬一格台阶已由 gametest `aDeclaredBodyWalksUpAOneBlockStep` 证明。要修的是验收台的场景清理与示例断言，不是舟楫 |
 
 ## 2. 待验（已处理，缺环境）
 
