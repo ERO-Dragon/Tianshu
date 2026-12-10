@@ -12,7 +12,7 @@
 
 | id | 现象 | 现状 |
 |---|---|---|
-| `PBD-PATH-1` | Human 的公开路径规划与执行接口未落地 | 已定：路径是公开数据，消费者可读取、修改规划结果，也可自行构造路径交给执行器。当前寻路实现仍面向 `PathfinderMob`，玩家型身体没有路线读取、提交和执行接口 |
+| `PBD-PATH-1` | Human 的路线接口：执行与取消已落地，规划与实走未实机验证 | `BodyRoute`（节点是公开数据，调用方可读可改可自建）、`BodyRoutePort`（`plan` / `follow` / `current` / `cancel`）与 `EntityMotionPort.route()` 已落地；`follow` 每 tick 转向、前进、跳跃，`cancel` 释放输入。缺：真实世界里走到终点的一条证据，以及 `plan` 的实机结果——gametest 的结构区不是可行走地形 |
 
 ## 2. 待验（已处理，缺环境）
 
