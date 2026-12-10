@@ -10,10 +10,12 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -96,7 +98,63 @@ public final class LlmBuiltinProviders {
                 && provider.defaultCatalog().stream().anyMatch(model -> model.modelId().equals(modelId))) {
             return provider.reasoning();
         }
+        return inferredReasoning(baseUrl, modelId);
+    }
+
+    /**
+     * The ladder a custom entry gets from its endpoint family and model family.
+     *
+     * <p>The two halves come from different facts on purpose: the level names belong to the model
+     * ({@code deepseek*} has off/low/high/max, the GPT and o-series have five levels), while the
+     * field that carries them belongs to the endpoint (only the DeepSeek endpoint takes
+     * {@code thinking.type}; OpenAI-compatible gateways take {@code reasoning_effort}). An
+     * unrecognised endpoint or model gets no control at all: a guessed reasoning field fails the
+     * request, which is worse than showing no ladder and leaving the endpoint default.</p>
+     */
+    static LlmReasoningProfile inferredReasoning(String baseUrl, String modelId) {
+        LlmReasoningWire wire = inferredWire(baseUrl);
+        if (wire == LlmReasoningWire.NONE) {
+            return LlmReasoningProfile.NONE;
+        }
+        String id = modelId == null ? "" : modelId.trim().toLowerCase(Locale.ROOT);
+        String family = id.substring(id.lastIndexOf('/') + 1);
+        if (family.startsWith("deepseek")) {
+            return new LlmReasoningProfile(wire, true, List.of("low", "high", "max"), 1);
+        }
+        if (family.startsWith("gpt") || family.matches("^o[134].*")) {
+            return new LlmReasoningProfile(LlmReasoningWire.OPENAI_EFFORT, true,
+                    List.of("low", "medium", "high", "xhigh"), 2);
+        }
         return LlmReasoningProfile.NONE;
+    }
+
+    /** Which request field the endpoint understands; a host this build does not know gets NONE. */
+    private static LlmReasoningWire inferredWire(String baseUrl) {
+        String host = host(baseUrl);
+        if (host.isEmpty()) {
+            return LlmReasoningWire.NONE;
+        }
+        if (host.equals("api.deepseek.com") || host.endsWith(".deepseek.com")) {
+            return LlmReasoningWire.DEEPSEEK_THINKING;
+        }
+        if (host.endsWith("openai.com") || host.endsWith("openai.azure.com")
+                || host.endsWith("cognitiveservices.azure.com") || host.endsWith("aliyuncs.com")
+                || host.endsWith("openrouter.ai")) {
+            return LlmReasoningWire.OPENAI_EFFORT;
+        }
+        return LlmReasoningWire.NONE;
+    }
+
+    private static String host(String baseUrl) {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return "";
+        }
+        try {
+            String value = URI.create(baseUrl.trim()).getHost();
+            return value == null ? "" : value.toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException malformed) {
+            return "";
+        }
     }
 
     /** Whether this build ships a profile for the id. */

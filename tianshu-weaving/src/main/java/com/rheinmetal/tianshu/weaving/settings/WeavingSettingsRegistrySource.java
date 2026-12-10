@@ -1574,9 +1574,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         }
 
         private LlmReasoningProfile presetForModel(WeavingModelSpec model) {
-            if (customMode() && entryId == null) {
-                return LlmReasoningProfile.NONE;
-            }
             return LlmBuiltinProviders.reasoningForModel(providerId, trimmed(baseUrl), model.modelId());
         }
 
