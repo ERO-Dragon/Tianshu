@@ -101,6 +101,8 @@ public final class LabAcceptanceCases {
     private static final long CALL_TIMEOUT_SECONDS = 5L;
     /** The type this bench declares in {@code META-INF/tianshu/body_types.json}; the namespace is the module's. */
     private static final String DECLARED_BODY_TYPE = LabModuleRegistration.MOD_ID + ":acceptance_orb";
+    /** A second declared type; only its hit points differ, so a case can tell declaration from default. */
+    private static final String DECLARED_HEAVY_TYPE = LabModuleRegistration.MOD_ID + ":acceptance_heavy";
 
     private LabAcceptanceCases() {
     }
@@ -144,6 +146,7 @@ public final class LabAcceptanceCases {
         cases.add(aPlayerCommandsTheBodyItOwns());
         cases.add(anotherModuleCannotDriveABodyItDoesNotOwn());
         cases.add(aModuleSpawnsAndReleasesTheTypeItDeclared());
+        cases.add(aDeclaredBodyStartsWithItsDeclaredHealth());
         cases.add(aModuleDrivesTheBodyTypeItDeclared());
         cases.add(aBodyRefusesAnUnregisteredBody());
         cases.add(theAdapterTakesTheBodyTypeDeclarationsAtStartup());
@@ -188,6 +191,15 @@ public final class LabAcceptanceCases {
             cases.add(AcceptanceCase.of("W-ENV-01", "the weaving acceptance rows need the weaving jar",
                     () -> AcceptanceOutcome.skip("W-ENV-01", "the weaving acceptance rows need the weaving jar",
                             "tianshu_weaving is not installed on this side")));
+        }
+        // Echo's rows, same rule: compiled against echo's published contract, so an installation without
+        // that jar cannot load the class and the bench reports the rows as skipped instead of failing.
+        try {
+            cases.addAll(EchoAcceptanceCases.all());
+        } catch (LinkageError absent) {
+            cases.add(AcceptanceCase.of("E-ENV-01", "the echo acceptance rows need the echo jar",
+                    () -> AcceptanceOutcome.skip("E-ENV-01", "the echo acceptance rows need the echo jar",
+                            "tianshu_echo is not installed on this side")));
         }
         cases.add(deliberateFailure());
         return List.copyOf(cases);
@@ -1211,8 +1223,8 @@ public final class LabAcceptanceCases {
             Set<String> missing = new TreeSet<>(SURVIVAL_BODY_TOOLS);
             missing.removeAll(names);
             var ceiling = TianshuRuntimePorts.find(ServerBodyAutonomyCeiling.class)
-                    .map(ServerBodyAutonomyCeiling::max);
-            if (LabModule.requiresCheatCatalogue() || ceiling.orElse(BodyAutonomy.SURVIVAL) == BodyAutonomy.CHEAT) {
+                    .map(switches -> switches.permits(BodyAutonomy.CHEAT));
+            if (LabModule.requiresCheatCatalogue() || ceiling.orElse(false)) {
                 if (!names.contains(BODY_COMMAND)) {
                     missing.add(BODY_COMMAND);
                 }
@@ -1778,6 +1790,67 @@ public final class LabAcceptanceCases {
      * {@code body_types.json}, the spawn goes through the server port, the record is the platform's, and only the module
      * that asked for it may release it. Needs the authoritative side, so a client connected to a server skips it.</p>
      */
+    /**
+     * A declared body starts with the hit points its declaration asked for.
+     *
+     * <p>Two declarations are spawned side by side: one names no health and must land on the player default, the other
+     * asks for forty and must actually have forty. Reading the vanilla attribute is the point — a number the platform
+     * keeps to itself would not survive damage, healing or death.</p>
+     */
+    private static AcceptanceCase aDeclaredBodyStartsWithItsDeclaredHealth() {
+        final String id = "ACC-ENT-5";
+        final String title = "a declared body starts with the hit points its declaration asked for";
+        return AcceptanceCase.of(id, title, () -> {
+            EntitySpawnPort port = TianshuRuntimePorts.find(EntitySpawnPort.class).orElse(null);
+            if (port == null) {
+                return AcceptanceOutcome.skip(id, title,
+                        "no spawn port on this side: the port belongs to the authoritative side of a session");
+            }
+            GamePlayerPose pose = AcceptanceEnvironment.readGame(ClientGameContextPort::capturePlayerPose);
+            if (pose == null || pose.dimensionId().isBlank()) {
+                return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is nowhere to put a body");
+            }
+            EntityActor plain = null;
+            EntityActor heavy = null;
+            try {
+                plain = port.spawn(LabModuleRegistration.MOD_ID, DECLARED_BODY_TYPE,
+                                new ActorPosition(pose.dimensionId(), pose.x() + 1.0D, pose.y() + 1.0D, pose.z()))
+                        .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                heavy = port.spawn(LabModuleRegistration.MOD_ID, DECLARED_HEAVY_TYPE,
+                                new ActorPosition(pose.dimensionId(), pose.x() - 1.0D, pose.y() + 1.0D, pose.z()))
+                        .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                ActorStatusPort status = TianshuRuntimePorts.find(ActorStatusPort.class).orElseThrow();
+                ActorStatus defaulted = status.status(ActorRef.body(plain.id(), false))
+                        .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                ActorStatus declared = status.status(ActorRef.body(heavy.id(), false))
+                        .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                if (!defaulted.read() || Math.abs(defaulted.maxHealth() - 20.0F) > 0.01F) {
+                    return AcceptanceOutcome.fail(id, title,
+                            "a declaration that names no health must land on 20, got " + defaulted.maxHealth());
+                }
+                if (!declared.read() || Math.abs(declared.maxHealth() - 40.0F) > 0.01F
+                        || Math.abs(declared.health() - 40.0F) > 0.01F) {
+                    return AcceptanceOutcome.fail(id, title, "a declaration asking for 40 answered "
+                            + declared.health() + "/" + declared.maxHealth());
+                }
+                return AcceptanceOutcome.pass(id, title, "declared 40/40 and default 20/20, read from the carrier's "
+                        + "health attribute");
+            } catch (Exception refused) {
+                return AcceptanceOutcome.fail(id, title, "the spawn or read was refused: " + reasonOf(refused));
+            } finally {
+                for (EntityActor actor : new EntityActor[]{plain, heavy}) {
+                    if (actor != null) {
+                        try {
+                            port.release(LabModuleRegistration.MOD_ID, actor.id())
+                                    .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                        } catch (Exception ignored) {
+                            // The assertion above is the answer; a stuck cleanup only means the bench retries next run.
+                        }
+                    }
+                }
+            }
+        });
+    }
     private static AcceptanceCase aModuleSpawnsAndReleasesTheTypeItDeclared() {
         final String id = "ACC-ENT-2";
         final String title = "a module spawns a body of the type it declared and releases it again";

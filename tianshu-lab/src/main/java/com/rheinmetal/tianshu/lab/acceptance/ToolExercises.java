@@ -300,7 +300,7 @@ final class ToolExercises {
             int feetX = (int) Math.floor(pose.x()) + 1;
             int feetY = (int) Math.floor(pose.y());
             int feetZ = (int) Math.floor(pose.z());
-            EntityActor body = fixtures.spawn(spawn, "stand",
+            EntityActor body = fixtures.spawn(spawn, "custom",
                     new ActorPosition(pose.dimensionId(), feetX + 0.5D, feetY, feetZ + 0.5D));
             EntityActor spare = fixtures.spawn(spawn, "marker",
                     new ActorPosition(pose.dimensionId(), feetX + 1.5D, feetY, feetZ + 0.5D));
@@ -682,7 +682,7 @@ final class ToolExercises {
                     ActorPosition at = bodyPosition(stage.bodyId());
                     try (Fixtures encounter = new Fixtures()) {
                         EntityActor target = encounter.spawn(TianshuRuntimePorts.find(EntitySpawnPort.class).orElseThrow(),
-                                "walker", new ActorPosition(at.dimension(), at.x() + 1, at.y(), at.z()));
+                                "custom", new ActorPosition(at.dimension(), at.x() + 1, at.y(), at.z()));
                         return call(tool("entity.attack"),
                                 args("body", stage.bodyId(), "entity", target.id()), caller, side);
                     }
@@ -1639,7 +1639,7 @@ final class ToolExercises {
         for (int dx = -2; dx <= 0; dx++) {
             place(stage, operator, new BlockSpot(x + dx, y - 1, z), "minecraft:dirt");
         }
-        var walker = stage.fixtures.spawn(TianshuRuntimePorts.find(EntitySpawnPort.class).orElseThrow(), "walker",
+        var walker = stage.fixtures.spawn(TianshuRuntimePorts.find(EntitySpawnPort.class).orElseThrow(), "custom",
                 new ActorPosition(stage.dimension(), x - 1.5, y, z + 0.5));
         String body = walker.id();
         settle();
@@ -1676,7 +1676,7 @@ final class ToolExercises {
 
     private static WalkCourse spawnWalker(Stage stage, BlockSpot start, BlockSpot end) throws Exception {
         EntityActor walker = stage.fixtures.spawn(TianshuRuntimePorts.find(EntitySpawnPort.class).orElseThrow(),
-                "walker", new ActorPosition(stage.dimension(), start.x() + 0.5, start.y(), start.z() + 0.5));
+                "custom", new ActorPosition(stage.dimension(), start.x() + 0.5, start.y(), start.z() + 0.5));
         settle();
         return new WalkCourse(walker.id(), start, end);
     }

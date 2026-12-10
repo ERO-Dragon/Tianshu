@@ -141,6 +141,9 @@ class AcceptanceRunnerTest {
                 "W-SVC-08",
                 "W-LIFE-01", "W-LIFE-02", "W-LIFE-03", "W-LIFE-04", "W-LIFE-05", "W-LIFE-06",
                 "W-LIFE-07", "W-LIFE-08",
+                // Named by echo's in-game acceptance plan.
+                "E-ENV-01", "E-ENV-02", "E-SVC-01", "E-SVC-02",
+                "E-REQ-01", "E-REQ-02", "E-CTL-01", "E-CTL-02",
                 AcceptanceReport.SELF_CHECK_ID);
         List<String> actual = AcceptanceRunner.standard().cases().stream().map(AcceptanceCase::id).toList();
 
@@ -180,5 +183,104 @@ class AcceptanceRunnerTest {
 
         assertEquals(caseIds.size(), claimed.size(), "claim count should match the number of real cases");
         assertEquals(caseIds.size(), claimed.stream().distinct().count(), "a case is claimed twice");
+    }
+
+    @Test
+    void theWeavingSuiteKeepsThePlatformRowsAndTheSelfCheckOnly() {
+        assertTrue(AcceptanceContext.includes("weaving", "W-ENV-01"));
+        assertTrue(AcceptanceContext.includes("weaving", "W-SVC-01"));
+        assertTrue(AcceptanceContext.includes("weaving", "W-LIFE-07"));
+        assertTrue(AcceptanceContext.includes("weaving", "W-REQ-01"));
+        assertTrue(AcceptanceContext.includes("weaving", AcceptanceReport.SELF_CHECK_ID),
+                "the self-check must stay so a weaving run can still prove the runner detects failures");
+        assertFalse(AcceptanceContext.includes("weaving", "W-RAG-08"),
+                "ranking is pure Java and belongs to the baseline full pass");
+        assertFalse(AcceptanceContext.includes("weaving", "W-CACHE-02"),
+                "cache accounting is pure Java and belongs to the baseline full pass");
+        assertFalse(AcceptanceContext.includes("weaving", "ACC-USE-1"),
+                "platform rows belong to the full bench, not to a weaving pass");
+    }
+
+    @Test
+    void aConsoleSelectionOverridesTheLauncherSuite() {
+        try {
+            AcceptanceContext.select("weaving");
+            assertEquals("weaving", AcceptanceContext.suite());
+            assertTrue(AcceptanceContext.includes(AcceptanceContext.suite(), "W-ENV-01"));
+            assertFalse(AcceptanceContext.includes(AcceptanceContext.suite(), "W-RAG-08"));
+
+            AcceptanceContext.select("weaving-full");
+            assertTrue(AcceptanceContext.includes(AcceptanceContext.suite(), "W-RAG-08"));
+
+            AcceptanceContext.select("echo");
+            assertEquals("echo", AcceptanceContext.suite());
+            assertTrue(AcceptanceContext.echoSuite());
+            assertTrue(AcceptanceContext.includes(AcceptanceContext.suite(), "E-ENV-01"));
+            assertFalse(AcceptanceContext.includes(AcceptanceContext.suite(), "W-ENV-01"));
+
+            AcceptanceContext.select("all");
+            assertEquals("all", AcceptanceContext.suite(), "resetting the selector returns to the full bench");
+        } finally {
+            AcceptanceContext.select(null);
+        }
+    }
+
+    @Test
+    void theEchoSuiteKeepsItsPlatformRowsAndTheSelfCheckOnly() {
+        assertTrue(AcceptanceContext.includes("echo", "E-ENV-01"));
+        assertTrue(AcceptanceContext.includes("echo", "E-SVC-02"));
+        assertTrue(AcceptanceContext.includes("echo", "E-REQ-02"));
+        assertTrue(AcceptanceContext.includes("echo", AcceptanceReport.SELF_CHECK_ID),
+                "the self-check must stay so an echo run can still prove the runner detects failures");
+        assertFalse(AcceptanceContext.includes("echo", "W-ENV-01"),
+                "weaving rows belong to a weaving pass, not to an echo pass");
+        assertFalse(AcceptanceContext.includes("echo", "ACC-USE-1"),
+                "platform rows belong to the full bench, not to an echo pass");
+    }
+
+    @Test
+    void theFullWeavingSuiteKeepsEveryWeavingRow() {
+        assertTrue(AcceptanceContext.includes("weaving-full", "W-RAG-08"));
+        assertTrue(AcceptanceContext.includes("weaving-full", "W-CACHE-02"));
+        assertTrue(AcceptanceContext.includes("weaving-full", AcceptanceReport.SELF_CHECK_ID));
+        assertFalse(AcceptanceContext.includes("weaving-full", "ACC-USE-1"));
+        assertTrue(AcceptanceContext.includes("all", "ACC-USE-1"));
+        assertTrue(AcceptanceContext.includes("", "W-REQ-01"), "an unset suite means the full bench");
+    }
+
+    /** The plan document names these rows, so losing one quietly would shrink the suite without anyone noticing. */
+    @Test
+    void everyEchoCaseHasTheIdThePlanNames() {
+        List<AcceptanceCase> cases = EchoAcceptanceCases.all();
+        assertEquals(List.of("E-ENV-01", "E-ENV-02", "E-SVC-01", "E-SVC-02",
+                "E-REQ-01", "E-REQ-02", "E-CTL-01", "E-CTL-02"),
+                cases.stream().map(AcceptanceCase::id).toList());
+        assertTrue(cases.stream().allMatch(one -> !one.title().isBlank()),
+                "every case needs a title the report can show");
+    }
+
+    /** Without the module every row skips and explains itself; a silent pass would read as evidence. */
+    @Test
+    void anUnboundEchoSuiteSkipsAndSaysWhy() throws Exception {
+        EchoAcceptanceCases.bind(null);
+        for (AcceptanceCase one : EchoAcceptanceCases.all()) {
+            AcceptanceOutcome outcome = one.run();
+            assertEquals(AcceptanceOutcome.Status.SKIP, outcome.status(),
+                    one.id() + " must skip without the module, not pass quietly");
+            assertFalse(outcome.detail().isBlank(), one.id() + " must say why it skipped");
+        }
+    }
+
+    /** The import row hands echo real bytes, so the fixture has to be a wav and not just "some array". */
+    @Test
+    void theImportedVoiceSampleIsAWavOfTheExpectedShape() {
+        byte[] wav = EchoAcceptanceCases.sampleWav();
+        assertEquals("RIFF", new String(wav, 0, 4, java.nio.charset.StandardCharsets.US_ASCII));
+        assertEquals("WAVE", new String(wav, 8, 4, java.nio.charset.StandardCharsets.US_ASCII));
+        java.nio.ByteBuffer header = java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        assertEquals(1, header.getShort(20), "mono");
+        assertEquals(24_000, header.getInt(24), "24 kHz");
+        assertEquals(16, header.getShort(34), "16-bit samples");
+        assertEquals(wav.length - 44, header.getInt(40), "the data chunk length matches the file");
     }
 }

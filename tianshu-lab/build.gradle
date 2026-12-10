@@ -20,11 +20,14 @@ dependencies {
     // The weaving acceptance rows drive the module through its published contract (capability ids and
     // payload records), which is exactly what an external caller compiles against.
     compileOnly project(':tianshu-weaving')
+    // Echo's rows do the same for the speech module: capability ids, payload records and its two topics.
+    compileOnly project(':tianshu-echo')
     compileOnly 'com.google.code.gson:gson:2.10.1'
     compileOnly fileTree(rootProject.file('libs')) { include 'tianshu_foundry-*.jar' }
     testImplementation project(':tianshu-intake')
     testImplementation project(':tianshu-presence')
     testImplementation project(':tianshu-weaving')
+    testImplementation project(':tianshu-echo')
     testImplementation project(':tianshu-testkit')
     testImplementation fileTree(rootProject.file('libs')) { include 'tianshu_foundry-*.jar' }
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'

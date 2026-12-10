@@ -58,6 +58,10 @@ public record AcceptanceReport(String startedAt, List<AcceptanceOutcome> outcome
                             "W-SVC-07", "W-SVC-08",
                             "W-LIFE-01", "W-LIFE-02", "W-LIFE-03", "W-LIFE-04", "W-LIFE-05",
                             "W-LIFE-06", "W-LIFE-07", "W-LIFE-08")),
+            // Echo's rows, named by its own in-game acceptance plan: the platform-facing contract only.
+            new Covered("echo: capabilities, lifecycle, services and the two produced topics",
+                    List.of("E-ENV-01", "E-ENV-02", "E-SVC-01", "E-SVC-02",
+                            "E-REQ-01", "E-REQ-02", "E-CTL-01", "E-CTL-02")),
             new Covered("tool registry and invocation",
                     List.of("ACC-EXP-1", "ACC-EXP-2", "ACC-EXP-3", "ACC-EXP-8", "ACC-EXP-9")),
             new Covered("tool argument contract",
@@ -68,7 +72,7 @@ public record AcceptanceReport(String startedAt, List<AcceptanceOutcome> outcome
                             "ACC-EXP-4", "ACC-EXP-5", "ACC-EXP-6", "ACC-EXP-7", "ACC-EXP-10")),
             new Covered("agent facade", List.of("ACC-AGT-1", "ACC-AGT-2", "ACC-AGT-3", "ACC-AGT-4")),
             new Covered("settings session", List.of("ACC-SET-1")),
-            new Covered("body tools", List.of("ACC-BDY-1", "ACC-BDY-2", "ACC-BDY-3", "ACC-BDY-4", "ACC-BDY-7", "ACC-BDY-8", "ACC-XEN-1", "ACC-XEN-2", "ACC-XEN-4", "ACC-INS-1", "ACC-ENT-1", "ACC-ENT-2", "ACC-ENT-3", "ACC-ENT-4")),
+            new Covered("body tools", List.of("ACC-BDY-1", "ACC-BDY-2", "ACC-BDY-3", "ACC-BDY-4", "ACC-BDY-7", "ACC-BDY-8", "ACC-XEN-1", "ACC-XEN-2", "ACC-XEN-4", "ACC-INS-1", "ACC-ENT-1", "ACC-ENT-2", "ACC-ENT-3", "ACC-ENT-4", "ACC-ENT-5")),
             new Covered("world queries", List.of("ACC-QRY-1", "ACC-INS-2", "ACC-INS-3", "ACC-LOC-1")),
             new Covered("module execution lane", List.of("ACC-PRT-1")),
             new Covered("module host", List.of("ACC-HOST-1")),
@@ -160,6 +164,17 @@ public record AcceptanceReport(String startedAt, List<AcceptanceOutcome> outcome
         root.addProperty("startedAt", startedAt);
         root.addProperty("selfCheckHeld", selfCheckHeld);
         root.addProperty("accepted", accepted());
+        JsonObject context = new JsonObject();
+        context.addProperty("suite", AcceptanceContext.suite());
+        context.addProperty("minecraftVersion", AcceptanceContext.minecraftVersion());
+        context.addProperty("loader", AcceptanceContext.loader());
+        root.add("context", context);
+        JsonObject summary = new JsonObject();
+        summary.addProperty("cases", outcomes.size());
+        summary.addProperty("pass", count(AcceptanceOutcome.Status.PASS));
+        summary.addProperty("fail", count(AcceptanceOutcome.Status.FAIL));
+        summary.addProperty("skip", count(AcceptanceOutcome.Status.SKIP));
+        root.add("summary", summary);
         JsonArray cases = new JsonArray();
         for (AcceptanceOutcome outcome : outcomes) {
             JsonObject row = new JsonObject();

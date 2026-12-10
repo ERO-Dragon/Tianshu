@@ -6,6 +6,7 @@ import com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink;
+import com.rheinmetal.tianshu.lab.acceptance.AcceptanceContext;
 import com.rheinmetal.tianshu.lab.acceptance.AcceptanceEnvironment;
 import com.rheinmetal.tianshu.lab.acceptance.PresenceAcceptanceCase;
 import com.rheinmetal.tianshu.client.host.game.GameScreenKind;
@@ -48,6 +49,17 @@ public final class LabAcceptance {
         return report;
     }
 
+    /** Suite currently shown in the console; {@code all}, {@code weaving}, {@code weaving-full}
+     * or {@code echo}. */
+    public String selectedSuite() {
+        return AcceptanceContext.suite();
+    }
+
+    /** Called by the console selector; {@code null} or {@code all} restores the full bench. */
+    public void setSuite(String value) {
+        AcceptanceContext.select(value);
+    }
+
     /**
      * Blocking; run it off the UI thread.
      *
@@ -72,7 +84,7 @@ public final class LabAcceptance {
         }
         try {
             AcceptanceRunner runner = filteredRunner();
-            report = "running… (0/" + runner.size() + ")";
+            report = "running… (0/" + runner.size() + ") suite=" + AcceptanceContext.suite();
             java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
             AcceptanceReport result = runner.runAll(outcome -> report =
                     "running… (" + done.incrementAndGet() + "/" + runner.size() + ") "
@@ -82,6 +94,10 @@ public final class LabAcceptance {
                     ? "-- report not written: see the log\n"
                     : "-- report: " + written.toAbsolutePath() + "\n");
             publish(result, written);
+            if (AcceptanceContext.exitWhenDone()) {
+                LOGGER.log(System.Logger.Level.INFO, "acceptance exit with " + result.accepted());
+                System.exit(result.accepted() ? 0 : 1);
+            }
         } finally {
             running.set(false);
         }
@@ -158,23 +174,53 @@ public final class LabAcceptance {
     private static AcceptanceRunner filteredRunner() {
         AcceptanceRunner standard = AcceptanceRunner.standard();
         String only = System.getProperty("tianshu.lab.acceptance.cases", "");
-        if (only == null || only.isBlank()) {
-            return standard;
+        String suite = AcceptanceContext.suite();
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        java.util.Set<String> prefixes = new java.util.HashSet<>();
+        if (only != null && !only.isBlank()) {
+            for (String token : only.split(",")) {
+                String id = token.trim();
+                if (id.isEmpty()) {
+                    continue;
+                }
+                if (id.endsWith("*")) {
+                    prefixes.add(id.substring(0, id.length() - 1));
+                } else {
+                    ids.add(id);
+                }
+            }
         }
-        java.util.Set<String> ids = java.util.Arrays.stream(only.split(","))
-                .map(String::trim)
-                .filter(id -> !id.isEmpty())
-                .collect(java.util.stream.Collectors.toSet());
-        return new AcceptanceRunner(standard.cases().stream()
-                .filter(one -> ids.contains(one.id()))
-                .toList());
+        boolean unfiltered = ids.isEmpty() && prefixes.isEmpty();
+        java.util.List<com.rheinmetal.tianshu.lab.acceptance.AcceptanceCase> selected =
+                new java.util.ArrayList<>(standard.cases().stream()
+                        .filter(one -> unfiltered || ids.contains(one.id())
+                                || prefixes.stream().anyMatch(one.id()::startsWith))
+                        .filter(one -> AcceptanceContext.includes(suite, one.id()))
+                        .toList());
+        // A weaving pass always keeps the self-check, even when the caller narrowed the rows:
+        // without it the report can never say the runner would have noticed a failure.
+        if ((AcceptanceContext.weavingSuite() || AcceptanceContext.echoSuite())
+                && selected.stream().noneMatch(one -> AcceptanceReport.SELF_CHECK_ID.equals(one.id()))) {
+            standard.cases().stream()
+                    .filter(one -> AcceptanceReport.SELF_CHECK_ID.equals(one.id()))
+                    .findFirst()
+                    .ifPresent(selected::add);
+        }
+        return new AcceptanceRunner(selected);
     }
 
+    /**
+     * Writes the JSON beside the run under a version/loader/suite label, plus a stable
+     * {@code acceptance-latest.json} for a harness that does not want to scan timestamps.
+     */
     private static Path write(AcceptanceReport result) {
-        Path file = Path.of(REPORT_DIRECTORY, "acceptance-" + System.currentTimeMillis() + ".json");
+        Path file = Path.of(REPORT_DIRECTORY, "acceptance-" + AcceptanceContext.label() + "-"
+                + System.currentTimeMillis() + ".json");
         try {
             Files.createDirectories(file.getParent());
-            Files.writeString(file, GSON.toJson(result.toJson()), StandardCharsets.UTF_8);
+            String json = GSON.toJson(result.toJson());
+            Files.writeString(file, json, StandardCharsets.UTF_8);
+            Files.writeString(Path.of(REPORT_DIRECTORY, "acceptance-latest.json"), json, StandardCharsets.UTF_8);
             return file;
         } catch (IOException | RuntimeException failure) {
             LOGGER.log(System.Logger.Level.WARNING, "acceptance report not written", failure);

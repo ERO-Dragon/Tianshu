@@ -1,3 +1,4 @@
 [
-  { "name": "acceptance_orb", "width": 0.6, "height": 1.8, "fireImmune": true }
+  { "name": "acceptance_orb", "width": 0.6, "height": 1.8, "fireImmune": true },
+  { "name": "acceptance_heavy", "width": 0.7, "height": 2.0, "fireImmune": false, "health": 40 }
 ]

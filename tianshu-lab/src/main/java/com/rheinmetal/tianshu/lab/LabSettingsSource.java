@@ -12,6 +12,7 @@ import com.rheinmetal.tianshu.client.settings.session.SettingsSaveResult;
 import com.rheinmetal.tianshu.client.settings.session.SettingsValidationResult;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueHoldTier;
 
+import com.rheinmetal.tianshu.lab.acceptance.AcceptanceContext;
 import com.rheinmetal.tianshu.lab.acceptance.PresenceAcceptanceCase;
 
 import java.util.List;
@@ -70,6 +71,13 @@ public final class LabSettingsSource implements TianshuSettingsRegistrySource {
                                 tools::setCaller, module::debugEnabled)
                         .text("lab.tool.id", lab("option.tool_id"), tools::toolId, tools::setToolId, module::debugEnabled)
                         .text("lab.tool.args", lab("option.tool_args"), tools::argsJson, tools::setArgsJson, module::debugEnabled))
+                .options("lab.acceptance.options", lab("section.acceptance"), module::debugEnabled, module::debugEnabled, options -> options
+                        .select("lab.acceptance.suite", lab("option.acceptance_suite"),
+                                List.of(AcceptanceContext.SUITE_ALL, AcceptanceContext.SUITE_WEAVING,
+                                        AcceptanceContext.SUITE_WEAVING_FULL, AcceptanceContext.SUITE_ECHO),
+                                acceptance::selectedSuite,
+                                value -> lab("suite." + value.replace('-', '_')),
+                                acceptance::setSuite, module::debugEnabled))
                 .actions("lab.actions", lab("section.actions"), module::debugEnabled, module::debugEnabled, actions -> actions
                         .button("lab.register", lab("action.register"), SettingsButtonStyle.PRIMARY,
                                 module::registerParticipants, () -> true)
