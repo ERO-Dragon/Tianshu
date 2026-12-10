@@ -138,7 +138,8 @@ public final class ServerToolHandler {
             // One probe for the whole session: the block side of inspect and transfer must resolve the same store.
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe =
                     new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
-            BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe);
+            BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe,
+                    ServerToolHandler::sendToPlayer);
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
@@ -253,11 +254,33 @@ public final class ServerToolHandler {
                 com.rheinmetal.tianshu.api.game.CommandApprovals.shared());
     }
 
+    /**
+     * Sends an appearance payload to one player, if that player's client can take it.
+     *
+     * <p>NeoForge refuses a payload on a connection that never negotiated the channel — a vanilla client, or one of
+     * our own players whose handshake has not finished. Asking first keeps that a "this client keeps the default
+     * look" instead of an exception thrown inside the server tick.</p>
+     */
+    private static void sendToPlayer(ServerPlayer player,
+                                     net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+        var server = player.level().getServer();
+        if (server == null) {
+            return;
+        }
+        server.execute(() -> {
+            if (com.rheinmetal.tianshu.neoforge.network.PlayerChannels.canReceive(player, payload.type())) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, payload);
+            }
+        });
+    }
+
     private static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             // The client may still be announcing its channels; the session keeps asking and sends the catalogue the
             // moment the channel is usable, instead of dropping the player for joining "too early".
             SESSION.onPlayerJoin(player);
+            // A player arriving after the bodies were bound was not there for the broadcast: tell them what is on show.
+            BodyRuntime.current().ifPresent(bodies -> bodies.sendAppearancesTo(player));
         }
     }
 

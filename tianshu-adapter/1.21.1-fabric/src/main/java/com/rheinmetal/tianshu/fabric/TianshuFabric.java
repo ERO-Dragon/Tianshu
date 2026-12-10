@@ -138,6 +138,8 @@ public final class TianshuFabric implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(GameFactBatchPacket.TYPE, GameFactBatchPacket.STREAM_CODEC);
         PayloadTypeRegistry.playS2C().register(ToolCallResultPacket.TYPE, ToolCallResultPacket.STREAM_CODEC);
         PayloadTypeRegistry.playS2C().register(ToolCatalogPacket.TYPE, ToolCatalogPacket.STREAM_CODEC);
+        PayloadTypeRegistry.playS2C().register(com.rheinmetal.tianshu.mc.network.AppearancePacket.TYPE,
+                com.rheinmetal.tianshu.mc.network.AppearancePacket.STREAM_CODEC);
         PayloadTypeRegistry.playC2S().register(ToolCallRequestPacket.TYPE, ToolCallRequestPacket.STREAM_CODEC);
     }
 
@@ -146,6 +148,7 @@ public final class TianshuFabric implements ModInitializer {
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
             var session = WorldEventSession.current(ToolSide.CLIENT);
             if (session != null && session.hasSubscribers()) session.entityUnloaded(entity.getStringUUID());
+            com.rheinmetal.tianshu.mc.host.ClientAppearances.forget(entity.getId());
         });
         ClientPlayNetworking.registerGlobalReceiver(GameFactBatchPacket.TYPE, (packet, context) -> {
             var events = packet.toEvents(context.player().getStringUUID());
@@ -158,6 +161,9 @@ public final class TianshuFabric implements ModInitializer {
                 (packet, context) -> context.client().execute(() -> toolClient.receiveResult(packet.requestId(), packet.ok(), packet.valueJson(), packet.errorCode(), packet.message())));
         ClientPlayNetworking.registerGlobalReceiver(ToolCatalogPacket.TYPE,
                 (packet, context) -> context.client().execute(() -> toolClient.receiveCatalog(packet.tools())));
+        ClientPlayNetworking.registerGlobalReceiver(com.rheinmetal.tianshu.mc.network.AppearancePacket.TYPE,
+                (packet, context) -> context.client().execute(
+                        () -> com.rheinmetal.tianshu.mc.host.ClientAppearances.accept(packet)));
     }
 
 

@@ -5,7 +5,8 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": ["PlayerEatMixin"],
   "client": [
-    "ClientPacketListenerMixin"
+    "ClientPacketListenerMixin",
+    "LivingEntityRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -54,6 +54,7 @@ public final class ActorStatusSource implements ActorStatusPort {
                 living.isOnFire(), living.isInWater(),
                 living.isAlive(),
                 gameModeOf(living),
+                motionOf(living),
                 "read");
     }
 
@@ -68,5 +69,20 @@ public final class ActorStatusSource implements ActorStatusPort {
 
     private static String gameModeOf(LivingEntity living) {
         return living instanceof ServerPlayer player ? player.gameMode.getGameModeForPlayer().getName() : "";
+    }
+
+    /**
+     * What the body is actually doing: the movement it carries, whether it is standing on something, whether the last
+     * step was blocked, and whether it is riding or gliding.
+     *
+     * <p>The driver asks because it cannot see any of this: a body pressed against a wall and a body walking freely
+     * report the same position change of zero, and only {@code blocked} tells them apart.</p>
+     */
+    private static com.rheinmetal.tianshu.api.game.ActorMotion motionOf(LivingEntity living) {
+        var velocity = living.getDeltaMovement();
+        return new com.rheinmetal.tianshu.api.game.ActorMotion(
+                velocity.x, velocity.y, velocity.z,
+                living.onGround(), living.horizontalCollision,
+                living.isPassenger(), living.isFallFlying());
     }
 }

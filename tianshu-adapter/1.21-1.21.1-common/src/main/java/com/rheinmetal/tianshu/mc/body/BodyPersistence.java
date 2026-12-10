@@ -69,6 +69,10 @@ public final class BodyPersistence {
             tag.putUUID("id", state.id());
             tag.putString("kind", state.kind().token());
             tag.putString("carrier", state.carrierToken());
+        if (state.appearance() != null) {
+            // Part of what the body is: an appearance has to come back with it, the way its items do.
+            tag.putString("appearance", state.appearance().toString());
+        }
             if (state.owner() != null) {
                 tag.putUUID("owner", state.owner());
             }
@@ -99,7 +103,9 @@ public final class BodyPersistence {
             }
             tag.put("equipment", equipment);
             ListTag inventory = new ListTag();
-            if (state.inventory() != null) {
+            // A player body keeps its items in playerdata; a copy here would be a second source that silently wins
+            // or loses depending on which side ran last.
+            if (state.inventory() != null && state.kind() != BodyKind.PLAYER) {
                 for (int slot = 0; slot < MAIN_SLOTS; slot++) {
                     ItemStack stack = state.inventory().getItem(slot);
                     if (stack.isEmpty()) {
@@ -186,16 +192,18 @@ public final class BodyPersistence {
         if (!BodyRegistry.matches(kind.get(), carrier, entity)) {
             entity = null;
         }
-        Container inventory = kind.get() == BodyKind.MARKER ? null : new SimpleContainer(MAIN_SLOTS);
+        // A marker has no inventory and a player body keeps its items in playerdata, so neither gets a container here.
+        Container restoredInventory = kind.get() == BodyKind.MARKER || kind.get() == BodyKind.PLAYER
+                ? null : new SimpleContainer(MAIN_SLOTS);
         ListTag items = tag.getList("inventory", Tag.TAG_COMPOUND);
-        for (int index = 0; index < items.size() && inventory != null; index++) {
+        for (int index = 0; index < items.size() && restoredInventory != null; index++) {
             CompoundTag item = items.getCompound(index);
             int slot = item.getInt("slot");
             if (slot < 0 || slot >= MAIN_SLOTS || !item.contains("item")) {
                 continue;
             }
             Optional<ItemStack> stack = ItemStack.parse(server.registryAccess(), item.get("item"));
-            stack.ifPresent(value -> inventory.setItem(slot, value));
+            stack.ifPresent(value -> restoredInventory.setItem(slot, value));
         }
         String dimension = tag.contains("dimension")
                 ? tag.getString("dimension")
@@ -203,8 +211,29 @@ public final class BodyPersistence {
         net.minecraft.world.phys.Vec3 position = tag.contains("x")
                 ? new net.minecraft.world.phys.Vec3(tag.getDouble("x"), tag.getDouble("y"), tag.getDouble("z"))
                 : (entity == null ? net.minecraft.world.phys.Vec3.ZERO : entity.position());
+        if (entity == null && kind.get() == BodyKind.PLAYER) {
+            // A player body is not stored in a level: it comes back by logging in again, at the position it left.
+            // This runs on the tick after the server started, so the player list is ready to take it.
+            net.minecraft.resources.ResourceLocation dimensionId =
+                    net.minecraft.resources.ResourceLocation.tryParse(dimension);
+            net.minecraft.server.level.ServerLevel level = dimensionId == null ? server.overworld()
+                    : server.getLevel(net.minecraft.resources.ResourceKey.create(
+                            net.minecraft.core.registries.Registries.DIMENSION, dimensionId));
+            if (level != null) {
+                entity = PlayerBodies.respawn(server, id, level, position);
+            }
+        }
+        // One item source for a player body: the player's own inventory, never a container built from the record.
+        Container inventory = kind.get() == BodyKind.PLAYER
+                && entity instanceof net.minecraft.server.level.ServerPlayer player
+                ? player.getInventory()
+                : restoredInventory;
         bodies.restore(new BodyRegistry.BodyState(id, kind.get(), carrier, inventory, tag.hasUUID("owner") ? tag.getUUID("owner") : null,
                 tag.getString("ownerModule"), tag.getBoolean("operator"), entity, dimension, position), tag.contains("activeSlot") ? tag.getInt("activeSlot") : -1);
+        if (tag.contains("appearance")) {
+            com.rheinmetal.tianshu.api.entity.AppearanceId.parse(tag.getString("appearance"))
+                    .ifPresent(appearance -> bodies.bindAppearance(id.toString(), appearance));
+        }
         ListTag equipment = tag.getList("equipment", Tag.TAG_COMPOUND);
         for (int index = 0; index < equipment.size(); index++) {
             CompoundTag item = equipment.getCompound(index);

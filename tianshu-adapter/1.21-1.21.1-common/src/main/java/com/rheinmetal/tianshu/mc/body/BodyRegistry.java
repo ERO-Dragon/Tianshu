@@ -61,8 +61,13 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private final Map<UUID, EntityAccess> accessPolicies = new LinkedHashMap<>();
     private final Map<UUID, Set<UUID>> trusted = new LinkedHashMap<>();
     private final Map<UUID, EnumMap<EntitySlot, ItemStack>> equipment = new LinkedHashMap<>();
+    /** Held keys per player body: a pressed key belongs to the body, not to the call that pressed it. */
+    private final Map<UUID, com.rheinmetal.tianshu.api.entity.BodyInput> heldInputs = new LinkedHashMap<>();
+    /** Degrees per tick a held turn axis asks for; the api leaves the rate to the adapter. */
+    private static final float TURN_DEGREES_PER_TICK = 15.0F;
     private final MinecraftServer server;
     private final ActionPlayerFactory actionPlayers;
+    private final PlayerPayloadSender payloads;
     private final com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe;
     private EntityActions actions;
     private final BodyPersistence persistence = new BodyPersistence();
@@ -73,9 +78,16 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
+        this(server, actionPlayers, probe, PlayerPayloadSender.NONE);
+    }
+
+    public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
+                        com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
+                        PlayerPayloadSender payloads) {
         this.probe = probe == null ? com.rheinmetal.tianshu.mc.tool.BlockStorageProbe.NONE : probe;
         this.server = server;
         this.actionPlayers = actionPlayers;
+        this.payloads = payloads == null ? PlayerPayloadSender.NONE : payloads;
     }
 
     /** The body's active main slot, or -1 when nothing is equipped. */
@@ -230,12 +242,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 if (!moduleId.equals(state.ownerModule())) {
                     continue;
                 }
-                if (state.loaded()) {
-                    state.entity().discard();
-                }
-                forget(state.id());
-                accessPolicies.remove(state.id());
-                trusted.remove(state.id());
+                // The same teardown a module's own release uses, so a player body leaves through the player list here
+                // too instead of this loop needing its own copy of the rule.
+                despawn(state.id().toString());
             }
         };
         if (server.isSameThread()) {
@@ -262,10 +271,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             if (refusal.isPresent()) {
                 throw refusal.get();
             }
-            if (state.loaded()) {
-                state.entity().discard();
-            }
-            forget(state.id());
+            // One teardown path: despawn already knows that a player body leaves through the player list, and a
+            // second copy here is how that rule got missed the first time.
+            despawn(bodyId);
             return null;
         }, server);
     }
@@ -273,6 +281,8 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private EntityActor spawn(String ownerModule, UUID playerOwner, boolean operator, BodyCarriers.Carrier carrier,
                               ServerLevel level, Vec3 at, float yaw, float pitch) {
         BodyKind kind = carrier.kind();
+        // A player body's identity is its entity UUID, so the id has to exist before the entity does.
+        UUID playerBodyId = kind == BodyKind.PLAYER ? UUID.randomUUID() : null;
         Entity entity = switch (kind) {
             case MARKER -> new Marker(EntityType.MARKER, level);
             case STAND -> {
@@ -288,6 +298,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 }
                 yield walker;
             }
+            case PLAYER -> PlayerBodies.create(server, level, PlayerBodies.profile(playerBodyId));
         };
         entity.moveTo(at.x, at.y, at.z, yaw, pitch);
         if (entity instanceof net.minecraft.world.entity.Mob mob) {
@@ -296,10 +307,19 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             // keeps vanilla's despawn pass from touching a body while it stands still.
             mob.setPersistenceRequired();
         }
-        if (!level.addFreshEntity(entity)) {
+        if (entity instanceof net.minecraft.server.level.ServerPlayer player) {
+            // The player list owns a player body: joining it also puts the entity in the level, so adding the entity
+            // again would duplicate it.
+            PlayerBodies.join(server, player);
+        } else if (!level.addFreshEntity(entity)) {
             throw BodyFailure.SPAWN_FAILED.exception();
         }
-        Container inventory = kind == BodyKind.MARKER ? null : new SimpleContainer(INVENTORY_SIZE);
+        Container inventory = switch (kind) {
+            case MARKER -> null;
+            // One source of truth for a player body: the player's own inventory, not a copy beside it.
+            case PLAYER -> ((net.minecraft.server.level.ServerPlayer) entity).getInventory();
+            default -> new SimpleContainer(INVENTORY_SIZE);
+        };
         BodyState state = new BodyState(entity.getUUID(), kind, carrierTokenOf(entity), inventory, playerOwner,
                 ownerModule, operator, entity, level.dimension().location().toString(), entity.position());
         bodies.put(state.id(), state);
@@ -320,7 +340,13 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return false;
         }
         if (state.loaded()) {
-            state.entity().discard();
+            if (state.entity() instanceof net.minecraft.server.level.ServerPlayer player) {
+                // A player body leaves through the player list, which is also what writes its save; discarding the
+                // entity instead would orphan the playerdata file.
+                PlayerBodies.release(server, player);
+            } else {
+                state.entity().discard();
+            }
         }
         forget(state.id());
         return true;
@@ -333,6 +359,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         accessPolicies.remove(id);
         trusted.remove(id);
         equipment.remove(id);
+        heldInputs.remove(id);
     }
 
     @Override
@@ -373,8 +400,166 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             if (found != null) {
                 state.attach(found);
                 applyEquipment(state);
+                if (state.appearance() != null) {
+                    // A body whose carrier came back announces its look again; the observers never saw this entity id.
+                    broadcastAppearance(state);
+                }
+            } else if (state.kind() == BodyKind.PLAYER && server.getPlayerList().getPlayer(state.id()) == null) {
+                // A player body is not held by a chunk: it leaves the world whenever it leaves the player list (a kick,
+                // an operator removing it), and comes back by logging in again where it stopped. The player-list check
+                // keeps a body that is merely in another level from being logged in twice.
+                ServerLevel level = levelOf(state);
+                if (level != null) {
+                    Entity player = PlayerBodies.respawn(server, state.id(), level, state.position());
+                    state.attach(player);
+                    if (state.appearance() != null) {
+                        broadcastAppearance(state);
+                    }
+                }
             }
         }
+        applyHeldInputs();
+    }
+
+    /** Presses the keys a player body is holding. Once per tick, for every body that has a driver. */
+    private void applyHeldInputs() {
+        for (Map.Entry<UUID, com.rheinmetal.tianshu.api.entity.BodyInput> held : heldInputs.entrySet()) {
+            BodyState state = bodies.get(held.getKey());
+            if (state != null && state.entity() instanceof net.minecraft.server.level.ServerPlayer player) {
+                press(player, held.getValue());
+            }
+        }
+    }
+
+    /**
+     * Holds this input for a player body, replacing whatever was held.
+     *
+     * <p>Only a loaded player body takes input: a mob carrier walks by navigation, and a body that is not in the world
+     * has nobody to press keys on.</p>
+     *
+     * @return false when the id is not a live player body
+     */
+    public boolean driveInput(String bodyId, com.rheinmetal.tianshu.api.entity.BodyInput input) {
+        UUID id = parse(bodyId);
+        BodyState state = id == null ? null : bodies.get(id);
+        if (state == null || state.kind() != BodyKind.PLAYER || !state.loaded()) {
+            return false;
+        }
+        heldInputs.put(id, input);
+        return true;
+    }
+
+    /** Releases every held key; the body then stops under its own physics. */
+    public boolean releaseInput(String bodyId) {
+        UUID id = parse(bodyId);
+        BodyState state = id == null ? null : bodies.get(id);
+        if (state == null || state.kind() != BodyKind.PLAYER) {
+            return false;
+        }
+        heldInputs.remove(id);
+        if (state.entity() instanceof net.minecraft.server.level.ServerPlayer player) {
+            press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+        }
+        return true;
+    }
+
+    /** What a player body is holding right now, or empty when it has no driver. */
+    public java.util.Optional<com.rheinmetal.tianshu.api.entity.BodyInput> heldInput(String bodyId) {
+        UUID id = parse(bodyId);
+        return id == null ? java.util.Optional.empty()
+                : java.util.Optional.ofNullable(heldInputs.get(id));
+    }
+
+    /**
+     * Binds an appearance id to a body.
+     *
+     * <p>Stored with the record rather than with the carrier: an appearance is part of what the body is, so it has to
+     * come back with the body after a reload, the way its inventory does.</p>
+     *
+     * @return false when the id names no body
+     */
+    public boolean bindAppearance(String bodyId, com.rheinmetal.tianshu.api.entity.AppearanceId appearance) {
+        UUID id = parse(bodyId);
+        BodyState state = id == null ? null : bodies.get(id);
+        if (state == null || state.kind() == BodyKind.MARKER) {
+            // A marker has no appearance to bind: the client never receives the entity, so there is nothing to draw.
+            return false;
+        }
+        state.bindAppearance(appearance);
+        if (state.loaded()) {
+            broadcastAppearance(state);
+        }
+        return true;
+    }
+
+    /** Returns a body to its default look. */
+    public boolean clearAppearance(String bodyId) {
+        return bindAppearance(bodyId, null);
+    }
+
+    /** The appearance bound to a body, or empty when it has none. */
+    public java.util.Optional<com.rheinmetal.tianshu.api.entity.AppearanceId> appearance(String bodyId) {
+        UUID id = parse(bodyId);
+        BodyState state = id == null ? null : bodies.get(id);
+        return state == null ? java.util.Optional.empty()
+                : java.util.Optional.ofNullable(state.appearance());
+    }
+
+    /** Tells every player that can see this body which appearance it is bound to. */
+    private void broadcastAppearance(BodyState state) {
+        Entity carrier = state.entity();
+        if (carrier == null || !(carrier.level() instanceof ServerLevel level)) {
+            return;
+        }
+        com.rheinmetal.tianshu.mc.network.AppearancePacket packet = appearancePacket(state, carrier);
+        for (ServerPlayer viewer : level.players()) {
+            payloads.send(viewer, packet);
+        }
+    }
+
+    /**
+     * Re-sends every bound appearance in this player's dimension.
+     *
+     * <p>For a player who arrives after the bodies were already bound: they were not there for the broadcast, and
+     * there is no per-viewer bookkeeping to catch them up.</p>
+     */
+    public void sendAppearancesTo(ServerPlayer player) {
+        for (BodyState state : bodies.values()) {
+            Entity carrier = state.entity();
+            if (carrier == null || state.appearance() == null || carrier.level() != player.level()) {
+                continue;
+            }
+            payloads.send(player, appearancePacket(state, carrier));
+        }
+    }
+
+    private static com.rheinmetal.tianshu.mc.network.AppearancePacket appearancePacket(BodyState state, Entity carrier) {
+        com.rheinmetal.tianshu.api.entity.AppearanceId bound = state.appearance();
+        return new com.rheinmetal.tianshu.mc.network.AppearancePacket(
+                carrier.getId(), bound == null ? "" : bound.toString());
+    }
+
+    /** Turns an input state into the fields the game reads for a player's own movement. */
+    private static void press(net.minecraft.server.level.ServerPlayer player,
+                              com.rheinmetal.tianshu.api.entity.BodyInput input) {
+        player.zza = input.forward();
+        player.xxa = input.strafe();
+        player.setYRot(player.getYRot() - input.turn() * TURN_DEGREES_PER_TICK);
+        player.setShiftKeyDown(input.sneak());
+        player.setSprinting(input.sprint());
+        if (input.jump() && player.onGround()) {
+            player.jumpFromGround();
+        }
+    }
+
+    /** The level a body belongs to, by its saved dimension; the overworld when the record names none. */
+    private ServerLevel levelOf(BodyState state) {
+        String dimensionId = state.dimensionId();
+        if (dimensionId.isBlank()) {
+            return server.overworld();
+        }
+        ResourceLocation key = ResourceLocation.tryParse(dimensionId);
+        return key == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, key));
     }
 
     /** The carrier for an unloaded record: same level, same uuid, still the shape the record says. */
@@ -414,6 +599,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             case MARKER -> entity instanceof Marker;
             case STAND -> entity instanceof ArmorStand;
             case WALKER -> entity instanceof WalkerBody;
+            case PLAYER -> entity instanceof net.minecraft.server.level.ServerPlayer;
         };
     }
 
@@ -672,6 +858,8 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         private final BodyKind kind;
         /** Empty for legacy records until Minecraft loads their original carrier. */
         private String carrierToken;
+        /** The appearance bound to this body, or null when it keeps the default look. */
+        private volatile com.rheinmetal.tianshu.api.entity.AppearanceId appearance;
         private final Container inventory;
         private final UUID owner;
         private final String ownerModule;
@@ -704,6 +892,15 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
         public String carrierToken() {
             return carrierToken;
+        }
+
+        /** The appearance bound to this body, or null when it keeps the default look. */
+        public com.rheinmetal.tianshu.api.entity.AppearanceId appearance() {
+            return appearance;
+        }
+
+        void bindAppearance(com.rheinmetal.tianshu.api.entity.AppearanceId value) {
+            this.appearance = value;
         }
 
         public Container inventory() {

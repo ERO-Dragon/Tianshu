@@ -39,6 +39,42 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 public final class CarrierRegistrationGameTests {
 
     @GameTest(template = "plaza")
+    public void playerBodyJoinsAndLeavesThePlayerList(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "player", at).join();
+        var id = UUID.fromString(body.id());
+        try {
+            var player = level.getServer().getPlayerList().getPlayer(id);
+            if (!(player instanceof net.minecraft.server.level.ServerPlayer)
+                    || player.level() != level || level.getEntity(id) != player) {
+                helper.fail("a player body must be in the player list and in the level exactly once");
+                return;
+            }
+            if (BodyKind.PLAYER.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.MOVE)) {
+                helper.fail("a player body has no native navigation, so it must not declare MOVE");
+                return;
+            }
+            bodies.bindAppearance(body.id(),
+                    com.rheinmetal.tianshu.api.entity.AppearanceId.parse("tianshu_lab:example").orElseThrow());
+            if (bodies.appearance(body.id()).isEmpty()
+                    || !bodies.state(body.id()).orElseThrow().appearance().toString().equals("tianshu_lab:example")) {
+                helper.fail("an appearance bound to a player body must be readable back from its record");
+                return;
+            }
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        if (level.getServer().getPlayerList().getPlayer(id) != null) {
+            helper.fail("releasing a player body must take it out of the player list");
+            return;
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "plaza")
     public void onlyWalkerHasNativeMovement(GameTestHelper helper) {
         if (!BodyKind.WALKER.movementModes().equals(Set.of(MoveMode.WALK))
                 || !BodyKind.STAND.movementModes().isEmpty() || !BodyKind.MARKER.movementModes().isEmpty()) {

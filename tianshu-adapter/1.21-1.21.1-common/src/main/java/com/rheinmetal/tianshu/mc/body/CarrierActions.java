@@ -3,6 +3,8 @@ package com.rheinmetal.tianshu.mc.body;
 import com.rheinmetal.tianshu.api.entity.EntityActionPort;
 import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.EntityUsePort;
+import com.rheinmetal.tianshu.api.entity.EntityAppearancePort;
+import com.rheinmetal.tianshu.api.entity.EntityInputPort;
 import com.rheinmetal.tianshu.api.entity.EntityItemPort;
 import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
@@ -39,6 +41,8 @@ public final class CarrierActions implements EntityActions {
 
     private final ActorStatusPort status;
     private final EntityMotionPort motion;
+    private final EntityInputPort input;
+    private final EntityAppearancePort appearance;
     private final EntityActionPort action;
     private final EntityItemPort items;
     private final EntityQueryPort query;
@@ -58,6 +62,8 @@ public final class CarrierActions implements EntityActions {
                 .map(entity -> ActorStatusSource.snapshot(actor, (LivingEntity) entity))
                 .orElseGet(() -> ActorStatus.failure("that agent body is no longer in the world")));
         this.motion = new AgentMotionSource(server, bodies);
+        this.input = new PlayerInputSource(bodies);
+        this.appearance = new BodyAppearanceSource(bodies);
         this.action = new AgentActionSource(server, bodies);
         this.items = new AgentItemSource(server, bodies);
         this.query = new BodyQuerySource(server);
@@ -78,6 +84,11 @@ public final class CarrierActions implements EntityActions {
     @Override
     public Optional<EntityMotionPort> motion() {
         return Optional.of(motion);
+    }
+
+    @Override
+    public Optional<EntityInputPort> input() {
+        return Optional.of(input);
     }
 
     @Override
@@ -128,5 +139,10 @@ public final class CarrierActions implements EntityActions {
     @Override
     public Optional<EntityUsePort> entityUse() {
         return Optional.of(entityUse);
+    }
+
+    @Override
+    public Optional<EntityAppearancePort> appearance() {
+        return Optional.of(appearance);
     }
 }

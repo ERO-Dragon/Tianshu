@@ -110,7 +110,8 @@ public final class FabricServerToolHandler {
             ActionPlayerFactory actionPlayers = FabricActionPlayer::new;
             // One probe for the whole session: the block side of inspect and transfer must resolve the same store.
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe = new FabricBlockStorageProbe();
-            BodyRegistry bodies = BodyRuntime.start(server, actionPlayers, blockProbe);
+            BodyRegistry bodies = BodyRuntime.start(server, actionPlayers, blockProbe,
+                    FabricServerToolHandler::sendToPlayer);
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(server));
@@ -186,10 +187,26 @@ public final class FabricServerToolHandler {
     }
 
 
+    /** Sends an appearance payload to one player, if that player's client can take it. */
+    private static void sendToPlayer(ServerPlayer player,
+                                     net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+        var server = player.level().getServer();
+        if (server == null) {
+            return;
+        }
+        server.execute(() -> {
+            if (net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player, payload.type())) {
+                net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload);
+            }
+        });
+    }
+
     private static void onPlayerLogin(ServerPlayer player) {
         // The peer may announce its channels after JOIN; the session keeps asking and sends the catalogue once the
         // channel is usable, so joining early no longer means never getting one.
         SESSION.onPlayerJoin(player);
+        // A player arriving after the bodies were bound was not there for the broadcast: tell them what is on show.
+        BodyRuntime.current().ifPresent(bodies -> bodies.sendAppearancesTo(player));
     }
 
     private static void onPlayerLogout(ServerPlayer player) {

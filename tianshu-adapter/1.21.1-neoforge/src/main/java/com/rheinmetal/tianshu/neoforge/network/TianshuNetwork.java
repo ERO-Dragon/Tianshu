@@ -49,6 +49,10 @@ public final class TianshuNetwork {
                 (packet, context) -> context.enqueueWork(() -> tools.receiveResult(packet.requestId(), packet.ok(), packet.valueJson(), packet.errorCode(), packet.message())));
         registrar.playToClient(ToolCatalogPacket.TYPE, ToolCatalogPacket.STREAM_CODEC,
                 (packet, context) -> context.enqueueWork(() -> tools.receiveCatalog(packet.tools())));
+        registrar.playToClient(com.rheinmetal.tianshu.mc.network.AppearancePacket.TYPE,
+                com.rheinmetal.tianshu.mc.network.AppearancePacket.STREAM_CODEC,
+                (packet, context) -> context.enqueueWork(
+                        () -> com.rheinmetal.tianshu.mc.host.ClientAppearances.accept(packet)));
         registrar.playToServer(ToolCallRequestPacket.TYPE, ToolCallRequestPacket.STREAM_CODEC,
                 com.rheinmetal.tianshu.neoforge.server.ServerToolHandler::handle);
     }

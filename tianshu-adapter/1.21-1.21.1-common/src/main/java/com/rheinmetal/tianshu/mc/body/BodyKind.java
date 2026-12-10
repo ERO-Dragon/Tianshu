@@ -8,12 +8,13 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The carriers this adapter can give an agent. None is a player: one has no body at all beyond a point in the
- * world, one is a floating stand that can hold items, one is a pathfinder mob.
+ * The carriers this adapter can give an agent. Three are scenery or props — a point in the world, a floating stand, a
+ * pathfinder mob — and the fourth is a simulated player.
  *
  * <p>Capabilities describe what the carrier is, not which tools exist yet. {@code MOVE} and {@code LOOK} are true of
- * all three; {@code MINE}, {@code ATTACK}, {@code USE}, {@code PLACE} and {@code INVENTORY} belong to the carriers
- * with a living body and a 36-slot store, because those actions go through a player-typed API or an entity path.</p>
+ * the three movable carriers; {@code MINE}, {@code ATTACK}, {@code USE}, {@code PLACE} and {@code INVENTORY} belong to
+ * the carriers with a living body and an inventory, because those actions go through a player-typed API or an entity
+ * path.</p>
  */
 public enum BodyKind {
 
@@ -29,7 +30,17 @@ public enum BodyKind {
      */
     WALKER(Set.of(EntityCapability.MOVE, EntityCapability.LOOK, EntityCapability.USE, EntityCapability.PLACE,
             EntityCapability.MINE, EntityCapability.ATTACK, EntityCapability.INVENTORY),
-            Set.of(MoveMode.WALK));
+            Set.of(MoveMode.WALK)),
+
+    /**
+     * A simulated player: a real {@code ServerPlayer} in the player list, with the player's own inventory.
+     *
+     * <p>It deliberately declares no {@code MOVE}: there is no vanilla navigation to hand a destination to, so the
+     * driver finds the route and presses the keys through {@code EntityInputPort}. {@code entity.move} therefore
+     * answers {@code UNSUPPORTED_ACTOR} instead of pretending to walk.</p>
+     */
+    PLAYER(Set.of(EntityCapability.LOOK, EntityCapability.USE, EntityCapability.PLACE,
+            EntityCapability.MINE, EntityCapability.ATTACK, EntityCapability.INVENTORY), Set.of());
 
     private final Set<EntityCapability> capabilities;
     private final Set<MoveMode> movementModes;
