@@ -119,7 +119,7 @@ public final class FabricServerToolHandler {
             FabricToolConfig.load(net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir());
             // The operator's ceiling on server-side tools, read from the same server config as the action switches.
             registrations.port(ServerAutonomyCeiling.class, FabricServerActionConfig::autonomyCeiling);
-            registrations.port(ServerBodyAutonomyCeiling.class, FabricServerActionConfig::bodyCeiling);
+            registrations.port(ServerBodyAutonomyCeiling.class, FabricServerActionConfig::permitsTier);
             // The cheat-grade tools are server tools: the server owns their implementation and executes them here.
             registrations.port(ServerActionExecutionPort.class, new FabricActionExecution(server));
             // A tool's advertised state follows its own action switch, or the client keeps offering a dead tool.

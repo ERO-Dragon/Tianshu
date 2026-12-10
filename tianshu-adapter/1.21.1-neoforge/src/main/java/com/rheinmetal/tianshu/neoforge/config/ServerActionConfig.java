@@ -33,7 +33,8 @@ public final class ServerActionConfig {
     public static final ModConfigSpec.IntValue COMMAND_PERMISSION_LEVEL;
     public static final ModConfigSpec.ConfigValue<String> AUTONOMY_CEILING;
 
-    public static final ModConfigSpec.ConfigValue<String> NPC_CEILING;
+    public static final ModConfigSpec.BooleanValue NPC_SURVIVAL;
+    public static final ModConfigSpec.BooleanValue NPC_CHEAT;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -76,8 +77,12 @@ public final class ServerActionConfig {
                 .define("ceiling", "conservative");
         builder.pop();
         builder.push("npc");
-        NPC_CEILING = builder.comment("Maximum NPC action tier: survival (native abilities) or cheat.")
-                .define("ceiling", "survival");
+        // Two switches, not one per tool: which tier an action belongs to comes from the body provider
+        // (EntityActor.requiredAutonomy), and finer control is the exposure surface, not another switch.
+        NPC_SURVIVAL = builder.comment("Allow NPC actions at the survival tier: walking, mining, placing, hands.")
+                .define("survival", true);
+        NPC_CHEAT = builder.comment("Allow NPC actions at the cheat tier: teleporting, flying, running commands.")
+                .define("cheat", false);
         builder.pop();
         SPEC = builder.build();
     }
@@ -103,8 +108,9 @@ public final class ServerActionConfig {
         };
     }
 
-    public static BodyAutonomy bodyCeiling() {
-        return BodyAutonomy.parse(NPC_CEILING.get());
+    /** Whether a body action of this tier is allowed right now; read live so a reload takes effect. */
+    public static boolean permitsTier(BodyAutonomy required) {
+        return required == BodyAutonomy.CHEAT ? NPC_CHEAT.get() : NPC_SURVIVAL.get();
     }
 
     /** The ceiling as the tool layer understands it; unreadable text falls back to the safe middle tier. */
@@ -120,7 +126,7 @@ public final class ServerActionConfig {
      * force.</p>
      */
     public static String describe() {
-        return "ceiling=" + AUTONOMY_CEILING.get() + " npc.ceiling=" + bodyCeiling()
+        return "ceiling=" + AUTONOMY_CEILING.get() + " npc.survival=" + NPC_SURVIVAL.get() + " npc.cheat=" + NPC_CHEAT.get()
                 + " actions[teleport=" + TELEPORT.get() + " weather=" + SET_WEATHER.get() + " time=" + SET_TIME.get()
                 + " give=" + GIVE_ITEM.get() + " spawn=" + SPAWN_ENTITY.get() + " broadcast=" + BROADCAST.get()
                 + " gamemode=" + GAMEMODE.get() + " effect=" + EFFECT.get() + " xp=" + XP.get()

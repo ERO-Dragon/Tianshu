@@ -37,8 +37,11 @@ public final class FabricServerActionConfig {
     /** Key of the operator's ceiling; read_only, conservative (default) or full. */
     private static final String AUTONOMY_CEILING_KEY = "autonomy.ceiling";
 
-    private static final String NPC_CEILING_KEY = "npc.ceiling";
-    private static volatile BodyAutonomy npcCeiling = BodyAutonomy.SURVIVAL;
+    /** Two switches for NPC actions: survival on by default, cheat off. */
+    private static final String NPC_SURVIVAL_KEY = "npc.survival";
+    private static final String NPC_CHEAT_KEY = "npc.cheat";
+    private static volatile boolean npcSurvival = true;
+    private static volatile boolean npcCheat = false;
 
     /** The operator's ceiling on server-side tools; loaded as text so a typo cannot fail startup. */
     private static volatile String ceiling = "conservative";
@@ -69,7 +72,8 @@ public final class FabricServerActionConfig {
         for (String action : ACTIONS) {
             SWITCHES.put(action, Boolean.parseBoolean(values.getProperty(key(action), "false").trim()));
         }
-        npcCeiling = BodyAutonomy.parse(values.getProperty(NPC_CEILING_KEY));
+        npcSurvival = Boolean.parseBoolean(values.getProperty(NPC_SURVIVAL_KEY, "true").trim());
+        npcCheat = Boolean.parseBoolean(values.getProperty(NPC_CHEAT_KEY, "false").trim());
         ceiling = values.getProperty(AUTONOMY_CEILING_KEY, "conservative");
     }
 
@@ -82,8 +86,10 @@ public final class FabricServerActionConfig {
         return ToolAutonomy.parse(ceiling, ToolAutonomy.CONSERVATIVE);
     }
 
-    public static BodyAutonomy bodyCeiling() {
-        return npcCeiling;
+    /** The two switches this server offers its NPCs. */
+    /** Whether a body action of this tier is allowed right now; read live so an edit takes effect on reload. */
+    public static boolean permitsTier(BodyAutonomy required) {
+        return required == BodyAutonomy.CHEAT ? npcCheat : npcSurvival;
     }
 
     public static boolean enabled(String action) {
@@ -94,7 +100,8 @@ public final class FabricServerActionConfig {
         for (String action : ACTIONS) {
             values.setProperty(key(action), "false");
         }
-        values.setProperty(NPC_CEILING_KEY, "survival");
+        values.setProperty(NPC_SURVIVAL_KEY, "true");
+        values.setProperty(NPC_CHEAT_KEY, "false");
         values.setProperty(AUTONOMY_CEILING_KEY, "conservative");
         try {
             Files.createDirectories(file.getParent());

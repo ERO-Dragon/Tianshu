@@ -325,6 +325,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         };
         BodyState state = new BodyState(entity.getUUID(), kind, carrierTokenOf(entity), inventory, playerOwner,
                 ownerModule, operator, entity, level.dimension().location().toString(), entity.position());
+        if (carrier.spec() != null) {
+            state.declareCapabilities(carrier.spec().capabilities());
+        }
         bodies.put(state.id(), state);
         return view(state);
     }
@@ -611,6 +614,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     /** Puts a body back after a restart; its entity already exists in the world. */
     public void restore(BodyState state, int activeSlot) {
+        BodyCarriers.spec(state.carrierToken()).ifPresent(spec -> state.declareCapabilities(spec.capabilities()));
         bodies.put(state.id(), state);
         if (activeSlot >= 0) {
             activeSlots.put(state.id(), activeSlot);
@@ -837,12 +841,12 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             public Set<MoveMode> nativeMovementModes() {
                 // The carrier's own declaration. Deciding it here by kind name put the router and the motion
                 // implementation in disagreement: teleport works for every carrier, yet only the walker said so.
-                return state.kind().movementModes();
+                return state.movementModes();
             }
 
             @Override
             public Set<EntityCapability> capabilities() {
-                return state.kind().capabilities();
+                return state.capabilities();
             }
         };
     }
@@ -858,6 +862,8 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
         private final UUID id;
         private final BodyKind kind;
+        /** What this body can do: the kind's set, narrowed by the declaration it was spawned from. */
+        private volatile Set<EntityCapability> capabilities;
         /** Empty for legacy records until Minecraft loads their original carrier. */
         private String carrierToken;
         /** The appearance bound to this body, or null when it keeps the default look. */
@@ -874,6 +880,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                   boolean operator, Entity entity, String dimensionId, Vec3 position) {
             this.id = id;
             this.kind = kind;
+            this.capabilities = kind.capabilities();
             this.carrierToken = carrierToken;
             this.inventory = inventory;
             this.owner = owner;
@@ -890,6 +897,35 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
         public BodyKind kind() {
             return kind;
+        }
+
+        /** What this body can do, as narrowed by the declaration it came from. */
+        public Set<EntityCapability> capabilities() {
+            return capabilities;
+        }
+
+        /**
+         * Narrows the body to what its declaration promised.
+         *
+         * <p>Intersected with the kind's own set, because a declaration describes a body but cannot grant it abilities
+         * the carrier does not have — a declared type is not a way to give a marker hands.</p>
+         */
+        void declareCapabilities(Set<EntityCapability> declared) {
+            if (declared == null) {
+                return;
+            }
+            var narrowed = java.util.EnumSet.noneOf(EntityCapability.class);
+            for (EntityCapability capability : kind.capabilities()) {
+                if (declared.contains(capability)) {
+                    narrowed.add(capability);
+                }
+            }
+            this.capabilities = java.util.Collections.unmodifiableSet(narrowed);
+        }
+
+        /** Movement this body may do at the survival ceiling; declaring no {@code MOVE} means no native movement. */
+        public Set<com.rheinmetal.tianshu.api.entity.MoveMode> movementModes() {
+            return capabilities.contains(EntityCapability.MOVE) ? kind.movementModes() : Set.of();
         }
 
         public String carrierToken() {

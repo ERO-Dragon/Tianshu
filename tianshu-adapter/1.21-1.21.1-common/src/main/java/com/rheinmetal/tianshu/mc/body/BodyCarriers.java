@@ -14,6 +14,7 @@ import java.util.Map;
 public final class BodyCarriers {
     private static final EntityTypeSpec WALKER = new EntityTypeSpec(ModIdentity.MOD_ID, "walker", 0.6F, 1.8F, false);
     private static final Map<String, EntityType<WalkerBody>> types = new LinkedHashMap<>();
+    private static final Map<String, EntityTypeSpec> specs = new LinkedHashMap<>();
 
     private BodyCarriers() {
     }
@@ -44,6 +45,12 @@ public final class BodyCarriers {
 
     public static void track(EntityTypeSpec spec, EntityType<WalkerBody> type) {
         types.put(spec.id(), type);
+        specs.put(spec.id(), spec);
+    }
+
+    /** The declaration behind a registered type, so a body can be narrowed to what its module said it can do. */
+    public static java.util.Optional<EntityTypeSpec> spec(String id) {
+        return java.util.Optional.ofNullable(specs.get(id));
     }
 
     public static List<EntityType<WalkerBody>> types() {
@@ -61,7 +68,7 @@ public final class BodyCarriers {
      * vanilla entities the game already has. Whoever resolves a request once does not have to ask again downstream
      * whether a type was named.</p>
      */
-    public record Carrier(BodyKind kind, EntityType<WalkerBody> type) {
+    public record Carrier(BodyKind kind, EntityType<WalkerBody> type, EntityTypeSpec spec) {
     }
 
     /**
@@ -85,7 +92,8 @@ public final class BodyCarriers {
     public static Carrier resolve(String moduleId, String kind) {
         BodyKind builtin = CarrierName.builtin(kind).orElse(null);
         if (builtin != null) {
-            return new Carrier(builtin, builtin == BodyKind.CUSTOM ? walker() : null);
+            return new Carrier(builtin, builtin == BodyKind.CUSTOM ? walker() : null,
+                    builtin == BodyKind.CUSTOM ? spec(WALKER.id()).orElse(null) : null);
         }
         CarrierName.requireWellFormed(kind);
         EntityType<WalkerBody> type = types.get(kind);
@@ -93,7 +101,7 @@ public final class BodyCarriers {
             throw BodyFailure.KIND_INVALID.exception();
         }
         CarrierName.requireOwned(moduleId, kind);
-        return new Carrier(BodyKind.CUSTOM, type);
+        return new Carrier(BodyKind.CUSTOM, type, specs.get(kind));
     }
 
     /** The adapter's own walker, absent on a standalone Ferry that registered no entity types at all. */

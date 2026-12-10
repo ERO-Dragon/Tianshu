@@ -145,7 +145,7 @@ public final class ServerToolHandler {
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
             // The operator's ceiling on server-side tools; read live from the config so a reload takes effect.
             registrations.port(ServerAutonomyCeiling.class, ServerActionConfig::autonomyCeiling);
-            registrations.port(ServerBodyAutonomyCeiling.class, ServerActionConfig::bodyCeiling);
+            registrations.port(ServerBodyAutonomyCeiling.class, ServerActionConfig::permitsTier);
             // The cheat-grade tools are server tools: the server owns their implementation and executes them here.
             registrations.port(ServerActionExecutionPort.class,
                     new NeoForgeActionExecution(event.getServer()));
