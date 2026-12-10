@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  * costs the content mod a renderer and costs us no adapter work.</p>
  *
  * <p>Binding is per body, so two carriers of the same kind can look different. A body with no binding, or bound to an
- * id whose provider is absent, keeps its default look (see {@code 实体.md} §10).</p>
+ * id whose provider is absent, keeps its default look (see {@code doc/功能/实体.md} §10).</p>
  */
 public record AppearanceId(String namespace, String path) {
 

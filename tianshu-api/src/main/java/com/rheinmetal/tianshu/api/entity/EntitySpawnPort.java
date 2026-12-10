@@ -13,7 +13,7 @@ public interface EntitySpawnPort {
     /**
      * Asks the server to bring one body into the world.
      *
-     * <p>{@code kind} is either a built-in carrier name ({@code marker}, {@code stand}, {@code walker}) — the
+     * <p>{@code kind} is either a built-in carrier name ({@code marker}, {@code custom}) — the
      * adapter's own shapes, available to every module — or {@code <module>:<name>} for a type that module declared.
      * The server's registry decides, not the caller: a name nothing there can produce fails with
      * {@code body.kind.invalid}, and a type declared by another module fails with {@code body.kind.foreign}. A type
