@@ -63,5 +63,15 @@ public interface EntitySpawnPort {
      *
      * @param moduleId the module that is going away, and the only owner whose bodies are removed
      */
+    /**
+     * Brings a body that went offline back into the world where it stopped.
+     *
+     * <p>A human body taken out of the player list without being released — kicked — stays offline across restarts
+     * and logins. This is the module saying "come back"; a platform that has no such notion refuses.</p>
+     */
+    default CompletableFuture<EntityActor> recall(String moduleId, String bodyId) {
+        return CompletableFuture.failedFuture(BodyFailure.BODY_REQUIRED.exception());
+    }
+
     void withdrawAll(String moduleId);
 }
