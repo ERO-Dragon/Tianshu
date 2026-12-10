@@ -34,6 +34,20 @@ public final class NeoForgePayloadSender implements PlayerPayloadSender {
         if (server == null) {
             return;
         }
-        server.execute(() -> PacketDistributor.sendToPlayersTrackingEntity(carrier, payload));
+        server.execute(() -> {
+            // Sent one player at a time so each can be asked whether its client accepts the payload at all; a
+            // vanilla client on the same server must not turn a routine appearance push into an exception.
+            for (ServerPlayer viewer : server.getPlayerList().getPlayers()) {
+                if (viewer.level() != carrier.level()) {
+                    continue;
+                }
+                if (viewer.distanceToSqr(carrier) > 512.0D * 512.0D) {
+                    continue;
+                }
+                if (PlayerChannels.canReceive(viewer, payload.type())) {
+                    PacketDistributor.sendToPlayer(viewer, payload);
+                }
+            }
+        });
     }
 }

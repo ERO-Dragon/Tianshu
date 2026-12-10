@@ -451,29 +451,12 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             if (level == null || !level.dimension().location().toString().equals(target.dimension())) {
                 throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
             }
-            var walker = BodyCarriers.walker().create(level);
-            if (walker == null) {
-                throw BodyFailure.SPAWN_FAILED.exception();
+            List<com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode> nodes = BodyPathfinder.find(level,
+                    state.position(), new net.minecraft.world.phys.Vec3(target.x(), target.y(), target.z()));
+            if (nodes.isEmpty()) {
+                throw BodyFailure.WRONG_TARGET.exception();
             }
-            try {
-                walker.moveTo(state.position().x, state.position().y, state.position().z);
-                net.minecraft.world.level.pathfinder.Path path = walker.getNavigation()
-                        .createPath(target.x(), target.y(), target.z(), 1);
-                if (path == null) {
-                    // No way there at all. A path that stops short is still a route: the caller can see where
-                    // it ends and decide, which is the point of handing back data instead of a verdict.
-                    throw BodyFailure.WRONG_TARGET.exception();
-                }
-                List<com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode> nodes = new ArrayList<>();
-                for (int i = 0; i < path.getNodeCount(); i++) {
-                    net.minecraft.world.level.pathfinder.Node node = path.getNode(i);
-                    nodes.add(new com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode(
-                            node.x + 0.5D, node.y, node.z + 0.5D));
-                }
-                return new com.rheinmetal.tianshu.api.entity.BodyRoute(target.dimension(), nodes);
-            } finally {
-                walker.discard();
-            }
+            return new com.rheinmetal.tianshu.api.entity.BodyRoute(target.dimension(), nodes);
         });
     }
 

@@ -197,6 +197,44 @@ public final class CarrierRegistrationGameTests {
         }
     }
 
+    @GameTest(template = "plaza", timeoutTicks = 200)
+    public void aSteeredBodyPlansARouteOverGroundItCanStandOn(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 8; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
+        var feet = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), feet.x, feet.y, feet.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var actor = com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), true);
+        try {
+            var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+            var routePort = motion.route().orElseThrow(() -> new IllegalStateException(
+                    "a steered body must offer route planning"));
+            var destination = Vec3.atCenterOf(helper.absolutePos(new BlockPos(7, 5, 1)));
+            var planned = routePort.plan(actor, new ActorPosition(level.dimension().location().toString(),
+                    destination.x, destination.y, destination.z),
+                    com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT).join();
+            if (planned.nodes().isEmpty()) {
+                helper.fail("a plan across flat ground must have nodes");
+                return;
+            }
+            var last = planned.nodes().get(planned.nodes().size() - 1);
+            if (Math.abs(last.x() - destination.x) > 1.0D || Math.abs(last.z() - destination.z) > 1.0D) {
+                helper.fail("a plan must end at the destination: " + last);
+                return;
+            }
+            helper.succeed();
+        } catch (RuntimeException broken) {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+            throw broken;
+        }
+    }
+
     @GameTest(template = "plaza")
     public void aMarkerIsABodyWithoutACarrier(GameTestHelper helper) {
         var level = helper.getLevel();
