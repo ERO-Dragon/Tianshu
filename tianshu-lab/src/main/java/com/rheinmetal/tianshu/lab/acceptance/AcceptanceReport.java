@@ -47,7 +47,7 @@ public record AcceptanceReport(String startedAt, List<AcceptanceOutcome> outcome
                             "W-ENV-01", "W-ENV-02", "W-ENV-03", "W-SES-01", "W-SES-02", "W-SES-03", "W-SES-04", "W-SES-05",
                             "W-REQ-01", "W-REQ-02", "W-REQ-03", "W-REQ-04", "W-REQ-05", "W-REQ-06",
                             "W-REQ-07", "W-REQ-08", "W-REQ-09", "W-REQ-10", "W-REQ-11", "W-REQ-12",
-                            "W-REQ-13", "W-MATRIX-08", "W-GEN-05", "W-SVC-09", "W-CON-05", "W-USG-01",
+                            "W-REQ-13", "W-MATRIX-08", "W-GEN-05", "W-SVC-09", "W-CON-05", "W-USG-01", "W-CACHE-02",
                             "W-CON-04", "W-CON-06", "W-CNT-06", "W-GEN-03", "W-GEN-07", "W-GEN-10", "W-GEN-11", "W-GEN-12", "W-ERR-02", "W-ERR-03",
                             "W-CNT-01", "W-CNT-02", "W-CNT-03", "W-CNT-04", "W-CNT-05", "W-FMT-01", "W-FMT-02", "W-FMT-03",
                             "W-RAG-01", "W-RAG-02", "W-RAG-03", "W-RAG-04", "W-RAG-05", "W-RAG-06",

@@ -134,6 +134,7 @@ public final class WeavingAcceptanceCases {
             } else cases.add(fixtureCase(id, p -> pass(id, WeavingProtocolAcceptance.verify(id, p))));
         }
         cases.add(c("W-USG-01", WeavingAcceptanceCases::usagePrimitive));
+        cases.add(c("W-CACHE-02", WeavingAcceptanceCases::perModeCache));
         cases.add(c("W-RAG-01", WeavingAcceptanceCases::registerLibrary));
         cases.add(c("W-RAG-02", WeavingAcceptanceCases::upsertEntry));
         cases.add(c("W-RAG-03", WeavingAcceptanceCases::patchEntry));
@@ -451,6 +452,7 @@ public final class WeavingAcceptanceCases {
         titles.putAll(WeavingContentAcceptance.CASES);
         titles.putAll(WeavingProtocolAcceptance.CASES);
         titles.put("W-USG-01", "the USAGE primitive reports the source counter and moves with a request");
+        titles.put("W-CACHE-02", "base and advanced modes both reuse the provider prompt cache");
         titles.put("W-RAG-01", "a library registers, updates and is discoverable by uid, modid and tags");
         titles.put("W-RAG-02", "an entry upserts with and without a vector, following embedding availability");
         titles.put("W-RAG-03", "PATCH updates only the named fields and keeps the others");
@@ -1023,6 +1025,66 @@ public final class WeavingAcceptanceCases {
             return fail(id, "USAGE A=" + actualA + ", B=" + actualB + ", total=" + all.total() + ", today=" + all.today());
         }
         return pass(id, "A=" + actualA + ", hitRatio=" + actualA.hitRatio() + "; B=" + actualB + ", ratio unknown; total and today agree");
+    }
+
+    /**
+     * Both public entry points must leave a stable prefix that the provider can cache.
+     *
+     * <p>Each mode sends the same prompt twice: the first fills the provider's prefix cache, the
+     * second should report cached input tokens. The two texts differ so base hits are not credited
+     * to the advanced pair. A provider that reports no cache split makes the row unmeasurable and
+     * the row says so instead of claiming 0%.</p>
+     */
+    private static AcceptanceOutcome perModeCache(LabWeavingProbe p) throws Exception {
+        String id = "W-CACHE-02";
+        if (!awaitCloud(p, 30_000L)) {
+            return skip(id, NOT_READY);
+        }
+        String baseText = "基础模式缓存前缀标记。".repeat(120) + " 请回答 ok";
+        String advancedText = "高级模式缓存前缀标记。".repeat(120) + " 请回答 ok";
+        var before = primitive(p, LLMPrimitiveQueryPayload.usage(newUid("lab.cache.before")));
+        if (before == null || before.usage() == null) {
+            return fail(id, "no usage counter before the requests");
+        }
+        boolean baseCompleted = true;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String sessionId = p.session(new LLMSessionPayload(LLMSessionPayload.Action.CREATE, null, null),
+                    CALL_TIMEOUT).sessionId();
+            try {
+                var reply = p.sessionPrompt(prompt(newUid("lab.cache.base"), baseText, false, 256, false, null, null)
+                        .inSession(sessionId), PROMPT_TIMEOUT).first(LLMPromptResultPayload.class);
+                baseCompleted &= reply != null && reply.isCompleted();
+            } finally {
+                session(p, LLMSessionPayload.Action.DELETE, sessionId);
+            }
+        }
+        var midway = primitive(p, LLMPrimitiveQueryPayload.usage(newUid("lab.cache.mid")));
+        boolean advancedCompleted = true;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var reply = promptResult(p, prompt(newUid("lab.cache.advanced"), advancedText, false, 256, false, null, null));
+            advancedCompleted &= reply != null && reply.isCompleted();
+        }
+        var after = primitive(p, LLMPrimitiveQueryPayload.usage(newUid("lab.cache.after")));
+        if (midway == null || midway.usage() == null || after == null || after.usage() == null) {
+            return fail(id, "no usage counter after the requests");
+        }
+        long baseHit = midway.usage().cacheHitInputTokens() - before.usage().cacheHitInputTokens();
+        long baseMiss = midway.usage().cacheMissInputTokens() - before.usage().cacheMissInputTokens();
+        long advancedHit = after.usage().cacheHitInputTokens() - midway.usage().cacheHitInputTokens();
+        long advancedMiss = after.usage().cacheMissInputTokens() - midway.usage().cacheMissInputTokens();
+        long reported = after.usage().cacheReportedRequests() - before.usage().cacheReportedRequests();
+        if (!baseCompleted || !advancedCompleted) {
+            return fail(id, "a request did not complete: base=" + baseCompleted + " advanced=" + advancedCompleted);
+        }
+        if (reported <= 0) {
+            return skip(id, "the provider reported no cache split, so the hit rate cannot be measured");
+        }
+        if (baseHit <= 0 || advancedHit <= 0) {
+            return fail(id, "base hit=" + baseHit + " miss=" + baseMiss
+                    + "; advanced hit=" + advancedHit + " miss=" + advancedMiss + " (reported=" + reported + ")");
+        }
+        return pass(id, "base hit=" + baseHit + " miss=" + baseMiss
+                + "; advanced hit=" + advancedHit + " miss=" + advancedMiss + " (reported=" + reported + ")");
     }
 
     private static AcceptanceOutcome blockingSuccess(LabWeavingProbe p) throws Exception {
