@@ -40,6 +40,36 @@ public final class AgentMotionSource implements EntityMotionPort {
     private final MinecraftServer server;
     private final BodyRegistry bodies;
 
+    @Override
+    public java.util.Optional<com.rheinmetal.tianshu.api.entity.BodyRoutePort> route() {
+
+        return java.util.Optional.of(new com.rheinmetal.tianshu.api.entity.BodyRoutePort() {
+            @Override
+            public CompletableFuture<com.rheinmetal.tianshu.api.entity.BodyRoute> plan(ActorRef actor,
+                    ActorPosition target, com.rheinmetal.tianshu.api.entity.RouteOptions options) {
+                return bodies.planRoute(actor.id(), target,
+                        options == null ? com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT : options);
+            }
+
+            @Override
+            public CompletableFuture<Void> follow(ActorRef actor,
+                    com.rheinmetal.tianshu.api.entity.BodyRoute route,
+                    com.rheinmetal.tianshu.api.entity.RouteOptions options) {
+                return bodies.followRoute(actor.id(), route, options);
+            }
+
+            @Override
+            public java.util.Optional<com.rheinmetal.tianshu.api.entity.BodyRoutePort.Progress> current(ActorRef actor) {
+                return bodies.routeProgress(actor.id());
+            }
+
+            @Override
+            public boolean cancel(ActorRef actor) {
+                return bodies.cancelRoute(actor.id());
+            }
+        });
+    }
+
     public AgentMotionSource(MinecraftServer server, BodyRegistry bodies) {
         this.server = server;
         this.bodies = bodies;

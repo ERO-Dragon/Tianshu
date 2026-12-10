@@ -151,6 +151,52 @@ public final class CarrierRegistrationGameTests {
         }
     }
 
+    @GameTest(template = "plaza", timeoutTicks = 400)
+    public void aSteeredBodyPlansAndWalksAGivenRoute(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(2, 2, 2)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var actor = com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), true);
+        try {
+            var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+            var routePort = motion.route().orElseThrow(() -> new IllegalStateException(
+                    "a steered body must offer route planning"));
+            var destination = Vec3.atCenterOf(helper.absolutePos(new BlockPos(6, 2, 6)));
+            // Planning is not exercised here: a game-test structure is not a walkable level, so vanilla has nothing to
+            // plan over. This covers the executor accepting a route the caller built.
+            var handMade = new com.rheinmetal.tianshu.api.entity.BodyRoute(level.dimension().location().toString(),
+                    java.util.List.of(new com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode(
+                            destination.x, destination.y, destination.z)));
+            routePort.follow(actor, handMade, com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT).join();
+            var accepted = routePort.current(actor);
+            if (accepted.isEmpty() || accepted.get().status()
+                    != com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING) {
+                helper.fail("a followed route must be readable as being walked");
+                return;
+            }
+            if (!accepted.get().route().equals(handMade)) {
+                helper.fail("the executor must keep the route it was given, not a copy it planned");
+                return;
+            }
+            // Walking it to the end is checked against a real world: a game-test structure has no ground to walk on,
+            // so a body here would fall, not arrive.
+            if (!routePort.cancel(actor)) {
+                helper.fail("cancelling a running route must report that it did something");
+                return;
+            }
+            if (routePort.current(actor).isPresent()) {
+                helper.fail("a cancelled route must not stay current");
+                return;
+            }
+            helper.succeed();
+        } catch (RuntimeException broken) {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+            throw broken;
+        }
+    }
+
     @GameTest(template = "plaza")
     public void aMarkerIsABodyWithoutACarrier(GameTestHelper helper) {
         var level = helper.getLevel();

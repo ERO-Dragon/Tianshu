@@ -70,6 +70,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      */
     private final Map<UUID, HeldInput> heldInputs = new LinkedHashMap<>();
 
+    /** Routes a steered body is walking; a body walks at most one at a time. */
+    private final Map<UUID, RouteRun> routeRuns = new LinkedHashMap<>();
+
     /** How long one held input survives without being renewed: two seconds, longer than any tick hiccup. */
     private static final int INPUT_LEASE_TICKS = 40;
 
@@ -430,6 +433,151 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * inventory or equipment.</p>
      */
     /**
+     * Plans a route for a steered body through the vanilla pathfinder.
+     *
+     * <p>The pathfinder needs a mob to describe the walker, and a human body is not one. A throwaway walker of the same
+     * size answers that question and is discarded in the same call — it is never added to the level, so nothing in the
+     * world sees it.</p>
+     */
+    public java.util.concurrent.CompletableFuture<com.rheinmetal.tianshu.api.entity.BodyRoute> planRoute(
+            String bodyId, com.rheinmetal.tianshu.api.entity.ActorPosition target,
+            com.rheinmetal.tianshu.api.entity.RouteOptions options) {
+        return server.submit(() -> {
+            BodyState state = bodyId == null ? null : bodies.get(parse(bodyId));
+            if (state == null || !state.loaded()) {
+                throw BodyFailure.BODY_REQUIRED.exception();
+            }
+            ServerLevel level = levelOf(state);
+            if (level == null || !level.dimension().location().toString().equals(target.dimension())) {
+                throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
+            }
+            var walker = BodyCarriers.walker().create(level);
+            if (walker == null) {
+                throw BodyFailure.SPAWN_FAILED.exception();
+            }
+            try {
+                walker.moveTo(state.position().x, state.position().y, state.position().z);
+                net.minecraft.world.level.pathfinder.Path path = walker.getNavigation()
+                        .createPath(target.x(), target.y(), target.z(), 1);
+                if (path == null) {
+                    // No way there at all. A path that stops short is still a route: the caller can see where
+                    // it ends and decide, which is the point of handing back data instead of a verdict.
+                    throw BodyFailure.WRONG_TARGET.exception();
+                }
+                List<com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode> nodes = new ArrayList<>();
+                for (int i = 0; i < path.getNodeCount(); i++) {
+                    net.minecraft.world.level.pathfinder.Node node = path.getNode(i);
+                    nodes.add(new com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode(
+                            node.x + 0.5D, node.y, node.z + 0.5D));
+                }
+                return new com.rheinmetal.tianshu.api.entity.BodyRoute(target.dimension(), nodes);
+            } finally {
+                walker.discard();
+            }
+        });
+    }
+
+    /** Starts walking a route on the tick loop. */
+    public java.util.concurrent.CompletableFuture<Void> followRoute(String bodyId,
+            com.rheinmetal.tianshu.api.entity.BodyRoute route,
+            com.rheinmetal.tianshu.api.entity.RouteOptions options) {
+        return server.submit(() -> {
+            BodyState state = bodyId == null ? null : bodies.get(parse(bodyId));
+            if (state == null || state.kind() != BodyKind.HUMAN || !state.loaded()) {
+                throw BodyFailure.BODY_REQUIRED.exception();
+            }
+            routeRuns.put(state.id(), new RouteRun(route, options));
+        });
+    }
+
+    /** Where a body has got to on its route, if it is walking one. */
+    public java.util.Optional<com.rheinmetal.tianshu.api.entity.BodyRoutePort.Progress> routeProgress(String bodyId) {
+        RouteRun run = bodyId == null ? null : routeRuns.get(parse(bodyId));
+        return run == null ? java.util.Optional.empty() : java.util.Optional.of(run.progress());
+    }
+
+    /** Stops a route and lets go of the keys it was holding. */
+    public boolean cancelRoute(String bodyId) {
+        UUID id = parse(bodyId);
+        if (id == null || routeRuns.remove(id) == null) {
+            return false;
+        }
+        releaseInput(bodyId);
+        return true;
+    }
+
+    /** One tick of steering for every body walking a route. */
+    private void routeTick() {
+        if (routeRuns.isEmpty()) {
+            return;
+        }
+        java.util.Iterator<Map.Entry<UUID, RouteRun>> walking = routeRuns.entrySet().iterator();
+        while (walking.hasNext()) {
+            Map.Entry<UUID, RouteRun> entry = walking.next();
+            BodyState state = bodies.get(entry.getKey());
+            RouteRun run = entry.getValue();
+            if (state == null || !(state.entity() instanceof ServerPlayer player) || !player.isAlive()) {
+                run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
+                walking.remove();
+                continue;
+            }
+            if (run.status != com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING) {
+                walking.remove();
+                continue;
+            }
+            if (!player.level().dimension().location().toString().equals(run.route.dimension())) {
+                run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
+                walking.remove();
+                continue;
+            }
+            while (run.node < run.route.nodes().size()) {
+                var reached = run.route.nodes().get(run.node);
+                double dx = reached.x() - player.getX();
+                double dz = reached.z() - player.getZ();
+                if (Math.sqrt(dx * dx + dz * dz) > run.options.tolerance()) {
+                    break;
+                }
+                run.node++;
+            }
+            if (run.node >= run.route.nodes().size()) {
+                run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.ARRIVED;
+                press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                walking.remove();
+                continue;
+            }
+            var node = run.route.nodes().get(run.node);
+            double dx = node.x() - player.getX();
+            double dz = node.z() - player.getZ();
+            float desired = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            float delta = net.minecraft.util.Mth.wrapDegrees(desired - player.getYRot());
+            float turn = net.minecraft.util.Mth.clamp(-delta / TURN_DEGREES_PER_TICK, -1.0F, 1.0F);
+            boolean facing = Math.abs(delta) < 45.0F;
+            boolean jump = run.options.jump() && (node.y() > player.getY() + 0.6D || player.horizontalCollision);
+            press(player, new com.rheinmetal.tianshu.api.entity.BodyInput(
+                    facing ? 1.0F : 0.0F, 0.0F, turn, jump, false, false));
+        }
+    }
+
+    /** One route a body is walking, with the position it has reached. */
+    private static final class RouteRun {
+        private final com.rheinmetal.tianshu.api.entity.BodyRoute route;
+        private final com.rheinmetal.tianshu.api.entity.RouteOptions options;
+        private int node;
+        private com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status status =
+                com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING;
+
+        private RouteRun(com.rheinmetal.tianshu.api.entity.BodyRoute route,
+                         com.rheinmetal.tianshu.api.entity.RouteOptions options) {
+            this.route = route;
+            this.options = options == null ? com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT : options;
+        }
+
+        private com.rheinmetal.tianshu.api.entity.BodyRoutePort.Progress progress() {
+            return new com.rheinmetal.tianshu.api.entity.BodyRoutePort.Progress(route, node, status);
+        }
+    }
+
+    /**
      * One pass of what the registry does every tick.
      *
      * <p>Named for tests as well as for the host: a test that wants "a second later" should not be able to fake it
@@ -466,6 +614,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 }
             }
         }
+        routeTick();
         applyHeldInputs();
     }
 
