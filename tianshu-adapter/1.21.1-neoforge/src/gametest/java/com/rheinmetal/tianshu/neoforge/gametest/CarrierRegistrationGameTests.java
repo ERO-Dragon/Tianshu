@@ -74,6 +74,84 @@ public final class CarrierRegistrationGameTests {
     }
 
     @GameTest(template = "plaza")
+    public void aKickedPlayerBodyStaysOfflineUntilRecalled(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var id = UUID.fromString(body.id());
+        try {
+            var player = level.getServer().getPlayerList().getPlayer(id);
+            if (player == null) {
+                helper.fail("a player body must start in the player list");
+                return;
+            }
+            // What a kick looks like from here: the body leaves the player list without being released.
+            level.getServer().getPlayerList().remove(player);
+            for (int tick = 0; tick < 3; tick++) {
+                bodies.tickForTests();
+            }
+            if (level.getServer().getPlayerList().getPlayer(id) != null) {
+                helper.fail("a kicked body must not log itself back in");
+                return;
+            }
+            if (bodies.state(body.id()).orElseThrow().shouldBeOnline()) {
+                helper.fail("a kick must clear the online flag, or a restart would bring the body back");
+                return;
+            }
+            bodies.recall(TianshuGameTests.MOD_ID, body.id()).join();
+            for (int tick = 0; tick < 3; tick++) {
+                bodies.tickForTests();
+            }
+            if (level.getServer().getPlayerList().getPlayer(id) == null) {
+                helper.fail("recalling an offline body must put it back in the player list");
+                return;
+            }
+            if (!bodies.state(body.id()).orElseThrow().shouldBeOnline()) {
+                helper.fail("a recalled body must be online again");
+                return;
+            }
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "plaza")
+    public void heldInputExpiresWhenNobodyRenewsIt(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        try {
+            if (!bodies.driveInput(body.id(), com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL)) {
+                helper.fail("a loaded player body must take input");
+                return;
+            }
+            if (bodies.heldInput(body.id()).isEmpty()) {
+                helper.fail("input must be held right after it is set");
+                return;
+            }
+            // A driver that vanishes cannot renew the hold; the body must not keep walking on its last keypress.
+            // Expiry counts real game ticks, so wait instead of calling the loop sixty times inside one tick.
+            helper.startSequence()
+                    .thenIdle(50)
+                    .thenExecute(() -> {
+                        if (bodies.heldInput(body.id()).isPresent()) {
+                            helper.fail("held input must expire when it is not renewed");
+                        }
+                    })
+                    .thenExecute(() -> bodies.release(TianshuGameTests.MOD_ID, body.id()).join())
+                    .thenSucceed();
+        } catch (RuntimeException broken) {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+            throw broken;
+        }
+    }
+
+    @GameTest(template = "plaza")
     public void aMarkerIsABodyWithoutACarrier(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();

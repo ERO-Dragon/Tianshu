@@ -78,6 +78,8 @@ public final class BodyPersistence {
             }
             tag.putString("ownerModule", state.ownerModule());
             tag.putBoolean("operator", state.operator());
+        // Saved with the body: a restart brings an online body back, a kick leaves it offline.
+        tag.putBoolean("online", state.shouldBeOnline());
             // Where the body is, not only which entity carries it: an unloaded carrier still has a home.
             tag.putString("dimension", state.dimensionId());
             tag.putDouble("x", state.position().x);
@@ -228,8 +230,12 @@ public final class BodyPersistence {
                 && entity instanceof net.minecraft.server.level.ServerPlayer player
                 ? player.getInventory()
                 : restoredInventory;
-        bodies.restore(new BodyRegistry.BodyState(id, kind.get(), carrier, inventory, tag.hasUUID("owner") ? tag.getUUID("owner") : null,
-                tag.getString("ownerModule"), tag.getBoolean("operator"), entity, dimension, position), tag.contains("activeSlot") ? tag.getInt("activeSlot") : -1);
+        var state = new BodyRegistry.BodyState(id, kind.get(), carrier, inventory, tag.hasUUID("owner") ? tag.getUUID("owner") : null,
+                tag.getString("ownerModule"), tag.getBoolean("operator"), entity, dimension, position);
+        if (tag.contains("online") && !tag.getBoolean("online")) {
+            state.setShouldBeOnline(false);
+        }
+        bodies.restore(state, tag.contains("activeSlot") ? tag.getInt("activeSlot") : -1);
         if (tag.contains("appearance")) {
             com.rheinmetal.tianshu.api.entity.AppearanceId.parse(tag.getString("appearance"))
                     .ifPresent(appearance -> bodies.bindAppearance(id.toString(), appearance));

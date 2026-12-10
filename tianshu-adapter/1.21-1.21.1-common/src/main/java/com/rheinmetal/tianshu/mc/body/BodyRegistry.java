@@ -62,7 +62,19 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private final Map<UUID, Set<UUID>> trusted = new LinkedHashMap<>();
     private final Map<UUID, EnumMap<EntitySlot, ItemStack>> equipment = new LinkedHashMap<>();
     /** Held keys per player body: a pressed key belongs to the body, not to the call that pressed it. */
-    private final Map<UUID, com.rheinmetal.tianshu.api.entity.BodyInput> heldInputs = new LinkedHashMap<>();
+    /**
+     * Inputs a driver is holding, each with the tick it stops counting.
+     *
+     * <p>Held input is a per-tick assertion, not a latch: a driver that disappears — a module stopped, a client
+     * dropped — cannot keep a body walking, so a hold expires unless it is renewed.</p>
+     */
+    private final Map<UUID, HeldInput> heldInputs = new LinkedHashMap<>();
+
+    /** How long one held input survives without being renewed: two seconds, longer than any tick hiccup. */
+    private static final int INPUT_LEASE_TICKS = 40;
+
+    private record HeldInput(com.rheinmetal.tianshu.api.entity.BodyInput input, long expiresAtTick) {
+    }
     /** Degrees per tick a held turn axis asks for; the api leaves the rate to the adapter. */
     private static final float TURN_DEGREES_PER_TICK = 15.0F;
     private final MinecraftServer server;
@@ -417,6 +429,16 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * Clearing and rebinding here is what makes a body survive a walk out of the loaded area without losing its owner,
      * inventory or equipment.</p>
      */
+    /**
+     * One pass of what the registry does every tick.
+     *
+     * <p>Named for tests as well as for the host: a test that wants "a second later" should not be able to fake it
+     * by calling one half of the loop.</p>
+     */
+    public void tickForTests() {
+        refreshCarriers(server);
+    }
+
     public void refreshCarriers(MinecraftServer server) {
         for (BodyState state : List.copyOf(bodies.values())) {
             if (state.loaded()) {
@@ -436,16 +458,11 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                     broadcastAppearance(state);
                 }
             } else if (state.kind() == BodyKind.HUMAN && server.getPlayerList().getPlayer(state.id()) == null) {
-                // A player body is not held by a chunk: it leaves the world whenever it leaves the player list (a kick,
-                // an operator removing it), and comes back by logging in again where it stopped. The player-list check
-                // keeps a body that is merely in another level from being logged in twice.
-                ServerLevel level = levelOf(state);
-                if (level != null) {
-                    Entity player = PlayerBodies.respawn(server, state.id(), level, state.position());
-                    state.attach(player);
-                    if (state.appearance() != null) {
-                        broadcastAppearance(state);
-                    }
+                // Out of the player list without being asked — a kick, or an operator removing it. That is not a
+                // death and not a restart: the body goes offline and stays offline until the module recalls it.
+                // Logging it straight back in would make kicking it a no-op.
+                if (state.shouldBeOnline()) {
+                    state.setShouldBeOnline(false);
                 }
             }
         }
@@ -454,11 +471,25 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     /** Presses the keys a player body is holding. Once per tick, for every body that has a driver. */
     private void applyHeldInputs() {
-        for (Map.Entry<UUID, com.rheinmetal.tianshu.api.entity.BodyInput> held : heldInputs.entrySet()) {
+        if (heldInputs.isEmpty()) {
+            return;
+        }
+        long now = server.getTickCount();
+        java.util.Iterator<Map.Entry<UUID, HeldInput>> drivers = heldInputs.entrySet().iterator();
+        while (drivers.hasNext()) {
+            Map.Entry<UUID, HeldInput> held = drivers.next();
             BodyState state = bodies.get(held.getKey());
-            if (state != null && state.entity() instanceof net.minecraft.server.level.ServerPlayer player) {
-                press(player, held.getValue());
+            boolean player = state != null && state.entity() instanceof net.minecraft.server.level.ServerPlayer;
+            if (!player || now > held.getValue().expiresAtTick()) {
+                // Nobody renewed it: let go, so a vanished driver cannot leave a body walking forever.
+                if (player) {
+                    press((net.minecraft.server.level.ServerPlayer) state.entity(),
+                            com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                }
+                drivers.remove();
+                continue;
             }
+            press((net.minecraft.server.level.ServerPlayer) state.entity(), held.getValue().input());
         }
     }
 
@@ -476,7 +507,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (state == null || state.kind() != BodyKind.HUMAN || !state.loaded()) {
             return false;
         }
-        heldInputs.put(id, input);
+        heldInputs.put(id, new HeldInput(input, server.getTickCount() + INPUT_LEASE_TICKS));
         return true;
     }
 
@@ -497,8 +528,8 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     /** What a player body is holding right now, or empty when it has no driver. */
     public java.util.Optional<com.rheinmetal.tianshu.api.entity.BodyInput> heldInput(String bodyId) {
         UUID id = parse(bodyId);
-        return id == null ? java.util.Optional.empty()
-                : java.util.Optional.ofNullable(heldInputs.get(id));
+        HeldInput held = id == null ? null : heldInputs.get(id);
+        return held == null ? java.util.Optional.empty() : java.util.Optional.of(held.input());
     }
 
     /**
@@ -668,11 +699,63 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
         });
         bodies.put(state.id(), state);
+        if (state.kind() == BodyKind.HUMAN && state.shouldBeOnline()
+                && server.getPlayerList().getPlayer(state.id()) == null) {
+            // The saved flag says the body was in the world when the server stopped: log it back in. Anything that
+            // takes it out later clears the flag instead, so a kick is not undone by the next load.
+            ServerLevel level = levelOf(state);
+            if (level != null) {
+                state.attach(PlayerBodies.respawn(server, state.id(), level, state.position()));
+                applyEquipment(state);
+            }
+        }
         if (activeSlot >= 0) {
             activeSlots.put(state.id(), activeSlot);
         }
         applyEquipment(state);
     }
+
+    /**
+     * Brings a human body back into the world where it stopped.
+     *
+     * <p>The counterpart of a kick: a body that went offline stays offline, and this is how a module says "come back".
+     * A restart needs no call — the saved flag already says the body should be online, and {@link #restore} logs it in
+     * while the world loads.</p>
+     */
+    public java.util.concurrent.CompletableFuture<EntityActor> recall(String moduleId, String bodyId) {
+        BodyState state = bodyId == null ? null : bodies.get(parse(bodyId));
+        if (state == null) {
+            return java.util.concurrent.CompletableFuture.failedFuture(
+                    BodyFailure.BODY_REQUIRED.exception());
+        }
+        if (state.kind() != BodyKind.HUMAN) {
+            return java.util.concurrent.CompletableFuture.failedFuture(
+                    BodyFailure.WRONG_TARGET.exception());
+        }
+        if (moduleId != null && !moduleId.isBlank() && !moduleId.equals(state.ownerModule())) {
+            return java.util.concurrent.CompletableFuture.failedFuture(
+                    BodyFailure.CONTROLLER_MISMATCH.exception());
+        }
+        server.execute(() -> {
+            if (state.loaded()) {
+                return;
+            }
+            ServerLevel level = levelOf(state);
+            if (level == null) {
+                return;
+            }
+            state.setShouldBeOnline(true);
+            Entity player = PlayerBodies.respawn(server, state.id(), level, state.position());
+            state.attach(player);
+            applyEquipment(state);
+            if (state.appearance() != null) {
+                broadcastAppearance(state);
+            }
+        });
+        return java.util.concurrent.CompletableFuture.completedFuture(view(state));
+    }
+
+
 
     /** The item equipped on one body slot; empty when nothing is equipped there. */
     public ItemStack equipment(String bodyId, EntitySlot slot) {
@@ -924,6 +1007,13 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         private final UUID owner;
         private final String ownerModule;
         private final boolean operator;
+        /**
+         * Whether this human body should be in the world.
+         *
+         * <p>True from creation until something takes it out of the player list without being asked — a kick. The
+         * flag survives the save, so a restart brings the body back while a kick does not.</p>
+         */
+        private volatile boolean shouldBeOnline = true;
         private volatile Entity entity;
         private volatile String dimensionId;
         private volatile Vec3 lastPosition;
@@ -1021,10 +1111,21 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
          * with nothing to spawn, and it is present from the moment it is recorded until it is released.</p>
          */
         public boolean present() {
-            return kind == BodyKind.MARKER || loaded();
+            // A marker has no carrier by design; a human body is its player list entry, so an offline one is
+            // still a body (its items are in playerdata). Only a mob carrier can be temporarily out of the world.
+            return kind == BodyKind.MARKER || kind == BodyKind.HUMAN || loaded();
         }
 
         /** Whether the carrier entity is in the world; a marker never has one. */
+        /** Whether the body is supposed to be in the world; a kicked human body is offline until recalled. */
+        public boolean shouldBeOnline() {
+            return shouldBeOnline;
+        }
+
+        void setShouldBeOnline(boolean value) {
+            this.shouldBeOnline = value;
+        }
+
         public boolean loaded() {
             Entity current = entity;
             return current != null && !current.isRemoved();
