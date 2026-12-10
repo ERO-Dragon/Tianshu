@@ -542,10 +542,31 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (carrier == null || !(carrier.level() instanceof ServerLevel level)) {
             return;
         }
-        com.rheinmetal.tianshu.mc.network.AppearancePacket packet = appearancePacket(state, carrier);
-        for (ServerPlayer viewer : level.players()) {
-            payloads.send(viewer, packet);
+        payloads.toTracking(carrier, appearancePacket(state, carrier));
+    }
+
+    /**
+     * The appearance packet for a carrier entity, when it is bound to one.
+     *
+     * <p>For a viewer that has just started tracking: the broadcast happened before they could see it, and entity ids
+     * are per session.</p>
+     */
+    public java.util.Optional<com.rheinmetal.tianshu.mc.network.AppearancePacket> appearanceFor(Entity carrier) {
+        if (carrier == null) {
+            return java.util.Optional.empty();
         }
+        for (BodyState state : bodies.values()) {
+            if (state.appearance() == null || state.entity() != carrier) {
+                continue;
+            }
+            return java.util.Optional.of(appearancePacket(state, carrier));
+        }
+        return java.util.Optional.empty();
+    }
+
+    /** Tells one viewer what one carrier looks like; for a viewer that has just started tracking it. */
+    public void sendAppearanceOf(Entity carrier, ServerPlayer viewer) {
+        appearanceFor(carrier).ifPresent(packet -> payloads.send(viewer, packet));
     }
 
     /**

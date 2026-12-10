@@ -131,6 +131,9 @@ public final class FabricClientBootstrap {
             session.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
         com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
+        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindRequester(entityId ->
+                net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+                        new com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket(entityId)));
             environment.bindLogs(diagnosticRouter);
             ClientDiagnosticRouter failureReporter = diagnosticRouter;
             SignalFailures.setHandler((bus, channel, failure) ->

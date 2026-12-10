@@ -170,6 +170,10 @@ public final class NeoForgeClientBootstrap {
             ClientSession.Ownership diagnosticsOwnership = startingSession.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
         com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
+        // Asking is one packet per body the client cannot draw yet; the answer arrives on the appearance channel.
+        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindRequester(entityId ->
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                        new com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket(entityId)));
             environment.bindLogs(diagnosticRouter);
             // A subscriber that throws is contained by the bus; report it where every other failure goes,
             // so "a key stopped working" has a line in the diagnostics log instead of a silent disappearance.

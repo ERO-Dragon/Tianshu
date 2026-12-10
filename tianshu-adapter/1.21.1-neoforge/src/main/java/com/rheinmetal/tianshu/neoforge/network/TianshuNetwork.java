@@ -53,6 +53,16 @@ public final class TianshuNetwork {
                 com.rheinmetal.tianshu.mc.network.AppearancePacket.STREAM_CODEC,
                 (packet, context) -> context.enqueueWork(
                         () -> com.rheinmetal.tianshu.mc.host.ClientAppearances.accept(packet)));
+        // A client that cannot draw a body yet asks; the answer is the same packet the broadcast would have sent.
+        registrar.playToServer(com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket.TYPE,
+                com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket.STREAM_CODEC,
+                (packet, context) -> context.enqueueWork(() -> {
+                    if (context.player() instanceof net.minecraft.server.level.ServerPlayer viewer) {
+                        var carrier = viewer.level().getEntity(packet.entityId());
+                        com.rheinmetal.tianshu.mc.body.BodyRuntime.current()
+                                .ifPresent(bodies -> bodies.sendAppearanceOf(carrier, viewer));
+                    }
+                }));
         registrar.playToServer(ToolCallRequestPacket.TYPE, ToolCallRequestPacket.STREAM_CODEC,
                 com.rheinmetal.tianshu.neoforge.server.ServerToolHandler::handle);
     }

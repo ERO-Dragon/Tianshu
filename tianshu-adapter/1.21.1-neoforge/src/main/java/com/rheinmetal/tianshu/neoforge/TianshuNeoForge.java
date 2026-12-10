@@ -152,14 +152,22 @@ public final class TianshuNeoForge {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {
             var session = WorldEventSession.current(event.getLevel().isClientSide() ? ToolSide.CLIENT : ToolSide.SERVER);
             if (session != null && session.hasSubscribers()) session.entityUnloaded(event.getEntity().getStringUUID());
+            if (event.getLevel().isClientSide()) {
+                // Entity ids are reused: a cached appearance that outlives its entity shows up on whoever gets the id next.
+                com.rheinmetal.tianshu.mc.host.ClientAppearances.forget(event.getEntity().getId());
+            }
         });
+
         serverCollector = new GameFactCollector();
         serverCollector.register(NeoForge.EVENT_BUS);
         com.rheinmetal.tianshu.neoforge.server.ServerToolHandler.register(NeoForge.EVENT_BUS, modEventBus, serverCollector);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             NeoForge.EVENT_BUS.addListener(
-                    (net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) ->
-                            toolCalls.onDisconnect());
+                    (net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) -> {
+                        toolCalls.onDisconnect();
+                        // The next world has its own entity ids; nothing cached here may leak into it.
+                        com.rheinmetal.tianshu.mc.host.ClientAppearances.clear();
+                    });
             modEventBus.addListener((net.neoforged.neoforge.client.event.EntityRenderersEvent.RegisterRenderers event) ->
                     BodyCarriers.types().forEach(type -> event.registerEntityRenderer(type, BodyWalkerRenderer::new)));
             clientBootstrap = new NeoForgeClientBootstrap();

@@ -29,8 +29,16 @@ public final class AppearanceDrawHook {
     public static final String CODE_RENDERER_FAILED = "APPEARANCE_RENDERER_FAILED";
 
     private static volatile DiagnosticSink diagnostics = DiagnosticSink.NOOP;
+    private static volatile java.util.function.IntConsumer requester = entityId -> {
+    };
 
     private AppearanceDrawHook() {
+    }
+
+    /** Bound at client start: sends one appearance request for an entity the client cannot draw yet. */
+    public static void bindRequester(java.util.function.IntConsumer send) {
+        requester = send == null ? entityId -> {
+        } : send;
     }
 
     /** Bound at client start, next to the environment's own sink, so a report carries this without a host logger. */
@@ -47,6 +55,11 @@ public final class AppearanceDrawHook {
                                   MultiBufferSource buffers, int packedLight) {
         AppearanceId appearance = ClientAppearances.of(entity.getId()).orElse(null);
         if (appearance == null) {
+            // Nothing cached: ask once, and draw the default look until the answer arrives. A body first seen after
+            // the broadcast is caught here, on any loader and whatever its tracking events.
+            if (ClientAppearances.shouldAsk(entity.getId())) {
+                requester.accept(entity.getId());
+            }
             return false;
         }
         Optional<AppearanceRenderers.Renderer> renderer = AppearanceRenderers.find(appearance);

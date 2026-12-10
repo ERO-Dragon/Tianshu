@@ -141,6 +141,16 @@ public final class TianshuFabric implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(com.rheinmetal.tianshu.mc.network.AppearancePacket.TYPE,
                 com.rheinmetal.tianshu.mc.network.AppearancePacket.STREAM_CODEC);
         PayloadTypeRegistry.playC2S().register(ToolCallRequestPacket.TYPE, ToolCallRequestPacket.STREAM_CODEC);
+        PayloadTypeRegistry.playC2S().register(com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket.TYPE,
+                com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket.STREAM_CODEC);
+        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.registerGlobalReceiver(
+                com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket.TYPE, (packet, context) ->
+                        context.server().execute(() -> {
+                            var viewer = context.player();
+                            var carrier = viewer.level().getEntity(packet.entityId());
+                            com.rheinmetal.tianshu.mc.body.BodyRuntime.current()
+                                    .ifPresent(bodies -> bodies.sendAppearanceOf(carrier, viewer));
+                        }));
     }
 
     /** The client half of the one channel: receiving what the server component (or an integrated server) sends. */
@@ -161,6 +171,8 @@ public final class TianshuFabric implements ModInitializer {
                 (packet, context) -> context.client().execute(() -> toolClient.receiveResult(packet.requestId(), packet.ok(), packet.valueJson(), packet.errorCode(), packet.message())));
         ClientPlayNetworking.registerGlobalReceiver(ToolCatalogPacket.TYPE,
                 (packet, context) -> context.client().execute(() -> toolClient.receiveCatalog(packet.tools())));
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
+                com.rheinmetal.tianshu.mc.host.ClientAppearances.clear());
         ClientPlayNetworking.registerGlobalReceiver(com.rheinmetal.tianshu.mc.network.AppearancePacket.TYPE,
                 (packet, context) -> context.client().execute(
                         () -> com.rheinmetal.tianshu.mc.host.ClientAppearances.accept(packet)));

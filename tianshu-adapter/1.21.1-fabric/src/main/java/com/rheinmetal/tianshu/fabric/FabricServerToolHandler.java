@@ -111,7 +111,7 @@ public final class FabricServerToolHandler {
             // One probe for the whole session: the block side of inspect and transfer must resolve the same store.
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe = new FabricBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(server, actionPlayers, blockProbe,
-                    FabricServerToolHandler::sendToPlayer);
+                    new com.rheinmetal.tianshu.fabric.FabricPayloadSender());
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(server));
@@ -164,6 +164,7 @@ public final class FabricServerToolHandler {
             }
         });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> onPlayerLogin(handler.getPlayer()));
+
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> onPlayerLogout(handler.getPlayer()));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             // An approval belongs to the session that asked for it; the next one must not start pre-approved.
