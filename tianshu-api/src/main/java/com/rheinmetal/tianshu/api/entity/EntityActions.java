@@ -31,6 +31,16 @@ public interface EntityActions {
         return Optional.empty();
     }
 
+    /**
+     * Driving by held input, for a body with no vanilla navigation of its own.
+     *
+     * <p>Such a body leaves {@link #motion()} empty and answers {@code UNSUPPORTED_ACTOR} from {@code entity.move}:
+     * the driving mod finds the route and this port presses the keys.</p>
+     */
+    default Optional<EntityInputPort> input() {
+        return Optional.empty();
+    }
+
     /** Breaking and striking, behind {@code body.mine} and {@code body.attack}. */
     default Optional<EntityActionPort> action() {
         return Optional.empty();
@@ -78,6 +88,11 @@ public interface EntityActions {
 
     /** Interacting with an entity, behind {@code entity.use}. */
     default Optional<EntityUsePort> entityUse() {
+        return Optional.empty();
+    }
+
+    /** Binding an appearance id to this carrier; see {@link EntityAppearancePort}. */
+    default Optional<EntityAppearancePort> appearance() {
         return Optional.empty();
     }
 }

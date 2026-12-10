@@ -28,6 +28,7 @@ public record ActorStatus(
         boolean inWater,
         boolean alive,
         String gameMode,
+        ActorMotion motion,
         String message) {
 
     public ActorStatus {
@@ -35,13 +36,14 @@ public record ActorStatus(
         kind = kind == null ? "" : kind;
         dimension = dimension == null ? "" : dimension;
         gameMode = gameMode == null ? "" : gameMode;
+        motion = motion == null ? ActorMotion.STILL : motion;
         message = message == null ? "" : message;
     }
 
     /** A refusal: nothing was read, and the message says why. */
     public static ActorStatus failure(String message) {
         return new ActorStatus("", "", "", 0.0D, 0.0D, 0.0D, 0.0F, 0.0F, 0.0F, 0.0F, 0, 0.0F, 0, false, false, false, "",
-                message);
+                ActorMotion.STILL, message);
     }
 
     /** True when the actor itself was read. */
