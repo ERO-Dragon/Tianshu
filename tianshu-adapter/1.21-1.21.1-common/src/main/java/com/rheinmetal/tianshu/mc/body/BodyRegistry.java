@@ -337,11 +337,15 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         } else if (!level.addFreshEntity(entity)) {
             throw BodyFailure.SPAWN_FAILED.exception();
         }
+        boolean holdsItems = carrier.spec() == null
+                || carrier.spec().capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.INVENTORY);
         Container inventory = switch (kind) {
             case MARKER -> null;
             // One source of truth for a player body: the player's own inventory, not a copy beside it.
             case HUMAN -> ((net.minecraft.server.level.ServerPlayer) entity).getInventory();
-            default -> new SimpleContainer(INVENTORY_SIZE);
+            // A declaration that leaves INVENTORY out says the body has nowhere to put things; giving it a
+            // container anyway would make every inventory tool ask a body that cannot answer.
+            default -> holdsItems ? new SimpleContainer(INVENTORY_SIZE) : null;
         };
         BodyState state = new BodyState(entity.getUUID(), kind, carrierTokenOf(entity), inventory, playerOwner,
                 ownerModule, operator, entity, level.dimension().location().toString(), entity.position());

@@ -152,6 +152,40 @@ public final class CarrierRegistrationGameTests {
     }
 
     @GameTest(template = "plaza", timeoutTicks = 400)
+    public void aDeclaredBodyWalksUpAOneBlockStep(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        // A raised platform with a one-block step in front of it: the body has to climb, not walk through.
+        for (int x = 0; x <= 6; x++) {
+            for (int z = 0; z <= 3; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                if (x >= 3) {
+                    level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 5, z)),
+                            net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                }
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom", at).join();
+        var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+        var top = Vec3.atCenterOf(helper.absolutePos(new BlockPos(5, 6, 1)));
+        // Started here and checked after real ticks: a body walks on the server tick, and blocking this thread
+        // waiting for it would stop the very tick that finishes the walk.
+        motion.move(com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false),
+                new ActorPosition(level.dimension().location().toString(), top.x, top.y, top.z),
+                com.rheinmetal.tianshu.api.entity.MoveOptions.DEFAULT);
+        double raisedSurface = helper.absolutePos(new BlockPos(5, 5, 1)).getY() + 1.0D;
+        helper.succeedWhen(() -> {
+            var state = bodies.state(body.id()).orElseThrow();
+            if (state.position().y < raisedSurface - 0.6D) {
+                throw new AssertionError("the body has not climbed the step yet: y=" + state.position().y
+                        + ", raised surface " + raisedSurface);
+            }
+        });
+    }
+    @GameTest(template = "plaza", timeoutTicks = 400)
     public void aSteeredBodyPlansAndWalksAGivenRoute(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();

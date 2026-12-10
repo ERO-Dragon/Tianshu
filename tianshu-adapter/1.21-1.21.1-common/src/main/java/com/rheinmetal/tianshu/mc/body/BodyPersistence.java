@@ -195,8 +195,13 @@ public final class BodyPersistence {
             entity = null;
         }
         // A marker has no inventory and a player body keeps its items in playerdata, so neither gets a container here.
+        // A declared body without the INVENTORY capability has nowhere to put things either, and the same rule has to
+        // hold after a reload or the body would gain a container the world never had.
+        boolean declaredInventory = BodyCarriers.spec(carrier)
+                .map(spec -> spec.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.INVENTORY))
+                .orElse(true);
         Container restoredInventory = kind.get() == BodyKind.MARKER || kind.get() == BodyKind.HUMAN
-                ? null : new SimpleContainer(MAIN_SLOTS);
+                || !declaredInventory ? null : new SimpleContainer(MAIN_SLOTS);
         ListTag items = tag.getList("inventory", Tag.TAG_COMPOUND);
         for (int index = 0; index < items.size() && restoredInventory != null; index++) {
             CompoundTag item = items.getCompound(index);
