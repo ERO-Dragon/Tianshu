@@ -81,8 +81,8 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
     private volatile boolean participantsRegistered;
     private volatile boolean autoRelease = true;
     /** Whether each optional probe was actually bound, so only what exists is unbound again. */
-    private static boolean weavingBound;
-    private static boolean echoBound;
+    private boolean weavingBound;
+    private boolean echoBound;
 
     private static boolean installed(String modId) {
         return TianshuRuntimePorts.find(InstalledMods.class).orElseGet(InstalledMods::none).isLoaded(modId);
