@@ -39,6 +39,11 @@ public final class LabFabricMod implements ModInitializer {
                 + "sides, or remove it here.");
     }
 
+    /** Said by a server that carries the bench to a client that does not. */
+    static Component requiredClient() {
+        return Component.literal("This server runs Tianshu Lab, which also has to be installed on the client.");
+    }
+
     @Override
     public void onInitialize() {
         com.rheinmetal.tianshu.lab.tool.LabTools.register();
@@ -48,7 +53,7 @@ public final class LabFabricMod implements ModInitializer {
             // The peer's answer to "can you take this payload" is the whole check: it is asked after the client has
             // sent its own payload registrations, so a client carrying the bench always passes.
             if (!ServerConfigurationNetworking.canSend(handler, Hello.TYPE)) {
-                handler.disconnect(requiredPeer());
+                handler.disconnect(requiredClient());
                 return;
             }
             ServerConfigurationNetworking.send(handler, new Hello());
