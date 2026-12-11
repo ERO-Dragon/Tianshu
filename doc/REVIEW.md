@@ -12,8 +12,7 @@
 
 | id | 问题 |
 |---|---|
-| `LAB-OPTIONAL-START-1` | 已修：启动时缺织言/回响的 `catch (LinkageError)` 分支里又调了一次 `bind(null)`，等于把同一个缺失的类再链一次，整台验收台起不来。现在缺装时什么都不绑（对应的 W/E 行本来就按“未绑定”跳过），关机时的解绑已在 try 里。代码侧已编译与单测通过；**仍缺仅装 Lab 的客户端实机复验** |
-| `SIDE-CUSTOM-REG-1` | 双端强制已按三家加载器的实际做法落地，握手负载改名为 `tianshu_lab:hello`（不再用 `presence`，那是另一个模组的名字）。NeoForge：`registrar("1").configurationBidirectional(...)`，不带 `.optional()`，缺一侧在配置阶段被通道比对拒绝。Fabric：配置阶段 `ServerConfigurationConnectionEvents.CONFIGURE` 先用 `canSend` 问对端能不能收，不能收就断开并给出“两端都要装”的提示，能收才发 `hello`；客户端在 `INIT` 清标记、收到 `hello` 置位、进服 `JOIN` 时若没收到就断开。代码侧两侧入口均已编译通过；**仍缺 Fabric 真机四种组合（客户端单装/服务端单装/双端齐全/纯客户端进原版服）复验** |
+| `SIDE-CUSTOM-REG-1` | 双端强制已落地，负担名 `tianshu_lab:hello`。NeoForge 用必需的配置通道（不带 `.optional()`）；Fabric 在 `CONFIGURE` 用 `canSend` 判对端能否接收，不能就断开，能才发 `hello`；客户端 `INIT` 清标记、收到置位、`JOIN` 未收到即自断。已验证：仅装 lab 的 NeoForge 客户端可正常进世界（缺织言/回响不再链类崩溃）；两侧入口编译、lab 单测、`verifyCommonAdapterNeutral` 全绿。**未验证**：Fabric 真机四种组合（客户端单装 / 服务端单装 / 双端齐全 / 纯客户端进原版服），本机没有 Fabric 运行环境 |
 
 ## 2. 待验（已处理，缺环境）
 
