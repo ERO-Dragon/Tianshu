@@ -357,6 +357,49 @@ public final class CarrierRegistrationGameTests {
                 .thenSucceed();
     }
     @GameTest(template = "plaza", timeoutTicks = 400)
+    public void aLongRouteIsBoundedWork(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        // A wide floor with a wall that forces the route to go round: a plan a body really makes, not a straight dash.
+        for (int x = 0; x <= 40; x++) {
+            for (int z = 0; z <= 12; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
+        for (int x = 8; x <= 32; x++) {
+            for (int z = 0; z <= 9; z++) {
+                for (int y = 5; y <= 6; y++) {
+                    level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, z)),
+                            net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                }
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(38, 5, 6)));
+        var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+        var planned = motion.route().orElseThrow().plan(
+                com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false),
+                new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z),
+                com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT).join();
+        if (planned.nodes().isEmpty()) {
+            throw new AssertionError("the route round the wall was not found");
+        }
+        var stats = com.rheinmetal.tianshu.mc.body.BodyPathfinder.lastPlan();
+        // A plan for a body that runs every server tick has to be small: the wall makes the search go round it, and
+        // 6,000 visits is the ceiling this fixture should ever need. The numbers are printed so a change shows up.
+        if (stats.visits() > 6_000) {
+            throw new AssertionError("planning a 37-block route visited " + stats.visits() + " nodes in "
+                    + stats.nanos() / 1_000_000 + " ms");
+        }
+        if (stats.nanos() > 200_000_000L) {
+            throw new AssertionError("planning a 37-block route took " + stats.nanos() / 1_000_000 + " ms");
+        }
+        helper.succeed();
+    }
+    @GameTest(template = "plaza", timeoutTicks = 400)
     public void aBodyFillsAHoleWithTheBlockItCarries(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
