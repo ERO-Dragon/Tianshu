@@ -51,4 +51,6 @@
 - `follow` 不带 `nodes` 时先按 `x/y/z` 规划再执行，等同于 `entity.move` 的两步拆开。
 - 终态会**保留**到下一次路线被替换或取消为止，所以 `current` 能读到“上次走到了哪里、为什么停下”。
 - 只有拥有该身体的一方形能调用；能力位是 `MOVE`（能被移动），不是“会自己找路”——会不会找路看 `entity.list` 的 `nativeMovementModes`。
+- **`plan` 谁都能用，`follow` / `current` / `cancel` 只有平台驱动的身体（`human`）能用**：`custom` 走原版导航，平台没有它的输入通道，`follow` 回 `ROUTE_UNSUPPORTED`。
+- 调用者就是这具身体自己时，`body` 可以省略；模组或玩家驱动身体时必须写明目标 ID。
 - 规划与执行都在服务端；这一端没有世界时回 `UNAVAILABLE`。

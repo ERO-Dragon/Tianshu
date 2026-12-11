@@ -67,7 +67,7 @@ public final class BodyInputTool implements TianshuTool<BodyInputTool.Args, Json
         properties.add("sneak", BodyToolSchemas.flag("Hold the sneak key"));
         properties.add("sprint", BodyToolSchemas.flag("Hold the sprint key"));
         properties.add("release", BodyToolSchemas.flag("Let go of everything instead of holding"));
-        return BodyToolSchemas.object(properties, "body");
+        return BodyToolSchemas.object(properties);
     }
 
     @Override

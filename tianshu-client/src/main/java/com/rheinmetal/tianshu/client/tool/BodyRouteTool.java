@@ -89,7 +89,7 @@ public final class BodyRouteTool implements TianshuTool<BodyRouteTool.Args, Json
         properties.add("nodes", nodesSchema());
         properties.add("jump", BodyToolSchemas.flag("Whether a step up may be jumped; defaults to true"));
         properties.add("tolerance", BodyToolSchemas.number("How close counts as reached; defaults to 0.8"));
-        return BodyToolSchemas.object(properties, "body", "action");
+        return BodyToolSchemas.object(properties, "action");
     }
 
     private static JsonObject nodesSchema() {
