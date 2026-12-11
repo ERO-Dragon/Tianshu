@@ -28,7 +28,7 @@ def labProject = evaluationDependsOn(':tianshu-lab')
 sourceSets {
     labEntry {
         java.setSrcDirs([labProject.file('src/fabricEntry/java')])
-        compileClasspath += sourceSets.main.compileClasspath + labProject.sourceSets.main.output
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output + labProject.sourceSets.main.output
     }
 }
 

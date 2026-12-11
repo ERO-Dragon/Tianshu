@@ -4,7 +4,8 @@
   "package": "com.rheinmetal.tianshu.fabric.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "ScreenWidgetMixin"
+    "ScreenWidgetMixin",
+    "ClientConnectionMixin"
   ],
   "injectors": {
     "defaultRequire": 1
