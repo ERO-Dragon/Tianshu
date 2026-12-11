@@ -91,7 +91,7 @@ cd ..\Tianshu-adapter
 
 - `Tianshu-ferry/doc/`：舟楫自己的文档；
 - `Tianshu-<模组>/tianshu-<模组>/doc/`：每个功能模组的文档，入口是该模组 worktree 根上的 README；
-- 入口仓 `doc/`：只留跨仓库的平台与适配层文档（`architecture/`、`history/`、`api-deprecations.md`）与本索引。
+- 入口仓 `doc/`：只留跨仓库的文档（`architecture/`）与本索引；多加载器与多版本、API 弃用清单随舟楫代码在 `Tianshu-ferry/doc/工程/`。
 
 测试按工作区相对路径读文档，和源码同一套规则：`tianshu-intake/doc/...` 落到该模组的 worktree，
 `tianshu-core/doc/...` 落到 `Tianshu-ferry`。没有单独的文档根，也不需要额外配置。
