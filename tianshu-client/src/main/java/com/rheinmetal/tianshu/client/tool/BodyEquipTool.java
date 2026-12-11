@@ -68,15 +68,6 @@ public final class BodyEquipTool implements TianshuTool<BodyEquipTool.Args, Equi
 
     @Override
     public CompletableFuture<EquipResult> invoke(ToolContext context, Args args) {
-        ToolCaller caller = context.caller();
-        ActorScope scope = ActorScope.body(caller, args == null ? null : args.body());
-        if (scope.refusal().isPresent()) {
-            return CompletableFuture.failedFuture(scope.refusal().get());
-        }
-        if (scope.actor().kind() != ActorRef.Kind.BODY) {
-            return CompletableFuture.failedFuture(new ToolException(ToolError.INVALID_ARGS,
-                    "body.equip needs an agent body"));
-        }
         if (args == null || args.slot() < -1 || args.slot() >= MAIN_SLOTS) {
             return CompletableFuture.failedFuture(new ToolException(ToolError.INVALID_ARGS,
                     "slot must be -1 or 0..35"));
@@ -88,6 +79,11 @@ public final class BodyEquipTool implements TianshuTool<BodyEquipTool.Args, Equi
         if (target == null) {
             return CompletableFuture.failedFuture(new ToolException(ToolError.INVALID_ARGS,
                     "target must be " + EntitySlot.wireNameList()));
+        }
+        ToolCaller caller = context.caller();
+        ActorScope scope = ActorScope.body(caller, args == null ? null : args.body());
+        if (scope.refusal().isPresent()) {
+            return CompletableFuture.failedFuture(scope.refusal().get());
         }
         Optional<ToolException> refusal = scope.capabilityRefusal(EntityCapability.INVENTORY);
         if (refusal.isPresent()) {

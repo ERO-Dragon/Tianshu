@@ -1,22 +1,18 @@
 package com.rheinmetal.tianshu.client.tool;
 
+import com.rheinmetal.tianshu.api.entity.BodyActions;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
-import com.rheinmetal.tianshu.api.entity.BodyInput;
 import com.rheinmetal.tianshu.api.entity.BodyRoute;
 import com.rheinmetal.tianshu.api.entity.BodyRoutePort;
 import com.rheinmetal.tianshu.api.entity.EntityActor;
-import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityCapability;
-import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
 import com.rheinmetal.tianshu.api.entity.RouteOptions;
 import com.rheinmetal.tianshu.api.entity.RouteStep;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
-import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolCategory;
 import com.rheinmetal.tianshu.api.tool.ToolContext;
 import com.rheinmetal.tianshu.api.tool.ToolError;
@@ -146,16 +142,7 @@ public final class BodyRouteTool implements TianshuTool<BodyRouteTool.Args, Json
         if (refusal.isPresent()) {
             return CompletableFuture.failedFuture(refusal.get());
         }
-        // The carrier's own port, reached the way every other body tool reaches its carrier: on the client this resolves
-        // to the remote provider instead of the local one, so the tool reads the same on both sides.
-        BodyRoutePort routes = EntityActors.actions(scope.actor().id())
-                .flatMap(EntityActions::motion)
-                .flatMap(EntityMotionPort::route)
-                .orElse(null);
-        if (routes == null) {
-            return CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                    "the carrier of " + scope.actor().id() + " offers no route port"));
-        }
+        BodyActions routes = EntityActors.actions(scope.actor());
         Action action;
         try {
             action = Action.valueOf(args.action().trim().toUpperCase(Locale.ROOT));
@@ -165,19 +152,18 @@ public final class BodyRouteTool implements TianshuTool<BodyRouteTool.Args, Json
         }
         RouteOptions options = routeOptions(args);
         return switch (action) {
-            case PLAN -> plan(scope, routes, args, body, options);
-            case CURRENT -> CompletableFuture.completedFuture(progressOf(routes, scope.actor(), body));
-            case FOLLOW -> follow(scope, routes, args, body, options);
+            case PLAN -> plan(routes, args, body, options);
+            case CURRENT -> CompletableFuture.completedFuture(progressOf(routes));
+            case FOLLOW -> follow(routes, args, body, options);
             case CANCEL -> {
-                routes.cancel(scope.actor());
                 JsonObject answer = new JsonObject();
-                answer.addProperty("cancelled", true);
+                answer.addProperty("cancelled", routes.cancelRoute());
                 yield CompletableFuture.completedFuture(answer);
             }
         };
     }
 
-    private CompletableFuture<JsonObject> plan(ActorScope scope, BodyRoutePort routes, Args args, EntityActor body,
+    private CompletableFuture<JsonObject> plan(BodyActions routes, Args args, EntityActor body,
                                                RouteOptions options) {
         if (args.x() == null || args.y() == null || args.z() == null) {
             return CompletableFuture.failedFuture(new ToolException(ToolError.INVALID_ARGS,
@@ -186,7 +172,7 @@ public final class BodyRouteTool implements TianshuTool<BodyRouteTool.Args, Json
         ActorPosition target = BodyTargets.position(
                 BodyTargets.dimension(args.dimension(), body.position().dimension()),
                 args.x(), args.y(), args.z());
-        return routes.plan(scope.actor(), target, options).thenApply(route -> {
+        return routes.plan(target, options).thenApply(route -> {
             JsonObject answer = new JsonObject();
             answer.addProperty("planned", true);
             answer.add("route", routeJson(route));
@@ -194,7 +180,7 @@ public final class BodyRouteTool implements TianshuTool<BodyRouteTool.Args, Json
         });
     }
 
-    private CompletableFuture<JsonObject> follow(ActorScope scope, BodyRoutePort routes, Args args, EntityActor body,
+    private CompletableFuture<JsonObject> follow(BodyActions routes, Args args, EntityActor body,
                                                  RouteOptions options) {
         BodyRoute route = args.nodes() == null || args.nodes().isEmpty()
                 ? null
@@ -207,12 +193,12 @@ public final class BodyRouteTool implements TianshuTool<BodyRouteTool.Args, Json
             ActorPosition target = BodyTargets.position(
                     BodyTargets.dimension(args.dimension(), body.position().dimension()),
                     args.x(), args.y(), args.z());
-            return routes.plan(scope.actor(), target, options)
-                    .thenCompose(planned -> routes.follow(scope.actor(), planned, options))
-                    .thenApply(ignored -> progressOf(routes, scope.actor(), body));
+            return routes.plan(target, options)
+                    .thenCompose(planned -> routes.follow(planned, options))
+                    .thenApply(ignored -> progressOf(routes));
         }
-        return routes.follow(scope.actor(), route, options)
-                .thenApply(ignored -> progressOf(routes, scope.actor(), body));
+        return routes.follow(route, options)
+                .thenApply(ignored -> progressOf(routes));
     }
 
     /** Reads the caller's own waypoints; a malformed one is refused rather than silently dropped. */
@@ -250,10 +236,9 @@ public final class BodyRouteTool implements TianshuTool<BodyRouteTool.Args, Json
         return new RouteOptions(args.jump() == null || args.jump(), tolerance);
     }
 
-    private static JsonObject progressOf(BodyRoutePort routes, com.rheinmetal.tianshu.api.entity.ActorRef actor,
-                                         EntityActor body) {
+    private static JsonObject progressOf(BodyActions routes) {
         JsonObject answer = new JsonObject();
-        var progress = routes.current(actor);
+        var progress = routes.routeProgress();
         if (progress.isEmpty()) {
             answer.addProperty("walking", false);
             answer.add("route", JsonNull.INSTANCE);

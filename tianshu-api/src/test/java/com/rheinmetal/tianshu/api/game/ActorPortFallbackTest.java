@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.api.game;
 
+import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
@@ -36,7 +37,7 @@ class ActorPortFallbackTest {
         port.interact(ActorRef.player("p", true), new BlockInteractRequest(0, 0, 0)).join();
         assertEquals("p", legacyPlayerId.get());
         assertRefusedAsUnavailable(
-                port.interact(ActorRef.body("b", true), new BlockInteractRequest(0, 0, 0)));
+                port.interact(ActorRef.body("b", ToolCaller.agent(true)), new BlockInteractRequest(0, 0, 0)));
     }
 
     @Test
@@ -55,7 +56,7 @@ class ActorPortFallbackTest {
                 new ContainerTransferRequest(0, 0, 0, 0, 0, 1, true)).join();
         assertEquals("p", legacyPlayerId.get());
         assertRefusedAsUnavailable(
-                port.transfer(ActorRef.body("b", true), new ContainerTransferRequest(0, 0, 0, 0, 0, 1, true)));
+                port.transfer(ActorRef.body("b", ToolCaller.agent(true)), new ContainerTransferRequest(0, 0, 0, 0, 0, 1, true)));
     }
 
     @Test
@@ -70,7 +71,7 @@ class ActorPortFallbackTest {
 
         port.craft(ActorRef.player("p", true), new CraftRequest("minecraft:stick")).join();
         assertEquals("p", legacyPlayerId.get());
-        assertRefusedAsUnavailable(port.craft(ActorRef.body("b", true), new CraftRequest("minecraft:stick")));
+        assertRefusedAsUnavailable(port.craft(ActorRef.body("b", ToolCaller.agent(true)), new CraftRequest("minecraft:stick")));
     }
 
     @Test
@@ -87,7 +88,7 @@ class ActorPortFallbackTest {
         port.operate(ActorRef.player("p", true), new MachineOpRequest(0, 0, 0, "insert_fuel", 0)).join();
         assertEquals("p", legacyPlayerId.get());
         assertRefusedAsUnavailable(
-                port.operate(ActorRef.body("b", true), new MachineOpRequest(0, 0, 0, "insert_fuel", 0)));
+                port.operate(ActorRef.body("b", ToolCaller.agent(true)), new MachineOpRequest(0, 0, 0, "insert_fuel", 0)));
     }
 
     private static void assertRefusedAsUnavailable(CompletableFuture<?> call) {

@@ -82,7 +82,7 @@ class CraftRecipeToolTest {
 
         JsonObject envelope = TianshuTools
                 .callJson(BodyCraftTool.ID, JsonParser.parseString("{\"recipeId\":\"minecraft:stick\"}"),
-                        ToolCaller.body("body-1", true), ToolSide.SERVER)
+                        ToolCaller.body("body-1", ToolCaller.agent(true)), ToolSide.SERVER)
                 .get(2, java.util.concurrent.TimeUnit.SECONDS);
         assertTrue(envelope.get("ok").getAsBoolean());
         assertEquals(ActorRef.Kind.BODY, seen.get().kind());
@@ -95,7 +95,7 @@ class CraftRecipeToolTest {
         TianshuTools.setEnabled(CraftRecipeTool.ID, true);
         TestBodies.register("float", EntityCapability.MOVE, EntityCapability.LOOK);
 
-        JsonObject refused = envelope("{\"recipeId\":\"minecraft:stick\"}", ToolCaller.body("float", true));
+        JsonObject refused = envelope("{\"recipeId\":\"minecraft:stick\"}", ToolCaller.body("float", ToolCaller.agent(true)));
         assertFalse(refused.get("ok").getAsBoolean());
         assertEquals("UNSUPPORTED_ACTOR", refused.get("code").getAsString());
     }

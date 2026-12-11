@@ -77,7 +77,7 @@ class ContainerTransferToolTest {
         TianshuTools.setEnabled(ContainerTransferTool.ID, true);
         TestBodies.register("float", EntityCapability.MOVE, EntityCapability.LOOK);
 
-        JsonObject refused = envelope(REQUEST, ToolCaller.body("float", true));
+        JsonObject refused = envelope(REQUEST, ToolCaller.body("float", ToolCaller.agent(true)));
         assertFalse(refused.get("ok").getAsBoolean());
         assertEquals("UNSUPPORTED_ACTOR", refused.get("code").getAsString());
     }

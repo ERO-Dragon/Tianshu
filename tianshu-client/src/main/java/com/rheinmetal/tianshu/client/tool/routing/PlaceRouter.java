@@ -2,12 +2,9 @@ package com.rheinmetal.tianshu.client.tool.routing;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
-import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
 import com.rheinmetal.tianshu.api.game.BlockPlaceResult;
-import com.rheinmetal.tianshu.api.tool.ToolError;
-import com.rheinmetal.tianshu.api.tool.ToolException;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -25,10 +22,6 @@ public final class PlaceRouter implements BlockPlacePort {
         if (actor.kind() == ActorRef.Kind.PLAYER) {
             return players.place(actor, request);
         }
-        return EntityActors.actions(actor.id())
-                .flatMap(EntityActions::placement)
-                .map(handler -> handler.place(actor, request))
-                .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                        "no placement handler for this body")));
+        return EntityActors.actions(actor).place(request);
     }
 }

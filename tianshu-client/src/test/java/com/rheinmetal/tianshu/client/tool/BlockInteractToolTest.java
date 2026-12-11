@@ -95,7 +95,7 @@ class BlockInteractToolTest {
 
         JsonObject allowed = TianshuTools
                 .callJson(BodyInteractTool.ID, JsonParser.parseString("{\"x\":1,\"y\":2,\"z\":3}"),
-                        ToolCaller.body("body-1", true), ToolSide.SERVER)
+                        ToolCaller.body("body-1", ToolCaller.agent(true)), ToolSide.SERVER)
                 .get(2, java.util.concurrent.TimeUnit.SECONDS);
         assertTrue(allowed.get("ok").getAsBoolean());
         assertEquals("body-1", seen.get().id());
@@ -108,7 +108,7 @@ class BlockInteractToolTest {
         TianshuTools.setEnabled(BlockInteractTool.ID, true);
         TestBodies.register("float", EntityCapability.MOVE, EntityCapability.LOOK);
 
-        JsonObject refused = envelope("{\"x\":1,\"y\":2,\"z\":3}", ToolCaller.body("float", true));
+        JsonObject refused = envelope("{\"x\":1,\"y\":2,\"z\":3}", ToolCaller.body("float", ToolCaller.agent(true)));
         assertFalse(refused.get("ok").getAsBoolean());
         assertEquals("UNSUPPORTED_ACTOR", refused.get("code").getAsString());
     }

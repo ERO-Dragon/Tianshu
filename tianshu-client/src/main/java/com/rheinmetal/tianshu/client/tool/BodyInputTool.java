@@ -1,21 +1,16 @@
 package com.rheinmetal.tianshu.client.tool;
 
 import com.google.gson.JsonObject;
-import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.BodyInput;
-import com.rheinmetal.tianshu.api.entity.EntityActor;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityCapability;
-import com.rheinmetal.tianshu.api.entity.EntityInputPort;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
 import com.rheinmetal.tianshu.api.tool.ToolCategory;
 import com.rheinmetal.tianshu.api.tool.ToolContext;
-import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.api.tool.ToolId;
 
 import java.lang.reflect.Type;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
@@ -85,22 +80,10 @@ public final class BodyInputTool implements TianshuTool<BodyInputTool.Args, Json
         if (refusal.isPresent()) {
             return CompletableFuture.failedFuture(refusal.get());
         }
-        EntityActor body = EntityActors.resolve(scope.actor().id()).orElse(null);
-        if (body == null) {
-            return CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                    "agent body " + scope.actor().id() + " is not present"));
-        }
-        // Same reach as every other body tool: the carrier's own port, which on the client is the remote provider.
-        EntityInputPort input = EntityActors.actions(scope.actor().id())
-                .flatMap(com.rheinmetal.tianshu.api.entity.EntityActions::input)
-                .orElse(null);
-        if (input == null) {
-            return CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                    "the carrier of " + scope.actor().id() + " offers no input port"));
-        }
+        var actions = EntityActors.actions(scope.actor());
         JsonObject answer = new JsonObject();
         if (args != null && Boolean.TRUE.equals(args.release())) {
-            input.release(scope.actor());
+            actions.releaseInput();
             answer.addProperty("held", false);
             answer.add("input", inputOf(BodyInput.NEUTRAL));
             return CompletableFuture.completedFuture(answer);
@@ -112,7 +95,7 @@ public final class BodyInputTool implements TianshuTool<BodyInputTool.Args, Json
                 args != null && Boolean.TRUE.equals(args.jump()),
                 args != null && Boolean.TRUE.equals(args.sneak()),
                 args != null && Boolean.TRUE.equals(args.sprint()));
-        input.drive(scope.actor(), held);
+        actions.drive(held);
         answer.addProperty("held", true);
         answer.addProperty("leaseSeconds", 2);
         answer.add("input", inputOf(held));

@@ -238,7 +238,7 @@ class BodyAccessTest {
     void aBodyNamingAnotherBodyIsRefusedInsteadOfIgnoringIt() {
         installGuardedBody();
 
-        ToolException refusal = ActorScope.body(ToolCaller.body("body-1", true), "body-2")
+        ToolException refusal = ActorScope.body(ToolCaller.body("body-1", ToolCaller.agent(true)), "body-2")
                 .refusal().orElseThrow();
 
         assertEquals(ToolError.INVALID_ARGS, refusal.code());

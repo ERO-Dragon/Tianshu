@@ -80,7 +80,7 @@ class BodyPlaceToolTest {
         enable();
         TestBodies.register("body-1", EntityCapability.PLACE);
 
-        JsonObject result = envelope(STONE, ToolCaller.body("body-1", true));
+        JsonObject result = envelope(STONE, ToolCaller.body("body-1", ToolCaller.agent(true)));
 
         assertTrue(result.get("ok").getAsBoolean());
         assertEquals(ActorRef.Kind.BODY, seen.get().kind());

@@ -1,7 +1,6 @@
 package com.rheinmetal.tianshu.client.tool;
 
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
-import com.rheinmetal.tianshu.client.tool.routing.MotionRouter;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
@@ -122,7 +121,6 @@ class BodySequenceToolTest {
                 return "body-1".equals(bodyId) ? Optional.of(handlers()) : Optional.empty();
             }
         });
-        TianshuRuntimePorts.register(EntityMotionPort.class, new MotionRouter());
         enable();
     }
 

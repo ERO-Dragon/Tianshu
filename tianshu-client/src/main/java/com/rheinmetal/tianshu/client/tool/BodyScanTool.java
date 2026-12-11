@@ -71,16 +71,16 @@ public final class BodyScanTool implements TianshuTool<BodyScanTool.Args, ScanRe
 
     @Override
     public CompletableFuture<ScanResult> invoke(ToolContext context, Args args) {
-        ToolCaller caller = context.caller();
-        ActorScope scope = ActorScope.body(caller, args == null ? null : args.body());
-        if (scope.refusal().isPresent()) {
-            return CompletableFuture.failedFuture(scope.refusal().get());
-        }
         String blocks = args == null || args.blocks() == null ? "" : args.blocks().trim();
         String entities = args == null || args.entities() == null ? "" : args.entities().trim();
         if (blocks.isEmpty() && entities.isEmpty()) {
             return CompletableFuture.failedFuture(new ToolException(ToolError.INVALID_ARGS,
                     "body.scan needs a block id or an entity type id"));
+        }
+        ToolCaller caller = context.caller();
+        ActorScope scope = ActorScope.body(caller, args == null ? null : args.body());
+        if (scope.refusal().isPresent()) {
+            return CompletableFuture.failedFuture(scope.refusal().get());
         }
         int radius = args.radius() > 0 ? args.radius() : DEFAULT_RADIUS;
         int limit = args.limit() > 0 ? args.limit() : DEFAULT_LIMIT;

@@ -59,34 +59,55 @@ class AgentBodiesTest {
     }
 
     @Test
-    void actionsComeFromTheProviderThatOwnsTheBody() {
-        EntityActions handlers = new EntityActions() {
-        };
-        EntityProvider provider = new EntityProvider() {
-            @Override
-            public Optional<EntityActor> resolve(String bodyId) {
-                return "body-1".equals(bodyId) ? Optional.of(body("body-1", Set.of())) : Optional.empty();
+    void directActionsRecheckTheControllerForEveryCall() {
+        var module = ToolCaller.mod("maid");
+        var self = ToolCaller.body("body-1", module);
+        var actions = EntityActors.actions(ActorRef.of(self));
+        var owner = new java.util.concurrent.atomic.AtomicReference<>("maid");
+        var seen = new java.util.ArrayList<String>();
+        EntityActors.register(new EntityProvider() {
+            public Optional<EntityActor> resolve(String id) {
+                return Optional.of(body(id, Set.of(EntityCapability.MOVE), owner.get()));
             }
 
-            @Override
-            public Optional<EntityActions> actions(String bodyId) {
-                return "body-1".equals(bodyId) ? Optional.of(handlers) : Optional.empty();
+            public Optional<EntityActions> actions(String id) {
+                return Optional.of(new EntityActions() {
+                    public Optional<EntityInputPort> input() {
+                        return Optional.of(new EntityInputPort() {
+                            public void drive(ActorRef actor, BodyInput keys) { seen.add(actor.id()); }
+                            public void release(ActorRef actor) { seen.add(actor.id()); }
+                            public Optional<BodyInput> current(ActorRef actor) { return Optional.empty(); }
+                        });
+                    }
+                });
             }
-        };
-        EntityActors.register(provider);
-
-        assertEquals(Optional.of(provider), EntityActors.owner("body-1"));
-        assertEquals(Optional.of(handlers), EntityActors.actions("body-1"));
-        assertTrue(EntityActors.actions("body-2").isEmpty());
+        });
+        actions.drive(BodyInput.NEUTRAL);
+        var wrongBody = EntityActors.actions(ActorRef.body("body-2", self));
+        assertEquals(BodyFailure.SELF_ONLY, assertThrows(BodyToolException.class, wrongBody::releaseInput).reason());
+        var proxy = module.actingFor(UUID.randomUUID().toString());
+        assertEquals(BodyFailure.PLAYER_DENIED, assertThrows(BodyToolException.class,
+                () -> EntityActors.actions(ActorRef.body("body-1", proxy)).heldInput()).reason());
+        owner.set("other");
+        assertEquals(BodyFailure.CONTROLLER_MISMATCH,
+                assertThrows(BodyToolException.class, actions::releaseInput).reason());
+        assertEquals(java.util.List.of("body-1"), seen);
     }
 
     @Test
-    void aProviderWithoutHandlersOffersNoActions() {
-        EntityActors.register(id -> "body-1".equals(id)
-                ? Optional.of(body("body-1", Set.of()))
-                : Optional.empty());
+    void synchronousProviderErrorsReachTheReturnedFuture() {
+        var failure = new IllegalStateException("provider unavailable");
+        EntityActors.register(id -> { throw failure; });
+        var result = EntityActors.actions(ActorRef.body("body-1", ToolCaller.mod("maid"))).status();
+        assertEquals(failure, assertThrows(java.util.concurrent.CompletionException.class, result::join).getCause());
+    }
 
-        assertTrue(EntityActors.actions("body-1").isEmpty());
+    @Test
+    void aProviderWithoutHandlersReportsUnavailable() {
+        EntityActors.register(id -> Optional.of(body(id, Set.of(), "maid")));
+        var actions = EntityActors.actions(ActorRef.body("body-1", ToolCaller.mod("maid")));
+        var error = assertThrows(java.util.concurrent.CompletionException.class, () -> actions.status().join());
+        assertEquals(ToolError.UNAVAILABLE, ((ToolException) error.getCause()).code());
     }
 
     @Test
@@ -118,7 +139,7 @@ class AgentBodiesTest {
                 ? Optional.of(body("body-1", Set.of(EntityCapability.MOVE, EntityCapability.MINE)))
                 : Optional.empty());
 
-        assertTrue(EntityActors.checkCapability(ActorRef.body("body-1", true), EntityCapability.MINE).isEmpty());
+        assertTrue(EntityActors.checkCapability(ActorRef.body("body-1", ToolCaller.agent(true)), EntityCapability.MINE).isEmpty());
     }
 
     @Test
@@ -127,7 +148,7 @@ class AgentBodiesTest {
                 ? Optional.of(body("float", Set.of(EntityCapability.MOVE, EntityCapability.LOOK)))
                 : Optional.empty());
 
-        ToolException refusal = EntityActors.checkCapability(ActorRef.body("float", true), EntityCapability.MINE)
+        ToolException refusal = EntityActors.checkCapability(ActorRef.body("float", ToolCaller.agent(true)), EntityCapability.MINE)
                 .orElseThrow();
 
         assertEquals(ToolError.UNSUPPORTED_ACTOR, refusal.code());
@@ -136,14 +157,23 @@ class AgentBodiesTest {
 
     @Test
     void aMissingBodyIsUnavailableRatherThanUnsupported() {
-        ToolException refusal = EntityActors.checkCapability(ActorRef.body("gone", true), EntityCapability.MOVE)
+        ToolException refusal = EntityActors.checkCapability(ActorRef.body("gone", ToolCaller.agent(true)), EntityCapability.MOVE)
                 .orElseThrow();
 
         assertEquals(ToolError.UNAVAILABLE, refusal.code());
     }
 
     private static EntityActor body(String id, Set<EntityCapability> capabilities) {
+        return body(id, capabilities, "");
+    }
+
+    private static EntityActor body(String id, Set<EntityCapability> capabilities, String owner) {
         return new EntityActor() {
+            @Override
+            public String ownerModule() {
+                return owner;
+            }
+
             @Override
             public String id() {
                 return id;

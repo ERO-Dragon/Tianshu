@@ -2,14 +2,11 @@ package com.rheinmetal.tianshu.client.tool.routing;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
-import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.EntityItemPort;
 import com.rheinmetal.tianshu.api.entity.DropResult;
 import com.rheinmetal.tianshu.api.entity.EquipRequest;
 import com.rheinmetal.tianshu.api.entity.EquipResult;
 import com.rheinmetal.tianshu.api.entity.PickupResult;
-import com.rheinmetal.tianshu.api.tool.ToolError;
-import com.rheinmetal.tianshu.api.tool.ToolException;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -32,37 +29,21 @@ public final class ItemRouter implements EntityItemPort {
         if (actor.kind() == ActorRef.Kind.PLAYER) {
             return players.pickup(actor, radius);
         }
-        return EntityActors.actions(actor.id())
-                .flatMap(EntityActions::items)
-                .map(handler -> handler.pickup(actor, radius))
-                .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                        "no item handler for this body")));
+        return EntityActors.actions(actor).pickup(radius);
     }
 
     @Override
     public CompletableFuture<DropResult> drop(ActorRef actor, int slot, int count) {
-        return EntityActors.actions(actor.id())
-                .flatMap(EntityActions::items)
-                .map(handler -> handler.drop(actor, slot, count))
-                .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                        "no item handler for this body")));
+        return EntityActors.actions(actor).drop(slot, count);
     }
 
     @Override
     public CompletableFuture<EquipResult> equip(ActorRef actor, EquipRequest request) {
-        return EntityActors.actions(actor.id())
-                .flatMap(EntityActions::items)
-                .map(handler -> handler.equip(actor, request))
-                .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                        "no item handler for this body")));
+        return EntityActors.actions(actor).equip(request);
     }
 
     @Override
     public CompletableFuture<DropResult> handTo(ActorRef actor, int slot, int count, String target) {
-        return EntityActors.actions(actor.id())
-                .flatMap(EntityActions::items)
-                .map(handler -> handler.handTo(actor, slot, count, target))
-                .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                        "no item handler for this body")));
+        return EntityActors.actions(actor).handTo(slot, count, target);
     }
 }

@@ -12,12 +12,9 @@
 
 | id | 问题 |
 |---|---|
-| `ENTITY-API-AUTH-1` | 授权现状：工具入口 `ActorScope` 查归属与能力，公开 `EntityActions`/动作端口收的 `ActorRef` 谁都能构造，直接 API 调用没有任何检查。**模型已定，不再加层**：真正算权限的只有**归属**一条（与车万女仆的 `ownerUUID == 调用玩家` 同构）；“能力位”是载体事实（回答“不支持”，不是拦人）；“档位”是服务器策略（只决定瞬移/飞行这类动作强度）。因此待做的只有一件事：把归属检查放进 API 入口共用的那一层，生存档与作弊档共用同一判断，不新造第二套概念 |
+| `LAB-OPTIONAL-START-1` | Adapter 只带 Lab 调试时已经复现验收台启动失败。缺少织言仍会调用 `WeavingAcceptanceCases.bind(null)`，触发类链接错误；回响有相同调用模式。应按已装模组绑定与解绑可选探针，并用仅装 Lab 的客户端复验。 |
 | `SIDE-CUSTOM-REG-1` | 舟楫本体保持可选连接；纯客户端模块可进无舟楫服务器；双端模块缺一侧须拒绝连接。三家加载器的表达方式已核实：NeoForge 用“payload 注册不加 `.optional()`”（Lab 已是），Forge 用 `displayTest=MATCH_VERSION`，**Fabric 没有声明机制，只能自己握手 + kick**。Fabric 之前失败的原因是检查时机——Fabric 自己在配置阶段 `canSend` 不可靠（fabric-api PR #3244 留着这条 TODO），要改成“服务端发 presence → 客户端回执 → 服务端在 `CONFIGURE` 用它确认过没回执就断开；客户端配置结束没收到 presence 就自断”。待做：Fabric 握手实现 + 两加载器的四种单侧组合验收 |
-| `ROUTE-PERF-2` | 已闭环到“有数字、有上限、有回归”。规划绝不加载区块（所有读方块先查 `isLoaded`）；`BodyPathfinder.lastPlan()` 记录每次规划的访问节点数、耗时与节点数；gametest `aLongRouteIsBoundedWork` 用一面墙逼路线绕过 37 格，断言访问 < 6,000 与耗时 < 200 ms（36/36 通过）。多 Human 并发的 tick 峰值未单独测，但单次规划已被用例钉住 |
 
 ## 2. 待验（已处理，缺环境）
 
-| id | 已处理 | 缺什么 |
-|---|---|---|
-| `OWN-1` | 客户端驱动与释放均核对模组与申请人 UUID，换模组的拒绝已实机复核（`body.controller.mismatch`，坐标不变） | 增强后的 `=persist` → 保存退出 → `=persist-check` 待实机复跑，核对带申请人 UUID 的身体重开后 `bodyId`、归属模组、申请人都不变，且归属模组可驱动、其它模组被拒 |
+暂无。

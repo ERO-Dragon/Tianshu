@@ -28,13 +28,27 @@ public final class EntityActors {
     }
 
     public static Optional<EntityActor> resolve(String bodyId) {
-        if (bodyId == null || bodyId.isBlank()) {
-            return Optional.empty();
+        return lookup(bodyId).map(Entry::body);
+    }
+
+    record Entry(EntityProvider provider, EntityActor body) {
+        EntityActions handlers() {
+            return provider.actions(body.id()).orElseThrow(() ->
+                    new ToolException(ToolError.UNAVAILABLE, "this body has no action handlers"));
         }
-        for (EntityProvider provider : PROVIDERS) {
-            Optional<EntityActor> found = provider.resolve(bodyId);
-            if (found.isPresent()) {
-                return found;
+
+        void require(EntityCapability capability) {
+            capabilityRefusal(body, capability).ifPresent(error -> { throw error; });
+        }
+    }
+
+    private static Optional<Entry> lookup(String bodyId) {
+        if (bodyId != null && !bodyId.isBlank()) {
+            for (EntityProvider provider : PROVIDERS) {
+                var body = provider.resolve(bodyId);
+                if (body.isPresent()) {
+                    return Optional.of(new Entry(provider, body.get()));
+                }
             }
         }
         return Optional.empty();
@@ -49,50 +63,44 @@ public final class EntityActors {
         return List.copyOf(bodies);
     }
 
-    /** The provider that owns {@code bodyId}, if any; ownership decides which handler set acts for it. */
-    public static Optional<EntityProvider> owner(String bodyId) {
-        if (bodyId == null || bodyId.isBlank()) {
-            return Optional.empty();
-        }
-        for (EntityProvider provider : PROVIDERS) {
-            if (provider.resolve(bodyId).isPresent()) {
-                return Optional.of(provider);
-            }
-        }
-        return Optional.empty();
+    /** Every operation resolves the current provider and verifies the caller against the bound target. */
+    public static BodyActions actions(ActorRef actor) {
+        return new BodyActions(actor);
     }
 
-    /** The handlers of the provider that owns {@code bodyId}; empty when nobody owns it or it offers none. */
-    public static Optional<EntityActions> actions(String bodyId) {
-        return owner(bodyId).flatMap(provider -> provider.actions(bodyId));
+    static Entry authorized(ActorRef actor) {
+        var entry = lookup(actor.id()).orElseThrow(() -> new ToolException(ToolError.UNAVAILABLE,
+                "agent body " + actor.id() + " is not present"));
+        refusal(actor.caller(), entry).ifPresent(error -> { throw error; });
+        return entry;
     }
 
-    /**
-     * Empty when {@code caller} may command {@code bodyId}; a refusal otherwise.
-     *
-     * Module ownership and player access are distinct. Player permissions cannot authorize a module caller.
-     */
     public static Optional<ToolException> checkAccess(ToolCaller caller, String bodyId) {
         if (caller == null || bodyId == null || bodyId.isBlank()) {
             return Optional.of(BodyFailure.CONTROLLER_REQUIRED.exception());
         }
-        if (caller.kind() == ToolCaller.Kind.AGENT || caller.kind() == ToolCaller.Kind.MOD) {
-            EntityActor body = resolve(bodyId).orElse(null);
-            if (body == null) {
-                return Optional.of(BodyFailure.CONTROLLER_MISMATCH.exception());
-            }
-            try {
-                return BodyController.forRequest(caller.id(), caller)
-                        .refusal(body.ownerModule(), body.ownerPlayer());
-            } catch (BodyToolException invalidCaller) {
-                return Optional.of(invalidCaller);
-            }
+        var entry = lookup(bodyId);
+        if (entry.isEmpty()) {
+            return Optional.of(new ToolException(ToolError.UNAVAILABLE, "agent body " + bodyId + " is not present"));
         }
-        if (caller.kind() == ToolCaller.Kind.BODY) {
-            return bodyId.equals(caller.id()) ? Optional.empty()
-                    : Optional.of(BodyFailure.SELF_ONLY.exception());
+        return refusal(caller, entry.get());
+    }
+
+    private static Optional<ToolException> refusal(ToolCaller caller, Entry entry) {
+        EntityActor body = entry.body();
+        if (caller.kind() == ToolCaller.Kind.PLAYER) {
+            return entry.provider().checkAccess(caller, body.id());
         }
-        return owner(bodyId).flatMap(provider -> provider.checkAccess(caller, bodyId));
+        if (caller.kind() == ToolCaller.Kind.BODY && !body.id().equals(caller.id())) {
+            return Optional.of(BodyFailure.SELF_ONLY.exception());
+        }
+        try {
+            BodyController controller = caller.kind() == ToolCaller.Kind.BODY ? caller.controller()
+                    : BodyController.forRequest(caller.id(), caller);
+            return controller.refusal(body.ownerModule(), body.ownerPlayer());
+        } catch (BodyToolException invalidCaller) {
+            return Optional.of(invalidCaller);
+        }
     }
 
     /**
@@ -113,9 +121,13 @@ public final class EntityActors {
             return Optional.of(new ToolException(ToolError.UNAVAILABLE,
                     "agent body " + actor.id() + " is not present"));
         }
+        return capabilityRefusal(body, capability);
+    }
+
+    private static Optional<ToolException> capabilityRefusal(EntityActor body, EntityCapability capability) {
         if (!body.capabilities().contains(capability)) {
             return Optional.of(new ToolException(ToolError.UNSUPPORTED_ACTOR,
-                    "agent body " + actor.id() + " cannot " + capability.name().toLowerCase(Locale.ROOT)));
+                    "agent body " + body.id() + " cannot " + capability.name().toLowerCase(Locale.ROOT)));
         }
         if (!ServerBodyAutonomyCeiling.current().permits(body.requiredAutonomy(capability))) {
             return Optional.of(BodyFailure.AUTONOMY_DENIED.exception());

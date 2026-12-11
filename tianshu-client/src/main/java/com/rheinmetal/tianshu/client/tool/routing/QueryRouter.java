@@ -2,13 +2,10 @@ package com.rheinmetal.tianshu.client.tool.routing;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
-import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.EntityQueryPort;
 import com.rheinmetal.tianshu.api.entity.ScanRequest;
 import com.rheinmetal.tianshu.api.entity.ScanResult;
 import com.rheinmetal.tianshu.api.game.InventorySnapshot;
-import com.rheinmetal.tianshu.api.tool.ToolError;
-import com.rheinmetal.tianshu.api.tool.ToolException;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -26,11 +23,7 @@ public final class QueryRouter implements EntityQueryPort {
         if (actor.kind() == ActorRef.Kind.PLAYER) {
             return players.scan(actor, request);
         }
-        return EntityActors.actions(actor.id())
-                .flatMap(EntityActions::query)
-                .map(handler -> handler.scan(actor, request))
-                .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                        "no query handler for this body")));
+        return EntityActors.actions(actor).scan(request);
     }
 
     @Override
@@ -38,10 +31,6 @@ public final class QueryRouter implements EntityQueryPort {
         if (actor.kind() == ActorRef.Kind.PLAYER) {
             return players.inventory(actor);
         }
-        return EntityActors.actions(actor.id())
-                .flatMap(EntityActions::query)
-                .map(handler -> handler.inventory(actor))
-                .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                        "no query handler for this body")));
+        return EntityActors.actions(actor).inventory();
     }
 }

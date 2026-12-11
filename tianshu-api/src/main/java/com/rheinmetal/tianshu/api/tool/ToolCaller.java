@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.api.tool;
 
+import com.rheinmetal.tianshu.api.entity.BodyController;
 import java.util.Objects;
 
 /**
@@ -19,7 +20,8 @@ import java.util.Objects;
  * {@link ServerAutonomyCeiling}, {@link ToolPermission} and each tool's own switch; a caller can only narrow what it
  * is offered, never widen what the server allows.</p>
  */
-public record ToolCaller(Kind kind, String id, boolean operator, ToolAutonomy autonomy, String actingFor) {
+public record ToolCaller(Kind kind, String id, boolean operator, ToolAutonomy autonomy, String actingFor,
+                         BodyController controller) {
 
     public enum Kind {
         /** An AI module driving a conversation. */
@@ -35,7 +37,14 @@ public record ToolCaller(Kind kind, String id, boolean operator, ToolAutonomy au
     /** What a caller gets when it does not state a tier: the middle, survival-safe one. */
     public static final ToolAutonomy DEFAULT_AUTONOMY = ToolAutonomy.CONSERVATIVE;
 
+    public ToolCaller(Kind kind, String id, boolean operator, ToolAutonomy autonomy, String actingFor) {
+        this(kind, id, operator, autonomy, actingFor, null);
+    }
+
     public ToolCaller {
+        if ((kind == Kind.BODY) != (controller != null)) {
+            throw new IllegalArgumentException("a body caller requires its requesting controller");
+        }
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(id, "id");
         if (kind == Kind.AGENT || kind == Kind.MOD) {
@@ -53,11 +62,11 @@ public record ToolCaller(Kind kind, String id, boolean operator, ToolAutonomy au
     }
 
     /** Stable request ownership across permission or autonomy changes. */
-    public record Identity(Kind kind, String id, String actingFor) {
+    public record Identity(Kind kind, String id, String actingFor, BodyController controller) {
     }
 
     public Identity identity() {
-        return new Identity(kind, id, actingFor);
+        return new Identity(kind, id, actingFor, controller);
     }
 
     /** Whether this call is being made on a player's behalf rather than by the player itself. */
@@ -107,12 +116,12 @@ public record ToolCaller(Kind kind, String id, boolean operator, ToolAutonomy au
         return new ToolCaller(Kind.PLAYER, playerId, operator, DEFAULT_AUTONOMY, null);
     }
 
-    public static ToolCaller body(String bodyId, boolean operator) {
-        return new ToolCaller(Kind.BODY, bodyId, operator, DEFAULT_AUTONOMY, null);
-    }
-
-    /** A body acting for a module that decides how far it may go. */
-    public static ToolCaller body(String bodyId, boolean operator, ToolAutonomy autonomy) {
-        return new ToolCaller(Kind.BODY, bodyId, operator, autonomy, null);
+    /** Runs as this body under its driving module's request identity. */
+    public static ToolCaller body(String bodyId, ToolCaller module) {
+        if (module.kind() != Kind.AGENT && module.kind() != Kind.MOD) {
+            throw new IllegalArgumentException("a body must act for a module");
+        }
+        return new ToolCaller(Kind.BODY, bodyId, module.operator(), module.autonomy(), null,
+                BodyController.forRequest(module.id(), module));
     }
 }

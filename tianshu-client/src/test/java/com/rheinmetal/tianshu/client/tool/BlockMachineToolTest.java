@@ -75,7 +75,7 @@ class BlockMachineToolTest {
         TianshuTools.setEnabled(BlockMachineTool.ID, true);
         TestBodies.register("float", EntityCapability.MOVE, EntityCapability.LOOK);
 
-        JsonObject refused = envelope(FUEL, ToolCaller.body("float", true));
+        JsonObject refused = envelope(FUEL, ToolCaller.body("float", ToolCaller.agent(true)));
         assertEquals("UNSUPPORTED_ACTOR", refused.get("code").getAsString());
     }
 

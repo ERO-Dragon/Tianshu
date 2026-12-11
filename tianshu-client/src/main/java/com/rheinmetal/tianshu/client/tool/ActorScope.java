@@ -43,7 +43,7 @@ final class ActorScope {
             if (bodyId != null && !bodyId.isBlank() && !bodyId.trim().equals(caller.id())) {
                 return new ActorScope(null, BodyFailure.WRONG_TARGET.exception());
             }
-            return new ActorScope(ActorRef.of(caller), null);
+            bodyId = caller.id();
         }
         if (bodyId != null && !bodyId.isBlank()) {
             String trimmed = bodyId.trim();
@@ -51,7 +51,7 @@ final class ActorScope {
             if (denied.isPresent()) {
                 return new ActorScope(null, denied.get());
             }
-            return new ActorScope(ActorRef.body(trimmed, caller.operator()), null);
+            return new ActorScope(ActorRef.body(trimmed, caller), null);
         }
         if (module) {
             return new ActorScope(null, BodyFailure.BODY_REQUIRED.exception());

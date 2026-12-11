@@ -3,17 +3,13 @@ package com.rheinmetal.tianshu.client.tool;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.BodyToolException;
-import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
-import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.BlockFace;
 import com.rheinmetal.tianshu.api.entity.BlockTarget;
-import com.rheinmetal.tianshu.api.entity.EntityCapability;
 import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.entity.EquipRequest;
 import com.rheinmetal.tianshu.api.entity.ItemUseTarget;
@@ -36,7 +32,6 @@ import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -243,9 +238,7 @@ public final class BodySequenceTool implements TianshuTool<BodySequenceTool.Args
         SequenceStep step = steps.get(index);
         CompletableFuture<StepOutcome> execution;
         try {
-            execution = capabilityRefusal(actor, step)
-                    .map(CompletableFuture::<StepOutcome>failedFuture)
-                    .orElseGet(() -> dispatch(actor, step));
+            execution = dispatch(actor, step);
         } catch (RuntimeException failure) {
             execution = CompletableFuture.failedFuture(failure);
         }
@@ -270,109 +263,47 @@ public final class BodySequenceTool implements TianshuTool<BodySequenceTool.Args
         return new SequenceResult(List.copyOf(reports), index, detail);
     }
 
-    private static Optional<ToolException> capabilityRefusal(ActorRef actor, SequenceStep step) {
-        Optional<ToolException> refusal = EntityActors.checkCapability(actor, capability(step));
-        if (refusal.isPresent()) {
-            return refusal;
-        }
-        if (step instanceof SequenceStep.ItemUse) {
-            return EntityActors.checkCapability(actor, EntityCapability.INVENTORY);
-        }
-        return Optional.empty();
-    }
-
-    private static EntityCapability capability(SequenceStep step) {
-        if (step instanceof SequenceStep.Move) {
-            return EntityCapability.MOVE;
-        }
-        if (step instanceof SequenceStep.Look) {
-            return EntityCapability.LOOK;
-        }
-        if (step instanceof SequenceStep.Mine) {
-            return EntityCapability.MINE;
-        }
-        if (step instanceof SequenceStep.Place) {
-            return EntityCapability.PLACE;
-        }
-        if (step instanceof SequenceStep.Interact) {
-            return EntityCapability.USE;
-        }
-        if (step instanceof SequenceStep.ItemUse) {
-            return EntityCapability.USE;
-        }
-        if (step instanceof SequenceStep.Pickup) {
-            return EntityCapability.INVENTORY;
-        }
-        return EntityCapability.INVENTORY;
-    }
-
     private CompletableFuture<StepOutcome> dispatch(ActorRef actor, SequenceStep step) {
+        var actions = EntityActors.actions(actor);
         if (step instanceof SequenceStep.Move move) {
-            return TianshuRuntimePorts.find(EntityMotionPort.class)
-                    .map(handler -> handler.move(actor, move.target(), new MoveOptions(move.mode(), MoveOptions.DEFAULT.arriveRadius()))
-                            .thenApply(result -> outcome(result.outcome(), result.detail())))
-                    .orElseGet(() -> missing("motion"));
+            return actions.move(move.target(), new MoveOptions(move.mode(), MoveOptions.DEFAULT.arriveRadius()))
+                    .thenApply(result -> outcome(result.outcome(), result.detail()));
         }
-        Optional<EntityActions> actions = EntityActors.actions(actor.id());
-        if (actions.isEmpty()) {
-            return CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                    "this body has no action handlers"));
-        }
-        EntityActions handlers = actions.get();
         if (step instanceof SequenceStep.Look look) {
-            return handlers.motion()
-                    .map(handler -> handler.look(actor, look.target())
-                            .thenApply(result -> outcome(result.outcome(), result.detail())))
-                    .orElseGet(() -> missing("motion"));
+            return actions.look(look.target())
+                    .thenApply(result -> outcome(result.outcome(), result.detail()));
         }
         if (step instanceof SequenceStep.Mine mine) {
-            return handlers.action()
-                    .map(handler -> handler.mine(actor, mine.target())
-                            .thenApply(result -> outcome(result.outcome(), result.detail())))
-                    .orElseGet(() -> missing("action"));
+            return actions.mine(mine.target())
+                    .thenApply(result -> outcome(result.outcome(), result.detail()));
         }
         if (step instanceof SequenceStep.Place place) {
-            return handlers.placement()
-                    .map(handler -> handler.place(actor, new BlockPlaceRequest(place.target().x(),
-                                    place.target().y(), place.target().z(), place.itemId(), place.face()))
-                            .thenApply(result -> new StepOutcome(result.placed(), result.message())))
-                    .orElseGet(() -> missing("placement"));
+            return actions.place(new BlockPlaceRequest(place.target().x(),
+                    place.target().y(), place.target().z(), place.itemId(), place.face()))
+                    .thenApply(result -> new StepOutcome(result.placed(), result.message()));
         }
         if (step instanceof SequenceStep.Interact interact) {
-            return handlers.interaction()
-                    .map(handler -> handler.interact(actor, new BlockInteractRequest(interact.target().x(),
-                                    interact.target().y(), interact.target().z()))
-                            .thenApply(result -> new StepOutcome(result.interacted(), result.message())))
-                    .orElseGet(() -> missing("interaction"));
+            return actions.interact(new BlockInteractRequest(interact.target().x(),
+                    interact.target().y(), interact.target().z()))
+                    .thenApply(result -> new StepOutcome(result.interacted(), result.message()));
         }
         if (step instanceof SequenceStep.ItemUse use) {
-            return handlers.itemUse()
-                    .map(handler -> handler.use(actor, use.target(), use.holdTicks())
-                            .thenApply(result -> outcome(result.outcome(), result.detail())))
-                    .orElseGet(() -> missing("item use"));
+            return actions.use(use.target(), use.holdTicks())
+                    .thenApply(result -> outcome(result.outcome(), result.detail()));
         }
         if (step instanceof SequenceStep.Pickup pickup) {
-            return handlers.items()
-                    .map(handler -> handler.pickup(actor, pickup.radius())
-                            .thenApply(result -> new StepOutcome(true,
-                                    "picked up " + result.items().size() + " stacks")))
-                    .orElseGet(() -> missing("item"));
+            return actions.pickup(pickup.radius())
+                    .thenApply(result -> new StepOutcome(true,
+                            "picked up " + result.items().size() + " stacks"));
         }
         SequenceStep.Equip equip = (SequenceStep.Equip) step;
-        return handlers.items()
-                .map(handler -> handler.equip(actor, equip.request())
-                        .thenApply(result -> new StepOutcome(true,
-                                "equipped " + result.itemId() + " on " + result.target())))
-                .orElseGet(() -> missing("item"));
+        return actions.equip(equip.request())
+                .thenApply(result -> new StepOutcome(true,
+                        "equipped " + result.itemId() + " on " + result.target()));
     }
 
     private static StepOutcome outcome(ActionOutcome outcome, String detail) {
         return new StepOutcome(outcome == ActionOutcome.DONE, detail);
-    }
-
-    private static CompletableFuture<StepOutcome> missing(String handler) {
-        return CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                "this body has no " + handler + " handler"));
     }
 
     private record StepOutcome(boolean ok, String detail) {
