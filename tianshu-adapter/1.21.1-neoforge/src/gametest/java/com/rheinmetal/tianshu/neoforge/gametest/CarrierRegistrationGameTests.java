@@ -357,6 +357,63 @@ public final class CarrierRegistrationGameTests {
                 .thenSucceed();
     }
     @GameTest(template = "plaza", timeoutTicks = 400)
+    public void aBodyAgainstAWallReportsItselfBlocked(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var statuses = com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts
+                .find(com.rheinmetal.tianshu.api.game.ActorStatusPort.class).orElseThrow();
+        for (int x = 0; x <= 8; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
+        for (int x = 0; x <= 8; x++) {
+            for (int y = 5; y <= 6; y++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, 2)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        var forward = new com.rheinmetal.tianshu.api.entity.BodyInput(1.0F, 0.0F, 0.0F, false, false, false);
+        bodies.driveInput(body.id(), forward);
+        helper.startSequence()
+                .thenIdle(30)
+                .thenExecute(() -> {
+                    bodies.driveInput(body.id(), forward);
+                    var status = statuses.status(
+                            com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false)).join();
+                    if (!status.read()) {
+                        throw new AssertionError("the body could not be read: " + status.message());
+                    }
+                    if (!status.motion().blocked()) {
+                        throw new AssertionError("a body pressed against a wall does not report itself blocked: "
+                                + status.motion());
+                    }
+                    if (!status.motion().onGround()) {
+                        throw new AssertionError("a body standing on stone does not report standing: " + status.motion());
+                    }
+                })
+                // Walking away from the wall is not blocked: the reading has to tell the two apart, not be always on.
+                .thenExecute(() -> bodies.driveInput(body.id(), new com.rheinmetal.tianshu.api.entity.BodyInput(
+                        -1.0F, 0.0F, 0.0F, false, false, false)))
+                .thenIdle(12)
+                .thenExecute(() -> {
+                    var status = statuses.status(
+                            com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false)).join();
+                    var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    if (entity.horizontalCollision) {
+                        throw new AssertionError("the test body is still against the wall; the open-walk check is void");
+                    }
+                    if (status.motion().blocked()) {
+                        throw new AssertionError("a body walking in the open reports itself blocked: " + status.motion());
+                    }
+                })
+                .thenSucceed();
+    }
+    @GameTest(template = "plaza", timeoutTicks = 400)
     public void heldInputMovesAndLiftsTheBody(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
