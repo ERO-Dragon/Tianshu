@@ -26,7 +26,7 @@ The pre-winner, owner and lease ring are drawn on the Presence HUD, so the hando
 
 | Model | Languages | Size | Notes |
 |---|---|---|---|
-| **SenseVoice ZH/EN/JA/KO/YUE Int8** | Chinese, English, Japanese, Korean, Cantonese | 226 MB | Default recommendation; offline full-utterance, best for push-to-talk |
+| **SenseVoice ZH/EN/JA/KO/YUE Int8** | Chinese, English, Japanese, Korean, Cantonese | 226 MB | Recommended entry; offline full-utterance, best for push-to-talk |
 | **Zipformer Multilingual Int8** | Arabic, English, Indonesian, Japanese, Russian, Thai, Vietnamese, Chinese | 324 MB | The only streaming model in the catalogue, built for continuous input |
 | **Whisper Turbo Multilingual** | Chinese, English, Japanese, Korean, French, German, Russian, Spanish | 1.25 GB | Widest language coverage; highest size and CPU demand |
 

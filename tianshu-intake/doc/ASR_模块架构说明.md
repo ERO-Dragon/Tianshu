@@ -213,14 +213,14 @@ ASR 运行时只把普通 `RuntimeException` 和 native `LinkageError` 当作可
 
 | 条目 | 架构 / 模式 | 语言 | 质量 / 性能 | 定位 |
 | --- | --- | --- | --- | --- |
-| `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09` | SenseVoice / 离线 | zh、en、ja、ko、yue | 9 / 8 | 默认模型，带 ITN，适合 PTT 整句识别 |
+| `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09` | SenseVoice / 离线 | zh、en、ja、ko、yue | 9 / 8 | 推荐条目，带 ITN，适合 PTT 整句识别 |
 | `sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10` | Transducer / 流式 | ar、en、id、ja、ru、th、vi、zh | 8 / 7 | 唯一的流式条目，服务封存的连续输入扩展位 |
 | `sherpa-onnx-whisper-turbo` | Whisper / 离线 | zh、en、ja、ko、fr、de、ru、es | 9 / 5 | 法语/德语/俄语/西班牙语等目录内唯一覆盖 |
 
 维护规则：
 
 - 新条目必须补上它独占的语言族或模式；同语言族、同模式、质量与性能都不占优的条目不再加入目录（此前俄语 6 个、语义重复的 whisper 与 sensevoice 条目就是这一类）。
-- 目录顺序有意义：`IntakeConfig.defaultModelName()` 在玩家从未选过模型时先找已下载模型，再取「当前界面语言对应的第一个目录项」。第一条是 SenseVoice，所以中文与英文客户端默认落到它；PTT 只做整句识别，默认项必须是离线模型。
+- 目录顺序仍然有意义，但它只决定「同语言里先推荐哪一条」：`IntakeConfig.defaultModelName()` 只在磁盘上已经有模型时才给出默认值——先看当前界面语言对应的已下载条目，再退到任意已下载条目；一个都没下载时返回空，设置页显示「未选择」，引擎如实报「未配置」，不再拿目录里没下载的条目冒充当前模型。PTT 只做整句识别，推荐项必须是离线模型。
 - 卡片上的「流式」「Int8 量化」标签由目录字段推导（`isStreaming`、displayName/文件名里的 int8），目录不再声明 tags。
 - `fileRoles` 决定下载哪些文件；`downloadUrl` 为空时按 Hugging Face 仓库逐文件下载。
 
@@ -329,9 +329,9 @@ ASR 模块现在已经从“旧控制流残留 + 散乱耦合”进入到“宿�
 
 ## 10. 配置边界
 
-ASR common 只依赖只读 `AsrConfiguration`，读取启用状态、麦克风、音频预处理开关、模型标识和 ASR 模块根。PTT 是固定输入方式，不通过配置保存触发模式。功能设置由模块自己的 `ModuleConfigStore` 提供，落在 `config/Tianshu/module/module.asr.properties`；模型目录与 IR 索引缓存位于同级的 `config/Tianshu/module/asr/`（`model/`、`index/`）。ASR 不读写宿主 TOML，也不保存 GUI 状态。模型标识解析和模型文件检查留在 ASR/model 域，其他模块不能通过 ASR 配置端口读取或修改设置。
+ASR common 只依赖只读 `AsrConfiguration`，读取启用状态、麦克风、音频预处理开关、模型标识和 ASR 模块根。PTT 是固定输入方式，不通过配置保存触发模式。功能设置由模块自己的 `ModuleConfigStore` 提供，落在 `config/Tianshu/module/module.asr.properties`；模型目录与 IR 索引缓存位于同级的 `config/Tianshu/module/intake/`（`model/`、`index/`）。这个目录以前叫 `asr/`，首次以新名字启动时会把旧目录整体移到 `intake/`，移不动就继续用旧目录并在日志里说明，不会让已下载的模型凭空消失。ASR 不读写宿主 TOML，也不保存 GUI 状态。模型标识解析和模型文件检查留在 ASR/model 域，其他模块不能通过 ASR 配置端口读取或修改设置。
 
-启用 ASR 时，设置页必须同时存在有效且已完整下载的模型；未选择模型或模型未安装时保存失败并提示先下载、选择模型。禁用 ASR 时可以保留空模型选择。
+启用 ASR 时，设置页允许暂不选模型：新客户端在下载任何模型之前就是这个状态，模块保持空闲、引擎按「未配置」上报，其余设置照常保存；一旦选了模型，该模型必须存在于目录且已完整下载，否则保存失败并提示原因。禁用 ASR 时同样可以保留空模型选择。
 
 ## 11. 游戏内调试出口
 

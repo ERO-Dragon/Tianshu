@@ -62,7 +62,8 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
                         java.util.List.of("objectMatches"),
                         java.util.List.of("moduleMatches"))));
         Path moduleDirectory = ports.configStores().moduleDirectory();
-        IntakeConfig config = config(ports);
+        Path dataDirectory = IntakeDataDirectory.resolve(moduleDirectory, context.env().logs());
+        IntakeConfig config = config(ports, dataDirectory);
 
         String selectedMic = config.getSelectedMicName();
         if (selectedMic != null && !selectedMic.isBlank() && ports.audioDevices() != null) {
@@ -77,7 +78,7 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
                 context.voiceInputGate(),
                 context.interruptionSignal(),
                 ports.modelLoadQueue(),
-                new ClientIrNamedObjectEnhancer(index(ports, moduleDirectory, context.env().logs()))));
+                new ClientIrNamedObjectEnhancer(index(ports, dataDirectory, context.env().logs()))));
     }
 
     @Override
@@ -86,7 +87,8 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
             return;
         }
         ClientPorts ports = context.clientPorts();
-        IntakeConfig config = config(ports);
+        IntakeConfig config = config(ports,
+                IntakeDataDirectory.resolve(ports.configStores().moduleDirectory(), context.env().logs()));
         registrar.addSettings(new IntakeSettingsRegistrySource(
                 context.services(),
                 config,
@@ -106,14 +108,14 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
      * everything: a diagnostics view can ask it to reload, and an absent intake jar simply leaves the port
      * unregistered.</p>
      */
-    private static ClientNamedObjectIndexManager index(ClientPorts ports, Path moduleDirectory, LogSink logs) {
+    private static ClientNamedObjectIndexManager index(ClientPorts ports, Path dataDirectory, LogSink logs) {
         synchronized (IntakeModuleProvider.class) {
             return TianshuRuntimePorts.find(ClientNamedObjectIndexManager.class).orElseGet(() -> {
                 NamedObjectDictionary dictionary = TianshuRuntimePorts.find(NamedObjectDictionary.class)
                         .orElse(null);
                 ClientNamedObjectIndexManager created = new ClientNamedObjectIndexManager(
                         dictionary,
-                        moduleDirectory.resolve("asr").resolve("index"),
+                        dataDirectory.resolve("index"),
                         ports.texts()::currentLanguage,
                         logs);
                 created.initializeAsync(INDEX_REASON);
@@ -124,10 +126,10 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
         }
     }
 
-    private static IntakeConfig config(ClientPorts ports) {
+    private static IntakeConfig config(ClientPorts ports, Path dataDirectory) {
         return new IntakeConfig(
                 ports.configStores().forModule(AsrProtocolAdapter.MODULE_ID),
-                ports.configStores().moduleDirectory(),
+                dataDirectory,
                 ports.texts()::currentLanguage);
     }
 }

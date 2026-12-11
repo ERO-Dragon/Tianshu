@@ -9,8 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AsrModelSelectionValidationTest {
     @Test
-    void enabledAsrRequiresASelectedModel() {
-        assertFalse(IntakeSettingsRegistrySource.validateModelSelection(true, "", null, false).success());
+    void enabledAsrMayStayUnselectedUntilAModelIsDownloaded() {
+        assertTrue(IntakeSettingsRegistrySource.validateModelSelection(true, "", null, false).success());
     }
 
     @Test

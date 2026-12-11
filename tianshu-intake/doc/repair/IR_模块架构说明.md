@@ -106,7 +106,7 @@ IR 不再包含独立 routing policy，也不包含 IA request mapper。发布�
 客户端索引由 `TianshuClientRuntime` 在客户端启动阶段异步初始化：
 
 - 单独使用 `Tianshu-IR-Index` worker；
-- 缓存位于 `config/Tianshu/module/asr/index`；
+- 缓存位于 `config/Tianshu/module/intake/index`；
 - 世界退出和重新进入不重建索引；
 - resource reload 通过同一 worker 串行重建；
 - 客户端关闭时释放 worker 并清空索引；

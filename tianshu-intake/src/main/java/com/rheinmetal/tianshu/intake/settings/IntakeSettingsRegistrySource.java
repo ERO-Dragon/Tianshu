@@ -46,7 +46,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
@@ -63,12 +62,13 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         return UiText.key("tianshu.gui.common." + key, args);
     }
 
+    /**
+     * A fresh client has no model on disk, so an empty selection is a normal state: the module stays
+     * idle and the engine reports "not configured". What must not pass is a named model that is gone.
+     */
     static SettingsValidationResult validateModelSelection(boolean enabled, String selectedModelName, AsrModelInfo selected, boolean installed) {
-        if (!enabled) {
+        if (!enabled || selectedModelName == null || selectedModelName.isBlank()) {
             return SettingsValidationResult.successful();
-        }
-        if (selectedModelName == null || selectedModelName.isBlank()) {
-            return SettingsValidationResult.failure(asr("validation.model_required"));
         }
         if (selected == null) {
             return SettingsValidationResult.failure(asr("validation.invalid_model"));
@@ -186,15 +186,14 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
     }
 
     private void buildLocalModelResourceColumn(ModuleSettingsPanel panel, ModuleSettingsContext context, AsrSettingsDraft draft) {
-        panel.<AsrModelInfo>catalog("asr.download.catalog", asr("section.download_models"), draft::buildDownloadFilters, list -> list
-                        .items(draft::filteredModels)
+        panel.<AsrModelInfo>catalog("asr.download.catalog", asr("section.download_models"), controls -> { }, list -> list
+                        .items(draft::models)
                         .card(draft::modelCard)
                         .itemActions((model, actions) -> draft.buildDownloadItemActions(context, model, actions))
                         .emptyText(asr("download.empty")));
     }
 
     private static final class AsrSettingsDraft implements com.rheinmetal.tianshu.client.settings.session.ModuleSettingsSession {
-        private static final String ALL = "__all__";
         private static final String DEFAULT_MIC = "__default__";
         /** The "nobody" value of the default-owner choice; a blank participant id never names a participant. */
         private static final String NOBODY = "";
@@ -210,10 +209,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         private final MutableSettingsValue<String> selectedMic;
         private final MutableSettingsValue<String> selectedModelName;
         private final MutableSettingsValue<Boolean> highPassFilterEnabled;
-        private final MutableSettingsValue<String> languageFilter;
-        private final MutableSettingsValue<SortDirection> performanceDirection;
-        private final MutableSettingsValue<SortDirection> qualityDirection;
-        private final MutableSettingsValue<SortDirection> recommendationDirection;
         private final MutableSettingsValue<String> defaultOwner;
         private final IaDefaultOwnerConfig defaultOwnerConfig;
         private final BooleanSupplier debugEnabled;
@@ -254,10 +249,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             this.selectedMic = new MutableSettingsValue<>(this::currentMicName, ignored -> {}, Objects::nonNull);
             this.selectedModelName = new MutableSettingsValue<>(this::currentModelName, ignored -> {}, Objects::nonNull);
             this.highPassFilterEnabled = new MutableSettingsValue<>(config::isAsrHighPassFilterEnabled, config::setAsrHighPassFilterEnabled);
-            this.languageFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
-            this.performanceDirection = new MutableSettingsValue<>(() -> SortDirection.DESC, ignored -> {}, Objects::nonNull);
-            this.qualityDirection = new MutableSettingsValue<>(() -> SortDirection.DESC, ignored -> {}, Objects::nonNull);
-            this.recommendationDirection = new MutableSettingsValue<>(() -> SortDirection.DESC, ignored -> {}, Objects::nonNull);
             this.defaultOwner = new MutableSettingsValue<>(this::effectiveDefaultOwner, ignored -> {}, Objects::nonNull);
             if (runtimePage) {
                 modelService.refreshModelAvailabilityAsync(() -> runOnClient(() -> {
@@ -403,13 +394,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
 
         private Optional<IaModuleService> iaService() {
             return services == null ? Optional.empty() : services.findService(IaModuleService.class);
-        }
-
-        private void buildDownloadFilters(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
-            options.select("asr.download.lang", asr("option.language"), filterValues(this::languageTags), languageFilter, this::filterOptionLabel)
-                    .select("asr.download.performance", asr("option.performance"), List.of(SortDirection.values()), performanceDirection, SortDirection::label)
-                    .select("asr.download.quality", asr("option.quality"), List.of(SortDirection.values()), qualityDirection, SortDirection::label)
-                    .select("asr.download.recommended", asr("option.recommended"), List.of(SortDirection.values()), recommendationDirection, SortDirection::label);
         }
 
         private void buildDownloadItemActions(ModuleSettingsContext context, AsrModelInfo info, com.rheinmetal.tianshu.client.api.settings.ItemActionTemplate<AsrModelInfo> actions) {
@@ -785,39 +769,9 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             return left.localKey().equalsIgnoreCase(right.localKey());
         }
 
-        private List<AsrModelInfo> filteredModels() {
-            return catalog.stream()
-                    .filter(this::matchesFilters)
-                    .sorted(modelComparator())
-                    .toList();
-        }
-
-        private Comparator<AsrModelInfo> modelComparator() {
-            return scoreComparator(AsrModelInfo::getRecommendationScore, recommendationDirection.get())
-                    .thenComparing(scoreComparator(AsrModelInfo::getRecognitionQualityScore, qualityDirection.get()))
-                    .thenComparing(scoreComparator(AsrModelInfo::getPerformanceScore, performanceDirection.get()))
-                    .thenComparing(AsrModelInfo::getDisplayName, String.CASE_INSENSITIVE_ORDER);
-        }
-
-        private Comparator<AsrModelInfo> scoreComparator(java.util.function.ToIntFunction<AsrModelInfo> mapper, SortDirection direction) {
-            Comparator<AsrModelInfo> comparator = Comparator.comparingInt(mapper);
-            return direction == SortDirection.ASC ? comparator : comparator.reversed();
-        }
-
-        private boolean matchesFilters(AsrModelInfo info) {
-            return matches(languageFilter.get(), languageTags(info));
-        }
-
-        private boolean matches(String filter, List<String> values) {
-            if (filter == null || ALL.equals(filter)) {
-                return true;
-            }
-            for (String value : values) {
-                if (filter.equalsIgnoreCase(value)) {
-                    return true;
-                }
-            }
-            return false;
+        /** The catalog exactly as it ships: the list is curated, so it needs no client-side ordering. */
+        private List<AsrModelInfo> models() {
+            return catalog;
         }
 
         private SettingsListCard modelCard(AsrModelInfo info) {
@@ -893,24 +847,11 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             return new AsrModelCardState(info, known, installed, operationActive, activeDownload, paused, cancelling);
         }
 
-        private List<String> filterValues(java.util.function.Function<AsrModelInfo, List<String>> mapper) {
-            Set<String> values = new LinkedHashSet<>();
-            values.add(ALL);
-            for (AsrModelInfo info : catalog) {
-                values.addAll(mapper.apply(info));
-            }
-            return List.copyOf(values);
-        }
-
         private List<String> languageTags(AsrModelInfo info) {
             return info == null ? List.of() : info.getLang().stream()
                     .filter(value -> value != null && !value.isBlank())
                     .map(value -> value.toLowerCase(Locale.ROOT))
                     .toList();
-        }
-
-        private UiText filterOptionLabel(String value) {
-            return ALL.equals(value) ? common("all") : asrLangReadableName(value);
         }
 
         private UiText tagLabel(AsrModelInfo info) {
@@ -1009,21 +950,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 downloadRefreshQueued.set(false);
                 refreshSettingsScreen();
             });
-        }
-    }
-
-    private enum SortDirection {
-        DESC("sort.desc"),
-        ASC("sort.asc");
-
-        private final String key;
-
-        SortDirection(String key) {
-            this.key = key;
-        }
-
-        private UiText label() {
-            return asr(key);
         }
     }
 

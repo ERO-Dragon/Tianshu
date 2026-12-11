@@ -32,15 +32,14 @@ public final class IntakeConfig implements IntakeConfiguration, IntakeSettingsAc
     private static final int DEFAULT_MAX_UTTERANCE_SECONDS = 0;
 
     private final ModuleConfigStore store;
-    private final Path basePath;
+    private final Path dataDirectory;
     private final Supplier<String> languageCode;
 
-    public IntakeConfig(ModuleConfigStore store, Path moduleDirectory, Supplier<String> languageCode) {
+    public IntakeConfig(ModuleConfigStore store, Path dataDirectory, Supplier<String> languageCode) {
         this.store = Objects.requireNonNull(store, "store");
-        this.basePath = Objects.requireNonNull(moduleDirectory, "moduleDirectory")
+        this.dataDirectory = Objects.requireNonNull(dataDirectory, "dataDirectory")
                 .toAbsolutePath()
-                .normalize()
-                .resolve("asr");
+                .normalize();
         this.languageCode = languageCode == null ? () -> "" : languageCode;
     }
 
@@ -76,7 +75,7 @@ public final class IntakeConfig implements IntakeConfiguration, IntakeSettingsAc
 
     @Override
     public Path getAsrBasePath() {
-        return basePath;
+        return dataDirectory;
     }
 
     @Override
@@ -92,8 +91,9 @@ public final class IntakeConfig implements IntakeConfiguration, IntakeSettingsAc
         if (!normalized.isBlank()) {
             return normalized;
         }
-        // Nothing was ever selected. Reporting "not configured" forever is what made the module look
-        // unattached, so fall back the same way the embedding lane does and name a real catalog entry.
+        // Nothing was saved yet. Only a model that is actually on disk may stand in for the missing
+        // choice: naming a catalog entry that was never downloaded is what used to open a fresh client
+        // on a model it could not run.
         return defaultModelName();
     }
 
@@ -110,28 +110,22 @@ public final class IntakeConfig implements IntakeConfiguration, IntakeSettingsAc
     /**
      * The model the speech lane uses when the player never picked one.
      *
-     * <p>Preference order, and it matters: an already-downloaded model first (so a fallback never
-     * silently replaces a model the player actually installed), then the catalog entry for the current
-     * language, then the first catalog entry. The last two may still name a model that is not on disk on
-     * purpose — the engine then reports "not installed", which the player can act on, instead of the
-     * dead-end "not configured".
+     * <p>Only a model that is already on disk may be named here: the catalog entry for the client
+     * language, then any downloaded entry. A fallback to an entry that was never downloaded made a
+     * fresh client open on a model it could not run and the settings page present it as the current
+     * choice, so an empty name is the honest answer until the player downloads one.
      */
     private String defaultModelName() {
         Path modelRoot = modelRoot();
-        String language = languageCode.get();
-        AsrModelInfo downloaded = firstDownloadedModel(modelRoot, language);
+        AsrModelInfo downloaded = firstDownloadedModel(modelRoot, languageCode.get());
         if (downloaded == null) {
             downloaded = firstDownloadedModel(modelRoot, null);
         }
-        if (downloaded != null) {
-            return downloaded.localKey();
-        }
-        AsrModelInfo named = firstModelForLanguage(language);
-        return named == null ? "" : named.localKey();
+        return downloaded == null ? "" : downloaded.localKey();
     }
 
     private Path modelRoot() {
-        return basePath.resolve("model");
+        return dataDirectory.resolve("model");
     }
 
     private AsrModelInfo firstDownloadedModel(Path modelRoot, String language) {
@@ -141,11 +135,6 @@ public final class IntakeConfig implements IntakeConfiguration, IntakeSettingsAc
             }
         }
         return null;
-    }
-
-    private AsrModelInfo firstModelForLanguage(String language) {
-        List<AsrModelInfo> candidates = catalogForLanguage(language);
-        return candidates.isEmpty() ? null : candidates.get(0);
     }
 
     /** The catalog filtered by language, falling back to the whole catalog when nothing matches. */
