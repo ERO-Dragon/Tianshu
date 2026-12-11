@@ -192,7 +192,8 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
             com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(
                     weavingInstalled ? new com.rheinmetal.tianshu.lab.bridge.weaving.LabWeavingProbe(runtime, services, moduleDirectory) : null);
         } catch (LinkageError absent) {
-            com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(null);
+            // The module is not on this classpath at all. Nothing was bound, and its rows already skip while unbound;
+            // calling bind(null) here would link the same missing class a second time and fail the bench at start-up.
         }
         // Echo's probe follows the same rule: its rows compile against echo's published contract, and an
         // installation without that jar must leave the E cases skipping rather than fail the bench.
@@ -202,7 +203,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
             com.rheinmetal.tianshu.lab.acceptance.EchoAcceptanceCases.bind(
                     echoInstalled ? new com.rheinmetal.tianshu.lab.bridge.echo.LabEchoProbe(runtime, services) : null);
         } catch (LinkageError absent) {
-            com.rheinmetal.tianshu.lab.acceptance.EchoAcceptanceCases.bind(null);
+            // Same rule as weaving: an installation without echo leaves the E rows skipping rather than failing.
         }
         // The controlled upstream for the two fault rows; it only binds a port when the run names a mode.
         com.rheinmetal.tianshu.lab.acceptance.LabAcceptanceFixture.startIfRequested();
