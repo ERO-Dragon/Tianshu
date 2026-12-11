@@ -1,5 +1,8 @@
 package com.rheinmetal.tianshu.lab.acceptance;
 
+import com.rheinmetal.tianshu.api.assembly.InstalledMods;
+import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,7 +27,8 @@ public final class AcceptanceRunner {
 
     /** The bench's own suite. */
     public static AcceptanceRunner standard() {
-        return new AcceptanceRunner(LabAcceptanceCases.all());
+        return new AcceptanceRunner(LabAcceptanceCases.all(
+                TianshuRuntimePorts.find(InstalledMods.class).orElseGet(InstalledMods::none)));
     }
 
     public List<AcceptanceCase> cases() {

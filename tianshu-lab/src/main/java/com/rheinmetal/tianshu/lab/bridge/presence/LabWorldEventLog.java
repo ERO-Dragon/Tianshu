@@ -1,6 +1,5 @@
 package com.rheinmetal.tianshu.lab.bridge.presence;
 
-import com.rheinmetal.tianshu.presence.payload.PresenceWorldEventPayload;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventPayload;
 
 import java.util.Map;
@@ -38,9 +37,8 @@ public final class LabWorldEventLog {
      * and a run that cannot tell them apart wastes a whole launch. This line makes the attached case unambiguous.
      * </p>
      */
-    public static void subscribed() {
-        log(PREFIX + "attached raw=" + WorldEventPayload.TOPIC + " agg=" + com.rheinmetal.tianshu.presence
-                .protocol.PresenceTopics.WORLD_EVENT);
+    public static void subscribed(String topic) {
+        log(PREFIX + "attached " + topic);
     }
 
     public static void raw(String sourceId, WorldEventPayload payload) {
@@ -56,22 +54,16 @@ public final class LabWorldEventLog {
         }
     }
 
-    public static void aggregated(String sourceId, PresenceWorldEventPayload payload) {
-        if (payload == null) {
-            return;
-        }
-        log(PREFIX + "agg kind=" + payload.eventType()
-                + " source=" + blank(sourceId)
-                + " player=" + shortId(payload.playerId())
-                + " dim=" + dimension(payload.dimensionId())
-                + " total=" + payload.totalCount());
-        int index = 0;
-        for (PresenceWorldEventPayload.Occurrence occurrence : payload.occurrences()) {
-            log(PREFIX + "agg.group[" + index + "] count=" + occurrence.count());
-            for (Map.Entry<String, String> value : sorted(occurrence.values())) {
-                log(PREFIX + "agg.group[" + index + "]." + value.getKey() + "=" + safe(value.getValue()));
-            }
-            index++;
+    static void aggregate(String sourceId, String eventType, String playerId, String dimensionId, int count) {
+        log(PREFIX + "agg kind=" + eventType + " source=" + blank(sourceId)
+                + " player=" + shortId(playerId) + " dim=" + dimension(dimensionId) + " total=" + count);
+    }
+
+    static void group(int index, int count, Map<String, String> values) {
+        String prefix = PREFIX + "agg.group[" + index + "]";
+        log(prefix + " count=" + count);
+        for (var value : sorted(values)) {
+            log(prefix + "." + value.getKey() + "=" + safe(value.getValue()));
         }
     }
 

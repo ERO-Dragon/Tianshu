@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.lab.acceptance;
 
+import com.rheinmetal.tianshu.api.entity.BodyToolException;
 import com.rheinmetal.tianshu.api.capability.CapabilitySharing;
 import com.rheinmetal.tianshu.lab.LabModuleRegistration;
 import com.google.gson.JsonElement;
@@ -33,8 +34,6 @@ import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.game.ActorStatus;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
-import com.rheinmetal.tianshu.api.entity.EntityActions;
-import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
 import com.rheinmetal.tianshu.api.entity.MoveOptions;
 import com.rheinmetal.tianshu.api.entity.MoveResult;
 import com.rheinmetal.tianshu.api.entity.BodyController;
@@ -44,6 +43,7 @@ import java.util.Optional;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntitySpawnPort;
+import com.rheinmetal.tianshu.api.assembly.InstalledMods;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.client.host.game.ClientGameContextPort;
 import com.rheinmetal.tianshu.client.host.game.GamePlayerPose;
@@ -107,7 +107,7 @@ public final class LabAcceptanceCases {
     private LabAcceptanceCases() {
     }
 
-    public static List<AcceptanceCase> all() {
+    static List<AcceptanceCase> all(InstalledMods installed) {
         List<AcceptanceCase> cases = new ArrayList<>();
         cases.add(twoViewsAgree());
         cases.add(disabledToolStaysVisible());
@@ -183,21 +183,16 @@ public final class LabAcceptanceCases {
         // file because these cases talk to another module's topics and participants.
         cases.addAll(DialogueAcceptanceCases.all());
         cases.addAll(List.of(PresenceAcceptanceCase.values()));
-        // Weaving's rows. The class is compiled against weaving's published contract, so an installation
-        // without that jar cannot even load it; the bench then reports the rows as skipped instead of
-        // failing to start.
-        try {
+        if (installed.isLoaded("tianshu_weaving")) {
             cases.addAll(WeavingAcceptanceCases.all());
-        } catch (LinkageError absent) {
+        } else {
             cases.add(AcceptanceCase.of("W-ENV-01", "the weaving acceptance rows need the weaving jar",
                     () -> AcceptanceOutcome.skip("W-ENV-01", "the weaving acceptance rows need the weaving jar",
                             "tianshu_weaving is not installed on this side")));
         }
-        // Echo's rows, same rule: compiled against echo's published contract, so an installation without
-        // that jar cannot load the class and the bench reports the rows as skipped instead of failing.
-        try {
+        if (installed.isLoaded("tianshu_echo")) {
             cases.addAll(EchoAcceptanceCases.all());
-        } catch (LinkageError absent) {
+        } else {
             cases.add(AcceptanceCase.of("E-ENV-01", "the echo acceptance rows need the echo jar",
                     () -> AcceptanceOutcome.skip("E-ENV-01", "the echo acceptance rows need the echo jar",
                             "tianshu_echo is not installed on this side")));
@@ -1588,18 +1583,13 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.fail(id, title, "the spawn was refused: " + reasonOf(refused));
             }
             try {
-                EntityMotionPort motion = AcceptanceEnvironment.readServer(() ->
-                        EntityActors.actions(actor.id()).flatMap(EntityActions::motion).orElse(null));
-                if (motion == null) {
-                    return AcceptanceOutcome.fail(id, title, "the spawned carrier offers no motion port");
-                }
-                ActorRef actorRef = ActorRef.body(actor.id(), false);
+                var motion = EntityActors.actions(ActorRef.body(actor.id(), ToolCaller.mod(LabModuleRegistration.MOD_ID)));
                 ActorPosition start = AcceptanceEnvironment.readServer(actor::position);
                 ActorPosition target = new ActorPosition(start.dimension(),
                         start.x() + 2.0D, start.y(), start.z());
                 MoveResult moved;
                 try {
-                    moved = motion.move(actorRef, target, MoveOptions.DEFAULT)
+                    moved = motion.move(target, MoveOptions.DEFAULT)
                             .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 } catch (Exception refused) {
                     return AcceptanceOutcome.fail(id, title, "the move was refused: " + reasonOf(refused));
@@ -1903,9 +1893,9 @@ public final class LabAcceptanceCases {
                                 new ActorPosition(pose.dimensionId(), pose.x() - 1.0D, pose.y() + 1.0D, pose.z()))
                         .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 ActorStatusPort status = TianshuRuntimePorts.find(ActorStatusPort.class).orElseThrow();
-                ActorStatus defaulted = status.status(ActorRef.body(plain.id(), false))
+                ActorStatus defaulted = status.status(ActorRef.body(plain.id(), ToolCaller.mod(LabModuleRegistration.MOD_ID)))
                         .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                ActorStatus declared = status.status(ActorRef.body(heavy.id(), false))
+                ActorStatus declared = status.status(ActorRef.body(heavy.id(), ToolCaller.mod(LabModuleRegistration.MOD_ID)))
                         .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 if (!defaulted.read() || Math.abs(defaulted.maxHealth() - 20.0F) > 0.01F) {
                     return AcceptanceOutcome.fail(id, title,
@@ -2423,8 +2413,8 @@ public final class LabAcceptanceCases {
                         }
                         Thread.sleep(RELOAD_POLL_MILLIS);
                     }
-                    verifyReloadHeading(bodyId);
                     BodyController owner = reloadController();
+                    verifyReloadHeading(bodyId, owner);
                     verifyReloadController(bodyId, owner);
                     TianshuRuntimePorts.find(EntitySpawnPort.class).orElseThrow()
                             .release(owner, bodyId).get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -2451,16 +2441,7 @@ public final class LabAcceptanceCases {
                         .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 try {
                     verifyReloadController(actor.id(), owner);
-                    // Facing east gives this stationary fixture a non-default yaw in vanilla entity NBT.
-                    var motion = AcceptanceEnvironment.readServer(() -> EntityActors.actions(actor.id())
-                            .flatMap(EntityActions::motion).orElseThrow());
-                    var look = motion.look(ActorRef.body(actor.id(), false),
-                            new ActorPosition(pose.dimensionId(), pose.x() + 8, pose.y() + 1, pose.z()))
-                            .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                    if (look.outcome() != ActionOutcome.DONE) {
-                        throw new IllegalStateException("unable to set carrier rotation: " + look);
-                    }
-                    verifyReloadHeading(actor.id());
+                    verifyReloadHeading(actor.id(), owner);
                     PersistedBody.remember(actor.id());
                 } catch (Exception failure) {
                     try {
@@ -2484,27 +2465,37 @@ public final class LabAcceptanceCases {
     }
 
     private static void verifyReloadController(String bodyId, BodyController expected) throws Exception {
-        AcceptanceEnvironment.readServer(() -> {
+        ActorPosition here = AcceptanceEnvironment.readServer(() -> {
             EntityActor actor = EntityActors.resolve(bodyId).orElseThrow();
             if (!bodyId.equals(actor.id()) || !expected.moduleId().equals(actor.ownerModule())
                     || !expected.playerId().equals(actor.ownerPlayer())) {
                 throw new IllegalStateException("carrier controller or UUID differs after attachment");
             }
-            String player = expected.playerId().toString();
-            var owner = ToolCaller.agentFor(expected.moduleId(), player, false, ToolAutonomy.CONSERVATIVE);
-            var other = ToolCaller.agentFor(expected.moduleId() + ".intruder", player, false, ToolAutonomy.CONSERVATIVE);
-            var refusal = EntityActors.checkAccess(other, bodyId).orElseThrow();
-            if (EntityActors.checkAccess(owner, bodyId).isPresent()
-                    || !BodyFailure.CONTROLLER_MISMATCH.id().equals(refusal.wireMessage())) {
-                throw new IllegalStateException("carrier access differs from its recorded controller");
-            }
-            return actor.id();
+            return actor.position();
         });
+        var target = new ActorPosition(here.dimension(), here.x() + 8, here.y(), here.z());
+        String player = expected.playerId().toString();
+        var other = ToolCaller.mod(expected.moduleId() + ".intruder").actingFor(player);
+        try {
+            EntityActors.actions(ActorRef.body(bodyId, other)).look(target).get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            throw new IllegalStateException("another module drove the reloaded body");
+        } catch (java.util.concurrent.ExecutionException denied) {
+            if (!(denied.getCause() instanceof BodyToolException error)
+                    || error.reason() != BodyFailure.CONTROLLER_MISMATCH) {
+                throw denied;
+            }
+        }
+        var caller = ToolCaller.mod(expected.moduleId()).actingFor(player);
+        var look = EntityActors.actions(ActorRef.body(bodyId, caller)).look(target)
+                .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        if (look.outcome() != ActionOutcome.DONE) {
+            throw new IllegalStateException("unable to turn the carrier: " + look);
+        }
     }
 
-    private static void verifyReloadHeading(String bodyId) throws Exception {
+    private static void verifyReloadHeading(String bodyId, BodyController owner) throws Exception {
         ActorStatus status = TianshuRuntimePorts.find(ActorStatusPort.class).orElseThrow()
-                .status(ActorRef.body(bodyId, false)).get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                .status(ActorRef.body(bodyId, ToolCaller.mod(owner.moduleId()).actingFor(owner.playerId().toString()))).get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         if (!status.read() || !Float.isFinite(status.yaw()) || Math.abs(Math.IEEEremainder(status.yaw() + 90, 360)) > 1) {
             throw new IllegalStateException("expected original east-facing carrier " + bodyId + ", got " + status);
         }
@@ -3251,7 +3242,7 @@ public final class LabAcceptanceCases {
                 args.addProperty("slot", 0);
                 args.addProperty("count", 1);
                 JsonObject envelope = callEnabled(ToolId.of("minecraft", "entity.give"), args,
-                        ToolCaller.body(AcceptanceBodies.BODY_ID, true));
+                        ToolCaller.body(AcceptanceBodies.BODY_ID, ToolCaller.mod(LabModuleRegistration.MOD_ID)));
                 String code = codeOf(envelope);
                 if ("INVALID_ARGS".equals(code)) {
                     return AcceptanceOutcome.pass(id, title,
@@ -3291,7 +3282,7 @@ public final class LabAcceptanceCases {
                 args.addProperty("direction", "sideways");
                 args.addProperty("count", 3);
                 JsonObject envelope = call(ToolId.of("minecraft", "entity.place.line"), args,
-                        ToolCaller.body(AcceptanceBodies.BODY_ID, true));
+                        ToolCaller.body(AcceptanceBodies.BODY_ID, ToolCaller.mod(LabModuleRegistration.MOD_ID)));
                 String code = codeOf(envelope);
                 if ("INVALID_ARGS".equals(code)) {
                     return AcceptanceOutcome.pass(id, title,

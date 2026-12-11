@@ -54,7 +54,18 @@ public final class LabPresenceProbe extends AbstractProtocolAdapter implements P
         observe(PresenceTopics.REPLY, PresencePayloadTypes.REPLY, PresenceReplyPayload.class);
         observe(PresenceTopics.ACTIVITY, PresencePayloadTypes.ACTIVITY, PresenceActivityPayload.class);
         observe(PresenceTopics.PARTNER, PresencePayloadTypes.PARTNER, PresencePartnerPayload.class);
-        observe(PresenceTopics.WORLD_EVENT, PayloadType.CUSTOM, PresenceWorldEventPayload.class);
+        subscribeTopic(PresenceTopics.WORLD_EVENT, PayloadType.CUSTOM, PresenceWorldEventPayload.class,
+                BrokerType.BOUNDED_QUEUE, EnumSet.of(PacketType.EVENT), Priority.LOW, (event, context) -> {
+                    var payload = (PresenceWorldEventPayload) event.payload();
+                    LabWorldEventLog.aggregate(event.header().sourceId(), payload.eventType(), payload.playerId(),
+                            payload.dimensionId(), payload.totalCount());
+                    int index = 0;
+                    for (var occurrence : payload.occurrences()) {
+                        LabWorldEventLog.group(index++, occurrence.count(), occurrence.values());
+                    }
+                    notifyObserver(event);
+                });
+        LabWorldEventLog.subscribed(PresenceTopics.WORLD_EVENT);
         subscribeTopic(PresenceTopics.INTERACTION_CONTEXT, PresencePayloadTypes.INTERACTION_CONTEXT,
                 PresenceInteractionContextPayload.class, BrokerType.BOUNDED_QUEUE, EnumSet.of(PacketType.EVENT),
                 Priority.LOW, (e, c) -> {
@@ -66,12 +77,14 @@ public final class LabPresenceProbe extends AbstractProtocolAdapter implements P
 
     private void observe(String topic, PayloadType type, Class<? extends ITianshuPayload> payloadClass) {
         subscribeTopic(topic, type, payloadClass, BrokerType.BOUNDED_QUEUE, EnumSet.of(PacketType.EVENT),
-                Priority.LOW, (e, c) -> {
-                    Consumer<TianshuEnvelope> active = observer;
-                    if (active != null) {
-                        active.accept(e);
-                    }
-                });
+                Priority.LOW, (event, context) -> notifyObserver(event));
+    }
+
+    private void notifyObserver(TianshuEnvelope event) {
+        Consumer<TianshuEnvelope> active = observer;
+        if (active != null) {
+            active.accept(event);
+        }
     }
 
     @Override

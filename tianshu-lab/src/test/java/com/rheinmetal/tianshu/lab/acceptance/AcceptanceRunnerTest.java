@@ -100,6 +100,14 @@ class AcceptanceRunnerTest {
     }
 
     @Test
+    void missingOptionalModulesOnlyOfferTheirInstallationChecks() {
+        var runner = new AcceptanceRunner(LabAcceptanceCases.all(id -> false));
+        assertEquals(AcceptanceOutcome.Status.SKIP, runner.runOne("W-ENV-01").status());
+        assertEquals(AcceptanceOutcome.Status.SKIP, runner.runOne("E-ENV-01").status());
+        assertFalse(runner.cases().stream().anyMatch(c -> c.id().equals("W-SES-01") || c.id().equals("E-SVC-01")));
+    }
+
+    @Test
     void theStandardSuiteStillContainsItsSelfCheck() {
         assertTrue(AcceptanceRunner.standard().cases().stream()
                 .anyMatch(one -> AcceptanceReport.SELF_CHECK_ID.equals(one.id())));
@@ -117,7 +125,7 @@ class AcceptanceRunnerTest {
                 "ACC-CAP-1", "ACC-CAP-2", "ACC-CAP-3", "ACC-CAP-4", "ACC-DIAG-1", "ACC-DIAG-2", "ACC-SET-1",
                 "ACC-CAT-2", "ACC-CAT-3", "ACC-AGT-4", "ACC-EXP-5", "ACC-EXP-6", "ACC-EXP-7",
                 "ACC-EXP-8", "ACC-EXP-9", "ACC-DIAG-3", "ACC-CAP-5",
-                "ACC-CAT-4", "ACC-EXP-10", "ACC-DIAG-4", "ACC-BDY-1", "ACC-BDY-2", "ACC-BDY-3", "ACC-BDY-4", "ACC-BDY-7", "ACC-ENT-1", "ACC-ENT-2", "ACC-ENT-3", "ACC-PRT-1",
+                "ACC-CAT-4", "ACC-EXP-10", "ACC-DIAG-4", "ACC-BDY-1", "ACC-BDY-2", "ACC-BDY-3", "ACC-BDY-4", "ACC-BDY-7", "ACC-ENT-1", "ACC-ENT-2", "ACC-ENT-3", "ACC-ENT-5", "ACC-HUM-1", "ACC-PRT-1",
                 "ACC-HOST-1", "ACC-PRO-1", "ACC-PRO-2", "ACC-PRO-3",
                 "ACC-ACT-1", "ACC-ACT-2", "ACC-ACT-3", "ACC-ACT-4", "ACC-ALL-1", "ACC-ACT-5", "ACC-BDY-8", "ACC-XEN-1", "ACC-XEN-2", "ACC-XEN-4", "ACC-QRY-1", "ACC-INS-1", "ACC-INS-2", "ACC-INS-3", "ACC-LOC-1", "ACC-ENT-4", "ACC-CNR-1", "ACC-GIV-1", "ACC-PLC-1", "ACC-MDL-1", "ACC-MDL-2", "ACC-GAME-1", "ACC-GAME-2", "ACC-USE-1",
                 // Named by the intake module's acceptance document, not by the platform matrix: these drive repair and
@@ -145,12 +153,13 @@ class AcceptanceRunnerTest {
                 "E-ENV-01", "E-ENV-02", "E-SVC-01", "E-SVC-02",
                 "E-REQ-01", "E-REQ-02", "E-CTL-01", "E-CTL-02",
                 AcceptanceReport.SELF_CHECK_ID);
-        List<String> actual = AcceptanceRunner.standard().cases().stream().map(AcceptanceCase::id).toList();
+        List<String> actual = LabAcceptanceCases.all(id -> true).stream().map(AcceptanceCase::id).toList();
 
-        assertEquals(expected.size(), actual.stream().distinct().count(), "every case id must be unique");
+        assertEquals(actual.size(), actual.stream().distinct().count(), "every case id must be unique");
+        assertEquals(expected.size(), actual.size(), "the matrix must name every case");
         assertTrue(actual.containsAll(expected), "missing cases: "
                 + expected.stream().filter(id -> !actual.contains(id)).toList());
-        assertTrue(AcceptanceRunner.standard().cases().stream().allMatch(one -> !one.title().isBlank()),
+        assertTrue(LabAcceptanceCases.all(id -> true).stream().allMatch(one -> !one.title().isBlank()),
                 "every case needs a title the report can show");
     }
 
@@ -160,7 +169,7 @@ class AcceptanceRunnerTest {
      */
     @Test
     void everyCoverageClaimNamesARealCase() {
-        List<String> actual = AcceptanceRunner.standard().cases().stream().map(AcceptanceCase::id).toList();
+        List<String> actual = LabAcceptanceCases.all(id -> true).stream().map(AcceptanceCase::id).toList();
         List<String> phantom = AcceptanceReport.coveredAreas().stream()
                 .flatMap(area -> area.cases().stream())
                 .filter(id -> !actual.contains(id))
@@ -176,7 +185,7 @@ class AcceptanceRunnerTest {
         List<String> claimed = AcceptanceReport.coveredAreas().stream()
                 .flatMap(area -> area.cases().stream())
                 .toList();
-        List<String> caseIds = AcceptanceRunner.standard().cases().stream()
+        List<String> caseIds = LabAcceptanceCases.all(id -> true).stream()
                 .map(AcceptanceCase::id)
                 .filter(id -> !AcceptanceReport.SELF_CHECK_ID.equals(id))
                 .toList();

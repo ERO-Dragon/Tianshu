@@ -47,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class WeavingProbeHarnessTest {
 
+    private final AcceptanceRunner runner = new AcceptanceRunner(WeavingAcceptanceCases.all());
     private FakeProviderEndpoint endpoint;
     private FakeGameEnvironment environment;
     private ProtocolRuntime runtime;
@@ -115,7 +116,7 @@ final class WeavingProbeHarnessTest {
         List<String> results = new ArrayList<>();
         for (String id : List.of("W-ENV-01", "W-ENV-02", "W-REQ-01", "W-REQ-02", "W-RAG-01",
                 "W-RAG-08", "W-PRI-01", "W-PRI-05", "W-PRI-06", "W-SVC-01", "W-SVC-02", "W-SVC-08", "W-LIFE-01")) {
-            AcceptanceOutcome outcome = AcceptanceRunner.standard().runOne(id);
+            AcceptanceOutcome outcome = runner.runOne(id);
             results.add(id + "=" + outcome.status() + " (" + outcome.detail() + ")");
             if (outcome.status() == AcceptanceOutcome.Status.FAIL) {
                 failed.add(id + ": " + outcome.detail());
@@ -129,14 +130,14 @@ final class WeavingProbeHarnessTest {
 
     @Test
     void managedSessionSurvivesCloseAndReportsBothTurns() {
-        var session = AcceptanceRunner.standard().runOne("W-SES-01");
+        var session = runner.runOne("W-SES-01");
         assertEquals(AcceptanceOutcome.Status.PASS, session.status(), session::detail);
         assertEquals(2, endpoint.requests.get());
     }
 
     @Test
     void bothSessionModesReplayTheSameToolAndThinkingOnTheWire() {
-        var outcome = AcceptanceRunner.standard().runOne("W-SES-02");
+        var outcome = runner.runOne("W-SES-02");
         assertEquals(AcceptanceOutcome.Status.PASS, outcome.status(), outcome::detail);
         assertEquals(4, endpoint.bodies.size());
         for (int first : List.of(0, 2)) {
@@ -154,19 +155,19 @@ final class WeavingProbeHarnessTest {
 
     @Test
     void sessionValidationAndArchiveQueriesDoNotGenerate() {
-        var validation = AcceptanceRunner.standard().runOne("W-SES-04");
+        var validation = runner.runOne("W-SES-04");
         assertEquals(AcceptanceOutcome.Status.PASS, validation.status(), validation::detail);
         assertEquals(0, endpoint.requests.get());
-        var journal = AcceptanceRunner.standard().runOne("W-SES-05");
+        var journal = runner.runOne("W-SES-05");
         assertEquals(AcceptanceOutcome.Status.PASS, journal.status(), journal::detail);
         assertEquals(2, endpoint.requests.get());
     }
 
     @Test
     void theCancellationAndDiscardedStatePathsTerminate() {
-        AcceptanceOutcome cancel = AcceptanceRunner.standard().runOne("W-REQ-10");
+        AcceptanceOutcome cancel = runner.runOne("W-REQ-10");
         assertFalse(cancel.status() == AcceptanceOutcome.Status.FAIL, cancel::detail);
-        AcceptanceOutcome empty = AcceptanceRunner.standard().runOne("W-RAG-13");
+        AcceptanceOutcome empty = runner.runOne("W-RAG-13");
         assertFalse(empty.status() == AcceptanceOutcome.Status.FAIL, empty::detail);
     }
 

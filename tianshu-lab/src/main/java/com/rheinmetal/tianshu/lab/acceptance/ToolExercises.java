@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.lab.acceptance;
 
+import com.rheinmetal.tianshu.api.entity.EntityCapability;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -32,7 +33,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
@@ -302,6 +302,8 @@ final class ToolExercises {
             int feetZ = (int) Math.floor(pose.z());
             EntityActor body = fixtures.spawn(spawn, "custom",
                     new ActorPosition(pose.dimensionId(), feetX + 0.5D, feetY, feetZ + 0.5D));
+            require(body.capabilities().contains(EntityCapability.INVENTORY),
+                    "the custom fixture carrier must declare an inventory");
             EntityActor spare = fixtures.spawn(spawn, "marker",
                     new ActorPosition(pose.dimensionId(), feetX + 1.5D, feetY, feetZ + 0.5D));
             // Read as the module, not as the player: the player-side bucket is a ten-per-second token bucket for a
@@ -337,7 +339,7 @@ final class ToolExercises {
             List<Solid> taken = supported;
             Solid first = taken.isEmpty() ? null : taken.getFirst();
             Solid second = taken.size() < 2 ? null : taken.get(1);
-            ActorRef actor = ActorRef.body(body.id(), true);
+            ActorRef actor = ActorRef.body(body.id(), ToolCaller.mod(LabModuleRegistration.MOD_ID));
             EntityActionPort actions = TianshuRuntimePorts.find(EntityActionPort.class)
                     .orElseThrow(() -> new IllegalStateException("no action port on this side"));
             for (Solid target : taken) {
@@ -346,12 +348,6 @@ final class ToolExercises {
                 require(mined.outcome() == ActionOutcome.DONE, "fixture mining failed: " + mined);
             }
             settle();
-            // A fixture that mines must be able to pick the drop up. A carrier without an item port turns every later
-            // item example into "no item handler for this body", which names the symptom and not the cause.
-            if (com.rheinmetal.tianshu.api.entity.EntityActors.actions(body.id())
-                    .flatMap(com.rheinmetal.tianshu.api.entity.EntityActions::items).isEmpty()) {
-                throw new NotApplicable("the spawned carrier " + body.id() + " has no inventory");
-            }
             EntityItemPort items = TianshuRuntimePorts.find(EntityItemPort.class).orElseThrow();
             await(AcceptanceEnvironment.readServer(() -> items.pickup(actor, 6)), "collecting the fixture drops");
             // What is left standing, read after the digging: entity.mine gets a block that is still there, and never
