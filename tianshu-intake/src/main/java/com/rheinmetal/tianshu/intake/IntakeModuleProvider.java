@@ -7,8 +7,6 @@ import com.rheinmetal.tianshu.api.assembly.ClientPorts;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.game.NamedObjectDictionary;
 import com.rheinmetal.tianshu.api.game.NamedObjectIndex;
-import com.rheinmetal.tianshu.api.config.ModuleConfigStore;
-import com.rheinmetal.tianshu.core.config.PropertyModuleConfigStore;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleAssemblyContext;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleProvider;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleRegistrar;
@@ -18,12 +16,10 @@ import com.rheinmetal.tianshu.intake.index.ClientNamedObjectIndexManager;
 import com.rheinmetal.tianshu.ia.settings.IaDefaultOwnerConfig;
 import com.rheinmetal.tianshu.intake.settings.IntakeConfig;
 import com.rheinmetal.tianshu.intake.settings.IntakeSettingsRegistrySource;
+import com.rheinmetal.tianshu.intake.settings.IntakeStorage;
 import com.rheinmetal.tianshu.client.host.DiagnosticChatNotice;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 
 /**
  * Intake announces itself to the kernel.
@@ -35,19 +31,6 @@ import java.util.List;
 public final class IntakeModuleProvider implements TianshuModuleProvider {
 
     private static final String INDEX_REASON = "intake.assembly";
-    /**
-     * The file this module's settings live in. The module id stays protocol identity; the kernel names
-     * the file after this storage name, so it is {@code intake.properties} instead of the id-derived name.
-     */
-    private static final String SETTINGS_STORAGE_NAME = "intake";
-    private static final String SETTINGS_FILE = SETTINGS_STORAGE_NAME + ".properties";
-    /**
-     * The names the settings file has had. {@code module.asr} is the id this module carried before the
-     * rename, {@code module.intake} a build in between; both must hand their keys over rather than
-     * looking like a fresh install.
-     */
-    private static final List<String> LEGACY_SETTINGS_FILES = List.of(
-            "module.asr.properties", "module.intake.properties");
 
     private final TianshuModuleAssemblyContext context;
 
@@ -55,39 +38,12 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
         this.context = context;
     }
 
-    /**
-     * Moves a settings file written under an older name into place. The keys inside are unchanged, so
-     * the player keeps the microphone, model choice and enable switch they already set.
-     */
-    static void migrateLegacyConfiguration(Path moduleDirectory, LogSink logs) {
-        Path current = moduleDirectory.resolve(SETTINGS_FILE);
-        if (Files.exists(current)) {
-            return;
-        }
-        for (String legacyName : LEGACY_SETTINGS_FILES) {
-            Path legacy = moduleDirectory.resolve(legacyName);
-            if (!Files.exists(legacy)) {
-                continue;
-            }
-            try {
-                Files.move(legacy, current);
-                logs.info("intake settings moved: " + legacy.getFileName() + " -> " + current.getFileName());
-            } catch (IOException failure) {
-                logs.warn("intake settings could not be renamed, keeping " + legacy.getFileName(), failure);
-            }
-            return;
-        }
-    }
-
-    
-
     @Override
     public void contribute(TianshuModuleRegistrar registrar) {
         if (context == null || !context.hasClientPorts()) {
             return;
         }
         ClientPorts ports = context.clientPorts();
-        migrateLegacyConfiguration(ports.configStores().moduleDirectory(), context.env().logs());
         // The wording of this module's progress lines belongs here; the host only looks the codes up.
         ports.diagnosticChat().register("RECOGNITION_COMPLETE",
                 DiagnosticChatNotice.single("tianshu.chat.progress.intake.recognition", "text", "output", "input"));
@@ -105,8 +61,8 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
                         java.util.List.of("objectMatches"),
                         java.util.List.of("moduleMatches"))));
         Path moduleDirectory = ports.configStores().moduleDirectory();
-        Path dataDirectory = IntakeDataDirectory.resolve(moduleDirectory, context.env().logs());
-        IntakeConfig config = config(ports, dataDirectory, context.env().logs());
+        Path dataDirectory = IntakeStorage.dataDirectory(moduleDirectory);
+        IntakeConfig config = config(ports, dataDirectory);
 
         String selectedMic = config.getSelectedMicName();
         if (selectedMic != null && !selectedMic.isBlank() && ports.audioDevices() != null) {
@@ -130,10 +86,7 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
             return;
         }
         ClientPorts ports = context.clientPorts();
-        migrateLegacyConfiguration(ports.configStores().moduleDirectory(), context.env().logs());
-        IntakeConfig config = config(ports,
-                IntakeDataDirectory.resolve(ports.configStores().moduleDirectory(), context.env().logs()),
-                context.env().logs());
+        IntakeConfig config = config(ports, IntakeStorage.dataDirectory(ports.configStores().moduleDirectory()));
         registrar.addSettings(new IntakeSettingsRegistrySource(
                 context.services(),
                 config,
@@ -171,9 +124,9 @@ public final class IntakeModuleProvider implements TianshuModuleProvider {
         }
     }
 
-    private static IntakeConfig config(ClientPorts ports, Path dataDirectory, LogSink logs) {
+    private static IntakeConfig config(ClientPorts ports, Path dataDirectory) {
         return new IntakeConfig(
-                ports.configStores().forModule(AsrProtocolAdapter.MODULE_ID, SETTINGS_STORAGE_NAME),
+                ports.configStores().forModule(AsrProtocolAdapter.MODULE_ID, IntakeStorage.NAME),
                 dataDirectory,
                 ports.texts()::currentLanguage);
     }
