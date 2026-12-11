@@ -191,7 +191,7 @@ public final class WeavingAcceptanceCases {
                 return skip(id, "weaving is not installed on this side, so the probe has nothing to drive");
             }
             if (!boundProbe.capabilitiesInstalled()) {
-                return fail(id, "module.llm is bound but its public capability set is incomplete or ambiguous");
+                return fail(id, "module.weaving is bound but its public capability set is incomplete or ambiguous");
             }
             return body.run(boundProbe);
         });
@@ -719,7 +719,7 @@ public final class WeavingAcceptanceCases {
         }
         boolean recoveredOk = !readyForRecovery || recovered != null && recovered.isCompleted();
         if (delivered == 9 && rejected && recoveredOk) {
-            return pass(id, "9/9 deliveries answered from module.llm with matching parent ids; a mismatched "
+            return pass(id, "9/9 deliveries answered from module.weaving with matching parent ids; a mismatched "
                     + "payload type was refused by the centre and the lane recovered"
                     + (recovered == null ? " (recovery skipped: lane not ready)" : ""));
         }

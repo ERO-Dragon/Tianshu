@@ -60,7 +60,7 @@ import java.util.function.Predicate;
 public final class LabWeavingProbe {
 
     /** The module id weaving registers its capabilities under. */
-    public static final String WEAVING_MODULE = "module.llm";
+    public static final String WEAVING_MODULE = "module.weaving";
     /** The id this bench submits under; the response envelopes carry it as their target. */
     public static final String PROBE_SOURCE = "module.lab";
     /** The wiring bench endpoint from the acceptance plan; only used by the catalog case. */
