@@ -62,6 +62,11 @@ final class BodyPathfinder {
         if (!standable(level, start) && !standable(level, start.below())) {
             return List.of();
         }
+        if (start.equals(goal)) {
+            // Standing where the caller asked to go: a route of one step, not "no path". A body told to walk to its own
+            // feet should answer "I am already there", and unwinding a search that never moved returns nothing at all.
+            return List.of(new BodyRoute.RouteNode(goal.getX() + 0.5D, goal.getY(), goal.getZ() + 0.5D));
+        }
         Node startNode = new Node(start, RouteStep.WALK, heuristic(start, goal), 0.0D, null);
         PriorityQueue<Node> open = new PriorityQueue<>();
         Set<BlockPos> closed = new HashSet<>();
