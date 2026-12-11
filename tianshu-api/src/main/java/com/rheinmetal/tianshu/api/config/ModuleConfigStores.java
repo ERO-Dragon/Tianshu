@@ -13,6 +13,18 @@ public interface ModuleConfigStores {
 
     ModuleConfigStore forModule(String moduleId);
 
+    /**
+     * The store for one module, written under a file name of the module's choosing.
+     *
+     * <p>The module id is protocol identity; the file name is presentation in the game directory.
+     * A module that renamed itself keeps its old id for compatibility but asks for the cleaner file
+     * name here. The default ignores the name so a store implementation without file names keeps
+     * working.</p>
+     */
+    default ModuleConfigStore forModule(String moduleId, String storageName) {
+        return forModule(moduleId);
+    }
+
     /** The directory that holds every module's settings and data, e.g. {@code config/Tianshu/module}. */
     Path moduleDirectory();
 }

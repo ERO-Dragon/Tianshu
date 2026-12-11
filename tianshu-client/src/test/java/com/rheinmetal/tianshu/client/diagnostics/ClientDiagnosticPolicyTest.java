@@ -19,7 +19,7 @@ final class ClientDiagnosticPolicyTest {
             "module.asr",
             "module.ia",
             "module.dubhe",
-            "module.llm",
+            "module.weaving",
             "module.tts"
     );
 

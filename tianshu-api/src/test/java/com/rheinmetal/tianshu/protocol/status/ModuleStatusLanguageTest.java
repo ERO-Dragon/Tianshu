@@ -63,10 +63,10 @@ class ModuleStatusLanguageTest {
      * facts here is what turns "the key exists somewhere" into "the key lives with its owner".</p>
      */
     private static final Map<String, String> MODULE_SHARDS = Map.of(
-            "module.asr", "tianshu-intake",
+            "module.intake", "tianshu-intake",
             "module.ia", "tianshu-intake",
             "module.dubhe", "tianshu-dubhe",
-            "module.llm", "tianshu-weaving",
+            "module.weaving", "tianshu-weaving",
             "module.tts", "tianshu-echo",
             "module.presence", "tianshu-presence");
 

@@ -38,6 +38,18 @@ public final class PropertyModuleConfigStores implements ModuleConfigStores {
     }
 
     @Override
+    public ModuleConfigStore forModule(String moduleId, String storageName) {
+        if (moduleId == null || moduleId.isBlank()) {
+            throw new IllegalArgumentException("moduleId must not be blank");
+        }
+        if (storageName == null || storageName.isBlank()) {
+            throw new IllegalArgumentException("storageName must not be blank");
+        }
+        return stores.computeIfAbsent(moduleId + '\u0000' + storageName, key ->
+                new PropertyModuleConfigStore(moduleDirectory.resolve(storageName + ".properties"), logs));
+    }
+
+    @Override
     public Path moduleDirectory() {
         return moduleDirectory;
     }
