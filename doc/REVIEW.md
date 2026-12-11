@@ -19,5 +19,4 @@
 | id | 已处理 | 缺什么 |
 |---|---|---|
 | `OWN-1` | 客户端驱动与释放均核对模组与申请人 UUID，换模组的拒绝已实机复核（`body.controller.mismatch`，坐标不变） | 增强后的 `=persist` → 保存退出 → `=persist-check` 待实机复跑，核对带申请人 UUID 的身体重开后 `bodyId`、归属模组、申请人都不变，且归属模组可驱动、其它模组被拒 |
-| `MOT-1` | `ActorMotion` 挂到 `ActorStatus`：位置、速度、着地、被挡、骑乘、滑翔一次读出 | 真机核对读数：疾跑、跳跃、顶着墙三种情况下 `blocked` 与 `onGround` 是否符合预期 |
-| `PBD-PATH-1` | 玩家型身体在真实地形走完一条带转向绕障的路线 | 机制已通：平台自己 tick 玩家型身体，`entity.move` 走“规划 + 按键”。证据：gametest `heldInputMovesAPlayerBody`、`aHumanBodyWalksToADestinationThroughTheRoutePort`（7 格全自动）、`aDeclaredBodyWalksUpAOneBlockStep`、`aRouteComesBackAsStraightLines`、`aRouteThroughAClosedDoorSaysToOpenIt`。仍缺：真实地形里的一段证据——验收台 `ACC-HUM-1` 因出生点四周不可走而 SKIP（验收台在这一侧没法整平地面），要补得先给验收台准备场地的能力 |
+| `MOT-1` | `ActorMotion` 挂到 `ActorStatus`：位置、速度、着地、被挡、骑乘、滑翔一次读出 | 已验：顶墙时位置不再推进（gametest `aBodyPushedAgainstAWallStopsThere`）、按住前进能走出 1.5 格且起跳后离地（`heldInputMovesAndLiftsTheBody`）。仍缺两件：① `ActorMotion.blocked` 还没接线，现在只能从“按住前进但位置不动”间接判断；② 疾跑读数不能用 `isSprinting`，服务端 `Player` 每 tick 自己重算这个标志，外置按键置不住它，要暴露“正在疾跑”得读水平速度 |
