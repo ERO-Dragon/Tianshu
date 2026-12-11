@@ -679,12 +679,16 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * means one tick consumes exactly the input set for that tick, and only bodies with no client are touched — a
      * real player is never double-ticked.</p>
      */
+    /** Ticks the platform drove, for tests and for diagnosing a body that will not move. */
+    public static long playerBodyTicks;
+
     private void tickPlayerBodies() {
         for (BodyState state : List.copyOf(bodies.values())) {
             if (state.kind() != BodyKind.HUMAN) {
                 continue;
             }
             if (state.entity() instanceof net.minecraft.server.level.ServerPlayer player && !player.isRemoved()) {
+                playerBodyTicks++;
                 player.doTick();
             }
         }

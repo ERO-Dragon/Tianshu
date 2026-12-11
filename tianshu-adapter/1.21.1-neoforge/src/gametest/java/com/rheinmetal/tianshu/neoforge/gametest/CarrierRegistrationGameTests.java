@@ -311,6 +311,89 @@ public final class CarrierRegistrationGameTests {
         });
     }
     @GameTest(template = "plaza", timeoutTicks = 400)
+    public void aBodyPushedAgainstAWallStopsThere(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 8; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
+        // A wall right in front of the body's default facing: forward input must reach it and stay there.
+        for (int x = 0; x <= 8; x++) {
+            for (int y = 5; y <= 6; y++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, 2)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        var forward = new com.rheinmetal.tianshu.api.entity.BodyInput(1.0F, 0.0F, 0.0F, false, false, false);
+        bodies.driveInput(body.id(), forward);
+        double[] parked = {Double.NaN};
+        helper.startSequence()
+                .thenIdle(30)
+                .thenExecute(() -> {
+                    // Held input is a per-tick lease: a test that waits longer than the lease has to keep pressing.
+                    bodies.driveInput(body.id(), forward);
+                    var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    parked[0] = entity.getZ();
+                })
+                .thenIdle(12)
+                .thenExecute(() -> {
+                    bodies.driveInput(body.id(), forward);
+                    var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    double advanced = Math.abs(entity.getZ() - parked[0]);
+                    if (advanced > 0.05D) {
+                        throw new AssertionError("the body kept walking into the wall: advanced " + advanced
+                                + " from " + parked[0] + " to " + entity.getZ());
+                    }
+                    if (entity.zza == 0.0F) {
+                        throw new AssertionError("the input was not held at the moment of the check");
+                    }
+                })
+                .thenSucceed();
+    }
+    @GameTest(template = "plaza", timeoutTicks = 400)
+    public void heldInputMovesAndLiftsTheBody(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 16; x++) {
+            for (int z = 0; z <= 12; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        bodies.driveInput(body.id(), new com.rheinmetal.tianshu.api.entity.BodyInput(
+                1.0F, 0.0F, 0.0F, false, false, false));
+        helper.startSequence()
+                .thenIdle(30)
+                .thenExecute(() -> {
+                    var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    double moved = Math.hypot(entity.getX() - start.x, entity.getZ() - start.z);
+                    if (moved < 1.5D) {
+                        throw new AssertionError("held input did not carry the body: moved " + moved
+                                + " from " + start + " to " + entity.position());
+                    }
+                })
+                .thenExecute(() -> bodies.driveInput(body.id(), new com.rheinmetal.tianshu.api.entity.BodyInput(
+                        1.0F, 0.0F, 0.0F, true, false, false)))
+                .thenIdle(4)
+                .thenExecute(() -> {
+                    var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    if (entity.onGround()) {
+                        throw new AssertionError("jump input did not lift the body off the ground: "
+                                + entity.position() + " delta=" + entity.getDeltaMovement());
+                    }
+                })
+                .thenSucceed();
+    }
+    @GameTest(template = "plaza", timeoutTicks = 400)
     public void aDeclaredBodyWalksUpAOneBlockStep(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
