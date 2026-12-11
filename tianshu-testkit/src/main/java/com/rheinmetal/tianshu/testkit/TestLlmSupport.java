@@ -115,7 +115,7 @@ public final class TestLlmSupport {
 
         @Override
         public Path getLlmBasePath() {
-            return root.resolve("llm");
+            return root.resolve("weaving");
         }
 
         @Override
