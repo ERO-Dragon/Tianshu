@@ -1,21 +1,33 @@
 package com.rheinmetal.tianshu.lab;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 
 /**
- * The client half of the bench advertisement.
+ * The client half of the bench handshake.
  *
- * <p>It used to disconnect itself when the server had not advertised {@code tianshu_lab:presence} by the end of
- * configuration. That turned a development bench into a hard gate on joining a server — the same mistake the NeoForge
- * entry made on the server side, and the reason a single-sided install could not be tested. The receiver is still
- * registered so a server that does advertise it is answered; the cases that need the other side report what they are
- * missing and skip.</p>
+ * <p>The server offers its hello during configuration. Receiving it means the server runs the bench; not receiving it
+ * by the time the configuration phase ends means the server does not, and a client that carries a two-sided module
+ * must not enter such a world. The decision is therefore made by what arrived, never by asking the loader to guess.</p>
  */
 public final class LabFabricClient implements ClientModInitializer {
+
+    /** Set by the configuration receiver; reset at the start of every connection. */
+    private static volatile boolean serverHasBench;
+
     @Override
     public void onInitializeClient() {
         LabModuleRegistration.announce();
-        ClientConfigurationNetworking.registerGlobalReceiver(LabFabricMod.Presence.TYPE, (payload, context) -> {});
+        ClientConfigurationConnectionEvents.INIT.register((handler, client) -> serverHasBench = false);
+        ClientConfigurationNetworking.registerGlobalReceiver(LabFabricMod.Hello.TYPE, (payload, context) ->
+                serverHasBench = true);
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            if (!serverHasBench) {
+                // The listener has no disconnect of its own; the connection it holds does.
+                client.getConnection().getConnection().disconnect(LabFabricMod.requiredPeer());
+            }
+        });
     }
 }

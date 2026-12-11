@@ -11,19 +11,21 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 @Mod(LabModuleRegistration.MOD_ID)
 public final class LabNeoForgeMod {
-    private record Presence() implements CustomPacketPayload {
-        static final Type<Presence> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(LabModuleRegistration.MOD_ID, "presence"));
+    private record Hello() implements CustomPacketPayload {
+        static final Type<Hello> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(LabModuleRegistration.MOD_ID, "hello"));
 
         @Override
-        public Type<Presence> type() {
+        public Type<Hello> type() {
             return TYPE;
         }
     }
 
     public LabNeoForgeMod(IEventBus modBus) {
+        // Required, not optional: a peer without the bench fails the channel comparison during configuration, which is
+        // how NeoForge expresses "this module has to be on both sides".
         modBus.addListener((RegisterPayloadHandlersEvent event) ->
-                event.registrar("1").configurationBidirectional(Presence.TYPE,
-                        StreamCodec.unit(new Presence()), (payload, context) -> {}));
+                event.registrar("1").configurationBidirectional(Hello.TYPE,
+                        StreamCodec.unit(new Hello()), (payload, context) -> {}));
         // The bench's capabilities exist in every process that loads the bench, including a dedicated server: the
         // tools run on the authoritative side, and a client only ever asks for them over the tool channel.
         com.rheinmetal.tianshu.lab.tool.LabTools.register();
