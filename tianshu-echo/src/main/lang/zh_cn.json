@@ -63,6 +63,7 @@
   "tianshu.gui.tts.status.cancelled": "已取消",
   "tianshu.gui.tts.failure.runtime_not_running": "TTS 尚未运行",
   "tianshu.gui.tts.failure.empty_text": "试听文本为空",
+  "tianshu.gui.tts.failure.text_script_unsupported": "所选模型念不了这段文字的语言（例如纯中文模型遇到英文）",
   "tianshu.gui.tts.failure.synthesis_engine_unavailable": "所选 TTS 引擎不可用",
   "tianshu.gui.tts.failure.synthesis_failed": "语音合成失败",
   "tianshu.gui.tts.failure.generation_limit_reached": "语音生成没有正常结束，无法交付完整音频",

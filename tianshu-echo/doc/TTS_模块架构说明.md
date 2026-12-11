@@ -68,7 +68,7 @@ TTS 负责两条业务链：
 
 `COMMAND` 只接受 `DOCUMENT`。`STREAM_CHUNK/STREAM_END` 只接受两种 stream mode。AX 使用 `SENTENCE_STREAM`，因此 AX 的完整句子不会被 TTS 再次做语义分句。
 
-一句话进入推理前会过一次文本清洗（`TtsTextNormalizer`）：Markdown、URL、emoji、括号和物品 id 都转成可朗读的形式，数字三元组里的逗号不当作停顿。清洗还按**当前加载模型的语言标签**决定字母去留：catalog 里只声明 `zh` 的模型（中文 Pocket）没有英文音素，拉丁字母会被删掉，而不是交给分词器念成噪声；声明了 `en` 的模型（MeloTTS、MOSS）保留原文。整句都是英文而模型只认中文时，清理后为空，按空文本拒绝，不会把乱码读出来。
+一句话进入推理前会过一次文本清洗（`TtsTextNormalizer`）：Markdown、URL、emoji、括号和物品 id 都转成可朗读的形式，数字三元组里的逗号不当作停顿。清洗还按**当前加载模型的语言标签**决定字母去留：catalog 里只声明 `zh` 的模型（中文 Pocket）没有英文音素，拉丁字母会被删掉，而不是交给分词器念成噪声；声明了 `en` 的模型（MeloTTS、MOSS）保留原文。整句都是英文而模型只认中文时，清理后不剩任何可念的字（标点也一并不留），请求以 `TEXT_SCRIPT_UNSUPPORTED` 拒绝并带一条 `TTS_TEXT_SCRIPT_FILTERED` 诊断；流式通道不能逐包拒绝，所以同样的诊断在流结束、整条流没说出一个字时记一次。
 
 逻辑 Session 身份是 `sourceId + sessionId + turnId`；没有业务 sessionId 的文档请求使用 trace/envelope 身份。不同模块的相同数字 id 不冲突。
 

@@ -51,7 +51,7 @@ class EchoSettingsSaveTest {
         var store = new PropertyModuleConfigStore(file, LogSink.NOOP);
         String endpoint = "wss://proxy.invalid/tts";
         store.setString("cloudEndpoint", endpoint);
-        var config = new EchoConfig(store, dir);
+        var config = new EchoConfig(store, EchoStorage.resolveDataDirectory(dir, LogSink.NOOP));
         config.setTtsPreviewText("preview");
         var coordinator = new SettingsCoordinator();
         var context = new ModuleSettingsContext() {
@@ -87,7 +87,8 @@ class EchoSettingsSaveTest {
             assertTrue(coordinator.saveAll().success());
             assertFalse(coordinator.canSave());
             assertFalse(coordinator.dirty(category.moduleId()));
-            var saved = new EchoConfig(new PropertyModuleConfigStore(file, LogSink.NOOP), dir);
+            var saved = new EchoConfig(new PropertyModuleConfigStore(file, LogSink.NOOP),
+                    EchoStorage.resolveDataDirectory(dir, LogSink.NOOP));
             assertEquals("cloud", saved.getTtsBackendMode());
             assertEquals(endpoint, saved.getCloudEndpoint());
             choose(mode, "local");
@@ -99,7 +100,7 @@ class EchoSettingsSaveTest {
 
     @Test
     void localControlsFollowTheSelectedModelsVoiceCapabilities(@TempDir Path dir) {
-        var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP), dir);
+        var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP), EchoStorage.resolveDataDirectory(dir, LogSink.NOOP));
         config.setCustomTtsName("PocketTTS-ZH-6L-ONNX");
         var env = new FakeGameEnvironment();
         var context = new ModuleSettingsContext() {
@@ -141,7 +142,7 @@ class EchoSettingsSaveTest {
 
     @Test
     void theDownloadPageCarriesNoFilterOrSortControls(@TempDir Path dir) {
-        var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP), dir);
+        var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP), EchoStorage.resolveDataDirectory(dir, LogSink.NOOP));
         config.setCustomTtsName("PocketTTS-ZH-6L-ONNX");
         var env = new FakeGameEnvironment();
         var context = new ModuleSettingsContext() {
@@ -189,7 +190,7 @@ class EchoSettingsSaveTest {
     }
 
     private void verifyRepeatPreview(Path dir, boolean cloud) throws Exception {
-        var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP), dir);
+        var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP), EchoStorage.resolveDataDirectory(dir, LogSink.NOOP));
         config.setTtsBackendMode(cloud ? "cloud" : "local");
         config.setCustomTtsName("vits-melo-tts-zh_en");
         config.setTtsPreviewText("preview");

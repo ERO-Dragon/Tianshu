@@ -19,6 +19,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public class TtsVoiceLibraryService {
+    /** A voice sample is a prompt, not an asset collection: anything this large is a wrong file. */
+    private static final long MAX_VOICE_SAMPLE_BYTES = 64L * 1024 * 1024;
+
     private final IGameEnvironment env;
     private final EchoConfiguration config;
     private final ModuleExecutionAccess execution;
@@ -159,9 +162,18 @@ public class TtsVoiceLibraryService {
             return "";
         }
         try {
+            if (Files.size(source) > MAX_VOICE_SAMPLE_BYTES) {
+                env.warn("tts.voice_library.import_too_large");
+                return "";
+            }
             Path dir = config.getVoiceLibraryPath();
             Files.createDirectories(dir);
             Path target = uniqueTarget(dir, fileName);
+            if (target.getParent() == null || !target.startsWith(dir)) {
+                // uniqueTarget already normalizes; this is the assertion that keeps a crafted file name
+                // from turning the copy into a write somewhere else.
+                return "";
+            }
             Files.copy(source, target);
             return target.getFileName().toString();
         } catch (Exception e) {

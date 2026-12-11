@@ -18,6 +18,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TtsRuntimePipelineSmokeTest {
@@ -153,6 +154,32 @@ class TtsRuntimePipelineSmokeTest {
 
         assertTrue(engine.awaitInvocations(1), "the request should reach the engine");
         assertEquals("你好 world", engine.textOf("zh-en-1"), "a model that declares English keeps the letters");
+        runtime.stopAll("test done");
+    }
+
+    @Test
+    void textTheModelCannotSayIsReportedAsSuchAndNeverSynthesized() throws Exception {
+        PipelineEngine engine = new PipelineEngine();
+        engine.actAsModelWithLanguages(List.of("zh"));
+        SlowAudioBridge audioBridge = new SlowAudioBridge();
+        TtsRuntime runtime = new TtsRuntime(new FakeGameEnvironment(), executorManager, engine, audioBridge, ignored -> {}, ignored -> {});
+        prepareRuntime(runtime);
+        java.util.concurrent.atomic.AtomicReference<TtsFailure> failure =
+                new java.util.concurrent.atomic.AtomicReference<>();
+
+        TtsOperationResult result = runtime.synthesize(
+                request("zh-only-english", "Hello there, how are you?"),
+                5_000L,
+                ignored -> {},
+                () -> {},
+                () -> {},
+                failure::set);
+
+        assertFalse(result.accepted(), "English on a Chinese-only model must not turn into noise");
+        assertEquals(TtsFailureCode.TEXT_SCRIPT_UNSUPPORTED, failure.get().code(),
+                "the reason is the model's script coverage, not an empty request");
+        assertEquals("TTS_SYNTHESIS_TEXT_SCRIPT_UNSUPPORTED", failure.get().message());
+        assertEquals(0, engine.invocations.size(), "the model must not be asked to say what it cannot");
         runtime.stopAll("test done");
     }
 

@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.echo.runtime;
 public enum TtsFailureCode {
     RUNTIME_NOT_RUNNING,
     EMPTY_TEXT,
+    TEXT_SCRIPT_UNSUPPORTED,
     SYNTHESIS_ENGINE_UNAVAILABLE,
     SYNTHESIS_FAILED,
     GENERATION_LIMIT_REACHED,

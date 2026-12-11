@@ -336,20 +336,29 @@ public final class TtsRuntime implements TtsPlaybackListener {
             return reject(TtsFailureCode.INVALID_REQUEST, exception.getMessage(), onFailure);
         }
         List<String> sentences = new ArrayList<>(batch.sentences().size());
+        int removedLatin = 0;
         for (String sentence : batch.sentences()) {
-            String normalized = normalizeSpeech(sentence);
-            if (!normalized.isBlank()) {
-                sentences.add(normalized);
+            TtsTextNormalizer.Result normalized = normalizeSpeechResult(sentence);
+            removedLatin += normalized.removedLatinCharacters();
+            if (!normalized.text().isBlank()) {
+                sentences.add(normalized.text());
             }
         }
         if (inputMode == TtsTextInputMode.DOCUMENT) {
             if (sentences.isEmpty()) {
                 speechInputAssembler.cancel(key);
-                return reject(TtsFailureCode.EMPTY_TEXT, "TTS_SPEECH_TEXT_EMPTY", onFailure);
+                TtsFailure failure = unspeakable(removedLatin,
+                        "TTS_SPEECH_TEXT_EMPTY", "TTS_SPEECH_TEXT_SCRIPT_UNSUPPORTED");
+                return reject(failure.code(), failure.message(), onFailure);
             }
         } else if (end && batch.opened() && sentences.isEmpty()) {
             // An end packet for a stream that is not open: its earlier end already closed it. Accepting
             // the repeat as a no-op keeps a second STREAM_END from opening a new session.
+            if (removedLatin > 0) {
+                // The stream carried nothing this model can say. A stream cannot be rejected per packet,
+                // so the reason is recorded where the developer is looking instead of disappearing.
+                publishScriptFiltered(removedLatin);
+            }
             return TtsOperationResult.accepted(request.requestId());
         }
 
@@ -422,16 +431,18 @@ public final class TtsRuntime implements TtsPlaybackListener {
             fail(onFailure, failure);
             return TtsOperationResult.rejected(failure);
         }
-        String text = normalizeSpeech(request.text());
-        if (text.isBlank()) {
-            return reject(TtsFailureCode.EMPTY_TEXT, "TTS_SYNTHESIS_TEXT_EMPTY", onFailure);
+        TtsTextNormalizer.Result normalized = normalizeSpeechResult(request.text());
+        if (normalized.text().isBlank()) {
+            TtsFailure failure = unspeakable(normalized.removedLatinCharacters(),
+                    "TTS_SYNTHESIS_TEXT_EMPTY", "TTS_SYNTHESIS_TEXT_SCRIPT_UNSUPPORTED");
+            return reject(failure.code(), failure.message(), onFailure);
         }
         TtsRequest normalizedRequest = new TtsRequest(
                 request.requestId(),
                 request.groupId(),
                 request.envelopeId(),
                 request.traceId(),
-                text,
+                normalized.text(),
                 request.source(),
                 request.playbackPolicy(),
                 request.priority(),
@@ -465,12 +476,14 @@ public final class TtsRuntime implements TtsPlaybackListener {
         if (!modelLifecycleCoordinator.allowsSynthesis(request)) {
             return reject(TtsFailureCode.SYNTHESIS_ENGINE_UNAVAILABLE, "TTS_MODEL_LIFECYCLE_BUSY", onFailure);
         }
-        String text = normalizeSpeech(request.text());
-        if (text.isBlank()) {
-            return reject(TtsFailureCode.EMPTY_TEXT, "TTS_SYNTHESIS_TEXT_EMPTY", onFailure);
+        TtsTextNormalizer.Result normalized = normalizeSpeechResult(request.text());
+        if (normalized.text().isBlank()) {
+            TtsFailure failure = unspeakable(normalized.removedLatinCharacters(),
+                    "TTS_SYNTHESIS_TEXT_EMPTY", "TTS_SYNTHESIS_TEXT_SCRIPT_UNSUPPORTED");
+            return reject(failure.code(), failure.message(), onFailure);
         }
         return synthesisTaskCoordinator.submitAcknowledged(
-                withText(request, text),
+                withText(request, normalized.text()),
                 ttlMillis,
                 ownerId,
                 onAudio,
@@ -1288,6 +1301,16 @@ public final class TtsRuntime implements TtsPlaybackListener {
      * noise, while a preview or a failed switch can leave a different model running than the settings say.</p>
      */
     private String normalizeSpeech(String rawText) {
+        return normalizeSpeechResult(rawText).text();
+    }
+
+    /**
+     * The same pass, keeping the script-filter count so the caller can name the right failure.
+     *
+     * <p>Blank input and "this model has no phonemes for that script" both end up with nothing to say; the
+     * difference is whose mistake it is, and the caller that shows the reason should not be told the wrong one.</p>
+     */
+    private TtsTextNormalizer.Result normalizeSpeechResult(String rawText) {
         TtsTextNormalizer.Result result = normalizer.normalizeWithReport(rawText, latinSpeakable());
         if (result.unresolvedIdentifiers() > 0) {
             env.diagnostics().publish(DiagnosticEvent.now(
@@ -1298,7 +1321,42 @@ public final class TtsRuntime implements TtsPlaybackListener {
                     Map.of("unresolvedIdentifiers", Integer.toString(result.unresolvedIdentifiers()))
             ));
         }
-        return result.text();
+        return result;
+    }
+
+    /**
+     * The failure for a request whose text was normalised to nothing.
+     *
+     * <p>A model that declares no English can only drop the letters it cannot say; reporting that as an
+     * empty request would blame the caller for sending text it did send.</p>
+     */
+    private TtsFailure unspeakable(int removedLatinCharacters, String emptyReason, String scriptReason) {
+        if (removedLatinCharacters <= 0) {
+            return TtsFailure.of(TtsFailureCode.EMPTY_TEXT, emptyReason);
+        }
+        publishScriptFiltered(removedLatinCharacters);
+        return TtsFailure.of(TtsFailureCode.TEXT_SCRIPT_UNSUPPORTED, scriptReason);
+    }
+
+    /** Records that text was dropped because the loaded model has no phonemes for its script. */
+    private void publishScriptFiltered(int removedLatinCharacters) {
+        env.diagnostics().publish(DiagnosticEvent.now(
+                TtsModuleId.VALUE,
+                "TTS_TEXT_SCRIPT_FILTERED",
+                DiagnosticSeverity.WARN,
+                DiagnosticPrivacy.PUBLIC,
+                Map.of("removedCharacters", Integer.toString(removedLatinCharacters),
+                        "model", activeModelName())
+        ));
+    }
+
+    private String activeModelName() {
+        TtsBackendSelection selection = synthesisEngine.activeSelection().orElse(null);
+        if (!(selection instanceof LocalTtsBackendSelection local) || local.model() == null
+                || local.model().modelInfo() == null || local.model().modelInfo().name == null) {
+            return "";
+        }
+        return local.model().modelInfo().name;
     }
 
     /**

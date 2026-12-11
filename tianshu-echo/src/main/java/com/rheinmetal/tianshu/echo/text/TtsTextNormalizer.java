@@ -34,11 +34,23 @@ import java.util.regex.Pattern;
  */
 public final class TtsTextNormalizer {
 
-    /** Outcome of one pass: the text to speak plus the number of ids that could not be made readable. */
-    public record Result(String text, int unresolvedIdentifiers) {
+    /**
+     * Outcome of one pass: the text to speak, the number of ids that could not be made readable, and how
+     * many Latin characters were dropped because the model declares no English.
+     *
+     * <p>The last count is what lets the caller tell "the caller sent nothing" apart from "this model cannot
+     * say what the caller sent" — both end up blank, and only one of them is the caller's mistake.</p>
+     */
+    public record Result(String text, int unresolvedIdentifiers, int removedLatinCharacters) {
         public Result {
             text = text == null ? "" : text;
             unresolvedIdentifiers = Math.max(0, unresolvedIdentifiers);
+            removedLatinCharacters = Math.max(0, removedLatinCharacters);
+        }
+
+        /** A pass that dropped no letters, for the paths that do not filter by script. */
+        public Result(String text, int unresolvedIdentifiers) {
+            this(text, unresolvedIdentifiers, 0);
         }
     }
 
@@ -176,14 +188,25 @@ public final class TtsTextNormalizer {
         text = NUMBER_SEPARATOR.matcher(text).replaceAll(" ");
 
         text = text.replace('\r', ' ').replace('\n', ' ');
+        int removedLatin = 0;
         if (!latinSpeakable) {
+            Matcher latin = LATIN.matcher(text);
+            while (latin.find()) {
+                removedLatin += latin.group().length();
+            }
             text = LATIN.matcher(text).replaceAll(" ");
         }
         text = WHITESPACE.matcher(text).replaceAll(" ");
         text = LEADING_PAUSE.matcher(text).replaceAll("");
         text = TRAILING_PAUSE.matcher(text).replaceAll("");
         text = PAUSE_RUN.matcher(text).replaceAll("，");
-        return new Result(text.trim(), identifiers.unresolved());
+        String trimmed = text.trim();
+        if (!trimmed.isEmpty() && trimmed.chars().noneMatch(Character::isLetterOrDigit)) {
+            // Punctuation left behind by a script the model cannot say is noise, not a pause: "Hello, world!"
+            // must not reach a Chinese-only model as ", !".
+            trimmed = "";
+        }
+        return new Result(trimmed, identifiers.unresolved(), removedLatin);
     }
 
     /** Drops the namespace of item ids; a body with nothing readable is kept verbatim and counted. */

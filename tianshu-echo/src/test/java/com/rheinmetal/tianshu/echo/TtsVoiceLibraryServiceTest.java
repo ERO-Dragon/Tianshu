@@ -97,4 +97,43 @@ final class TtsVoiceLibraryServiceTest {
             assertTrue(Files.isRegularFile(voiceDirectory.resolve("new.wav")));
         }
     }
+
+    @Test
+    void anOversizedOrForeignFileIsRefusedInsteadOfCopied() throws Exception {
+        TestLlmSupport.FakeConfig config = new TestLlmSupport.FakeConfig(tempDir);
+        Path voiceDirectory = config.getVoiceLibraryPath();
+        Files.createDirectories(voiceDirectory);
+        Path oversized = tempDir.resolve("huge.wav");
+        try (var channel = java.nio.channels.FileChannel.open(oversized,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE)) {
+            channel.position(64L * 1024 * 1024 + 1);
+            channel.write(java.nio.ByteBuffer.wrap(new byte[]{0}));
+        }
+        Path notAudio = tempDir.resolve("notes.txt");
+        Files.writeString(notAudio, "hello");
+
+        try (ProtocolExecutorManager executors = new ProtocolExecutorManager(Runnable::run)) {
+            TtsVoiceLibraryService service = new TtsVoiceLibraryService(
+                    new FakeGameEnvironment(), config, executors);
+
+            AtomicReference<String> imported = new AtomicReference<>("unset");
+            CountDownLatch done = new CountDownLatch(1);
+            service.importVoiceSampleAsync(oversized, value -> {
+                imported.set(value);
+                done.countDown();
+            });
+            assertTrue(done.await(5, TimeUnit.SECONDS));
+            assertEquals("", imported.get(), "a prompt clip two orders of magnitude too big is not a voice sample");
+            assertTrue(Files.notExists(voiceDirectory.resolve("huge.wav")));
+
+            CountDownLatch second = new CountDownLatch(1);
+            service.importVoiceSampleAsync(notAudio, value -> {
+                imported.set(value);
+                second.countDown();
+            });
+            assertTrue(second.await(5, TimeUnit.SECONDS));
+            assertEquals("", imported.get());
+            assertTrue(Files.notExists(voiceDirectory.resolve("notes.txt")));
+        }
+    }
 }

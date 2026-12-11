@@ -63,6 +63,7 @@
   "tianshu.gui.tts.status.cancelled": "Cancelled",
   "tianshu.gui.tts.failure.runtime_not_running": "TTS is not running",
   "tianshu.gui.tts.failure.empty_text": "Preview text is empty",
+  "tianshu.gui.tts.failure.text_script_unsupported": "The selected model cannot pronounce the language of this text (for example, English on a Chinese-only model)",
   "tianshu.gui.tts.failure.synthesis_engine_unavailable": "The selected TTS engine is unavailable",
   "tianshu.gui.tts.failure.synthesis_failed": "Speech synthesis failed",
   "tianshu.gui.tts.failure.generation_limit_reached": "Speech generation did not finish normally, so no complete audio was delivered",

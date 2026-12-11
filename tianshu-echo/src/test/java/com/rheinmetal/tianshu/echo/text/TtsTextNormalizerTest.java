@@ -144,8 +144,15 @@ class TtsTextNormalizerTest {
 
     @Test
     void textThatWasEntirelyEnglishBecomesEmptyForAChineseOnlyModel() {
-        assertEquals("", normalizer.normalizeWithReport("hello world", false).text(),
-                "没有可念的字就留空，让运行时按空文本拒绝，而不是把噪声念出来");
+        TtsTextNormalizer.Result result = normalizer.normalizeWithReport("hello world", false);
+
+        assertEquals("", result.text(), "没有可念的字就留空，让运行时按空文本拒绝，而不是把噪声念出来");
+        assertEquals(10, result.removedLatinCharacters(), "被丢掉的拉丁字母数决定拒绝理由，不能靠猜");
+        assertEquals("", normalizer.normalizeWithReport("Hello, world!", false).text(),
+                "标点不该剩下，否则中文模型会收到一串纯符号");
+        assertEquals(0, normalizer.normalizeWithReport("hello world", true).removedLatinCharacters(),
+                "说英文的模型一个字母都不该丢");
+        assertEquals(0, normalizer.normalizeWithReport("你好 吗", false).removedLatinCharacters());
     }
 
     @Test

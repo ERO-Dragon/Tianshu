@@ -29,12 +29,11 @@ public final class EchoConfig implements EchoConfiguration, EchoSettingsAccess {
     private final ModuleConfigStore store;
     private final Path basePath;
 
-    public EchoConfig(ModuleConfigStore store, Path moduleDirectory) {
+    public EchoConfig(ModuleConfigStore store, Path dataDirectory) {
         this.store = Objects.requireNonNull(store, "store");
-        this.basePath = Objects.requireNonNull(moduleDirectory, "moduleDirectory")
+        this.basePath = Objects.requireNonNull(dataDirectory, "dataDirectory")
                 .toAbsolutePath()
-                .normalize()
-                .resolve(EchoStorage.NAME);
+                .normalize();
     }
 
     @Override
