@@ -103,6 +103,27 @@ final class BodyPathfinder {
         return List.of();
     }
 
+    /** The nearest block a body could stand in, within a couple of blocks of the place the caller named. */
+    private static BlockPos nearestStandable(ServerLevel level, BlockPos around) {
+        BlockPos best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                for (int dy = -2; dy <= 1; dy++) {
+                    BlockPos candidate = around.offset(dx, dy, dz);
+                    if (!standable(level, candidate)) {
+                        continue;
+                    }
+                    double distance = dx * dx + dy * dy * 2.0D + dz * dz;
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        best = candidate;
+                    }
+                }
+            }
+        }
+        return best;
+    }
     /** Where a body standing at {@code pos} may step next, and what that step is. */
     private static List<Move> neighbours(ServerLevel level, BlockPos pos, RouteOptions options) {
         List<Move> moves = new ArrayList<>(16);
