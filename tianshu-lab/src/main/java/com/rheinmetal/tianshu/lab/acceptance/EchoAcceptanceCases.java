@@ -103,14 +103,14 @@ public final class EchoAcceptanceCases {
                 return fail(id, row.getKey() + " declares " + registration.descriptor().payloadClass().getSimpleName());
             }
         }
-        return pass(id, "4/4 capabilities registered once by module.tts with the declared payload classes");
+        return pass(id, "4/4 capabilities registered once by module.echo with the declared payload classes");
     }
 
     private static AcceptanceOutcome moduleStatusNotices(LabEchoProbe p) throws Exception {
         String id = "E-ENV-02";
         int seen = p.statuses().size();
         if (seen == 0 && !p.awaitStatuses(status -> true, STATUS_TIMEOUT_MILLIS)) {
-            return skip(id, "no MODULE.STATUS notice arrived for module.tts during this run");
+            return skip(id, "no MODULE.STATUS notice arrived for module.echo during this run");
         }
         List<ModuleStatus> statuses = p.statuses();
         for (ModuleStatus status : statuses) {
@@ -269,7 +269,7 @@ public final class EchoAcceptanceCases {
                 return skip(id, "echo is not installed on this side, so the probe has nothing to drive");
             }
             if (!boundProbe.capabilitiesInstalled()) {
-                return fail(id, "module.tts is bound but its public capability set is incomplete or ambiguous");
+                return fail(id, "module.echo is bound but its public capability set is incomplete or ambiguous");
             }
             return body.run(boundProbe);
         });
@@ -328,7 +328,7 @@ public final class EchoAcceptanceCases {
     private static Map<String, String> titles() {
         Map<String, String> titles = new LinkedHashMap<>();
         titles.put("E-ENV-01", "each public capability is registered once with its declared payload class");
-        titles.put("E-ENV-02", "module.tts announces its lifecycle on MODULE.STATUS");
+        titles.put("E-ENV-02", "module.echo announces its lifecycle on MODULE.STATUS");
         titles.put("E-SVC-01", "the kernel service table exposes the module's services");
         titles.put("E-SVC-02", "the model catalog backing the settings page loads and matches the configured model");
         titles.put("E-REQ-01", "TTS_SYNTHESIZE completes a protocol round trip and delivers PCM");

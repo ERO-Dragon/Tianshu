@@ -43,7 +43,7 @@
 | 用例 | 核对内容 |
 | --- | --- |
 | E-ENV-01 | 四个公开能力各注册一次，声明的 payload 类型与契约一致。 |
-| E-ENV-02 | `module.tts` 在 `MODULE.STATUS` 上发出生命周期通知。 |
+| E-ENV-02 | `module.echo` 在 `MODULE.STATUS` 上发出生命周期通知。 |
 | E-SVC-01 | 内核服务表里取得到四个回响服务，runtime 已绑定。 |
 | E-SVC-02 | 模型目录可读，配置名与安装状态自洽。 |
 | E-REQ-01 | `TTS_SYNTHESIZE` 完整往返并交付 PCM，随后 ACK。 |
