@@ -288,7 +288,7 @@ final class WeavingProbeHarnessTest {
 
         @Override
         public Path getLlmBasePath() {
-            return root.resolve("llm");
+            return root.resolve("weaving");
         }
 
         @Override

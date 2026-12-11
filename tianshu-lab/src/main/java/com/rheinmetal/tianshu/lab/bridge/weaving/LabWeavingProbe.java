@@ -93,7 +93,7 @@ public final class LabWeavingProbe {
     }
 
     public java.nio.file.Path archiveFolder() {
-        return moduleDirectory.resolve("llm").resolve("cache").resolve(PROBE_SOURCE);
+        return moduleDirectory.resolve("weaving").resolve("cache").resolve(PROBE_SOURCE);
     }
 
     public int providerCount(String capabilityId) {
