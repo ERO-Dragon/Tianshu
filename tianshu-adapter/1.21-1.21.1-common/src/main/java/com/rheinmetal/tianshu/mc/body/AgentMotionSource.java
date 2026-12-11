@@ -140,50 +140,50 @@ public final class AgentMotionSource implements EntityMotionPort {
         double arriveRadius = Math.max(0.5D, options.arriveRadius());
         com.rheinmetal.tianshu.api.entity.RouteOptions routeOptions =
                 new com.rheinmetal.tianshu.api.entity.RouteOptions(true, arriveRadius);
-        result.onClose(() -> bodies.cancelRoute(actor.id()));
-        bodies.planRoute(actor.id(), target, routeOptions).whenComplete((route, failure) -> {
-            // The plan future completes on the server thread, so starting the follow here needs no hand-off.
-            if (failure != null || route == null) {
-                result.complete(new MoveResult(ActionOutcome.REJECTED, here, "no path to the target"));
-                return;
-            }
-            bodies.followRoute(actor.id(), route, routeOptions);
-            Runnable step = new Runnable() {
-                private int elapsed;
+        // Already on the server thread (this runs inside a tick action), so the registry's "on server" variants are the
+        // right ones: hopping again would queue work behind the thread that is waiting for it.
+        com.rheinmetal.tianshu.api.entity.BodyRoute route;
+        try {
+            route = bodies.planRouteOnServer(actor.id(), target, routeOptions);
+        } catch (RuntimeException noPath) {
+            result.complete(new MoveResult(ActionOutcome.REJECTED, here, "no path to the target"));
+            return;
+        }
+        result.onClose(() -> bodies.cancelRouteOnServer(actor.id(), java.util.UUID.fromString(actor.id())));
+        bodies.followRouteOnServer(actor.id(), route, routeOptions);
+        Runnable step = new Runnable() {
+            private int elapsed;
 
-                @Override
-                public void run() {
-                    if (BodyOperations.cancelled(actor.id())) {
-                        throw new ToolException(ToolError.CANCELLED, "the call was cancelled");
-                    }
-                    var progress = bodies.routeProgress(actor.id());
-                    if (progress.isEmpty()) {
-                        finish(ActionOutcome.REJECTED, "the route was cleared before the body arrived");
-                        return;
-                    }
-                    switch (progress.get().status()) {
-                        case ARRIVED -> finish(ActionOutcome.DONE, "walked");
-                        case FAILED -> finish(ActionOutcome.REJECTED, "no path to the target");
-                        case CANCELLED -> finish(ActionOutcome.REJECTED, "the walk was cancelled");
-                        case FOLLOWING -> {
-                            if (++elapsed > WALK_TIMEOUT_TICKS) {
-                                finish(ActionOutcome.REJECTED, "the walk timed out");
-                            } else {
-                                result.next(ticks, this);
-                            }
+            @Override
+            public void run() {
+                if (BodyOperations.cancelled(actor.id())) {
+                    throw new ToolException(ToolError.CANCELLED, "the call was cancelled");
+                }
+                var progress = bodies.routeProgressOnServer(java.util.UUID.fromString(actor.id()));
+                if (progress.isEmpty()) {
+                    finish(ActionOutcome.REJECTED, "the route was cleared before the body arrived");
+                    return;
+                }
+                switch (progress.get().status()) {
+                    case ARRIVED -> finish(ActionOutcome.DONE, "walked");
+                    case FAILED -> finish(ActionOutcome.REJECTED, "no path to the target");
+                    case CANCELLED -> finish(ActionOutcome.REJECTED, "the walk was cancelled");
+                    case FOLLOWING -> {
+                        if (++elapsed > WALK_TIMEOUT_TICKS) {
+                            finish(ActionOutcome.REJECTED, "the walk timed out");
+                        } else {
+                            result.next(ticks, this);
                         }
                     }
                 }
+            }
 
-                private void finish(ActionOutcome outcome, String detail) {
-                    // The route is left readable on purpose: a terminal status is evidence, and the next move replaces
-                    // it. Releasing the keys happens through the route itself, not by clearing its record here.
-                    ActorPosition ended = current(actor);
-                    result.complete(new MoveResult(outcome, ended, detail));
-                }
-            };
-            result.next(ticks, step);
-        });
+            private void finish(ActionOutcome outcome, String detail) {
+                // The route is left readable on purpose: a terminal status is evidence, and the next move replaces it.
+                result.complete(new MoveResult(outcome, current(actor), detail));
+            }
+        };
+        result.next(ticks, step);
     }
     /** The carrier when it can find its own way; null for a body the platform has to drive. */
     private PathfinderMob nativeWalker(ActorRef actor) {

@@ -220,6 +220,97 @@ public final class CarrierRegistrationGameTests {
                 .thenSucceed();
     }
     @GameTest(template = "plaza", timeoutTicks = 400)
+    public void aRouteComesBackAsStraightLines(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        // A wide floor with plates on it: walkable, and a staircase of 45-degree steps is what a raw grid answers.
+        for (int x = 0; x <= 12; x++) {
+            for (int z = 0; z <= 12; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                if ((x + z) % 4 == 0) {
+                    level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 5, z)),
+                            net.minecraft.world.level.block.Blocks.STONE_PRESSURE_PLATE.defaultBlockState());
+                }
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(11, 5, 11)));
+        var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+        var planned = motion.route().orElseThrow().plan(
+                com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false),
+                new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z),
+                com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT);
+        helper.succeedWhen(() -> {
+            if (!planned.isDone()) {
+                return;
+            }
+            var route = planned.join();
+            // Crossing a square floor diagonally: a straightened route is a handful of nodes, a grid answer is dozens.
+            if (route.nodes().size() > 4) {
+                throw new AssertionError("the route was not straightened: " + route.nodes().size() + " nodes "
+                        + route.nodes());
+            }
+        });
+    }
+
+    @GameTest(template = "plaza", timeoutTicks = 400)
+    public void aRouteThroughAClosedDoorSaysToOpenIt(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 10; x++) {
+            for (int z = 0; z <= 6; z++) {
+                level.setBlock(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 2);
+            }
+        }
+        // A one-cell corridor forward, closed by a wooden door: the only way across is through it.
+        for (int x = 0; x <= 10; x++) {
+            if (x == 5) {
+                continue;
+            }
+            for (int y = 5; y <= 7; y++) {
+                level.setBlock(helper.absolutePos(new BlockPos(x, y, 2)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 2);
+            }
+        }
+        var lower = net.minecraft.world.level.block.Blocks.OAK_DOOR.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER)
+                .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.NORTH)
+                .setValue(net.minecraft.world.level.block.DoorBlock.OPEN, false);
+        level.setBlock(helper.absolutePos(new BlockPos(5, 5, 2)), lower, 2);
+        level.setBlock(helper.absolutePos(new BlockPos(5, 6, 2)),
+                lower.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER), 2);
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(5, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(5, 5, 5)));
+        var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+        var planned = motion.route().orElseThrow().plan(
+                com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false),
+                new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z),
+                new com.rheinmetal.tianshu.api.entity.RouteOptions(true, 0.8D, true, false));
+        helper.succeedWhen(() -> {
+            if (!planned.isDone()) {
+                return;
+            }
+            var route = planned.join();
+            if (route.nodes().isEmpty()) {
+                return;
+            }
+            boolean opens = route.nodes().stream()
+                    .anyMatch(node -> node.step() == com.rheinmetal.tianshu.api.entity.RouteStep.OPEN);
+            if (!opens) {
+                throw new AssertionError("a closed door closes the only corridor and no node says open: "
+                        + route.nodes());
+            }
+        });
+    }
+    @GameTest(template = "plaza", timeoutTicks = 400)
     public void aDeclaredBodyWalksUpAOneBlockStep(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();

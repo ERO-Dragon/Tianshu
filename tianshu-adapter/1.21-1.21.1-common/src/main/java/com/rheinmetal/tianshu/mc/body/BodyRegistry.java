@@ -448,35 +448,51 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     public java.util.concurrent.CompletableFuture<com.rheinmetal.tianshu.api.entity.BodyRoute> planRoute(
             String bodyId, com.rheinmetal.tianshu.api.entity.ActorPosition target,
             com.rheinmetal.tianshu.api.entity.RouteOptions options) {
-        return server.submit(() -> {
-            BodyState state = bodyId == null ? null : bodies.get(parse(bodyId));
-            if (state == null || !state.loaded()) {
-                throw BodyFailure.BODY_REQUIRED.exception();
-            }
-            ServerLevel level = levelOf(state);
-            if (level == null || !level.dimension().location().toString().equals(target.dimension())) {
-                throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
-            }
-            List<com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode> nodes = BodyPathfinder.find(level,
-                    state.position(), new net.minecraft.world.phys.Vec3(target.x(), target.y(), target.z()));
-            if (nodes.isEmpty()) {
-                throw BodyFailure.WRONG_TARGET.exception();
-            }
-            return new com.rheinmetal.tianshu.api.entity.BodyRoute(target.dimension(), nodes);
-        });
+        return server.submit(() -> planRouteOnServer(bodyId, target, options));
+    }
+
+    /**
+     * Plans a route; for callers already on the server thread.
+     *
+     * <p>The public entry points hop to the server because their callers come from anywhere. A tick action is already
+     * there, and hopping again is not a no-op: a queued task cannot run while the thread that queued it waits, which is
+     * how a walk turns into a frozen server.</p>
+     */
+    com.rheinmetal.tianshu.api.entity.BodyRoute planRouteOnServer(String bodyId,
+            com.rheinmetal.tianshu.api.entity.ActorPosition target,
+            com.rheinmetal.tianshu.api.entity.RouteOptions options) {
+        BodyState state = bodyId == null ? null : bodies.get(parse(bodyId));
+        if (state == null || !state.loaded()) {
+            throw BodyFailure.BODY_REQUIRED.exception();
+        }
+        ServerLevel level = levelOf(state);
+        if (level == null || !level.dimension().location().toString().equals(target.dimension())) {
+            throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
+        }
+        List<com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode> nodes = BodyPathfinder.find(level,
+                state.position(), new net.minecraft.world.phys.Vec3(target.x(), target.y(), target.z()),
+                options == null ? com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT : options);
+        if (nodes.isEmpty()) {
+            throw BodyFailure.WRONG_TARGET.exception();
+        }
+        return new com.rheinmetal.tianshu.api.entity.BodyRoute(target.dimension(), nodes);
     }
 
     /** Starts walking a route on the tick loop. */
     public java.util.concurrent.CompletableFuture<Void> followRoute(String bodyId,
             com.rheinmetal.tianshu.api.entity.BodyRoute route,
             com.rheinmetal.tianshu.api.entity.RouteOptions options) {
-        return server.submit(() -> {
-            BodyState state = bodyId == null ? null : bodies.get(parse(bodyId));
-            if (state == null || state.kind() != BodyKind.HUMAN || !state.loaded()) {
-                throw BodyFailure.BODY_REQUIRED.exception();
-            }
-            routeRuns.put(state.id(), new RouteRun(route, options));
-        });
+        return server.submit(() -> followRouteOnServer(bodyId, route, options));
+    }
+
+    /** Starts walking a route; for callers already on the server thread. */
+    void followRouteOnServer(String bodyId, com.rheinmetal.tianshu.api.entity.BodyRoute route,
+                             com.rheinmetal.tianshu.api.entity.RouteOptions options) {
+        BodyState state = bodyId == null ? null : bodies.get(parse(bodyId));
+        if (state == null || state.kind() != BodyKind.HUMAN || !state.loaded()) {
+            throw BodyFailure.BODY_REQUIRED.exception();
+        }
+        routeRuns.put(state.id(), new RouteRun(route, options));
     }
 
     /** Where a body has got to on its route, if it is walking one. */
@@ -487,8 +503,12 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
         // The map belongs to the server thread; reading it from one is how a caller outside the tick sees a whole
         // progress value rather than half of a replaced one.
-        return server.submit(() -> java.util.Optional.ofNullable(routeRuns.get(id))
-                .map(RouteRun::progress)).join();
+        return server.submit(() -> routeProgressOnServer(id)).join();
+    }
+
+    /** Route progress; for callers already on the server thread. */
+    java.util.Optional<com.rheinmetal.tianshu.api.entity.BodyRoutePort.Progress> routeProgressOnServer(UUID id) {
+        return java.util.Optional.ofNullable(routeRuns.get(id)).map(RouteRun::progress);
     }
 
     /** Stops a route and lets go of the keys it was holding. */
@@ -498,13 +518,16 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return false;
         }
         // Cancelling touches the body's held input, which is a game object: it happens on the server thread.
-        return server.submit(() -> {
-            if (routeRuns.remove(id) == null) {
-                return false;
-            }
-            releaseInput(bodyId);
-            return true;
-        }).join();
+        return server.submit(() -> cancelRouteOnServer(bodyId, id)).join();
+    }
+
+    /** Stops a route; for callers already on the server thread. */
+    boolean cancelRouteOnServer(String bodyId, UUID id) {
+        if (routeRuns.remove(id) == null) {
+            return false;
+        }
+        releaseInput(bodyId);
+        return true;
     }
 
     /** One tick of steering for every body walking a route. */
@@ -545,23 +568,52 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 continue;
             }
             var node = run.route.nodes().get(run.node);
+            if (node.step() == com.rheinmetal.tianshu.api.entity.RouteStep.OPEN
+                    && player.distanceToSqr(node.x(), node.y(), node.z()) < 6.25D
+                    && run.opened.add(run.node)) {
+                openDoor(player, node);
+            }
             double dx = node.x() - player.getX();
             double dz = node.z() - player.getZ();
             float desired = (float) Math.toDegrees(Math.atan2(-dx, dz));
             float delta = net.minecraft.util.Mth.wrapDegrees(desired - player.getYRot());
             float turn = net.minecraft.util.Mth.clamp(-delta / TURN_DEGREES_PER_TICK, -1.0F, 1.0F);
             boolean facing = Math.abs(delta) < 45.0F;
-            boolean jump = run.options.jump() && (node.y() > player.getY() + 0.6D || player.horizontalCollision);
+            // The plan already knows whether this step is a climb; the geometry check stays as the fallback for a
+            // caller-built route, which carries coordinates and nothing else.
+            boolean jump = run.options.jump() && (node.step() == com.rheinmetal.tianshu.api.entity.RouteStep.JUMP
+                    || node.step() == com.rheinmetal.tianshu.api.entity.RouteStep.SWIM
+                    || node.y() > player.getY() + 0.6D || player.horizontalCollision || player.isInWater());
             press(player, new com.rheinmetal.tianshu.api.entity.BodyInput(
                     facing ? 1.0F : 0.0F, 0.0F, turn, jump, false, false));
         }
     }
 
+    /**
+     * Uses the door a route says to open, the way a player would.
+     *
+     * <p>Fire and forget: the answer only says whether the block accepted the use, and the walk itself reports whether
+     * the body got through. Failing here leaves the body against a closed door, which the route then reports honestly as
+     * not arriving instead of pretending the step happened.</p>
+     */
+    private void openDoor(ServerPlayer player, com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode node) {
+        com.rheinmetal.tianshu.api.game.BlockInteractPort port =
+                com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts
+                        .find(com.rheinmetal.tianshu.api.game.BlockInteractPort.class).orElse(null);
+        if (port == null) {
+            return;
+        }
+        net.minecraft.core.BlockPos pos = net.minecraft.core.BlockPos.containing(node.x(), node.y(), node.z());
+        port.interact(com.rheinmetal.tianshu.api.entity.ActorRef.body(player.getUUID().toString(), false),
+                new com.rheinmetal.tianshu.api.game.BlockInteractRequest(pos.getX(), pos.getY(), pos.getZ()));
+    }
     /** One route a body is walking, with the position it has reached. */
     private static final class RouteRun {
         private final com.rheinmetal.tianshu.api.entity.BodyRoute route;
         private final com.rheinmetal.tianshu.api.entity.RouteOptions options;
         private int node;
+        /** Nodes whose door this run has already used, so a door is not clicked every tick it is in reach. */
+        private final java.util.Set<Integer> opened = new java.util.HashSet<>();
         private com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status status =
                 com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING;
 
