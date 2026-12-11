@@ -9,6 +9,7 @@ import com.rheinmetal.tianshu.api.entity.BodyInput;
 import com.rheinmetal.tianshu.api.entity.BodyRoute;
 import com.rheinmetal.tianshu.api.entity.BodyRoutePort;
 import com.rheinmetal.tianshu.api.entity.EntityActor;
+import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityCapability;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
@@ -145,12 +146,15 @@ public final class BodyRouteTool implements TianshuTool<BodyRouteTool.Args, Json
         if (refusal.isPresent()) {
             return CompletableFuture.failedFuture(refusal.get());
         }
-        BodyRoutePort routes = TianshuRuntimePorts.find(EntityMotionPort.class)
+        // The carrier's own port, reached the way every other body tool reaches its carrier: on the client this resolves
+        // to the remote provider instead of the local one, so the tool reads the same on both sides.
+        BodyRoutePort routes = EntityActors.actions(scope.actor().id())
+                .flatMap(EntityActions::motion)
                 .flatMap(EntityMotionPort::route)
                 .orElse(null);
         if (routes == null) {
             return CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                    "routes are offered only by the side that owns the world"));
+                    "the carrier of " + scope.actor().id() + " offers no route port"));
         }
         Action action;
         try {

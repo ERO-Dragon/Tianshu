@@ -90,10 +90,13 @@ public final class BodyInputTool implements TianshuTool<BodyInputTool.Args, Json
             return CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
                     "agent body " + scope.actor().id() + " is not present"));
         }
-        EntityInputPort input = TianshuRuntimePorts.find(EntityInputPort.class).orElse(null);
+        // Same reach as every other body tool: the carrier's own port, which on the client is the remote provider.
+        EntityInputPort input = EntityActors.actions(scope.actor().id())
+                .flatMap(com.rheinmetal.tianshu.api.entity.EntityActions::input)
+                .orElse(null);
         if (input == null) {
             return CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                    "input is offered only by the side that owns the world"));
+                    "the carrier of " + scope.actor().id() + " offers no input port"));
         }
         JsonObject answer = new JsonObject();
         if (args != null && Boolean.TRUE.equals(args.release())) {
