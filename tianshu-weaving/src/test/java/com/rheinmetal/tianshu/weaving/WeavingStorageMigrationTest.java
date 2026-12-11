@@ -40,4 +40,26 @@ class WeavingStorageMigrationTest {
         assertTrue(Files.exists(directory.resolve("llm").resolve("old.txt")),
                 "a failed move must never delete the old directory");
     }
+
+    @Test
+    void movesTheLegacySettingsFileToThePlainName() throws Exception {
+        Files.writeString(directory.resolve("module.llm.properties"), "llmEnabled=true");
+
+        WeavingModuleProvider.migrateLegacySettingsFile(directory);
+
+        assertFalse(Files.exists(directory.resolve("module.llm.properties")), "the old file is moved");
+        assertTrue(Files.exists(directory.resolve("weaving.properties")), "the profile keeps its keys");
+    }
+
+    @Test
+    void aConflictLeavesTheLegacySettingsFileAlone() throws Exception {
+        Files.writeString(directory.resolve("module.llm.properties"), "old=true");
+        Files.writeString(directory.resolve("weaving.properties"), "current=true");
+
+        WeavingModuleProvider.migrateLegacySettingsFile(directory);
+
+        assertTrue(Files.exists(directory.resolve("weaving.properties")));
+        assertTrue(Files.exists(directory.resolve("module.llm.properties")),
+                "a failed move must never delete the old file");
+    }
 }

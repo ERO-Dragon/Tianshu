@@ -55,8 +55,8 @@ public final class LlmModule implements TianshuManagedModule {
     private static final String REMOTE_SETTING_API_KEY = "remoteApiKey";
     private static final String REMOTE_SETTING_BASE_URL = "remoteBaseUrl";
     private static final String REMOTE_SETTING_MODEL = "remoteModel";
-    private static final String STATUS_KEY_MISSING_API_KEY = "tianshu.runtime.module.llm.missing_api_key";
-    private static final String STATUS_KEY_REMOTE_INCOMPLETE = "tianshu.runtime.module.llm.remote_incomplete";
+    private static final String STATUS_KEY_MISSING_API_KEY = "tianshu.runtime.module.weaving.missing_api_key";
+    private static final String STATUS_KEY_REMOTE_INCOMPLETE = "tianshu.runtime.module.weaving.remote_incomplete";
     /** Why {@code LLM.CACHE_MANAGE} is failed while no vector lane is bound. */
     private static final String CACHE_MANAGE_UNAVAILABLE_REASON =
             "No vector model is installed; retrieval would fall back to lexical search";
@@ -176,7 +176,7 @@ public final class LlmModule implements TianshuManagedModule {
                 publishStoppedStatus();
             } else if (state == com.rheinmetal.tianshu.weaving.runtime.LlmRuntimeState.FAILED) {
                 publishModuleStatus(ModuleStatuses.lifecycleFailed(
-                        moduleId(), "tianshu.runtime.module.llm.failed", lifecycleStatusGeneration));
+                        moduleId(), "tianshu.runtime.module.weaving.failed", lifecycleStatusGeneration));
             }
         });
         moduleService.bindRuntimeController(new LlmModuleService.RuntimeController() {
@@ -242,7 +242,7 @@ public final class LlmModule implements TianshuManagedModule {
                 ProtocolTaskSpec.builder()
                         .moduleId(moduleId())
                         .lane(ExecutionLane.SCHEDULED)
-                        .concurrencyKey("module.llm:auto-load")
+                        .concurrencyKey("module.weaving:auto-load")
                         .maxConcurrency(1)
                         .queueCapacity(1)
                         .interruptible(true)
@@ -383,7 +383,7 @@ public final class LlmModule implements TianshuManagedModule {
             }
         }
 
-        publishModuleStatus(ModuleStatuses.startingKeyed(moduleId(), "tianshu.runtime.module.llm.starting"));
+        publishModuleStatus(ModuleStatuses.startingKeyed(moduleId(), "tianshu.runtime.module.weaving.starting"));
         // From the player's side the cloud lane is loading until its request capability is usable; the notice also
         // keeps module keys unavailable while the start is in flight.
         adapter.publishLoadingActivity(true);
@@ -483,7 +483,7 @@ public final class LlmModule implements TianshuManagedModule {
             markCapabilitiesReady();
             moduleService.markReady();
         }
-        publishModuleStatus(ModuleStatuses.readyKeyed(moduleId(), "tianshu.runtime.module.llm.ready"));
+        publishModuleStatus(ModuleStatuses.readyKeyed(moduleId(), "tianshu.runtime.module.weaving.ready"));
         publishModuleStatus(ModuleStatuses.lifecycleReady(moduleId(), lifecycleStatusGeneration));
         adapter.publishLoadingActivity(false);
         clearRuntimeRetry();
@@ -508,7 +508,7 @@ public final class LlmModule implements TianshuManagedModule {
                 ProtocolTaskSpec.builder()
                         .moduleId(moduleId())
                         .lane(ExecutionLane.SCHEDULED)
-                        .concurrencyKey("module.llm:request.deadline")
+                        .concurrencyKey("module.weaving:request.deadline")
                         .maxConcurrency(1)
                         .queueCapacity(16)
                         .interruptible(true)
@@ -597,7 +597,7 @@ public final class LlmModule implements TianshuManagedModule {
                 ProtocolTaskSpec.builder()
                         .moduleId(moduleId())
                         .lane(ExecutionLane.SCHEDULED)
-                        .concurrencyKey("module.llm:runtime-retry")
+                        .concurrencyKey("module.weaving:runtime-retry")
                         .maxConcurrency(1)
                         .queueCapacity(1)
                         .interruptible(true)

@@ -59,7 +59,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * cancel) runs without a game runtime, and the assertions are about what the window would show.
  */
 final class LlmProviderEditorPanelTest {
-    private static final String MODULE_ID = "module.llm";
+    private static final String MODULE_ID = "module.weaving";
     private static final String TYPED_KEY = "sk-typed-into-the-editor";
     private static final String PROVIDERS_LIST = "llm.providers";
     private static final String EMBEDDING_GROUP = "llm.embedding";

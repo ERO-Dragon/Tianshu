@@ -149,7 +149,7 @@ class ProviderInteroperabilityTest {
                      com.rheinmetal.tianshu.weaving.runtime.LlmRuntimeState.FAILED)) {
             var status = driver.primitive(LLMPrimitiveQueryPayload.status("invalid")).runtimeSnapshot();
             assertFalse(status.ready());
-            assertEquals("tianshu.runtime.module.llm.remote_incomplete", status.failureMessage());
+            assertEquals("tianshu.runtime.module.weaving.remote_incomplete", status.failureMessage());
             assertTrue(driver.logs().stream().anyMatch(line -> line.contains("LLM_INVALID_MODEL_ID")));
             assertTrue(endpoint.requests().isEmpty());
         }

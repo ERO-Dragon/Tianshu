@@ -8,7 +8,7 @@ package com.rheinmetal.tianshu.weaving.protocol;
  */
 public final class LlmModuleId {
 
-    public static final String MODULE = "module.llm";
+    public static final String MODULE = "module.weaving";
 
     private LlmModuleId() {
     }

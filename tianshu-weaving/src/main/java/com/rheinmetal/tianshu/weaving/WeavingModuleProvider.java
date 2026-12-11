@@ -70,10 +70,32 @@ public final class WeavingModuleProvider implements TianshuModuleProvider {
     private static WeavingConfig config(ClientPorts ports) {
         Path moduleDirectory = ports.configStores().moduleDirectory();
         migrateLegacyDataDirectory(moduleDirectory);
+        migrateLegacySettingsFile(moduleDirectory);
+        // The module id stays namespaced (module.weaving) while the file in the game directory is the
+        // plain "weaving.properties" the player expects.
         return new WeavingConfig(
-                ports.configStores().forModule(LlmProtocolAdapter.MODULE_ID),
+                ports.configStores().forModule(LlmProtocolAdapter.MODULE_ID, "weaving"),
                 moduleDirectory,
                 ports.texts()::currentLanguage);
+    }
+
+    /**
+     * The settings file used to be named after the old module id; move it once so an existing profile
+     * survives the rename instead of starting from defaults.
+     */
+    static void migrateLegacySettingsFile(Path moduleDirectory) {
+        if (moduleDirectory == null) {
+            return;
+        }
+        Path legacy = moduleDirectory.resolve("module.llm.properties");
+        Path current = moduleDirectory.resolve("weaving.properties");
+        if (Files.notExists(current) && Files.exists(legacy)) {
+            try {
+                Files.move(legacy, current);
+            } catch (IOException ignored) {
+                // A failed move only means the page starts empty; the old file is not removed.
+            }
+        }
     }
 
     /**
