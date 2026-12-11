@@ -22,7 +22,7 @@
 "tianshu.gui.presence.debug.module.intake": "ASR",
 "tianshu.gui.presence.debug.module.ia": "IA",
 "tianshu.gui.presence.debug.module.dubhe": "AX",
-"tianshu.gui.presence.debug.module.llm": "LLM",
+"tianshu.gui.presence.debug.module.weaving": "织言",
 "tianshu.gui.presence.debug.module.echo": "TTS",
 "tianshu.gui.presence.debug.module.presence": "映迹",
 "tianshu.gui.presence.debug.status.no_status": "暂无状态",
