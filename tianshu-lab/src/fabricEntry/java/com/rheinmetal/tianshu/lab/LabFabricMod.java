@@ -49,6 +49,8 @@ public final class LabFabricMod implements ModInitializer {
         com.rheinmetal.tianshu.lab.tool.LabTools.register();
         PayloadTypeRegistry.configurationS2C().register(Hello.TYPE, Hello.CODEC);
         PayloadTypeRegistry.configurationC2S().register(Hello.TYPE, Hello.CODEC);
+        // A bench server takes the client's hello and needs nothing else from it; the packet carries identity only.
+        ServerConfigurationNetworking.registerGlobalReceiver(Hello.TYPE, (payload, context) -> {});
         ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
             // The peer's answer to "can you take this payload" is the whole check: it is asked after the client has
             // sent its own payload registrations, so a client carrying the bench always passes.
