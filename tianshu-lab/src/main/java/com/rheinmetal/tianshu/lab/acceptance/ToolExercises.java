@@ -314,7 +314,7 @@ final class ToolExercises {
                 int bx = feetX + candidate[0];
                 int by = feetY + candidate[1];
                 int bz = feetZ + candidate[2];
-                String id = bodyBlockAt(body.id(), bx, by, bz, reader);
+                String id = bodyBlockAtOrNothing(body.id(), bx, by, bz, reader);
                 if (id.isEmpty() || "minecraft:air".equals(id) || "minecraft:water".equals(id)
                         || "minecraft:lava".equals(id)) {
                     continue;
@@ -1646,8 +1646,10 @@ final class ToolExercises {
     }
 
     private static JsonObject harvestOak(Stage stage, ToolCaller caller, ToolSide side) throws Exception {
-        // Above and to the side of the other fixtures. Every coordinate we modify must start empty.
-        int x = stage.feetX(), y = stage.feetY() + 2, z = stage.feetZ() + 4;
+        // Beside the other fixtures and on the bench's own floor: a plot two blocks higher would need a two-block
+        // climb, which no walking carrier can make, and that failure would surface later as "the block is out of
+        // reach" instead of where it belongs. Every coordinate we modify must start empty.
+        int x = stage.feetX(), y = stage.feetY(), z = stage.feetZ() + 4;
         String log = "minecraft:oak_log", sapling = "minecraft:oak_sapling", air = "minecraft:air";
         ToolCaller operator = operatorCaller(stage);
         for (int dx = -2; dx <= 1; dx++) {
@@ -1939,6 +1941,28 @@ final class ToolExercises {
                 + codeOf(envelope) + " " + detail(envelope));
     }
 
+    /**
+     * Reads a block while looking for one, where "there is nothing here" and "the tool cannot see here" mean the same.
+     *
+     * <p>Scene discovery probes outside the world and outside its own reach; a probe that answers "not loaded" is not
+     * a broken tool, it is a position the scene should stop considering. Anything else still fails loudly, so a reader
+     * that starts refusing for a new reason cannot hide behind this.</p>
+     */
+    private static String bodyBlockAtOrNothing(String bodyId, int x, int y, int z, ToolCaller caller) throws Exception {
+        JsonObject envelope = call(tool("entity.block.inspect"),
+                args("body", bodyId, "x", x, "y", y, "z", z), caller, ToolSide.SERVER);
+        if (okOf(envelope)) {
+            return blockIdOf(envelope);
+        }
+        String detail = detail(envelope);
+        boolean nothingThere = detail.contains("not loaded") || detail.contains("out of reach")
+                || detail.contains("outside") || detail.contains("unloaded");
+        if (nothingThere) {
+            return "";
+        }
+        throw new AssertionError("entity.block.inspect at " + x + "," + y + "," + z + " answered "
+                + codeOf(envelope) + " " + detail);
+    }
     private static boolean stacked(Solid candidate, Solid hole) {
         return hole != null && candidate.x() == hole.x() && candidate.z() == hole.z();
     }
@@ -1962,7 +1986,7 @@ final class ToolExercises {
             int bx = x + candidate[0];
             int by = y + candidate[1];
             int bz = z + candidate[2];
-            String id = bodyBlockAt(bodyId, bx, by, bz, caller);
+            String id = bodyBlockAtOrNothing(bodyId, bx, by, bz, caller);
             if (!id.isEmpty() && !"minecraft:air".equals(id) && !"minecraft:water".equals(id)
                     && !"minecraft:lava".equals(id)) {
                 solids.add(new Solid(bx, by, bz, id));
