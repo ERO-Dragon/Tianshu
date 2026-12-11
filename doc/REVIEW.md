@@ -20,4 +20,4 @@
 |---|---|---|
 | `OWN-1` | 客户端驱动与释放均核对模组与申请人 UUID，换模组的拒绝已实机复核（`body.controller.mismatch`，坐标不变） | 增强后的 `=persist` → 保存退出 → `=persist-check` 待实机复跑，核对带申请人 UUID 的身体重开后 `bodyId`、归属模组、申请人都不变，且归属模组可驱动、其它模组被拒 |
 | `MOT-1` | `ActorMotion` 挂到 `ActorStatus`：位置、速度、着地、被挡、骑乘、滑翔一次读出 | 真机核对读数：疾跑、跳跃、顶着墙三种情况下 `blocked` 与 `onGround` 是否符合预期 |
-| `PBD-PATH-1` | 玩家型身体在真实世界走完一条路线 | 规划器与执行器均已落地：规划是舟楫自己的 A*（不依赖 `PathNavigation`），路线是公开数据；gametest 覆盖“在铺好的地面上规划到终点”和“执行器接受自建路线、`current()` 可读、`cancel` 释放输入”。**2026-12-11 追加证据：持续输入根本没让玩家型身体挪动**——在铺好的石台上按住前进 600 tick，`z` 一位小数都没变（`-1.36927405E7 -> -1.36927405E7`）。原“到达终点”的用例是在身体自身位置上的点，所以从来没验过位移。也就是说 human 的质子层（输入/路线）目前只有接口与契约，没有可工作的位移 |
+| `PBD-PATH-1` | 玩家型身体在真实世界里走完一条带转向绕障的路线 | 2026-12-11：位移已经通了——根因是玩家实体只由自己的网络监听器 tick，而身体没有客户端，所以从没被 tick 过；平台现在自己 tick 玩家型身体（`BodyRegistry.tickPlayerBodies`）。证据：`heldInputMovesAPlayerBody`（按住前进真的走）与 `aHumanBodyWalksToADestinationThroughTheRoutePort`（`move` 走质子层，7 格全自动到达）。仍缺：真实地形的绕障/跳跃，以及验收台一条 human 用例 |
