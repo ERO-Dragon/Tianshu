@@ -148,7 +148,8 @@ class CoreLifecycleHostBoundaryTest {
         assertFalse(bootstrap.contains("ClientNamedObjectIndexManager"));
         // The module builds it, caches under its own directory and publishes it as an observable port.
         assertTrue(provider.contains("new ClientNamedObjectIndexManager("));
-        assertTrue(provider.contains("resolve(\"asr\")"));
+        assertTrue(provider.contains("dataDirectory.resolve(\"index\")"),
+                "the cache lives under the data directory the module resolved for itself");
         assertTrue(provider.contains("TianshuRuntimePorts.register(NamedObjectIndex.class"));
         assertTrue(manager.contains("ExecutorService"));
         assertTrue(manager.contains("initializeAsync("));

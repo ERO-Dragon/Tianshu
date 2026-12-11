@@ -67,7 +67,7 @@ class ModuleStatusLanguageTest {
             "module.ia", "tianshu-intake",
             "module.dubhe", "tianshu-dubhe",
             "module.weaving", "tianshu-weaving",
-            "module.tts", "tianshu-echo",
+            "module.echo", "tianshu-echo",
             "module.presence", "tianshu-presence");
 
     /** The kernel's own shards. Feature vocabulary must never be parked here. */

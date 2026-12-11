@@ -15,7 +15,7 @@ class ModuleStatusPublicationBoundaryTest {
     void downloadCompletionDoesNotClaimRuntimeReady() throws Exception {
         assertDownloadCompletionUsesWaiting("tianshu-intake/src/main/java/com/rheinmetal/tianshu/intake/AsrModelService.java", "module.intake");
         assertDownloadCompletionUsesWaiting("tianshu-weaving/src/main/java/com/rheinmetal/tianshu/weaving/LlmModelService.java", "module.weaving");
-        assertDownloadCompletionUsesWaiting("tianshu-echo/src/main/java/com/rheinmetal/tianshu/echo/TtsModelService.java", "module.tts");
+        assertDownloadCompletionUsesWaiting("tianshu-echo/src/main/java/com/rheinmetal/tianshu/echo/TtsModelService.java", "module.echo");
     }
 
     private static void assertDownloadCompletionUsesWaiting(String relativePath, String moduleId) throws Exception {
