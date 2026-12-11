@@ -18,6 +18,9 @@ import java.util.Objects;
 public final class IaDefaultOwnerConfig implements IaDefaultOwnerSettings {
     private static final String KEY_DISABLED = "defaultOwnerDisabled";
     private static final String KEY_PARTICIPANT = "defaultOwnerParticipantId";
+    /** The speech module used to be {@code module.asr}; a saved selection still carries that prefix. */
+    private static final String LEGACY_PARTICIPANT_PREFIX = "module.asr:";
+    private static final String RENAMED_PARTICIPANT_PREFIX = "module.intake:";
 
     private final ModuleConfigStore store;
 
@@ -32,7 +35,14 @@ public final class IaDefaultOwnerConfig implements IaDefaultOwnerSettings {
 
     @Override
     public String selection() {
-        return store.getString(KEY_PARTICIPANT, "");
+        String stored = store.getString(KEY_PARTICIPANT, "");
+        if (!stored.startsWith(LEGACY_PARTICIPANT_PREFIX)) {
+            return stored;
+        }
+        String migrated = RENAMED_PARTICIPANT_PREFIX + stored.substring(LEGACY_PARTICIPANT_PREFIX.length());
+        store.setString(KEY_PARTICIPANT, migrated);
+        store.save();
+        return migrated;
     }
 
     /** Points the default owner at the given selection, or at nobody when it is blank. */

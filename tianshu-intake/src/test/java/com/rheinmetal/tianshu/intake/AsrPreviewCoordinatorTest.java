@@ -143,9 +143,9 @@ class AsrPreviewCoordinatorTest {
 
     private static ProtocolTaskSpec previewTaskSpec() {
         return ProtocolTaskSpec.builder()
-                .moduleId("module.asr")
+                .moduleId("module.intake")
                 .lane(ExecutionLane.AUDIO_INPUT_STREAM)
-                .concurrencyKey("module.asr:preview")
+                .concurrencyKey("module.intake:preview")
                 .maxConcurrency(1)
                 .queueCapacity(8)
                 .build();

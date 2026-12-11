@@ -21,7 +21,7 @@ final class AsrPreviewCoordinator implements AutoCloseable {
     static final Duration DEFAULT_RECORDING_WINDOW = Duration.ofSeconds(5);
 
     private static final String MODULE_ID = AsrProtocolAdapter.MODULE_ID;
-    private static final String CONCURRENCY_KEY = "module.asr:preview";
+    private static final String CONCURRENCY_KEY = "module.intake:preview";
 
     private final IGameEnvironment environment;
     private final IAudioBridge audioBridge;

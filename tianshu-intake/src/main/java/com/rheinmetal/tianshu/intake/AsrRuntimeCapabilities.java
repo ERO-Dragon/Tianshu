@@ -16,9 +16,9 @@ import com.rheinmetal.tianshu.core.runtime.RuntimeCapability;
  */
 public final class AsrRuntimeCapabilities {
     /** Module online: the input channel exists and can answer a voice key press. */
-    public static final RuntimeCapability INPUT = RuntimeCapability.of("capability.asr.input");
+    public static final RuntimeCapability INPUT = RuntimeCapability.of("capability.intake.input");
     /** Speech model available: recognition can actually run right now. */
-    public static final RuntimeCapability MODEL = RuntimeCapability.of("capability.asr.model");
+    public static final RuntimeCapability MODEL = RuntimeCapability.of("capability.intake.model");
 
     private AsrRuntimeCapabilities() {
     }

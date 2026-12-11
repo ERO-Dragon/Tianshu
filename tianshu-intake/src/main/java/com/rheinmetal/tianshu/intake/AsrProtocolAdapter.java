@@ -34,7 +34,7 @@ import com.rheinmetal.tianshu.protocol.status.ModuleStatus;
 import java.util.EnumSet;
 
 public final class AsrProtocolAdapter extends AbstractProtocolAdapter {
-    public static final String MODULE_ID = "module.asr";
+    public static final String MODULE_ID = "module.intake";
     public static final String SOURCE_ID = AsrProtocolAdapter.MODULE_ID;
 
     /**

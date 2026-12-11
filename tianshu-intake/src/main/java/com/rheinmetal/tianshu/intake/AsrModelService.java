@@ -115,7 +115,7 @@ public class AsrModelService {
                 ProtocolTaskSpec.builder()
                         .moduleId(AsrProtocolAdapter.MODULE_ID)
                         .lane(ExecutionLane.IO)
-                        .concurrencyKey("module.asr:model.availability")
+                        .concurrencyKey("module.intake:model.availability")
                         .maxConcurrency(1)
                         .queueCapacity(1)
                         .build(),
@@ -193,17 +193,17 @@ public class AsrModelService {
                 downloadCoordinator.newSession()
         );
         if (!activeDownload.compareAndSet(null, task)) {
-            publishFailed("tianshu.runtime.module.asr.download_busy");
+            publishFailed("tianshu.runtime.module.intake.download_busy");
             notifyDownloadError(callback, "ASR model download is already running");
             return;
         }
         task.updateStatus(new DownloadStatus(true, false, false, task.modelKey(), ModelDownloadProgress.stage(ModelDownloadStage.CHECKING_NETWORK, 0, "download.prepare")));
-        publishWaiting("tianshu.runtime.module.asr.download_started");
+        publishWaiting("tianshu.runtime.module.intake.download_started");
         ProtocolTaskHandle handle = executorManager.submit(downloadTaskSpec(), () -> runDownload(task, info, githubProxyUrl, callback));
         activeDownloadHandle.set(handle);
         if (handle.state() == ProtocolTaskState.REJECTED) {
             finishTask(task);
-            publishFailed("tianshu.runtime.module.asr.download_queue_full");
+            publishFailed("tianshu.runtime.module.intake.download_queue_full");
             notifyDownloadError(callback, "ASR model download queue is full");
             return;
         }
@@ -217,7 +217,7 @@ public class AsrModelService {
         return ProtocolTaskSpec.builder()
                 .moduleId(AsrProtocolAdapter.MODULE_ID)
                 .lane(ExecutionLane.IO)
-                .concurrencyKey("module.asr:model.download")
+                .concurrencyKey("module.intake:model.download")
                 .maxConcurrency(1)
                 .queueCapacity(1)
                 .build();
@@ -283,7 +283,7 @@ public class AsrModelService {
         }
         availabilityRefresher.refreshNow();
         if (cancelled) {
-            publishWaiting("tianshu.runtime.module.asr.download_cancelled");
+            publishWaiting("tianshu.runtime.module.intake.download_cancelled");
             if (callback != null) {
                 callback.onCancelled();
             }
@@ -293,13 +293,13 @@ public class AsrModelService {
             env.error("asr.model.download.failed", failure);
         }
         if (!succeeded) {
-            publishFailed("tianshu.runtime.module.asr.download_failed");
+            publishFailed("tianshu.runtime.module.intake.download_failed");
             if (callback != null) {
-                callback.onError("tianshu.gui.asr.error.download_failed");
+                callback.onError("tianshu.gui.intake.error.download_failed");
             }
             return;
         }
-        publishWaiting("tianshu.runtime.module.asr.download_complete");
+        publishWaiting("tianshu.runtime.module.intake.download_complete");
         if (callback != null) {
             callback.onComplete();
         }
@@ -323,7 +323,7 @@ public class AsrModelService {
         task.session().pause();
         DownloadStatus current = task.status();
         task.updateStatus(new DownloadStatus(true, true, false, task.modelKey(), withStage(current.progress(), ModelDownloadStage.PAUSED)));
-        publishWaiting("tianshu.runtime.module.asr.download_paused");
+        publishWaiting("tianshu.runtime.module.intake.download_paused");
     }
 
     public boolean pauseDownload(String modelKey) {
@@ -342,7 +342,7 @@ public class AsrModelService {
         task.session().resume();
         DownloadStatus current = task.status();
         task.updateStatus(new DownloadStatus(true, false, false, task.modelKey(), withStage(current.progress(), ModelDownloadStage.DOWNLOADING)));
-        publishWaiting("tianshu.runtime.module.asr.download_resumed");
+        publishWaiting("tianshu.runtime.module.intake.download_resumed");
     }
 
     public boolean resumeDownload(String modelKey) {
@@ -365,7 +365,7 @@ public class AsrModelService {
         }
         DownloadStatus current = task.status();
         task.updateStatus(new DownloadStatus(true, false, true, task.modelKey(), withStage(current.progress(), ModelDownloadStage.CANCELLING)));
-        publishWaiting("tianshu.runtime.module.asr.download_cancelling");
+        publishWaiting("tianshu.runtime.module.intake.download_cancelling");
     }
 
     public boolean cancelDownload(String modelKey) {
@@ -378,13 +378,13 @@ public class AsrModelService {
 
     public void preview(AsrModelInfo info, PreviewCallback callback) {
         if (info == null) {
-            callback.onError("tianshu.gui.asr.failure.model_empty");
+            callback.onError("tianshu.gui.intake.failure.model_empty");
             callback.onFinish();
             return;
         }
         Path modelDir = resolveModelDir(info);
         if (modelDir == null || !AsrModelManager.isModelDownloaded(info, config.getAsrBasePath().resolve("model"))) {
-            callback.onError("tianshu.gui.asr.failure.model_not_downloaded");
+            callback.onError("tianshu.gui.intake.failure.model_not_downloaded");
             callback.onFinish();
             return;
         }
@@ -435,15 +435,15 @@ public class AsrModelService {
 
     private static String previewFailureMessage(AsrPreviewCoordinator.Failure failure) {
         return switch (failure.code()) {
-            case CLOSED -> "tianshu.gui.asr.failure.unavailable";
-            case ALREADY_RUNNING -> "tianshu.gui.asr.failure.already_running";
-            case QUEUE_REJECTED -> "tianshu.gui.asr.failure.queue_unavailable";
-            case PREPARE_FAILED -> "tianshu.gui.asr.failure.model_initialization";
-            case CAPTURE_START_FAILED -> "tianshu.gui.asr.failure.capture_start";
-            case CAPTURE_STOP_FAILED -> "tianshu.gui.asr.failure.capture_stop";
-            case EMPTY_AUDIO -> "tianshu.gui.asr.failure.no_audio";
-            case RECOGNITION_FAILED -> "tianshu.gui.asr.failure.recognition";
-            case EMPTY_RESULT -> "tianshu.gui.asr.failure.no_speech";
+            case CLOSED -> "tianshu.gui.intake.failure.unavailable";
+            case ALREADY_RUNNING -> "tianshu.gui.intake.failure.already_running";
+            case QUEUE_REJECTED -> "tianshu.gui.intake.failure.queue_unavailable";
+            case PREPARE_FAILED -> "tianshu.gui.intake.failure.model_initialization";
+            case CAPTURE_START_FAILED -> "tianshu.gui.intake.failure.capture_start";
+            case CAPTURE_STOP_FAILED -> "tianshu.gui.intake.failure.capture_stop";
+            case EMPTY_AUDIO -> "tianshu.gui.intake.failure.no_audio";
+            case RECOGNITION_FAILED -> "tianshu.gui.intake.failure.recognition";
+            case EMPTY_RESULT -> "tianshu.gui.intake.failure.no_speech";
         };
     }
 

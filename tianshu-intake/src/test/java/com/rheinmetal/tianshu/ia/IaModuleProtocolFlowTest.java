@@ -266,7 +266,7 @@ class IaModuleProtocolFlowTest {
                 "maid-uuid", "touhou_little_maid:maid", "酒狐", 3.0D);
 
         runtime.submit(EnvelopeBuilder.eventTopic(
-                "module.asr",
+                "module.intake",
                 IntakeTopics.INPUT_ASR_SPEECH_ACTIVITY,
                 PayloadType.of("ASR_SPEECH_ACTIVITY"),
                 AsrSpeechActivityPayload.speaking(900L)
@@ -791,7 +791,7 @@ class IaModuleProtocolFlowTest {
         registerDelivery("module.maid", "MAID.DIALOGUE_INPUT", new RecordingHandler());
         registerParticipant(participant("maid", "module.maid", "MAID.DIALOGUE_INPUT", 10, DialogueClaimProfile.DISABLED));
 
-        submitInterruptRequest("module.asr");
+        submitInterruptRequest("module.intake");
         Thread.sleep(200L);
 
         assertTrue(interruptEvents.envelopes().isEmpty(),
@@ -819,7 +819,7 @@ class IaModuleProtocolFlowTest {
         ).build());
         await(() -> !sessionEvents.envelopes().isEmpty());
 
-        submitInterruptRequest("module.asr");
+        submitInterruptRequest("module.intake");
         DialogueInterruptRequestedPayload interrupt = interruptEvents.awaitPayload(DialogueInterruptRequestedPayload.class);
         assertEquals("module.dubhe", interrupt.targetModuleId());
         Thread.sleep(200L);
@@ -847,7 +847,7 @@ class IaModuleProtocolFlowTest {
         submitInterruptRequest("module.evil");
         Thread.sleep(200L);
 
-        assertTrue(interruptEvents.envelopes().isEmpty(), "only module.asr may raise the user's stop gesture");
+        assertTrue(interruptEvents.envelopes().isEmpty(), "only module.intake may raise the user's stop gesture");
     }
 
     @Test

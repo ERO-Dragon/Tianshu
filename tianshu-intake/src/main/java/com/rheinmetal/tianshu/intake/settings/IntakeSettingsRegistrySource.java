@@ -55,7 +55,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
     private static final UiText DESCRIPTION = asr("description");
 
     private static UiText asr(String key, Object... args) {
-        return UiText.key("tianshu.gui.asr." + key, args);
+        return UiText.key("tianshu.gui.intake." + key, args);
     }
 
     private static UiText common(String key, Object... args) {
@@ -818,7 +818,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 return UiText.literal("-");
             }
             String normalized = code.toLowerCase(Locale.ROOT);
-            String key = "tianshu.gui.asr.lang." + normalized;
+            String key = "tianshu.gui.intake.lang." + normalized;
             return textProvider.hasKey(key) ? UiText.key(key) : UiText.literal(code);
         }
 
@@ -889,7 +889,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             if (normalized.isBlank()) {
                 return UiText.literal("-");
             }
-            String key = "tianshu.gui.asr.tag." + normalized;
+            String key = "tianshu.gui.intake.tag." + normalized;
             if (textProvider.hasKey(key)) {
                 return UiText.key(key);
             }

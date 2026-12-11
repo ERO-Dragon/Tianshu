@@ -94,7 +94,7 @@ ASR 的运行时能力定义在模块本地。
 
 当前 ASR 只对外暴露一个核心能力：
 
-- `capability.asr.input`
+- `capability.intake.input`
 
 这代表 ASR 输入链路是否已经可用。
 
@@ -274,7 +274,7 @@ ASR 的识别文本会发布到 `INPUT.ASR_FINAL_TEXT`；文本修复后的结�
 
 ASR 不是协议中心本身，它只是协议中心中的一个上游生产者。
 
-当前稳定协议还包括 speech activity、`module.asr` 模块状态和 `PRESENCE.ACTIVITY` 产品活动。PTT 按下开始采集时发布 `speaking=true` 与 `LISTENING`；本轮产生文本时，`LISTENING` 由思衡在仲裁给出结果时结束，只有没录到音频、识别失败、取消、运行时打断和模块停止才由 ASR 发布 `speaking=false` 与结束。思衡据此在开口时冻结情境。这只表示按键边界，不代表启用 VAD 自动分段。ASR 不提供公共请求 capability；`AsrInputService` 与 `AsrModelService` 是同一宿主内的窄端口，不应被外部模块当作跨模块协议。完整 topic、payload、字段和订阅示例见 [ASR 协议中心使用文档](ASR_协议中心使用文档.md)。
+当前稳定协议还包括 speech activity、`module.intake` 模块状态和 `PRESENCE.ACTIVITY` 产品活动。PTT 按下开始采集时发布 `speaking=true` 与 `LISTENING`；本轮产生文本时，`LISTENING` 由思衡在仲裁给出结果时结束，只有没录到音频、识别失败、取消、运行时打断和模块停止才由 ASR 发布 `speaking=false` 与结束。思衡据此在开口时冻结情境。这只表示按键边界，不代表启用 VAD 自动分段。ASR 不提供公共请求 capability；`AsrInputService` 与 `AsrModelService` 是同一宿主内的窄端口，不应被外部模块当作跨模块协议。完整 topic、payload、字段和订阅示例见 [ASR 协议中心使用文档](ASR_协议中心使用文档.md)。
 
 ## 6. 运行时能力语义
 
@@ -329,7 +329,7 @@ ASR 模块现在已经从“旧控制流残留 + 散乱耦合”进入到“宿�
 
 ## 10. 配置边界
 
-ASR common 只依赖只读 `AsrConfiguration`，读取启用状态、麦克风、音频预处理开关、模型标识和 ASR 模块根。PTT 是固定输入方式，不通过配置保存触发模式。功能设置由模块自己的 `ModuleConfigStore` 提供，落在 `config/Tianshu/module/module.asr.properties`；模型目录与 IR 索引缓存位于同级的 `config/Tianshu/module/intake/`（`model/`、`index/`）。这个目录以前叫 `asr/`，首次以新名字启动时会把旧目录整体移到 `intake/`，移不动就继续用旧目录并在日志里说明，不会让已下载的模型凭空消失。ASR 不读写宿主 TOML，也不保存 GUI 状态。模型标识解析和模型文件检查留在 ASR/model 域，其他模块不能通过 ASR 配置端口读取或修改设置。
+ASR common 只依赖只读 `AsrConfiguration`，读取启用状态、麦克风、音频预处理开关、模型标识和 ASR 模块根。PTT 是固定输入方式，不通过配置保存触发模式。功能设置由模块自己的 `ModuleConfigStore` 提供，落在 `config/Tianshu/module/intake.properties`；模型目录与 IR 索引缓存位于同级的 `config/Tianshu/module/intake/`（`model/`、`index/`）。这个目录以前叫 `asr/`，首次以新名字启动时会把旧目录整体移到 `intake/`，移不动就继续用旧目录并在日志里说明，不会让已下载的模型凭空消失。ASR 不读写宿主 TOML，也不保存 GUI 状态。模型标识解析和模型文件检查留在 ASR/model 域，其他模块不能通过 ASR 配置端口读取或修改设置。
 
 启用 ASR 时，设置页允许暂不选模型：新客户端在下载任何模型之前就是这个状态，模块保持空闲、引擎按「未配置」上报，其余设置照常保存；一旦选了模型，该模型必须存在于目录且已完整下载，否则保存失败并提示原因。禁用 ASR 时同样可以保留空模型选择。
 

@@ -38,7 +38,7 @@ class IrResultArbitrationMapperTest {
                 1_000L
         );
         var envelope = EnvelopeBuilder.eventTopic(
-                "module.asr",
+                "module.intake",
                 IntakeTopics.IR_RESULT,
                 PayloadType.of("IR_RESULT"),
                 result
@@ -72,7 +72,7 @@ class IrResultArbitrationMapperTest {
                 1_000L
         );
         var envelope = EnvelopeBuilder.eventTopic(
-                "module.asr",
+                "module.intake",
                 IntakeTopics.IR_RESULT,
                 PayloadType.of("IR_RESULT"),
                 result

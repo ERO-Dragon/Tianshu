@@ -38,7 +38,7 @@ class AsrModelServicePreviewBoundaryTest {
         String service = read("src/main/java/com/rheinmetal/tianshu/intake/AsrModelService.java");
         String gui = read("src/main/java/com/rheinmetal/tianshu/intake/settings/IntakeSettingsRegistrySource.java");
 
-        assertTrue(service.contains("tianshu.gui.asr.failure."));
+        assertTrue(service.contains("tianshu.gui.intake.failure."));
         assertFalse(service.contains("ASR preview is already running."));
         assertFalse(service.contains("No audio data was captured."));
         assertTrue(gui.contains("UiText.key(message)"));

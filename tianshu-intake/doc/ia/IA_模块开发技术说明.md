@@ -202,7 +202,7 @@ TTS 是输出能力，不是仲裁方。
 | `DIALOGUE_PARTICIPANT_REGISTER` | 模块注册自己为可参与对话的候选方。 |
 | `DIALOGUE_PARTICIPANT_UNREGISTER` | 参与方或整个模块退出时撤销注册。 |
 | `DIALOGUE_SESSION_CONTROL` | 当前 owner 对会话进行处理期限延长、释放、打断确认等控制。 |
-| `DIALOGUE_INTERRUPT` | 受信语音输入端口：只接受 `module.asr`，请求 IA 重新计算当前目标并广播中断请求；不改会话状态、不替接收方 cancel。 |
+| `DIALOGUE_INTERRUPT` | 受信语音输入端口：只接受 `module.intake`，请求 IA 重新计算当前目标并广播中断请求；不改会话状态、不替接收方 cancel。 |
 
 标准语音链路由 IA 订阅 `IntakeTopics.IR_RESULT` 接收 `IrResultPayload`。IR 发布后即完成职责；IA 负责创建/更新 session、选择 owner、定向 delivery，并发布不含正文的 session 事件。
 
@@ -211,7 +211,7 @@ TTS 是输出能力，不是仲裁方。
 - `COMMAND` 用于无需同步结论的显式仲裁调用。
 - `REQUEST` 用于确实需要同步获知仲裁结论的诊断、测试或受信模块查询场景。调用方必须为原请求 `envelopeId` 注册 `DIALOGUE_ARBITRATION_RESULT` 响应处理器，并在最终响应、过期、取消或模块停止时清理。
 
-`DIALOGUE_INTERRUPT` 是另一个受信端口，只接受 `module.asr` 的 `COMMAND`，不需要响应，也不产生会话副作用：IA 收到后重新计算当前仲裁目标并广播请求（见 §5.3）。拒绝其他来源，是为了让"用户按下停止"只能由语音输入链路产生，而不是任意模块伪造。
+`DIALOGUE_INTERRUPT` 是另一个受信端口，只接受 `module.intake` 的 `COMMAND`，不需要响应，也不产生会话副作用：IA 收到后重新计算当前仲裁目标并广播请求（见 §5.3）。拒绝其他来源，是为了让"用户按下停止"只能由语音输入链路产生，而不是任意模块伪造。
 
 仲裁机关的对外协议不应追求“先能跑”的临时收敛，而应从一开始建立稳定边界：仲裁、参与方注册、会话控制、状态事件、归属校验都属于同一套体系。即使某些能力在代码实现中分阶段完成，协议模型也应按成熟形态设计，避免后续反复破坏 payload、capability 和 session 语义。
 

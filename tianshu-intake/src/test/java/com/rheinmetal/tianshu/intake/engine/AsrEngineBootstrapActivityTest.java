@@ -35,7 +35,7 @@ class AsrEngineBootstrapActivityTest {
                 loading::add
         );
 
-        bootstrap.initialize(context(runtimeState), "module.asr");
+        bootstrap.initialize(context(runtimeState), "module.intake");
 
         assertEquals(List.of(), loading);
         // The bootstrap owns the model dimension; the input channel belongs to the module, so a disabled
@@ -53,7 +53,7 @@ class AsrEngineBootstrapActivityTest {
                 loading::add
         );
 
-        bootstrap.initialize(context(new ModuleRuntimeState()), "module.asr");
+        bootstrap.initialize(context(new ModuleRuntimeState()), "module.intake");
 
         assertEquals(List.of(), loading);
     }
@@ -69,7 +69,7 @@ class AsrEngineBootstrapActivityTest {
                 loading::add
         );
 
-        bootstrap.initialize(context(new ModuleRuntimeState()), "module.asr");
+        bootstrap.initialize(context(new ModuleRuntimeState()), "module.intake");
 
         assertEquals(List.of(true, false), loading);
     }

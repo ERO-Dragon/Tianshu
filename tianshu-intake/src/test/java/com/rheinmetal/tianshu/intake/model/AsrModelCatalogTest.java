@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AsrModelCatalogTest {
     private static final String MODULE_DIRECTORY = "tianshu-intake";
-    private static final String LANGUAGE_PREFIX = "tianshu.gui.asr.lang.";
+    private static final String LANGUAGE_PREFIX = "tianshu.gui.intake.lang.";
 
     /**
      * {@code IntakeConfig.defaultModelName} falls back to the first catalog entry listing the client

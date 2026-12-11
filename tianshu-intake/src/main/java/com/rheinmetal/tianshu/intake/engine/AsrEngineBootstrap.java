@@ -48,13 +48,13 @@ public final class AsrEngineBootstrap {
         Path modelPath = config.getAsrModelPath();
         if (modelPath == null || modelPath.getFileName() == null || modelPath.getFileName().toString().isBlank()) {
             markFailed(context, moduleId, "ASR model is not configured");
-            publishStatus(AsrEngineBootstrapStatus.failed("tianshu.runtime.module.asr.not_configured"));
+            publishStatus(AsrEngineBootstrapStatus.failed("tianshu.runtime.module.intake.not_configured"));
             return null;
         }
         if (!Files.isDirectory(modelPath)) {
             markFailed(context, moduleId, "ASR model is not installed");
             env.info("asr.model.directory_missing");
-            publishStatus(AsrEngineBootstrapStatus.waiting("tianshu.runtime.module.asr.not_installed"));
+            publishStatus(AsrEngineBootstrapStatus.waiting("tianshu.runtime.module.intake.not_installed"));
             return null;
         }
 
@@ -63,7 +63,7 @@ public final class AsrEngineBootstrap {
         if (failure == null) {
             context.runtimeState().capabilities().markReady(AsrRuntimeCapabilities.MODEL, moduleId);
             env.info("asr.engine.initialized");
-            publishStatus(AsrEngineBootstrapStatus.ready("tianshu.runtime.module.asr.ready"));
+            publishStatus(AsrEngineBootstrapStatus.ready("tianshu.runtime.module.intake.ready"));
             return engine;
         }
         markFailed(context, moduleId, failure.reason());
@@ -81,13 +81,13 @@ public final class AsrEngineBootstrap {
         File safeDir = PathUtils.getSafeModelDir(modelPath.toFile());
         if (safeDir == null) {
             env.error("asr.model.path_unavailable", null);
-            return new EngineFailure("tianshu.runtime.module.asr.failed", "ASR model path is unavailable");
+            return new EngineFailure("tianshu.runtime.module.intake.failed", "ASR model path is unavailable");
         }
 
         AsrModelInfo modelInfo = resolveModelInfo(modelPath);
         if (modelInfo == null) {
             env.error("ASR model is not declared in asr_model.json: " + modelPath.getFileName(), null);
-            return new EngineFailure("tianshu.runtime.module.asr.unsupported_model",
+            return new EngineFailure("tianshu.runtime.module.intake.unsupported_model",
                     "ASR model is not declared in the catalog: " + modelPath.getFileName());
         }
         boolean initialized;
@@ -96,11 +96,11 @@ public final class AsrEngineBootstrap {
             initialized = engine.initialize(modelInfo, safeDir.toPath());
         } catch (ModelFilesMissingException e) {
             env.error("asr.model.files_missing", e);
-            return new EngineFailure("tianshu.runtime.module.asr.model_files_missing",
+            return new EngineFailure("tianshu.runtime.module.intake.model_files_missing",
                     "ASR model files are missing: " + e.getMessage());
         } catch (RuntimeException | LinkageError failure) {
             env.error("asr.engine.initialization_failed", failure);
-            return new EngineFailure("tianshu.runtime.module.asr.exception",
+            return new EngineFailure("tianshu.runtime.module.intake.exception",
                     "ASR engine initialization failed: " + failure.getMessage());
         } finally {
             loadingSink.accept(false);
@@ -108,7 +108,7 @@ public final class AsrEngineBootstrap {
         if (!initialized) {
             env.error("asr.model.unsupported", null);
             String architecture = modelInfo.architecture == null ? "" : modelInfo.architecture.trim();
-            return new EngineFailure("tianshu.runtime.module.asr.unsupported_model",
+            return new EngineFailure("tianshu.runtime.module.intake.unsupported_model",
                     "ASR model architecture is not supported: " + architecture);
         }
         return null;

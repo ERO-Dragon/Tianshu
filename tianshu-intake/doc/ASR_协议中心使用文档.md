@@ -10,7 +10,7 @@ ASR 当前通过协议中心公开四个事件 topic，不提供公共请求 cap
 | --- | --- | --- | --- | --- |
 | ASR 发布 | `IntakeTopics.INPUT_ASR_SPEECH_ACTIVITY` | `ASR_SPEECH_ACTIVITY` | `AsrSpeechActivityPayload` | 处理后音频中的说话活动状态变化。 |
 | ASR 发布 | `IntakeTopics.INPUT_ASR_FINAL_TEXT` | `ASR_TEXT` | `AsrTextPayload` | 已完成且仍属于当前 session 的识别文本。 |
-| ASR 发布 | `ProtocolTopics.MODULE_STATUS` | `MODULE_STATUS` | `ModuleStatusPayload` | `module.asr` 的准备、下载、重载和失败状态。 |
+| ASR 发布 | `ProtocolTopics.MODULE_STATUS` | `MODULE_STATUS` | `ModuleStatusPayload` | `module.intake` 的准备、下载、重载和失败状态。 |
 | ASR 发布 | `PresenceTopics.ACTIVITY` | `PRESENCE_ACTIVITY` | `PresenceActivityPayload` | 模型加载、识别任务和真实说话活动的产品状态。 |
 | ASR 订阅 | `ProtocolTopics.SYSTEM_RUNTIME_INTERRUPT` | `CUSTOM` | `RuntimeInterruptPayload` | 运行时会话中断；不是普通录音控制入口。 |
 
@@ -164,7 +164,7 @@ ASR 使用 `sessionId` 区分当前输入代次和外部中断：收到不同于
 - [ ] final text 处理同时保留 `sessionId` 和 `turnId`。
 - [ ] 允许未知 `inputMode`。
 - [ ] speech activity 只作为最新活动状态，不作为可靠边沿队列。
-- [ ] module status 先过滤 `moduleId == module.asr`。
+- [ ] module status 先过滤 `moduleId == module.intake`。
 - [ ] handler 不执行阻塞任务，也不占用 Minecraft 主线程。
 - [ ] 不直接访问 ASR controller、engine、audio bridge 或下载器。
 - [ ] 不把 runtime interrupt 当普通录音控制接口。

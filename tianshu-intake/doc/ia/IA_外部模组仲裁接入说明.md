@@ -131,7 +131,7 @@ PacketType.COMMAND
 
 `DIALOGUE_ARBITRATE` 是 IA 保留给诊断、测试和受信模块的显式服务端口，不是标准 IR 链路。只有确实需要同步获知本次仲裁结论时，才应使用 `REQUEST`，并为原请求 `envelopeId` 注册 `PayloadType.of("DIALOGUE_ARBITRATION_RESULT")` 响应处理器。外部对话参与方通常只需要注册 participant 和 delivery capability，不需要主动提交仲裁请求或消费仲裁结果。
 
-`DIALOGUE.INTERRUPT` 是语音输入专用的受信端口，只接受 `module.asr`；外部模组不应调用它，只需按 §9.1 订阅 IA 广播的中断请求。
+`DIALOGUE.INTERRUPT` 是语音输入专用的受信端口，只接受 `module.intake`；外部模组不应调用它，只需按 §9.1 订阅 IA 广播的中断请求。
 
 IA capability ready 只表示仲裁服务可响应，不表示已经注册了 owner。当前没有 participant 时，`REQUEST` 返回 `accepted=false / reason=NO_PARTICIPANT`；普通 COMMAND 同样结束为拒绝，不产生玩家提示、Presence 查询、对话 delivery、LLM 或 TTS 请求。IA 内部可以为诊断保留终态 `REJECTED` 审计记录，但不会形成 active session。
 

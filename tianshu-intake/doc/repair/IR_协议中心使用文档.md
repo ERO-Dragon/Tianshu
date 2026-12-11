@@ -89,7 +89,7 @@ IR 不再请求 `PresenceCapabilities.QUERY_CONTEXT`，也不再消费 `Presence
 - 订阅者不得在 `IR_RESULT` handler 中执行阻塞 IO、模型推理或游戏主线程工作。
 - 不要根据 `moduleMatches.moduleId` 绕过 IA 投递正文。
 - 不要自行把玩家正文写入公共日志或私有 debug 文件。
-- IR 诊断沿用语音模块的 `module.asr` 会话标识，由设置页右下角的全局 Debug 开关统一控制，并由宿主集中异步落盘。
+- IR 诊断沿用语音模块的 `module.intake` 会话标识，由设置页右下角的全局 Debug 开关统一控制，并由宿主集中异步落盘。
 
 ## 7. 接入检查表
 
