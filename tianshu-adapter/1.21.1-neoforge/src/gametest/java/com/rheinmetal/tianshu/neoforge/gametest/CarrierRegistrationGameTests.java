@@ -13,6 +13,11 @@ import com.rheinmetal.tianshu.api.entity.MoveMode;
 import com.rheinmetal.tianshu.mc.body.ActionContext;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import com.rheinmetal.tianshu.mc.body.WalkerBody;
+import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.api.entity.BlockFace;
+import com.rheinmetal.tianshu.api.game.BlockPlacePort;
+import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import com.rheinmetal.tianshu.mc.body.BodyCarriers;
@@ -168,7 +173,7 @@ public final class CarrierRegistrationGameTests {
         for (int x = 0; x <= 12; x++) {
             for (int z = 0; z <= 4; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
@@ -201,7 +206,7 @@ public final class CarrierRegistrationGameTests {
         for (int x = 0; x <= 10; x++) {
             for (int z = 0; z <= 3; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
@@ -234,10 +239,10 @@ public final class CarrierRegistrationGameTests {
         for (int x = 0; x <= 12; x++) {
             for (int z = 0; z <= 12; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
                 if ((x + z) % 4 == 0) {
                     level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 5, z)),
-                            net.minecraft.world.level.block.Blocks.STONE_PRESSURE_PLATE.defaultBlockState());
+                            Blocks.STONE_PRESSURE_PLATE.defaultBlockState());
                 }
             }
         }
@@ -270,7 +275,7 @@ public final class CarrierRegistrationGameTests {
         for (int x = 0; x <= 10; x++) {
             for (int z = 0; z <= 6; z++) {
                 level.setBlock(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 2);
+                        Blocks.STONE.defaultBlockState(), 2);
             }
         }
         // A one-cell corridor forward, closed by a wooden door: the only way across is through it.
@@ -280,10 +285,10 @@ public final class CarrierRegistrationGameTests {
             }
             for (int y = 5; y <= 7; y++) {
                 level.setBlock(helper.absolutePos(new BlockPos(x, y, 2)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 2);
+                        Blocks.STONE.defaultBlockState(), 2);
             }
         }
-        var lower = net.minecraft.world.level.block.Blocks.OAK_DOOR.defaultBlockState()
+        var lower = Blocks.OAK_DOOR.defaultBlockState()
                 .setValue(net.minecraft.world.level.block.DoorBlock.HALF,
                         net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER)
                 .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.NORTH)
@@ -324,14 +329,14 @@ public final class CarrierRegistrationGameTests {
         for (int x = 0; x <= 8; x++) {
             for (int z = 0; z <= 4; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
             }
         }
         // A wall right in front of the body's default facing: forward input must reach it and stay there.
         for (int x = 0; x <= 8; x++) {
             for (int y = 5; y <= 6; y++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, 2)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, 1)));
@@ -371,14 +376,14 @@ public final class CarrierRegistrationGameTests {
         for (int x = 0; x <= 40; x++) {
             for (int z = 0; z <= 12; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
             }
         }
         for (int x = 8; x <= 32; x++) {
             for (int z = 0; z <= 9; z++) {
                 for (int y = 5; y <= 6; y++) {
                     level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, z)),
-                            net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                            Blocks.STONE.defaultBlockState());
                 }
             }
         }
@@ -426,27 +431,27 @@ public final class CarrierRegistrationGameTests {
         for (int x = 0; x <= 8; x++) {
             for (int z = 0; z <= 4; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
             }
         }
         // One block deep hole right beside the body, and stone in its hand: the bench's failing case, isolated.
         var hole = helper.absolutePos(new BlockPos(2, 4, 1));
-        level.setBlockAndUpdate(hole, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(hole, Blocks.AIR.defaultBlockState());
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom",
                 new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
         bodies.state(body.id()).orElseThrow().inventory()
-                .setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.level.block.Blocks.STONE));
-        var place = com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts
-                .find(com.rheinmetal.tianshu.api.game.BlockPlacePort.class).orElseThrow();
+                .setItem(0, new ItemStack(Blocks.STONE));
+        var place = TianshuRuntimePorts
+                .find(BlockPlacePort.class).orElseThrow();
         var result = place.place(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
-                new com.rheinmetal.tianshu.api.game.BlockPlaceRequest(hole.getX(), hole.getY(), hole.getZ(),
-                        "minecraft:stone", com.rheinmetal.tianshu.api.entity.BlockFace.UP)).join();
+                new BlockPlaceRequest(hole.getX(), hole.getY(), hole.getZ(),
+                        "minecraft:stone", BlockFace.UP)).join();
         if (!result.placed()) {
             throw new AssertionError("placing into a one-deep hole failed: " + result.message());
         }
         var after = level.getBlockState(hole);
-        if (!after.is(net.minecraft.world.level.block.Blocks.STONE)
+        if (!after.is(Blocks.STONE)
                 || !hole.equals(new BlockPos(result.x(), result.y(), result.z()))) {
             throw new AssertionError("the placement said it landed at " + result.x() + "," + result.y() + ","
                     + result.z() + " but the hole reads back as " + after);
@@ -457,18 +462,18 @@ public final class CarrierRegistrationGameTests {
     public void aBodyAgainstAWallReportsItselfBlocked(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
-        var statuses = com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts
+        var statuses = TianshuRuntimePorts
                 .find(com.rheinmetal.tianshu.api.game.ActorStatusPort.class).orElseThrow();
         for (int x = 0; x <= 8; x++) {
             for (int z = 0; z <= 4; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
             }
         }
         for (int x = 0; x <= 8; x++) {
             for (int y = 5; y <= 6; y++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, 2)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, 1)));
@@ -517,7 +522,7 @@ public final class CarrierRegistrationGameTests {
         for (int x = 0; x <= 16; x++) {
             for (int z = 0; z <= 12; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
@@ -555,10 +560,10 @@ public final class CarrierRegistrationGameTests {
         for (int x = 0; x <= 6; x++) {
             for (int z = 0; z <= 3; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
                 if (x >= 3) {
                     level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 5, z)),
-                            net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                            Blocks.STONE.defaultBlockState());
                 }
             }
         }
@@ -631,7 +636,7 @@ public final class CarrierRegistrationGameTests {
     public void replacingAHumanWalkPreservesTheNewRoute(GameTestHelper helper) {
         var level = helper.getLevel();
         for (int x = 0; x <= 6; x++) {
-            helper.setBlock(new BlockPos(x, 4, 1), net.minecraft.world.level.block.Blocks.STONE);
+            helper.setBlock(new BlockPos(x, 4, 1), Blocks.STONE);
         }
         var start = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
         var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
@@ -670,7 +675,7 @@ public final class CarrierRegistrationGameTests {
         for (int x = 0; x <= 8; x++) {
             for (int z = 0; z <= 4; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                        Blocks.STONE.defaultBlockState());
             }
         }
         var feet = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));

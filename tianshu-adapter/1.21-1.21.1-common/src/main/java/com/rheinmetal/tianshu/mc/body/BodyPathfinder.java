@@ -28,6 +28,24 @@ import java.util.Set;
  * rather than running until the server notices.</p>
  */
 public final class BodyPathfinder {
+    /**
+     * What the last plan cost.
+     *
+     * <p>Measured rather than estimated because the search's cost decides whether a body can plan on the server tick
+     * at all: a route across a room is a number, and a number is the only thing that can answer "is 24,000 visits too
+     * many". Written by the planner, read by tests and by anyone counting.</p>
+     */
+    public record PlanStats(int visits, long nanos, int nodes) {
+        static final PlanStats NONE = new PlanStats(0, 0L, 0);
+    }
+
+    private static volatile PlanStats lastPlan = PlanStats.NONE;
+
+    /** The cost of the most recent plan on this process, for tests and for measuring before a limit is changed. */
+    public static PlanStats lastPlan() {
+        return lastPlan;
+    }
+
 
     /** How many nodes one search may open before giving up; a reachable goal in a normal world needs far fewer. */
     private static final int MAX_VISITS = 24_000;
@@ -123,23 +141,6 @@ public final class BodyPathfinder {
         return List.of();
     }
 
-    /**
-     * What the last plan cost.
-     *
-     * <p>Measured rather than estimated because the search's cost decides whether a body can plan on the server tick
-     * at all: a route across a room is a number, and a number is the only thing that can answer "is 24,000 visits too
-     * many". Written by the planner, read by tests and by anyone counting.</p>
-     */
-    public record PlanStats(int visits, long nanos, int nodes) {
-        static final PlanStats NONE = new PlanStats(0, 0L, 0);
-    }
-
-    private static volatile PlanStats lastPlan = PlanStats.NONE;
-
-    /** The cost of the most recent plan on this process, for tests and for measuring before a limit is changed. */
-    public static PlanStats lastPlan() {
-        return lastPlan;
-    }
     /** The nearest block a body could stand in, within a couple of blocks of the place the caller named. */
     private BlockPos nearestStandable(BlockPos around) {
         BlockPos best = null;
