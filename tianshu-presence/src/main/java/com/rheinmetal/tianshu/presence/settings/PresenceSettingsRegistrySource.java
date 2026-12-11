@@ -15,7 +15,6 @@ import com.rheinmetal.tianshu.presence.PresenceTextProvider;
 import com.rheinmetal.tianshu.presence.diagnostics.PresenceDebugPipelineSnapshot;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudSettings;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudVisualPreset;
-import com.rheinmetal.tianshu.presence.hud.ReplyOption;
 import com.rheinmetal.tianshu.protocol.status.ModuleStatus;
 
 import java.util.ArrayList;
@@ -70,15 +69,7 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
                         () -> session.hudEnabled.get() && session.iconEnabled.get(), options -> options
                         .select("presence.hud.visual_preset", presence("option.visual_preset"), List.of(PresenceHudVisualPreset.values()), session.visualPreset, this::visualPresetLabel)
                 )
-                .options("presence.hud.reply", presence("section.reply"),
-                        () -> session.hudEnabled.get() && session.repliesEnabled.get(), options -> {
-                            for (ReplyOption option : ReplyOption.values()) {
-                                if (option == ReplyOption.RIGHT || option == ReplyOption.BOTTOM
-                                        || option == ReplyOption.WIDTH || option == ReplyOption.HEIGHT) continue;
-                                options.slider("presence.hud.reply." + option.key, presence("option.reply_" + option.key),
-                                        session.replyOptions.get(option), option.min, option.max);
-                            }
-                        })
+
                 // Hidden, not merely greyed: with the debug switch off — which is every release build — the page
                 // must not show a pipeline readout at all.
                 .<PresenceDebugPipelineSnapshot.Row>list("presence.debug.pipeline", presence("section.debug_pipeline"), debugEnabled, debugEnabled, list -> list

@@ -6,10 +6,12 @@ import com.rheinmetal.tianshu.api.client.host.hud.HudAnchorView;
 import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor.Bounds;
 import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor.Limits;
 import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor;
+import com.rheinmetal.tianshu.api.client.host.hud.HudSurface;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudLayout;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudSettings;
 import com.rheinmetal.tianshu.presence.hud.ReplyArea;
 import com.rheinmetal.tianshu.presence.hud.ReplyOption;
+import com.rheinmetal.tianshu.presence.hud.ReplyPreview;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -78,11 +80,17 @@ final class PresenceLayoutEditor {
     }
 
     private static final class ReplyRegionDraft implements HudLayoutEditor.Element {
+        /** The numbers that only make sense next to the bubbles; the box itself is dragged, not typed. */
+        private static final List<ReplyOption> PANEL_OPTIONS =
+                List.of(ReplyOption.SIZE, ReplyOption.FONT, ReplyOption.OPACITY, ReplyOption.HOLD);
+
         private final PresenceSettingsSession session;
+        private final ReplyPreview preview;
         private double right, bottom, width, height;
 
         ReplyRegionDraft(PresenceSettingsSession session) {
             this.session = session;
+            this.preview = new ReplyPreview(new DraftSettings());
             right = session.replyOptions.get(ReplyOption.RIGHT).get();
             bottom = session.replyOptions.get(ReplyOption.BOTTOM).get();
             width = session.replyOptions.get(ReplyOption.WIDTH).get();
@@ -104,11 +112,63 @@ final class PresenceLayoutEditor {
             height = box.height() * 100 / h;
         }
 
+        @Override
+        public List<HudLayoutEditor.Adjustment> adjustments(int w, int h) {
+            List<HudLayoutEditor.Adjustment> rows = new ArrayList<>(PANEL_OPTIONS.size());
+            for (ReplyOption option : PANEL_OPTIONS) {
+                rows.add(new HudLayoutEditor.Adjustment(
+                        labelKey(option),
+                        option.min, option.max, true,
+                        () -> session.replyOptions.get(option).get(),
+                        value -> session.replyOptions.get(option).set(option.clamp(value))));
+            }
+            return rows;
+        }
+
+        @Override
+        public void renderPreview(HudSurface surface, Bounds box, long wallMillis) {
+            preview.render(surface, wallMillis);
+        }
+
+        /** Spelled out per option: a key assembled at runtime is invisible to the language check. */
+        private static String labelKey(ReplyOption option) {
+            return switch (option) {
+                case SIZE -> "tianshu.gui.presence.option.reply_size";
+                case FONT -> "tianshu.gui.presence.option.reply_font";
+                case OPACITY -> "tianshu.gui.presence.option.reply_opacity";
+                case HOLD -> "tianshu.gui.presence.option.reply_hold";
+                default -> throw new IllegalArgumentException(option.name());
+            };
+        }
+
         public void apply() {
             session.replyOptions.get(ReplyOption.RIGHT).set(right);
             session.replyOptions.get(ReplyOption.BOTTOM).set(bottom);
             session.replyOptions.get(ReplyOption.WIDTH).set(width);
             session.replyOptions.get(ReplyOption.HEIGHT).set(height);
+        }
+
+        /**
+         * The HUD settings as the draft currently has them, so the preview follows unsaved edits.
+         *
+         * <p>The box lives in this draft's own fields, not in the session: dragging resizes the box, and the bubbles
+         * must move with it before anything is saved. Reading the session for right/bottom/width/height would leave
+         * the preview standing where the element used to be, which is exactly the bug this class avoids.</p>
+         */
+        private final class DraftSettings implements PresenceHudSettings {
+            @Override
+            public double replyOption(ReplyOption option) {
+                return switch (option) {
+                    case RIGHT -> right;
+                    case BOTTOM -> bottom;
+                    case WIDTH -> width;
+                    case HEIGHT -> height;
+                    default -> {
+                        var value = session.replyOptions.get(option);
+                        yield value == null ? option.initial : value.get();
+                    }
+                };
+            }
         }
     }
 }

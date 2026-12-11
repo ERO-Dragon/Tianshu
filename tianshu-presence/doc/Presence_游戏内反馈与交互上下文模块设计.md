@@ -166,7 +166,7 @@ WORLD_ENVIRONMENT
 - `PresenceHudElementFrame` 承载元素类型、状态、显示数据、两套时钟和状态时间
 - `PresenceActivityTracker` 聚合显式 `PRESENCE.ACTIVITY`，并输出主状态（聆听是其中之一）与后台标记
 - `PresenceHudSettings` 控制 HUD 总开关、图标、尺寸、视觉预设和位置（持久化在
-  `module.presence.properties`，不再进 `ClientConfig`）
+  `presence.properties`，不再进 `ClientConfig`）
 - Presence 图标在映迹侧按渲染帧采样，使用单调时间驱动 shader；shader 程序不可用时图标不绘制，
   没有 Java 回退层。loading 与预设通过中心实心点交接：loading 先收成点，所选款式再从点展开，同一时刻只画一个程序。
   渲染帧消费的是 Presence client 已缓存的
@@ -400,7 +400,7 @@ LISTENING > RESPONDING > THINKING > ERROR > RECONNECTING > LOADING > IDLE
 
 位置编辑器在游戏画面上叠加一层轻微暗色。拖动对话区域内部可平移，拖边调整对应的宽或高，拖角同时调整宽高。范围按屏幕百分比保存，变更仅影响排版。图标拖动内部可平移，拖边或角调整边长，始终保持正方形。编辑器保存到面板草稿，关闭或按 Esc 放弃这次拖动。
 
-游戏设置复用映迹现有的草稿、保存与重置流程，持久化到 `module.presence.properties`。旧配置缺项或出现非有限数时采用默认值，越界数值限制到合法区间。面板标题、选项与单位进入映迹中英文语言分片。网页预览通过 HUD 导出的 replyBounds 使用同一组边界与默认值。
+游戏设置复用映迹现有的草稿、保存与重置流程，持久化到 `presence.properties`。旧配置缺项或出现非有限数时采用默认值，越界数值限制到合法区间。面板标题、选项与单位进入映迹中英文语言分片。网页预览通过 HUD 导出的 replyBounds 使用同一组边界与默认值。
 
 #### 5.5.3 协议与生命周期
 
@@ -656,7 +656,7 @@ tianshu-adapter/1.21.1-neoforge/src/main/java/.../neoforge/event/
 - HUD 的表现计算与绘制调用位于映迹（`function/presence/hud`），落笔位于 `tianshu-adapter` 的 `neoforge/ui/hud`
   （`NeoForgeHudSurface` / `NeoForgeHudHost` 只处理渲染状态、门控、时钟与异常熔断）
 - 映迹核心只输出 `PresenceHudDisplay`，并把它组合成 `HudLayer` 交给平台
-- 映迹配置（HUD 开关/元素/尺寸/预设/位置）持久化在 `module.presence.properties`
+- 映迹配置（HUD 开关/元素/尺寸/预设/位置）持久化在 `presence.properties`
 - HUD shader 资源随映迹（`assets/tianshu_presence/shaders/core`），由 `PresenceHudShaders` 在模组入口向
   `HudShaderCatalog` 声明 program id 与资源 id；uniform 名和参数布局在 `PresenceHudProgram` /
   `PresenceHudShaderParams`，宿主只创建 `ShaderInstance` 并调用 binder，自身不保留 shader 文件，也不认识
@@ -743,7 +743,7 @@ tianshu-adapter/1.21.1-neoforge/src/main/java/.../neoforge/event/
   `HudUniformSink` / `HudAnchorEditor` / `HudAnchorView` / `HudAnchorPoint`；映迹拥有控制器、布局、视觉过渡、
   图标/伙伴标记渲染器与 uniform 绑定，宿主只剩 `NeoForgeHudHost`（图层、两套时钟、门控、异常熔断）、
   `NeoForgeHudSurface`（pose/深度/着色器/贴图解析/文本度量）与 `HudAnchorEditorScreen`。
-- **配置**：HUD 七个键迁到 `module.presence.properties`（`PresenceModuleConfig`）。
+- **配置**：HUD 七个键迁到 `presence.properties`（`PresenceModuleConfig`）。
 - **会话**：`WorldSessionListener` 列表，客户端运行时不再点名映迹。
 - **装配**：映迹在两个加载器入口里调用 `PresenceModuleRegistration.announce()`，把
   `PresenceModuleProvider` 注册进 `TianshuModuleProviderRegistry`；宿主只从注册表取工厂，代码里没有任何

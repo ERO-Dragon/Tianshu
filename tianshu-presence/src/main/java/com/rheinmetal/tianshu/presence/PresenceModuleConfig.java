@@ -15,7 +15,7 @@ import java.util.Objects;
  *
  * <p>Every key here is a product decision — is the HUD on, which elements, how large, which preset, where the icon
  * sits — so the keys belong to this module and the kernel only supplies the store. The host never learns them, and
- * the values survive the module being extracted: the file is already {@code module.presence.properties}.</p>
+ * the values survive the module being extracted: the file is its own, {@code presence.properties} in the kernel's module directory.</p>
  *
  * <p>Reads are clamped on the way out and on the way in, so a hand-edited file cannot put the icon off screen or
  * make it unreadable; a missing key is the default, which is also what an absent feature looks like.</p>
@@ -53,10 +53,13 @@ public final class PresenceModuleConfig implements PresenceSettingsAccess, Prese
         preset = parsePreset(store.getString(KEY_VISUAL_PRESET, ""));
     }
 
+    /** The file's name inside the kernel's module directory, chosen separately from the module id. */
+    public static final String CONFIG_NAME = "presence";
+
     /** The module's store inside the kernel's layout; the id is this module's, so no other module can collide. */
     public static PresenceModuleConfig create(ModuleConfigStores stores) {
         Objects.requireNonNull(stores, "stores");
-        return new PresenceModuleConfig(stores.forModule(PresenceProtocolAdapter.MODULE_ID));
+        return new PresenceModuleConfig(stores.forModule(PresenceProtocolAdapter.MODULE_ID, CONFIG_NAME));
     }
 
     @Override
