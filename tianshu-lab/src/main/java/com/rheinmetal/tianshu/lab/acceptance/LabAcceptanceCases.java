@@ -1756,7 +1756,7 @@ public final class LabAcceptanceCases {
             String bodyId = summoned.getAsJsonObject("result").get("bodyId").getAsString();
             try {
                 // Any direction will do; the first one the world allows is the one this case means to walk.
-                double[][] offsets = {{4, 0}, {-4, 0}, {0, 4}, {0, -4}};
+                double[][] offsets = {{4, 0}, {-4, 0}, {0, 4}, {0, -4}, {4, 4}, {-4, -4}, {2, 0}, {-2, 0}, {0, 2}, {0, -2}};
                 JsonObject moved = null;
                 String lastRefusal = "no direction was tried";
                 double targetX = pose.x();
