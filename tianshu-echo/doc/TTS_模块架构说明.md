@@ -198,7 +198,7 @@ TTS 原文、模型、音色和播放诊断只进入宿主集中诊断服务。D
 
 ## 10. 配置和 GUI
 
-配置由宿主提供的模块配置存储 `config/Tianshu/module/echo.properties` 承载，模型与音色库在 `config/Tianshu/module/echo/`；旧版本存于 `module.tts.properties` / `tts/`，启动时迁移一次。common 只依赖只读 `EchoConfiguration`；client 设置页通过 `TtsModuleService`、`TtsModelService` 和快照工作，不穿透 backend。
+配置由宿主提供的模块配置存储 `config/Tianshu/module/echo.properties` 承载，模型与音色库在 `config/Tianshu/module/echo/`；模块 id 仍是 `module.echo`，文件名和目录名用模块自己的名字，两者由 `EchoStorage` 一处决定。common 只依赖只读 `EchoConfiguration`；client 设置页通过 `TtsModuleService`、`TtsModelService` 和快照工作，不穿透 backend。
 
 `TtsModelService.saveSettings` 必须向调用方传递模型参数写盘错误。模型参数先写同目录临时文件，再替换正式文件（文件系统支持时使用原子替换），避免直接截断原有配置。设置会话只在持久化成功后接受草稿并执行运行时更新；统一配置保存失败时，恢复先前已写入的模型参数和内存配置。
 

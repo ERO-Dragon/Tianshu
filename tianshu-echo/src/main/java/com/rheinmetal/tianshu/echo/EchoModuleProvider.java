@@ -1,6 +1,5 @@
 package com.rheinmetal.tianshu.echo;
 
-import com.rheinmetal.tianshu.api.LogSink;
 import com.rheinmetal.tianshu.api.assembly.ClientPorts;
 import com.rheinmetal.tianshu.client.host.DiagnosticChatNotice;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleAssemblyContext;
@@ -11,7 +10,6 @@ import com.rheinmetal.tianshu.echo.settings.EchoConfig;
 import com.rheinmetal.tianshu.echo.settings.EchoSettingsRegistrySource;
 import com.rheinmetal.tianshu.echo.settings.EchoStorage;
 
-import java.nio.file.Path;
 
 /**
  * Echo announces itself to the kernel.
@@ -66,13 +64,9 @@ public final class EchoModuleProvider implements TianshuModuleProvider {
 
     private static EchoConfig config(ClientPorts ports, TianshuModuleAssemblyContext context) {
         // Same split as the other renamed modules: the module id stays protocol identity, the kernel names
-        // the file and the folder after the module's own name, and an older install hands its data over
-        // before the store is opened — otherwise the player would start with empty settings.
-        Path moduleDirectory = ports.configStores().moduleDirectory();
-        LogSink logs = context.env().logs();
-        EchoStorage.migrateSettings(moduleDirectory, logs);
+        // the file and the folder after the module's own name.
         return new EchoConfig(
                 ports.configStores().forModule(TtsModuleId.VALUE, EchoStorage.NAME),
-                EchoStorage.resolveDataDirectory(moduleDirectory, logs));
+                EchoStorage.dataDirectory(ports.configStores().moduleDirectory()));
     }
 }
