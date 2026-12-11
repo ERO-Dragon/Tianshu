@@ -4,14 +4,15 @@ import com.rheinmetal.tianshu.api.entity.BodyRoute;
 import com.rheinmetal.tianshu.api.entity.RouteOptions;
 import com.rheinmetal.tianshu.api.entity.RouteStep;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
 
@@ -43,36 +44,40 @@ public final class BodyPathfinder {
     /** How far down a step may drop; more than this is a fall the caller should plan explicitly. */
     private static final int MAX_DROP = 3;
 
-    private BodyPathfinder() {
-    }
+    private final ServerLevel level;
+    private final Map<BlockPos, Boolean> standingSpace = new HashMap<>();
 
-    /**
-     * Plans a route through the blocks a body can stand on.
-     *
-     * @return the nodes after the start, or empty when there is no way there
-     */
-    static List<BodyRoute.RouteNode> find(ServerLevel level, Vec3 from, Vec3 to) {
-        return find(level, from, to, RouteOptions.DEFAULT);
+    private BodyPathfinder(ServerLevel level) {
+        this.level = level;
     }
 
     /** Plans with the caller's switches: whether doors may be opened, whether the answer is straightened. */
     static List<BodyRoute.RouteNode> find(ServerLevel level, Vec3 from, Vec3 to, RouteOptions options) {
+        long began = System.nanoTime();
+        Set<BlockPos> visited = new HashSet<>();
+        var nodes = new BodyPathfinder(level).search(from, to, options, visited);
+        lastPlan = new PlanStats(visited.size(), System.nanoTime() - began, nodes.size());
+        return nodes;
+    }
+
+    private List<BodyRoute.RouteNode> search(Vec3 from, Vec3 to, RouteOptions options,
+                                            Set<BlockPos> closed) {
         BlockPos start = BlockPos.containing(from);
         BlockPos goal = BlockPos.containing(to);
-        if (!standable(level, start)) {
+        if (!standable(start)) {
             // Mid-air, on a flower, inside the block a caller placed: the search has to begin from the ground the body
             // would land on rather than refuse to look at all.
-            BlockPos grounded = nearestStandable(level, start);
+            BlockPos grounded = nearestStandable(start);
             if (grounded == null) {
                 return List.of();
             }
             start = grounded;
         }
-        if (!standable(level, goal)) {
+        if (!standable(goal)) {
             // A caller names a place, not a block a body can stand in: "walk to that spot" lands on a flower, a fence
             // post or the block under a ceiling. Vanilla stops one block short; so do we, by aiming at the nearest cell
             // a body can actually occupy.
-            BlockPos snapped = nearestStandable(level, goal);
+            BlockPos snapped = nearestStandable(goal);
             if (snapped == null) {
                 return List.of();
             }
@@ -83,17 +88,14 @@ public final class BodyPathfinder {
             // feet should answer "I am already there", and unwinding a search that never moved returns nothing at all.
             return List.of(new BodyRoute.RouteNode(goal.getX() + 0.5D, goal.getY(), goal.getZ() + 0.5D));
         }
-        long began = System.nanoTime();
         Node startNode = new Node(start, RouteStep.WALK, heuristic(start, goal), 0.0D, null);
         PriorityQueue<Node> open = new PriorityQueue<>();
-        Set<BlockPos> closed = new HashSet<>();
         // Best cost reached per block: without it a grid search re-queues the same block once per approach, which is
         // how a bounded search turns into an unbounded amount of allocation.
-        java.util.Map<BlockPos, Double> best = new java.util.HashMap<>();
+        Map<BlockPos, Double> best = new HashMap<>();
         open.add(startNode);
         best.put(start, 0.0D);
-        int visits = 0;
-        while (!open.isEmpty()) {
+        while (!open.isEmpty() && closed.size() < MAX_VISITS) {
             Node current = open.poll();
             if (current.cost > best.getOrDefault(current.pos, Double.MAX_VALUE)) {
                 continue;
@@ -101,18 +103,11 @@ public final class BodyPathfinder {
             if (!closed.add(current.pos)) {
                 continue;
             }
-            if (current.pos.equals(goal) || (current.pos.getY() == goal.getY()
-                    && Math.abs(current.pos.getX() - goal.getX()) + Math.abs(current.pos.getZ() - goal.getZ()) == 0)) {
+            if (current.pos.equals(goal)) {
                 List<BodyRoute.RouteNode> raw = unwind(current, start);
-                List<BodyRoute.RouteNode> answer = options.smoothing() ? smooth(level, from, raw) : raw;
-                lastPlan = new PlanStats(visits, System.nanoTime() - began, answer.size());
-                return answer;
+                return options.smoothing() ? smooth(from, raw) : raw;
             }
-            if (++visits > MAX_VISITS) {
-                lastPlan = new PlanStats(visits, System.nanoTime() - began, 0);
-                return List.of();
-            }
-            for (Move move : neighbours(level, current.pos, options)) {
+            for (Move move : neighbours(current.pos, options)) {
                 BlockPos next = move.pos();
                 if (closed.contains(next)) {
                     continue;
@@ -125,7 +120,6 @@ public final class BodyPathfinder {
                 open.add(new Node(next, move.step(), cost + heuristic(next, goal), cost, current));
             }
         }
-        lastPlan = new PlanStats(visits, System.nanoTime() - began, 0);
         return List.of();
     }
 
@@ -147,14 +141,14 @@ public final class BodyPathfinder {
         return lastPlan;
     }
     /** The nearest block a body could stand in, within a couple of blocks of the place the caller named. */
-    private static BlockPos nearestStandable(ServerLevel level, BlockPos around) {
+    private BlockPos nearestStandable(BlockPos around) {
         BlockPos best = null;
         double bestDistance = Double.MAX_VALUE;
         for (int dx = -2; dx <= 2; dx++) {
             for (int dz = -2; dz <= 2; dz++) {
                 for (int dy = -2; dy <= 1; dy++) {
                     BlockPos candidate = around.offset(dx, dy, dz);
-                    if (!standable(level, candidate)) {
+                    if (!standable(candidate)) {
                         continue;
                     }
                     double distance = dx * dx + dy * dy * 2.0D + dz * dz;
@@ -168,7 +162,7 @@ public final class BodyPathfinder {
         return best;
     }
     /** Where a body standing at {@code pos} may step next, and what that step is. */
-    private static List<Move> neighbours(ServerLevel level, BlockPos pos, RouteOptions options) {
+    private List<Move> neighbours(BlockPos pos, RouteOptions options) {
         List<Move> moves = new ArrayList<>(16);
         for (int[] direction : HORIZONTAL) {
             int dx = direction[0];
@@ -176,14 +170,15 @@ public final class BodyPathfinder {
             boolean diagonal = dx != 0 && dz != 0;
             // A diagonal step is only available when both sides of the corner are open: sliding through the crack
             // between two blocks is the classic way a search finds a route a body cannot actually take.
-            if (diagonal && (!clear(level, pos.offset(dx, 0, 0)) || !clear(level, pos.offset(0, 0, dz)))) {
+            if (diagonal && (!clear(pos.offset(dx, 0, 0)) || !clear(pos.offset(0, 0, dz)))) {
                 continue;
             }
             double unit = diagonal ? Math.sqrt(2.0D) : 1.0D;
             BlockPos ahead = pos.offset(dx, 0, dz);
-            if (standable(level, ahead)) {
+            boolean canStand = standable(ahead);
+            if (canStand) {
                 moves.add(new Move(ahead, RouteStep.WALK, unit));
-            } else if (options.doors() && needsOpening(level, ahead) && standableOnceOpen(level, ahead)) {
+            } else if (options.doors() && needsOpening(ahead) && standableOnceOpen(ahead)) {
                 // A closed door or fence gate: a body with hands uses it and walks through. Costed above a plain step
                 // so a route that can go around still prefers to.
                 moves.add(new Move(ahead, RouteStep.OPEN, unit + 2.0D));
@@ -191,24 +186,24 @@ public final class BodyPathfinder {
                 // One block up is a jump; anything higher is out of reach for a body on foot. A caller that turned
                 // jumps off gets a route it can actually walk, not one the executor refuses to follow.
                 BlockPos up = ahead.above();
-                if (options.jump() && standable(level, up) && clear(level, pos.above(2))
-                        && clear(level, ahead.above(2))) {
+                if (options.jump() && standable(up) && clear(pos.above(2))
+                        && clear(ahead.above(2))) {
                     moves.add(new Move(up, RouteStep.JUMP, unit + 0.5D));
                 }
                 // Where the column is open, the first standable block below is the landing.
                 for (int drop = 1; drop <= MAX_DROP; drop++) {
-                    if (!clear(level, ahead.below(drop - 1))) {
+                    if (!clear(ahead.below(drop - 1))) {
                         break;
                     }
                     BlockPos landing = ahead.below(drop);
-                    if (standable(level, landing)) {
+                    if (standable(landing)) {
                         moves.add(new Move(landing, RouteStep.DROP, unit + drop * 0.5D));
                         break;
                     }
                 }
             }
             // Water: a player swims, so the way through stays open, at a price that makes dry ground preferable.
-            if (!standable(level, ahead) && swimmable(level, ahead)) {
+            if (!canStand && swimmable(ahead)) {
                 moves.add(new Move(ahead, RouteStep.SWIM, unit * 2.0D));
             }
         }
@@ -216,7 +211,7 @@ public final class BodyPathfinder {
     }
 
     /** A closed wooden door or fence gate: a body with hands can open it, an iron door it cannot. */
-    private static boolean needsOpening(ServerLevel level, BlockPos pos) {
+    private boolean needsOpening(BlockPos pos) {
         // Planning must never load a chunk: reading a block state at an unloaded position makes the level fetch it,
         // and a search that reaches the edge of the loaded area would then widen it one block at a time.
         if (!level.isLoaded(pos)) {
@@ -234,12 +229,12 @@ public final class BodyPathfinder {
     }
 
     /** Where a body stands once the door in this block is open: the door block is the space it walks into. */
-    private static boolean standableOnceOpen(ServerLevel level, BlockPos pos) {
-        return floorAt(level, pos) && openOrDoor(level, pos) && openOrDoor(level, pos.above());
+    private boolean standableOnceOpen(BlockPos pos) {
+        return floorAt(pos) && openOrDoor(pos) && openOrDoor(pos.above());
     }
 
-    private static boolean openOrDoor(ServerLevel level, BlockPos pos) {
-        return clear(level, pos) || needsOpening(level, pos);
+    private boolean openOrDoor(BlockPos pos) {
+        return clear(pos) || needsOpening(pos);
     }
 
     /**
@@ -250,7 +245,7 @@ public final class BodyPathfinder {
      * heading instead of a staircase of 45° steps. A node that needs a door opened is never jumped over: that IS the
      * step.</p>
      */
-    private static List<BodyRoute.RouteNode> smooth(ServerLevel level, Vec3 from, List<BodyRoute.RouteNode> nodes) {
+    private List<BodyRoute.RouteNode> smooth(Vec3 from, List<BodyRoute.RouteNode> nodes) {
         List<BodyRoute.RouteNode> out = new ArrayList<>();
         Vec3 at = from;
         int index = 0;
@@ -271,7 +266,7 @@ public final class BodyPathfinder {
                 if (new Vec3(candidate.x(), candidate.y(), candidate.z()).distanceTo(at) > MAX_STRAIGHT) {
                     break;
                 }
-                if (!corridorClear(level, at, candidate)) {
+                if (!corridorClear(at, candidate)) {
                     break;
                 }
                 farthest = ahead;
@@ -285,7 +280,7 @@ public final class BodyPathfinder {
     }
 
     /** Whether a body can walk the straight segment between two points, without leaving the ground behind. */
-    private static boolean corridorClear(ServerLevel level, Vec3 from, BodyRoute.RouteNode to) {
+    private boolean corridorClear(Vec3 from, BodyRoute.RouteNode to) {
         Vec3 target = new Vec3(to.x(), to.y(), to.z());
         double length = from.distanceTo(target);
         int samples = Math.max(1, (int) Math.ceil(length / 0.25D));
@@ -298,7 +293,7 @@ public final class BodyPathfinder {
                     && feet.getY() > previous.getY()) {
                 return false;
             }
-            if (!feet.equals(previous) && !standable(level, feet)) {
+            if (!feet.equals(previous) && !standable(feet)) {
                 return false;
             }
             previous = feet;
@@ -306,11 +301,11 @@ public final class BodyPathfinder {
         return true;
     }
     /** Whether the body fits through this block and has water to swim in for feet and head. */
-    private static boolean swimmable(ServerLevel level, BlockPos pos) {
-        return level.isLoaded(pos) && water(level, pos) && water(level, pos.above());
+    private boolean swimmable(BlockPos pos) {
+        return level.isLoaded(pos) && water(pos) && water(pos.above());
     }
 
-    private static boolean water(ServerLevel level, BlockPos pos) {
+    private boolean water(BlockPos pos) {
         return level.isLoaded(pos) && level.getFluidState(pos).is(net.minecraft.world.level.material.Fluids.WATER);
     }
 
@@ -324,9 +319,13 @@ public final class BodyPathfinder {
      * layer has no collision of its own and a player walks over it. Treating those as holes made the planner refuse
      * paths a player takes every day, so a thin walkable layer over solid ground counts as floor.</p>
      */
-    private static boolean standable(ServerLevel level, BlockPos pos) {
-        return level.isLoaded(pos) && floorAt(level, pos) && clear(level, pos) && clear(level, pos.above())
-                && !harmful(level, pos) && !harmful(level, pos.below());
+    private boolean standable(BlockPos pos) {
+        return standingSpace.computeIfAbsent(pos, this::canStand);
+    }
+
+    private boolean canStand(BlockPos pos) {
+        return level.isLoaded(pos) && floorAt(pos) && clear(pos) && clear(pos.above())
+                && !harmful(pos) && !harmful(pos.below());
     }
 
     /**
@@ -335,7 +334,7 @@ public final class BodyPathfinder {
      * <p>A body on a route is a body that cannot decide to step out of the fire by itself, so "a place a player could
      * walk" also has to mean "a place a player would come out of alive".</p>
      */
-    private static boolean harmful(ServerLevel level, BlockPos pos) {
+    private boolean harmful(BlockPos pos) {
         if (!level.isLoaded(pos)) {
             return false;
         }
@@ -349,7 +348,7 @@ public final class BodyPathfinder {
     }
 
     /** Whether a body's feet at {@code pos} would rest on something. */
-    private static boolean floorAt(ServerLevel level, BlockPos pos) {
+    private boolean floorAt(BlockPos pos) {
         BlockPos below = pos.below();
         if (!level.isLoaded(below)) {
             return false;
@@ -368,7 +367,7 @@ public final class BodyPathfinder {
     }
 
     /** Whether a body fits through this block. */
-    private static boolean clear(ServerLevel level, BlockPos pos) {
+    private boolean clear(BlockPos pos) {
         if (!level.isLoaded(pos)) {
             return false;
         }
@@ -380,11 +379,6 @@ public final class BodyPathfinder {
         double dy = from.getY() - to.getY();
         double dz = from.getZ() - to.getZ();
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
-    }
-
-    private static double distance(BlockPos from, BlockPos to) {
-        return Math.sqrt(Math.pow(from.getX() - to.getX(), 2) + Math.pow(from.getZ() - to.getZ(), 2)
-                + Math.pow(from.getY() - to.getY(), 2));
     }
 
     private static List<BodyRoute.RouteNode> unwind(Node reached, BlockPos start) {

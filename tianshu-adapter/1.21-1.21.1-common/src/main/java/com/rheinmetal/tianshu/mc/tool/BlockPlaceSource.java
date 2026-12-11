@@ -76,10 +76,6 @@ public final class BlockPlaceSource implements BlockPlacePort {
             return failure("that item cannot be placed");
         }
         Direction face = Faces.of(request.face(), holder.position(), pos);
-        BlockPos relative = pos.relative(face);
-        BlockState beforeHere = holder.level().getBlockState(pos);
-        BlockState beforeThere = holder.level().getBlockState(relative);
-
         ActionContext context = ActionContext.open(server, actor, bodies).orElse(null);
         if (context == null) {
             return failure(actor.kind() == ActorRef.Kind.BODY
@@ -100,35 +96,26 @@ public final class BlockPlaceSource implements BlockPlacePort {
             BlockPlaceContext placeContext = new BlockPlaceContext(context.player(), InteractionHand.MAIN_HAND,
                     working, hit);
 
+            BlockPos placed = placeContext.getClickedPos();
+            if (!holder.level().hasChunkAt(placed)) {
+                return failure("that chunk is not loaded");
+            }
+            BlockState before = holder.level().getBlockState(placed);
             InteractionResult outcome = blockItem.useOn(placeContext);
             context.commit();
             if (!outcome.consumesAction()) {
                 return failure("the placement had no effect");
             }
-            BlockPos placed = locate(blockItem, holder, pos, relative, beforeHere, beforeThere);
-            if (placed == null) {
+            BlockState state = holder.level().getBlockState(placed);
+            if (state == before) {
                 return failure("the item was used but no block appeared at the target");
             }
-            BlockState state = holder.level().getBlockState(placed);
             ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
             return new BlockPlaceResult(id == null ? "" : id.toString(),
                     placed.getX(), placed.getY(), placed.getZ(), true, "placed");
         } finally {
             context.close();
         }
-    }
-
-    private static BlockPos locate(BlockItem blockItem, ToolActor holder, BlockPos pos, BlockPos relative,
-                                   BlockState beforeHere, BlockState beforeThere) {
-        BlockState nowThere = holder.level().getBlockState(relative);
-        if (nowThere.getBlock() == blockItem.getBlock() && nowThere != beforeThere) {
-            return relative;
-        }
-        BlockState nowHere = holder.level().getBlockState(pos);
-        if (nowHere.getBlock() == blockItem.getBlock() && nowHere != beforeHere) {
-            return pos;
-        }
-        return null;
     }
 
     /** The slot the stack has to be in for vanilla to see it in the main hand: a hotbar slot, selected. */

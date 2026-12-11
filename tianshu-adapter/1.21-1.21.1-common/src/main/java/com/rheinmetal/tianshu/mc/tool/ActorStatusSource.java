@@ -1,12 +1,9 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
-import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.game.ActorStatus;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
-import com.rheinmetal.tianshu.api.tool.ToolError;
-import com.rheinmetal.tianshu.api.tool.ToolException;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -27,11 +24,7 @@ public final class ActorStatusSource implements ActorStatusPort {
     public CompletableFuture<ActorStatus> status(ActorRef actor) {
         return CompletableFuture.supplyAsync(() -> {
             if (actor.kind() == ActorRef.Kind.BODY) {
-                return EntityActors.actions(actor.id())
-                        .flatMap(EntityActions::status)
-                        .map(port -> port.status(actor))
-                        .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                                "no status handler for this body")));
+                return EntityActors.actions(actor).status();
             }
             return CompletableFuture.completedFuture(ToolActors.resolve(server, actor)
                     .map(holder -> snapshot(actor, holder.living()))

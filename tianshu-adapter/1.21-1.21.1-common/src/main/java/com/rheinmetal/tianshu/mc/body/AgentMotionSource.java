@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.body;
 
+import com.rheinmetal.tianshu.api.entity.BodyToolException;
+import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.mc.TickAction;
 
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
@@ -55,7 +57,7 @@ public final class AgentMotionSource implements EntityMotionPort {
             public CompletableFuture<Void> follow(ActorRef actor,
                     com.rheinmetal.tianshu.api.entity.BodyRoute route,
                     com.rheinmetal.tianshu.api.entity.RouteOptions options) {
-                return bodies.followRoute(actor.id(), route, options);
+                return bodies.followRoute(actor, route, options);
             }
 
             @Override
@@ -145,12 +147,15 @@ public final class AgentMotionSource implements EntityMotionPort {
         com.rheinmetal.tianshu.api.entity.BodyRoute route;
         try {
             route = bodies.planRouteOnServer(actor.id(), target, routeOptions);
-        } catch (RuntimeException noPath) {
+        } catch (BodyToolException noPath) {
+            if (noPath.reason() != BodyFailure.WRONG_TARGET) {
+                throw noPath;
+            }
             result.complete(new MoveResult(ActionOutcome.REJECTED, here, "no path to the target"));
             return;
         }
-        result.onClose(() -> bodies.cancelRouteOnServer(actor.id(), java.util.UUID.fromString(actor.id())));
-        bodies.followRouteOnServer(actor.id(), route, routeOptions);
+        var run = bodies.followRouteOnServer(actor, route, routeOptions);
+        result.onClose(() -> bodies.stopPendingMove(body.id(), run));
         Runnable step = new Runnable() {
             private int elapsed;
 
@@ -159,12 +164,7 @@ public final class AgentMotionSource implements EntityMotionPort {
                 if (BodyOperations.cancelled(actor.id())) {
                     throw new ToolException(ToolError.CANCELLED, "the call was cancelled");
                 }
-                var progress = bodies.routeProgressOnServer(java.util.UUID.fromString(actor.id()));
-                if (progress.isEmpty()) {
-                    finish(ActionOutcome.REJECTED, "the route was cleared before the body arrived");
-                    return;
-                }
-                switch (progress.get().status()) {
+                switch (bodies.moveStatus(body.id(), run)) {
                     case ARRIVED -> finish(ActionOutcome.DONE, "walked");
                     case FAILED -> finish(ActionOutcome.REJECTED, "no path to the target");
                     case CANCELLED -> finish(ActionOutcome.REJECTED, "the walk was cancelled");

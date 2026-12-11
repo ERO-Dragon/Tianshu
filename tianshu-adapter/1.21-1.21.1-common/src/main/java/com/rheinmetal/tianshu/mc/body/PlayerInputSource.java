@@ -24,18 +24,18 @@ public final class PlayerInputSource implements EntityInputPort {
 
     @Override
     public void drive(ActorRef actor, BodyInput input) {
-        if (!bodies.driveInput(actor.id(), input)) {
+        if (!bodies.callOnServer(() -> bodies.driveInput(actor.id(), input))) {
             throw BodyFailure.KIND_INVALID.exception("that body is not player-driven");
         }
     }
 
     @Override
     public void release(ActorRef actor) {
-        bodies.releaseInput(actor.id());
+        bodies.callOnServer(() -> bodies.releaseInput(actor.id()));
     }
 
     @Override
     public Optional<BodyInput> current(ActorRef actor) {
-        return bodies.heldInput(actor.id());
+        return bodies.callOnServer(() -> bodies.heldInput(actor.id()));
     }
 }

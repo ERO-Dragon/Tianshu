@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.body;
 
+import com.rheinmetal.tianshu.api.entity.BodyRoutePort;
+import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.world.entity.player.Player;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
@@ -27,11 +29,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Marker;
-import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
@@ -96,8 +96,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private final MinecraftServer server;
     private final ActionPlayerFactory actionPlayers;
     private final PlayerPayloadSender payloads;
-    private final com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe;
-    private EntityActions actions;
+    private final EntityActions actions;
     private final BodyPersistence persistence = new BodyPersistence();
 
     public BodyPersistence persistence() {
@@ -117,9 +116,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
                         PlayerPayloadSender payloads) {
-        this.probe = probe == null ? com.rheinmetal.tianshu.mc.tool.BlockStorageProbe.NONE : probe;
         this.server = server;
         this.actionPlayers = actionPlayers;
+        this.actions = new CarrierActions(server, this, probe);
         this.payloads = payloads == null ? PlayerPayloadSender.NONE : payloads;
     }
 
@@ -209,6 +208,10 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (caller == null || caller.kind() != ToolCaller.Kind.PLAYER) {
             return Optional.empty();
         }
+        return callOnServer(() -> playerAccess(caller, bodyId));
+    }
+
+    private Optional<ToolException> playerAccess(ToolCaller caller, String bodyId) {
         UUID id = parse(bodyId);
         BodyState state = id == null ? null : bodies.get(id);
         if (state == null) {
@@ -489,16 +492,16 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     /** Starts walking a route on the tick loop. */
-    public java.util.concurrent.CompletableFuture<Void> followRoute(String bodyId,
+    public java.util.concurrent.CompletableFuture<Void> followRoute(ActorRef actor,
             com.rheinmetal.tianshu.api.entity.BodyRoute route,
             com.rheinmetal.tianshu.api.entity.RouteOptions options) {
-        return runOnServer(() -> followRouteOnServer(bodyId, route, options));
+        return runOnServer(() -> followRouteOnServer(actor, route, options));
     }
 
     /** Starts walking a route; for callers already on the server thread. */
-    void followRouteOnServer(String bodyId, com.rheinmetal.tianshu.api.entity.BodyRoute route,
+    RouteRun followRouteOnServer(ActorRef actor, com.rheinmetal.tianshu.api.entity.BodyRoute route,
                              com.rheinmetal.tianshu.api.entity.RouteOptions options) {
-        BodyState state = bodyId == null ? null : bodies.get(parse(bodyId));
+        BodyState state = state(actor.id()).orElse(null);
         if (state == null || !state.loaded()) {
             throw BodyFailure.BODY_REQUIRED.exception();
         }
@@ -511,16 +514,21 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (route == null || route.nodes().size() > ROUTE_MAX_NODES) {
             throw BodyFailure.WRONG_TARGET.exception();
         }
+        if (!route.dimension().equals(state.level().dimension().location().toString())) {
+            throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
+        }
         var here = state.position();
         for (var node : route.nodes()) {
             boolean beside = Math.abs(node.x() - here.x()) <= ROUTE_MAX_REACH
                     && Math.abs(node.z() - here.z()) <= ROUTE_MAX_REACH
                     && Math.abs(node.y() - here.y()) <= ROUTE_MAX_REACH;
-            if (!beside || !Double.isFinite(node.x()) || !Double.isFinite(node.z())) {
+            if (!beside) {
                 throw BodyFailure.WRONG_TARGET.exception();
             }
         }
-        routeRuns.put(state.id(), new RouteRun(route, options));
+        RouteRun run = new RouteRun(actor, route, options);
+        routeRuns.put(state.id(), run);
+        return run;
     }
 
     /** Where a body has got to on its route, if it is walking one. */
@@ -540,7 +548,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * <p>A queued task cannot run while the thread that queued it parks waiting for it, so a caller that is already on
      * the server thread (a tick action, a gametest, a tool invoked in turn) has to run inline instead of hopping.</p>
      */
-private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.function.Supplier<T> work) {
+    private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.function.Supplier<T> work) {
         if (server.isSameThread()) {
             try {
                 return java.util.concurrent.CompletableFuture.completedFuture(work.get());
@@ -563,7 +571,7 @@ private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.f
         return server.submit(work);
     }
 
-    private <T> T callOnServer(java.util.function.Supplier<T> work) {
+    <T> T callOnServer(java.util.function.Supplier<T> work) {
         if (server.isSameThread()) {
             return work.get();
         }
@@ -585,12 +593,23 @@ private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.f
     }
 
     /** Stops a route; for callers already on the server thread. */
-    boolean cancelRouteOnServer(String bodyId, UUID id) {
+    private boolean cancelRouteOnServer(String bodyId, UUID id) {
         if (routeRuns.remove(id) == null) {
             return false;
         }
         releaseInput(bodyId);
         return true;
+    }
+
+    /** A pending move observes and releases only the run it started. */
+    BodyRoutePort.Status moveStatus(UUID id, RouteRun run) {
+        return routeRuns.get(id) == run ? run.status : BodyRoutePort.Status.CANCELLED;
+    }
+
+    void stopPendingMove(UUID id, RouteRun run) {
+        if (moveStatus(id, run) == BodyRoutePort.Status.FOLLOWING) {
+            cancelRouteOnServer(run.actor.id(), id);
+        }
     }
 
     /** One tick of steering for every body walking a route. */
@@ -660,7 +679,7 @@ private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.f
             if (node.step() == com.rheinmetal.tianshu.api.entity.RouteStep.OPEN
                     && player.distanceToSqr(node.x(), node.y(), node.z()) < 6.25D
                     && run.opened.add(run.node)) {
-                openDoor(player, node);
+                openDoor(run.actor, node);
             }
             double dx = node.x() - player.getX();
             double dz = node.z() - player.getZ();
@@ -685,7 +704,7 @@ private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.f
      * the body got through. Failing here leaves the body against a closed door, which the route then reports honestly as
      * not arriving instead of pretending the step happened.</p>
      */
-    private void openDoor(ServerPlayer player, com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode node) {
+    private void openDoor(ActorRef actor, com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode node) {
         com.rheinmetal.tianshu.api.game.BlockInteractPort port =
                 com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts
                         .find(com.rheinmetal.tianshu.api.game.BlockInteractPort.class).orElse(null);
@@ -693,11 +712,12 @@ private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.f
             return;
         }
         net.minecraft.core.BlockPos pos = net.minecraft.core.BlockPos.containing(node.x(), node.y(), node.z());
-        port.interact(com.rheinmetal.tianshu.api.entity.ActorRef.body(player.getUUID().toString(), false),
+        port.interact(actor,
                 new com.rheinmetal.tianshu.api.game.BlockInteractRequest(pos.getX(), pos.getY(), pos.getZ()));
     }
     /** One route a body is walking, with the position it has reached. */
-    private static final class RouteRun {
+    static final class RouteRun {
+        private final ActorRef actor;
         private final com.rheinmetal.tianshu.api.entity.BodyRoute route;
         private final com.rheinmetal.tianshu.api.entity.RouteOptions options;
         private int node;
@@ -717,8 +737,9 @@ private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.f
         private com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status status =
                 com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING;
 
-        private RouteRun(com.rheinmetal.tianshu.api.entity.BodyRoute route,
+        private RouteRun(ActorRef actor, com.rheinmetal.tianshu.api.entity.BodyRoute route,
                          com.rheinmetal.tianshu.api.entity.RouteOptions options) {
+            this.actor = actor;
             this.route = route;
             this.options = options == null ? com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT : options;
         }
@@ -1255,9 +1276,6 @@ public java.util.concurrent.CompletableFuture<EntityActor> recall(String moduleI
     public Optional<EntityActions> actions(String bodyId) {
         if (state(bodyId).isEmpty()) {
             return Optional.empty();
-        }
-        if (actions == null) {
-            actions = new CarrierActions(server, this, probe);
         }
         return Optional.of(actions);
     }

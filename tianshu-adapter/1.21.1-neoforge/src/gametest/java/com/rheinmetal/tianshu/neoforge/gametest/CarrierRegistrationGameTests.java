@@ -1,5 +1,12 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.entity.BodyRoute;
+import com.rheinmetal.tianshu.api.entity.MoveOptions;
+import com.rheinmetal.tianshu.mc.body.BodyPathfinder;
+import com.rheinmetal.tianshu.api.entity.RouteOptions;
+import com.rheinmetal.tianshu.api.entity.EntityActors;
+import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.MoveMode;
@@ -172,7 +179,7 @@ public final class CarrierRegistrationGameTests {
                 targetPos.x, targetPos.y, targetPos.z);
         var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
         // Not joined here: the walk finishes on the server tick, and this test runs on that same thread.
-        motion.move(com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false), target,
+        motion.move(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)), target,
                 com.rheinmetal.tianshu.api.entity.MoveOptions.DEFAULT);
         helper.startSequence()
                 .thenIdle(240)
@@ -240,7 +247,7 @@ public final class CarrierRegistrationGameTests {
         var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(11, 5, 11)));
         var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
         var planned = motion.route().orElseThrow().plan(
-                com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false),
+                ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
                 new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z),
                 com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT);
         helper.succeedWhen(() -> {
@@ -291,7 +298,7 @@ public final class CarrierRegistrationGameTests {
         var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(5, 5, 5)));
         var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
         var planned = motion.route().orElseThrow().plan(
-                com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false),
+                ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
                 new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z),
                 new com.rheinmetal.tianshu.api.entity.RouteOptions(true, 0.8D, true, false));
         helper.succeedWhen(() -> {
@@ -376,26 +383,39 @@ public final class CarrierRegistrationGameTests {
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
-        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
-                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
         var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(38, 5, 6)));
-        var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
-        var planned = motion.route().orElseThrow().plan(
-                com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false),
-                new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z),
-                com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT).join();
-        if (planned.nodes().isEmpty()) {
-            throw new AssertionError("the route round the wall was not found");
-        }
-        var stats = com.rheinmetal.tianshu.mc.body.BodyPathfinder.lastPlan();
-        // A plan for a body that runs every server tick has to be small: the wall makes the search go round it, and
-        // 6,000 visits is the ceiling this fixture should ever need. The numbers are printed so a change shows up.
-        if (stats.visits() > 6_000) {
-            throw new AssertionError("planning a 37-block route visited " + stats.visits() + " nodes in "
-                    + stats.nanos() / 1_000_000 + " ms");
-        }
-        if (stats.nanos() > 200_000_000L) {
-            throw new AssertionError("planning a 37-block route took " + stats.nanos() / 1_000_000 + " ms");
+        var target = new ActorPosition(at.dimension(), goal.x, goal.y, goal.z);
+        var caller = ToolCaller.mod(TianshuGameTests.MOD_ID);
+        var group = new java.util.ArrayList<ActorRef>();
+        try {
+            for (int i = 0; i < 4; i++) {
+                group.add(ActorRef.body(bodies.spawn(caller.id(), "human", at).join().id(), caller));
+            }
+            long started = System.nanoTime();
+            long peakNanos = 0;
+            int totalVisits = 0;
+            for (ActorRef actor : group) {
+                var route = EntityActors.actions(actor).plan(target, RouteOptions.DEFAULT).join();
+                var stats = BodyPathfinder.lastPlan();
+                if (route.nodes().isEmpty() || stats.nodes() != route.nodes().size()
+                        || stats.visits() <= 0 || stats.visits() > 6_000 || stats.nanos() > 200_000_000L) {
+                    throw new AssertionError("unexpected route or search work: " + stats);
+                }
+                peakNanos = Math.max(peakNanos, stats.nanos());
+                totalVisits += stats.visits();
+            }
+            com.mojang.logging.LogUtils.getLogger().info("Human route batch: bodies={}, visits={}, totalMs={}, peakMs={}",
+                    group.size(), totalVisits, (System.nanoTime() - started) / 1_000_000D, peakNanos / 1_000_000D);
+            EntityActors.actions(group.getFirst()).plan(at, RouteOptions.DEFAULT).join();
+            var alreadyThere = BodyPathfinder.lastPlan();
+            if (alreadyThere.visits() != 0 || alreadyThere.nodes() != 1) {
+                throw new AssertionError("a same-cell plan retained previous search statistics: " + alreadyThere);
+            }
+        } finally {
+            for (ActorRef actor : group) {
+                bodies.release(caller.id(), actor.id()).join();
+            }
         }
         helper.succeed();
     }
@@ -419,14 +439,15 @@ public final class CarrierRegistrationGameTests {
                 .setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.level.block.Blocks.STONE));
         var place = com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts
                 .find(com.rheinmetal.tianshu.api.game.BlockPlacePort.class).orElseThrow();
-        var result = place.place(com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false),
+        var result = place.place(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
                 new com.rheinmetal.tianshu.api.game.BlockPlaceRequest(hole.getX(), hole.getY(), hole.getZ(),
                         "minecraft:stone", com.rheinmetal.tianshu.api.entity.BlockFace.UP)).join();
         if (!result.placed()) {
             throw new AssertionError("placing into a one-deep hole failed: " + result.message());
         }
         var after = level.getBlockState(hole);
-        if (!after.is(net.minecraft.world.level.block.Blocks.STONE)) {
+        if (!after.is(net.minecraft.world.level.block.Blocks.STONE)
+                || !hole.equals(new BlockPos(result.x(), result.y(), result.z()))) {
             throw new AssertionError("the placement said it landed at " + result.x() + "," + result.y() + ","
                     + result.z() + " but the hole reads back as " + after);
         }
@@ -460,7 +481,7 @@ public final class CarrierRegistrationGameTests {
                 .thenExecute(() -> {
                     bodies.driveInput(body.id(), forward);
                     var status = statuses.status(
-                            com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false)).join();
+                            ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID))).join();
                     if (!status.read()) {
                         throw new AssertionError("the body could not be read: " + status.message());
                     }
@@ -478,7 +499,7 @@ public final class CarrierRegistrationGameTests {
                 .thenIdle(12)
                 .thenExecute(() -> {
                     var status = statuses.status(
-                            com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false)).join();
+                            ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID))).join();
                     var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
                     if (entity.horizontalCollision) {
                         throw new AssertionError("the test body is still against the wall; the open-walk check is void");
@@ -548,7 +569,7 @@ public final class CarrierRegistrationGameTests {
         var top = Vec3.atCenterOf(helper.absolutePos(new BlockPos(5, 6, 1)));
         // Started here and checked after real ticks: a body walks on the server tick, and blocking this thread
         // waiting for it would stop the very tick that finishes the walk.
-        motion.move(com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false),
+        motion.move(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
                 new ActorPosition(level.dimension().location().toString(), top.x, top.y, top.z),
                 com.rheinmetal.tianshu.api.entity.MoveOptions.DEFAULT);
         double raisedSurface = helper.absolutePos(new BlockPos(5, 5, 1)).getY() + 1.0D;
@@ -567,7 +588,7 @@ public final class CarrierRegistrationGameTests {
         var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(2, 2, 2)));
         var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
-        var actor = com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), true);
+        var actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
         try {
             var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
             var routePort = motion.route().orElseThrow(() -> new IllegalStateException(
@@ -606,6 +627,42 @@ public final class CarrierRegistrationGameTests {
         }
     }
 
+    @GameTest(template = "plaza", timeoutTicks = 80)
+    public void replacingAHumanWalkPreservesTheNewRoute(GameTestHelper helper) {
+        var level = helper.getLevel();
+        for (int x = 0; x <= 6; x++) {
+            helper.setBlock(new BlockPos(x, 4, 1), net.minecraft.world.level.block.Blocks.STONE);
+        }
+        var start = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var bodies = BodyRuntime.require();
+        var caller = ToolCaller.mod(TianshuGameTests.MOD_ID);
+        var body = bodies.spawn(caller.id(), "human", at).join();
+        var actions = EntityActors.actions(ActorRef.body(body.id(), caller));
+        var target = new ActorPosition(at.dimension(), at.x() + 4, at.y(), at.z());
+        var first = actions.move(target, new MoveOptions(MoveMode.WALK, 0.5D));
+        var replacement = new BodyRoute(at.dimension(), java.util.List.of(
+                new BodyRoute.RouteNode(at.x(), at.y(), at.z())));
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(actions.routeProgress().isPresent(),
+                        "the original walk must start before replacement"))
+                .thenExecute(() -> {
+                    helper.assertTrue(!first.isDone(), "the original walk must still be active");
+                    actions.follow(replacement, RouteOptions.DEFAULT).join();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(first.isDone(), "waiting for the displaced walk"))
+                .thenExecute(() -> {
+                    try {
+                        helper.assertTrue(first.join().outcome() == ActionOutcome.REJECTED,
+                                "the displaced walk must report cancellation");
+                        helper.assertTrue(actions.routeProgress().map(p -> replacement.equals(p.route())).orElse(false),
+                                "the displaced walk must preserve its replacement");
+                    } finally {
+                        bodies.release(caller.id(), body.id()).join();
+                    }
+                }).thenSucceed();
+    }
+
     @GameTest(template = "plaza", timeoutTicks = 200)
     public void aSteeredBodyPlansARouteOverGroundItCanStandOn(GameTestHelper helper) {
         var level = helper.getLevel();
@@ -619,7 +676,7 @@ public final class CarrierRegistrationGameTests {
         var feet = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
         var at = new ActorPosition(level.dimension().location().toString(), feet.x, feet.y, feet.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
-        var actor = com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), true);
+        var actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
         try {
             var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
             var routePort = motion.route().orElseThrow(() -> new IllegalStateException(
@@ -705,7 +762,7 @@ public final class CarrierRegistrationGameTests {
         var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom", at).join();
         var id = UUID.fromString(body.id());
-        var actor = ActorRef.body(body.id(), false);
+        var actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
         try {
             var carrier = level.getEntity(id);
             try (var first = ActionContext.hand(actor, bodies, 0).orElseThrow();

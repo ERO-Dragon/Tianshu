@@ -23,18 +23,18 @@ public final class BodyAppearanceSource implements EntityAppearancePort {
 
     @Override
     public void bind(ActorRef actor, AppearanceId appearance) {
-        if (!bodies.bindAppearance(actor.id(), appearance)) {
+        if (!bodies.callOnServer(() -> bodies.bindAppearance(actor.id(), appearance))) {
             throw BodyFailure.BODY_REQUIRED.exception();
         }
     }
 
     @Override
     public void clear(ActorRef actor) {
-        bodies.clearAppearance(actor.id());
+        bodies.callOnServer(() -> bodies.clearAppearance(actor.id()));
     }
 
     @Override
     public Optional<AppearanceId> current(ActorRef actor) {
-        return bodies.appearance(actor.id());
+        return bodies.callOnServer(() -> bodies.appearance(actor.id()));
     }
 }

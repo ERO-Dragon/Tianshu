@@ -1,14 +1,12 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
+import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
-import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.EntityActor;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
-import com.rheinmetal.tianshu.api.entity.EntityItemPort;
-import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
 import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.entity.EntitySpawnPort;
 import com.rheinmetal.tianshu.api.entity.EquipRequest;
@@ -346,7 +344,7 @@ public final class PlayerSupportGameTests {
         EntitySpawnPort spawn = port(EntitySpawnPort.class, helper);
         EntityMotionPort motion = port(EntityMotionPort.class, helper);
         var body = spawn.spawn(TianshuGameTests.MOD_ID, "custom", start).join();
-        ActorRef actor = ActorRef.body(body.id(), false);
+        ActorRef actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
         MoveOptions walk = new MoveOptions(MoveMode.WALK, 0.5);
         helper.runAfterDelay(3, () -> {
             var roundTrip = motion.move(actor, end, walk).thenCompose(out -> {
@@ -393,27 +391,21 @@ public final class PlayerSupportGameTests {
             helper.getLevel().addFreshEntity(new ItemEntity(helper.getLevel(),
                     at.getX() + 0.5D, at.getY() + 0.2D, at.getZ() + 0.5D,
                     new ItemStack(Items.SNOWBALL, 4)));
-            EntityActions actions = EntityActors.actions(body.id()).orElse(null);
-            EntityItemPort items = actions == null ? null : actions.items().orElse(null);
-            EntityItemUsePort itemUse = actions == null ? null : actions.itemUse().orElse(null);
-            if (items == null || itemUse == null) {
-                helper.fail("the carrier offers no item ports");
-                return;
-            }
-            ActorRef actor = ActorRef.body(body.id(), false);
+            ActorRef actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
+            var actions = EntityActors.actions(actor);
             AtomicReference<Throwable> refused = new AtomicReference<>();
             AtomicReference<Integer> step = new AtomicReference<>(0);
-            items.pickup(actor, 2).whenComplete((picked, error) -> {
+            actions.pickup( 2).whenComplete((picked, error) -> {
                 if (error != null) {
                     refused.set(error);
                     return;
                 }
-                items.equip(actor, new EquipRequest(0, EntitySlot.MAIN_HAND)).whenComplete((equipped, equipError) -> {
+                actions.equip( new EquipRequest(0, EntitySlot.MAIN_HAND)).whenComplete((equipped, equipError) -> {
                     if (equipError != null) {
                         refused.set(equipError);
                         return;
                     }
-                    itemUse.use(actor, ItemUseTarget.Air.INSTANCE, 0).whenComplete((used, useError) -> {
+                    actions.use( ItemUseTarget.Air.INSTANCE, 0).whenComplete((used, useError) -> {
                         if (useError != null) {
                             refused.set(useError);
                             return;

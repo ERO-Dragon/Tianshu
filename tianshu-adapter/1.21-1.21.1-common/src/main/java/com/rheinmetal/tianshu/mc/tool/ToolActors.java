@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
@@ -26,7 +27,10 @@ public final class ToolActors {
     public static Optional<ToolActor> resolve(MinecraftServer server, ActorRef actor) {
         return switch (actor.kind()) {
             case PLAYER -> Optional.ofNullable(player(server, actor.id())).map(PlayerActor::new);
-            case BODY -> body(actor.id()).map(BodyActor::new);
+            case BODY -> {
+                EntityActors.checkAccess(actor.caller(), actor.id()).ifPresent(error -> { throw error; });
+                yield body(actor.id()).map(BodyActor::new);
+            }
         };
     }
 
