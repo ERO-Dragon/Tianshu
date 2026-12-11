@@ -147,6 +147,7 @@ public final class LabAcceptanceCases {
         cases.add(anotherModuleCannotDriveABodyItDoesNotOwn());
         cases.add(aModuleSpawnsAndReleasesTheTypeItDeclared());
         cases.add(aDeclaredBodyStartsWithItsDeclaredHealth());
+        cases.add(aHumanBodyWalksToADestination());
         cases.add(aModuleDrivesTheBodyTypeItDeclared());
         cases.add(aBodyRefusesAnUnregisteredBody());
         cases.add(theAdapterTakesTheBodyTypeDeclarationsAtStartup());
@@ -1191,7 +1192,8 @@ public final class LabAcceptanceCases {
             "entity.list", "entity.look", "entity.machine", "entity.mine",
             "entity.move", "entity.pickup", "entity.place", "entity.place.line",
             "entity.scan", "entity.sequence", "entity.status", "entity.transfer",
-            "entity.use", "entity.world.info", "entity.world.locate", "entity.world.survey");
+            "entity.use", "entity.world.info", "entity.world.locate", "entity.world.survey",
+            "entity.route", "entity.input");
     private static final String BODY_COMMAND = "entity.command.run";
 
     /**
@@ -1722,6 +1724,72 @@ public final class LabAcceptanceCases {
         });
     }
 
+    /**
+     * A player-typed body walks to a destination the platform planned.
+     *
+     * <p>This is the whole human movement story in one case: the body is a real {@code ServerPlayer} with no client, so
+     * nothing ticks it but the platform; it has no navigation of its own, so {@code entity.move} has to plan a route and
+     * press the keys. A tick loop that stops driving, or a planner that answers with nodes it cannot walk, shows up here
+     * as a body that never arrives.</p>
+     */
+    private static AcceptanceCase aHumanBodyWalksToADestination() {
+        final String id = "ACC-HUM-1";
+        final String title = "a player-typed body walks to a destination the platform planned";
+        return AcceptanceCase.of(id, title, () -> {
+            GamePlayerPose pose = AcceptanceEnvironment.readGame(ClientGameContextPort::capturePlayerPose);
+            if (pose == null || pose.dimensionId().isBlank()) {
+                return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is nowhere to walk");
+            }
+            ToolCaller owner = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.CONSERVATIVE);
+            JsonObject summonArgs = new JsonObject();
+            summonArgs.addProperty("dimension", pose.dimensionId());
+            summonArgs.addProperty("kind", "human");
+            summonArgs.addProperty("x", pose.x());
+            summonArgs.addProperty("y", pose.y());
+            summonArgs.addProperty("z", pose.z());
+            JsonObject summoned = callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"),
+                    summonArgs, owner);
+            if (!okOf(summoned)) {
+                return AcceptanceOutcome.fail(id, title, "the player body was refused: " + codeOf(summoned)
+                        + " " + detail(summoned));
+            }
+            String bodyId = summoned.getAsJsonObject("result").get("bodyId").getAsString();
+            try {
+                double targetX = pose.x() + 4.0D;
+                JsonObject moveArgs = new JsonObject();
+                moveArgs.addProperty("body", bodyId);
+                moveArgs.addProperty("x", targetX);
+                moveArgs.addProperty("y", pose.y());
+                moveArgs.addProperty("z", pose.z());
+                moveArgs.addProperty("mode", "walk");
+                JsonObject moved = callOnServer(ToolId.of("minecraft", "entity.move"), moveArgs, owner);
+                if (!okOf(moved)) {
+                    return AcceptanceOutcome.fail(id, title, "the walk was refused: " + codeOf(moved)
+                            + " " + detail(moved));
+                }
+                String outcome = moved.getAsJsonObject("result").get("outcome").getAsString();
+                if (!"DONE".equals(outcome)) {
+                    return AcceptanceOutcome.fail(id, title, "the walk answered " + outcome + ": " + moved);
+                }
+                ActorPosition at = AcceptanceEnvironment.readServer(() -> EntityActors.resolve(bodyId)
+                        .map(EntityActor::position).orElse(null));
+                if (at == null) {
+                    return AcceptanceOutcome.fail(id, title, "the body was gone after the walk");
+                }
+                double left = Math.sqrt(Math.pow(at.x() - targetX, 2) + Math.pow(at.z() - pose.z(), 2));
+                if (left > 2.0D) {
+                    return AcceptanceOutcome.fail(id, title, "the walk said DONE but the body is " + left
+                            + " blocks short of the target");
+                }
+                return AcceptanceOutcome.pass(id, title, "planned and walked " + left + " short of the target, "
+                        + "driven only by platform input");
+            } finally {
+                JsonObject releaseArgs = new JsonObject();
+                releaseArgs.addProperty("bodyId", bodyId);
+                callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"), releaseArgs, owner);
+            }
+        });
+    }
     /**
      * Another module cannot drive a body it does not own.
      *

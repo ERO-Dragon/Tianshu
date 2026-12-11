@@ -1173,6 +1173,29 @@ final class ToolExercises {
                             + report.getAsJsonArray("steps").size() + " of 2 steps ran");
                 }));
 
+        examples.put(tool("entity.route"), onServer("plans a route to where the body already stands", false,
+                (stage, caller, side) -> {
+                    ActorPosition here = bodyPosition(stage.bodyId());
+                    JsonObject reply = call(tool("entity.route"),
+                            args("body", stage.bodyId(), "action", "plan", "x", here.x(), "y", here.y(), "z", here.z()),
+                            caller, side);
+                    if (okOf(reply)) {
+                        JsonObject route = result(reply).getAsJsonObject("route");
+                        require(route.has("nodes") && route.get("dimension").getAsString().equals(stage.dimension()),
+                                "the plan came back without nodes in the body's dimension: " + reply);
+                    }
+                    return reply;
+                },
+                (stage, envelope) -> {
+                    JsonObject route = result(envelope).getAsJsonObject("route");
+                    require(route.has("nodes"), "no nodes in the planned route");
+                }));
+
+        examples.put(tool("entity.input"), onServer("lets go of everything a body was holding", false,
+                (stage, caller, side) -> call(tool("entity.input"),
+                        args("body", stage.bodyId(), "release", true), caller, side),
+                (stage, envelope) -> require(!result(envelope).get("held").getAsBoolean(),
+                        "releasing left the body holding input")));
         examples.put(tool("entity.move"), onServer("walks the body to a neighbouring block", false,
                 (stage, caller, side) -> {
                     WalkCourse course = walkCourse(stage, caller);
