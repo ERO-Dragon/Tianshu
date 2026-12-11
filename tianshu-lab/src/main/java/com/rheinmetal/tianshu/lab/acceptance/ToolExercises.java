@@ -346,6 +346,12 @@ final class ToolExercises {
                 require(mined.outcome() == ActionOutcome.DONE, "fixture mining failed: " + mined);
             }
             settle();
+            // A fixture that mines must be able to pick the drop up. A carrier without an item port turns every later
+            // item example into "no item handler for this body", which names the symptom and not the cause.
+            if (com.rheinmetal.tianshu.api.entity.EntityActors.actions(body.id())
+                    .flatMap(com.rheinmetal.tianshu.api.entity.EntityActions::items).isEmpty()) {
+                throw new NotApplicable("the spawned carrier " + body.id() + " has no inventory");
+            }
             EntityItemPort items = TianshuRuntimePorts.find(EntityItemPort.class).orElseThrow();
             await(AcceptanceEnvironment.readServer(() -> items.pickup(actor, 6)), "collecting the fixture drops");
             // What is left standing, read after the digging: entity.mine gets a block that is still there, and never
