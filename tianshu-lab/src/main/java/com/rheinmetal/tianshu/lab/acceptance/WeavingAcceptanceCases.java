@@ -127,7 +127,7 @@ public final class WeavingAcceptanceCases {
                 cases.add(c(id, p -> {
                     if (!p.awaitModuleState(LlmRuntimeState.FAILED, CALL_TIMEOUT)) return fail(id, "Expected startup failure");
                     var state = p.status(CALL_TIMEOUT);
-                    return !state.ready() && "tianshu.runtime.module.llm.remote_incomplete".equals(state.failureMessage())
+                    return !state.ready() && "tianshu.runtime.module.weaving.remote_incomplete".equals(state.failureMessage())
                             ? pass(id, "Invalid Gemini model: not ready; remote configuration failure")
                             : fail(id, "Unexpected startup status " + state.failureMessage());
                 }));
