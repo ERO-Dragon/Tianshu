@@ -107,5 +107,7 @@
   "tianshu.gui.lab.controls.preview": "Selected sample  %s",
   "tianshu.gui.lab.controls.behind": "Page clicks  %s",
   "tianshu.gui.lab.controls.cancel": "Cancel",
-  "tianshu.gui.lab.controls.apply": "Apply to page"
+  "tianshu.gui.lab.controls.apply": "Apply to page",
+  "tianshu.lab.disconnect.client_missing": "This server runs Tianshu Lab, which also has to be installed on the client.",
+  "tianshu.lab.disconnect.peer_missing": "This client runs Tianshu Lab but this server does not: either remove Tianshu Lab from the client or install it on the server."
 }

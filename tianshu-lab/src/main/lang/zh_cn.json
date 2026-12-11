@@ -107,5 +107,7 @@
   "tianshu.gui.lab.controls.preview": "选中样本  %s",
   "tianshu.gui.lab.controls.behind": "主页面点击次数  %s",
   "tianshu.gui.lab.controls.cancel": "取消",
-  "tianshu.gui.lab.controls.apply": "应用到主页面"
+  "tianshu.gui.lab.controls.apply": "应用到主页面",
+  "tianshu.lab.disconnect.client_missing": "服务端装有实验室（Tianshu Lab），客户端也必须安装才能加入。",
+  "tianshu.lab.disconnect.peer_missing": "这个客户端装了实验室（Tianshu Lab），但服务端没有：要么从客户端移除，要么在服务端也装上。"
 }
