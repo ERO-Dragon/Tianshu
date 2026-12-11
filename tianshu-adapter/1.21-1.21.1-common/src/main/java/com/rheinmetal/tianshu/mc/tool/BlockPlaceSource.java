@@ -99,6 +99,13 @@ public final class BlockPlaceSource implements BlockPlacePort {
             BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos).relative(face, 0.5D), face, pos, false);
             BlockPlaceContext placeContext = new BlockPlaceContext(context.player(), InteractionHand.MAIN_HAND,
                     working, hit);
+            // Where the block will actually land, before anything is consumed: a body that is told to place a block into
+            // the space it is standing in walls itself in, and a body has no reflex to step aside.
+            BlockPos landing = placeContext.replacingClickedOnBlock() ? pos
+                    : (holder.level().getBlockState(pos).canBeReplaced(placeContext) ? pos : pos.relative(face));
+            if (blockedBy(placeContext.getPlayer(), landing)) {
+                return failure("the block would land inside the body");
+            }
             InteractionResult outcome = blockItem.useOn(placeContext);
             context.commit();
             if (!outcome.consumesAction()) {
@@ -117,6 +124,14 @@ public final class BlockPlaceSource implements BlockPlacePort {
         }
     }
 
+    /** True when a full block at {@code landing} would intersect the puncher's own body. */
+    private static boolean blockedBy(net.minecraft.world.entity.Entity entity, BlockPos landing) {
+        if (entity == null || landing == null) {
+            return false;
+        }
+        var box = new net.minecraft.world.phys.AABB(landing).deflate(1.0E-3D);
+        return box.intersects(entity.getBoundingBox());
+    }
     private static BlockPos locate(BlockItem blockItem, ToolActor holder, BlockPos pos, BlockPos relative,
                                    BlockState beforeHere, BlockState beforeThere) {
         BlockState nowThere = holder.level().getBlockState(relative);

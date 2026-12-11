@@ -357,6 +357,39 @@ public final class CarrierRegistrationGameTests {
                 .thenSucceed();
     }
     @GameTest(template = "plaza", timeoutTicks = 400)
+    public void aBodyFillsAHoleWithTheBlockItCarries(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 8; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
+        // One block deep hole right beside the body, and stone in its hand: the bench's failing case, isolated.
+        var hole = helper.absolutePos(new BlockPos(2, 4, 1));
+        level.setBlockAndUpdate(hole, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        bodies.state(body.id()).orElseThrow().inventory()
+                .setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.level.block.Blocks.STONE));
+        var place = com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts
+                .find(com.rheinmetal.tianshu.api.game.BlockPlacePort.class).orElseThrow();
+        var result = place.place(com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false),
+                new com.rheinmetal.tianshu.api.game.BlockPlaceRequest(hole.getX(), hole.getY(), hole.getZ(),
+                        "minecraft:stone", com.rheinmetal.tianshu.api.entity.BlockFace.UP)).join();
+        if (!result.placed()) {
+            throw new AssertionError("placing into a one-deep hole failed: " + result.message());
+        }
+        var after = level.getBlockState(hole);
+        if (!after.is(net.minecraft.world.level.block.Blocks.STONE)) {
+            throw new AssertionError("the placement said it landed at " + result.x() + "," + result.y() + ","
+                    + result.z() + " but the hole reads back as " + after);
+        }
+        helper.succeed();
+    }
+    @GameTest(template = "plaza", timeoutTicks = 400)
     public void aBodyAgainstAWallReportsItselfBlocked(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
