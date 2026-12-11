@@ -124,6 +124,10 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                     buildEmbeddingSection(right, context, draft);
                     if (draft.moduleService != null) {
                         right.status("llm.usage.overall", llm("section.usage_overall"), draft::buildOverallUsageStatus);
+                        right.actions("llm.usage.actions", llm("section.usage_actions"), draft.enabled::get,
+                                draft.enabled::get, actions -> actions.button("llm.usage.reset",
+                                        llm("action.reset_usage"), SettingsButtonStyle.DANGER,
+                                        draft::resetUsage, () -> true));
                     }
                 }));
     }
@@ -407,7 +411,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             return modelEditor != null;
         }
 
-        /** Global save can finish an edit to a listed provider. Only the form can add a new one. */
         private boolean editingExistingProvider() {
             return editing() && modelEditor.entryId() != null;
         }
@@ -416,6 +419,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             return editingExistingProvider() ? editorPlan() : null;
         }
 
+        /** Cancel discards the form; it is the only path that leaves neither a draft nor an entry. */
         private void cancelEditing() {
             modelPicker = null;
             if (modelEditor == null) {
@@ -958,6 +962,17 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
                             () -> LlmUsageValueFormat.count(total.requests()));
         }
 
+        /**
+         * Clears the token counters the page displays. This is a live action, not a draft value: it
+         * changes no configuration, so it neither marks the page dirty nor waits for the save button.
+         */
+        private void resetUsage() {
+            if (moduleService != null) {
+                moduleService.resetUsage();
+                refreshSettingsScreen();
+            }
+        }
+
         // ---------------------------------------------------------------- session contract
 
         @Override
@@ -969,8 +984,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
         public boolean dirty() {
             return enabled.dirty()
                     || cloudSettingsDirty()
-                    || positionStaged()
-                    || editingExistingProvider();
+                    || positionStaged();
         }
 
         /** The cloud profile half of the draft: providers, the active one, their credentials and ladders. */

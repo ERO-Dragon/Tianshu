@@ -61,7 +61,7 @@ class LlmEngineProviderTest {
     @Test
     void startBindsAnEmbeddingEngineAndStopReleasesIt() throws Exception {
         FakeGameEnvironment env = new FakeGameEnvironment();
-        Path modelFile = tempDir.resolve("llm").resolve("model").resolve("embed.gguf");
+        Path modelFile = tempDir.resolve("weaving").resolve("model").resolve("embed.gguf");
         Files.createDirectories(modelFile.getParent());
         Files.writeString(modelFile, "placeholder");
         // A queue-only executor keeps the model read from ever touching the placeholder file.
@@ -88,7 +88,7 @@ class LlmEngineProviderTest {
     @Test
     void startQueuesTheModelReadAndReportsAModelThatCannotEmbed() throws Exception {
         FakeGameEnvironment env = new FakeGameEnvironment();
-        Path modelFile = tempDir.resolve("llm").resolve("model").resolve("embed.gguf");
+        Path modelFile = tempDir.resolve("weaving").resolve("model").resolve("embed.gguf");
         Files.createDirectories(modelFile.getParent());
         Files.writeString(modelFile, "placeholder");
         List<Runnable> queued = new ArrayList<>();
@@ -136,7 +136,7 @@ class LlmEngineProviderTest {
     @Test
     void aRefusedPrimaryRequestIsReportedAndReleasesTheDeferredLane() throws Exception {
         FakeGameEnvironment env = new FakeGameEnvironment();
-        Path modelFile = tempDir.resolve("llm").resolve("model").resolve("embed.gguf");
+        Path modelFile = tempDir.resolve("weaving").resolve("model").resolve("embed.gguf");
         Files.createDirectories(modelFile.getParent());
         Files.writeString(modelFile, "placeholder");
         List<Runnable> queued = new ArrayList<>();

@@ -73,6 +73,17 @@ public final class LlmUsageLedger {
         return total;
     }
 
+    /**
+     * Clears every counter the settings page shows: per-module totals, the running total and today's
+     * bucket. Only the in-memory view is reset; pricing and the configuration are untouched.
+     */
+    public synchronized void reset() {
+        byModule.clear();
+        total = LlmUsageCounter.zero();
+        today = LlmUsageCounter.zero();
+        todayEpochDay = LocalDate.now(ZoneId.systemDefault()).toEpochDay();
+    }
+
     public synchronized LlmUsageSnapshot snapshot() {
         rolloverIfNeeded();
         return new LlmUsageSnapshot(byModule, total, today, todayEpochDay);

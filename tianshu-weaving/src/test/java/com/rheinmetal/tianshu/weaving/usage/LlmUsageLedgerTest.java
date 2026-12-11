@@ -85,6 +85,24 @@ class LlmUsageLedgerTest {
     }
 
     @Test
+    void resetClearsModuleTotalsAndStartsAFreshDayBucket() {
+        LlmUsageLedger ledger = new LlmUsageLedger();
+        ledger.record("tianshu:ax", 1_000L, 800L, 200L, 100L, true);
+        ledger.record("tianshu:other", 200L, 0L, 200L, 20L, true);
+
+        ledger.reset();
+
+        LlmUsageSnapshot snapshot = ledger.snapshot();
+        assertEquals(LlmUsageCounter.zero(), snapshot.total());
+        assertEquals(LlmUsageCounter.zero(), snapshot.today());
+        assertEquals(LlmUsageCounter.zero(), snapshot.module("tianshu:ax"));
+        assertEquals(-1D, snapshot.total().hitRatio(), "a cleared ledger has no ratio to report");
+
+        ledger.record("tianshu:ax", 10L, 0L, 10L, 5L, true);
+        assertEquals(1L, ledger.snapshot().total().requests(), "recording after a reset starts over");
+    }
+
+    @Test
     void costUsesSeparateHitAndMissPrices() {
         // A cache hit costs 1/50 of a miss: 0.02 against 1.0 per million tokens, output 2.0.
         LlmPricing pricing = new LlmPricing(

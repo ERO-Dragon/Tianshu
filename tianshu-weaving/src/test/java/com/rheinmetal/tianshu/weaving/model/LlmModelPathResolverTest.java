@@ -80,7 +80,7 @@ class LlmModelPathResolverTest {
     }
 
     private Path modelDir(String name) {
-        return tempDir.resolve("llm").resolve("model").resolve(name);
+        return tempDir.resolve("weaving").resolve("model").resolve(name);
     }
 
     private WeavingConfiguration configuration(String embeddingModel) {
@@ -102,7 +102,7 @@ class LlmModelPathResolverTest {
 
             @Override
             public Path getLlmBasePath() {
-                return tempDir.resolve("llm");
+                return tempDir.resolve("weaving");
             }
         };
     }

@@ -49,11 +49,23 @@ final class LlmReasoningLevelsLayers {
                                 }, true)));
     }
 
+    /**
+     * The options a provider's own ladder defines, plus any level already saved on the entry.
+     *
+     * <p>A DeepSeek model shows off/low/high/max and nothing else; the five OpenAI levels are not
+     * a universal vocabulary. Only a provider without a ladder falls back to the common effort list,
+     * so a custom entry can still be configured by hand. Existing selections stay visible even when
+     * the preset no longer lists them, which keeps a saved profile editable instead of silently
+     * widening or dropping it.</p>
+     */
     private static List<LlmReasoningTier> choices(List<LlmReasoningTier> existing, LlmReasoningProfile preset) {
         Set<LlmReasoningTier> options = new LinkedHashSet<>();
         options.add(LlmReasoningTier.OFF);
-        LlmReasoningTier.COMMON_EFFORTS.forEach(name -> options.add(new LlmReasoningTier(name)));
-        options.addAll(preset.tiers());
+        if (preset.hasControl()) {
+            options.addAll(preset.tiers());
+        } else {
+            LlmReasoningTier.COMMON_EFFORTS.forEach(name -> options.add(new LlmReasoningTier(name)));
+        }
         options.addAll(existing);
         return List.copyOf(options);
     }

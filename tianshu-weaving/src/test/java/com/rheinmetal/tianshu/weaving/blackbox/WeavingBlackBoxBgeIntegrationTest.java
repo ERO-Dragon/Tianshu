@@ -111,7 +111,7 @@ class WeavingBlackBoxBgeIntegrationTest {
                 "set -Dblackbox.bge=<bge-m3-Q8_0.gguf> to run the real embedding integration");
 
         Path home = Path.of(System.getProperty("blackbox.home", "build/blackbox/bge-home")).toAbsolutePath();
-        Path targetDir = home.resolve("llm").resolve("model").resolve("bge-m3");
+        Path targetDir = home.resolve("weaving").resolve("model").resolve("bge-m3");
         Files.createDirectories(targetDir);
         Path target = targetDir.resolve("bge-m3-Q8_0.gguf");
         if (!Files.isRegularFile(target)) {

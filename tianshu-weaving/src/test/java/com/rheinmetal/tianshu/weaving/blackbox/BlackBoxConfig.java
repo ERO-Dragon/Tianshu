@@ -92,7 +92,7 @@ final class BlackBoxConfig implements WeavingConfiguration {
 
     @Override
     public Path getLlmBasePath() {
-        return root.resolve("llm");
+        return root.resolve("weaving");
     }
 
     @Override

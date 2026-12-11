@@ -105,7 +105,9 @@ final class LlmProviderEditorPanelTest {
             harness.runProviderAction("llm.provider.edit");
             harness.typeEditorText("llm.editor.api_key", TYPED_KEY);
 
-            assertTrue(harness.session().dirty(), "an open form is unsaved state of the module");
+            assertFalse(harness.session().dirty(), "typing into the form is not a staged change yet");
+            harness.runEditorAction("llm.editor.save");
+            assertTrue(harness.session().dirty(), "the form save is what stages the change");
 
             SettingsValidationResult validation = harness.session().validate();
             assertTrue(validation.success(),
@@ -125,7 +127,7 @@ final class LlmProviderEditorPanelTest {
     @Test
     void rightColumnShowsEmbeddingAboveOverallUsage() throws Exception {
         try (Harness harness = new Harness(gameDirectory)) {
-            assertEquals(List.of(EMBEDDING_GROUP, "llm.usage.overall"),
+            assertEquals(List.of(EMBEDDING_GROUP, "llm.usage.overall", "llm.usage.actions"),
                     harness.column(1).stream().map(SettingsTemplateModel::id).toList());
         }
     }
@@ -332,6 +334,33 @@ final class LlmProviderEditorPanelTest {
     }
 
     @Test
+    void theOfficialDeepSeekLadderOffersOnlyItsOwnLevels() throws Exception {
+        try (Harness harness = new Harness(gameDirectory)) {
+            harness.runProviderAction("llm.provider.edit");
+            assertFalse(harness.session().dirty(), "opening the form alone does not dirty the page");
+            harness.runEditorAction("llm.editor.reasoning_levels");
+            var layer = harness.layerHost().layer();
+            var checks = layer.element(LlmReasoningLevelsLayers.TIERS, SettingsLayerElement.Checks.class);
+            assertEquals(List.of("off", "effort.low", "effort.high", "effort.max"),
+                    checks.options().stream().map(SettingsLayerElement.Check::id).toList(),
+                    "the official DeepSeek endpoint defines off/low/high/max, not the OpenAI five");
+            layer.onClosed().run();
+        }
+    }
+
+    @Test
+    void theUsageSectionExposesAResetAction() throws Exception {
+        try (Harness harness = new Harness(gameDirectory)) {
+            SettingsTemplateModel usage = harness.template("llm.usage.actions");
+            assertTrue(usage instanceof SettingsTemplateModel.ActionGroup, "the usage section owns its reset action");
+            var group = (SettingsTemplateModel.ActionGroup) usage;
+            assertEquals(List.of("llm.usage.reset"),
+                    group.entries().stream().map(SettingsTemplateModel.ActionEntry::id).toList());
+            assertTrue(group.entries().get(0).enabled().getAsBoolean());
+        }
+    }
+
+    @Test
     void newCustomProviderUsesOnlyItsCheckedLevels() throws Exception {
         try (Harness harness = new Harness(gameDirectory)) {
             harness.footerAction("llm.providers.add.button").action().run();
@@ -344,15 +373,17 @@ final class LlmProviderEditorPanelTest {
             harness.runProviderAction(1, "llm.provider.edit");
             assertTrue(harness.session().save().success());
             String id = harness.access().getLlmModels().get(1).id();
-            assertEquals(new LlmReasoningProfile(LlmReasoningWire.OPENAI_EFFORT, false, List.of("low", "high"), 0),
-                    harness.access().getLlmModels().get(1).activeModel().reasoning());
+            assertEquals(new LlmReasoningProfile(LlmReasoningWire.DEEPSEEK_THINKING, false, List.of("low", "high"), 0),
+                    harness.access().getLlmModels().get(1).activeModel().reasoning(),
+                    "the wire follows the model: the default model here is a DeepSeek one");
             assertNull(harness.access().getLlmWireCompat(id));
 
             harness.runProviderAction(1, "llm.provider.edit");
             harness.chooseTiers(false, "off");
             harness.chooseTiers(true);
             assertTrue(harness.session().save().success());
-            assertNull(harness.access().getLlmModels().get(1).activeModel().reasoning());
+            assertEquals(LlmReasoningProfile.NONE, harness.access().getLlmModels().get(1).activeModel().reasoning(),
+                    "clearing every tier stores 'no control' instead of falling back to the model's preset");
         }
     }
 
@@ -1055,9 +1086,8 @@ final class LlmProviderEditorPanelTest {
             List<String> checked = List.of(ids);
             var choices = layer.element(LlmReasoningLevelsLayers.TIERS, SettingsLayerElement.Checks.class);
             List<String> options = choices.options().stream().map(SettingsLayerElement.Check::id).toList();
-            assertEquals(List.of("off", "effort.low", "effort.medium", "effort.high", "effort.xhigh"),
-                    options.subList(0, 5));
-            assertTrue(options.containsAll(checked));
+            assertEquals("off", options.get(0), "the off slot leads every ladder");
+            assertTrue(options.containsAll(checked), () -> "missing checked levels in " + options);
             for (var choice : choices.options()) {
                 choice.setSelected().accept(checked.contains(choice.id()));
             }

@@ -103,32 +103,21 @@ class LlmBuiltinProvidersTest {
     }
 
     @Test
-    void aCustomDeepSeekModelGetsTheFourLevelLadderOnAnOpenAiCompatibleWire() {
-        LlmReasoningProfile profile = LlmBuiltinProviders.inferredReasoning(
-                "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "deepseek-v4.1-flash");
+    void aDeepSeekModelGetsTheFourLevelLadderOnAnyEndpoint() {
+        LlmReasoningProfile profile = LlmBuiltinProviders.inferredReasoning("deepseek-v4.1-flash");
 
-        assertEquals(LlmReasoningWire.OPENAI_EFFORT, profile.wire(),
-                "only the official DeepSeek endpoint needs thinking.type");
+        assertEquals(LlmReasoningWire.DEEPSEEK_THINKING, profile.wire(),
+                "the relay and Aliyun both accept thinking.type, so the wire follows the model");
         assertEquals(4, profile.tierCount());
         assertEquals(List.of("low", "high", "max"), profile.levels());
         assertEquals(1, profile.defaultTier());
-        assertNull(profile.levelName(0), "tier 0 is the off slot and sends no effort name");
+        assertNull(profile.levelName(0), "tier 0 is the off slot and sends thinking.type=disabled");
         assertEquals("max", profile.levelName(3));
     }
 
     @Test
-    void theOfficialDeepSeekEndpointKeepsTheDeepSeekWire() {
-        LlmReasoningProfile profile = LlmBuiltinProviders.inferredReasoning(
-                "https://api.deepseek.com/v1", "deepseek-v4-flash");
-
-        assertEquals(LlmReasoningWire.DEEPSEEK_THINKING, profile.wire());
-        assertEquals(4, profile.tierCount());
-    }
-
-    @Test
     void theGptAndOSeriesGetTheFiveLevelLadder() {
-        LlmReasoningProfile profile = LlmBuiltinProviders.inferredReasoning(
-                "https://api.openai.com/v1", "gpt-5.2-codex");
+        LlmReasoningProfile profile = LlmBuiltinProviders.inferredReasoning("gpt-5.2-codex");
 
         assertEquals(LlmReasoningWire.OPENAI_EFFORT, profile.wire());
         assertEquals(5, profile.tierCount());
@@ -140,19 +129,16 @@ class LlmBuiltinProvidersTest {
 
     @Test
     void aVendorPrefixedModelIdUsesItsLastSegment() {
-        LlmReasoningProfile profile = LlmBuiltinProviders.inferredReasoning(
-                "https://openrouter.ai/api/v1", "deepseek/deepseek-v4-flash");
+        LlmReasoningProfile profile = LlmBuiltinProviders.inferredReasoning("deepseek/deepseek-v4-flash");
 
-        assertEquals(LlmReasoningWire.OPENAI_EFFORT, profile.wire());
+        assertEquals(LlmReasoningWire.DEEPSEEK_THINKING, profile.wire());
         assertEquals(4, profile.tierCount());
     }
 
     @Test
-    void anUnknownEndpointOrModelStaysUncontrolled() {
-        assertFalse(LlmBuiltinProviders.inferredReasoning("https://example.com/v1", "deepseek-v4-flash").hasControl(),
-                "an unknown host must not receive a guessed reasoning field");
-        assertFalse(LlmBuiltinProviders.inferredReasoning(
-                        "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "qwen3.8-flash")
-                .hasControl(), "a model family without a ladder keeps the endpoint default");
+    void anUnrecognisedModelFamilyStaysUncontrolled() {
+        assertFalse(LlmBuiltinProviders.inferredReasoning("qwen3.8-flash").hasControl(),
+                "a model family without a ladder keeps the endpoint default");
+        assertFalse(LlmBuiltinProviders.inferredReasoning("").hasControl());
     }
 }

@@ -160,6 +160,11 @@ public final class LlmModuleService {
         return usageLedger.totalUsage();
     }
 
+    /** Clears the in-memory token counters shown by the settings page. */
+    public void resetUsage() {
+        usageLedger.reset();
+    }
+
     /** Configured token rates for local cost estimates. */
     public LlmPricing usagePricing() {
         return new LlmPricing(

@@ -10,6 +10,9 @@ import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleSettingsRegistrar;
 import com.rheinmetal.tianshu.weaving.settings.WeavingConfig;
 import com.rheinmetal.tianshu.weaving.settings.WeavingSettingsRegistrySource;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 /**
@@ -65,9 +68,30 @@ public final class WeavingModuleProvider implements TianshuModuleProvider {
     }
 
     private static WeavingConfig config(ClientPorts ports) {
+        Path moduleDirectory = ports.configStores().moduleDirectory();
+        migrateLegacyDataDirectory(moduleDirectory);
         return new WeavingConfig(
                 ports.configStores().forModule(LlmProtocolAdapter.MODULE_ID),
-                ports.configStores().moduleDirectory(),
+                moduleDirectory,
                 ports.texts()::currentLanguage);
+    }
+
+    /**
+     * The data directory used to be called {@code llm}; a build that finds only the old one moves it
+     * once so models and archives keep their place instead of being downloaded or lost again.
+     */
+    static void migrateLegacyDataDirectory(Path moduleDirectory) {
+        if (moduleDirectory == null) {
+            return;
+        }
+        Path legacy = moduleDirectory.resolve("llm");
+        Path current = moduleDirectory.resolve("weaving");
+        if (Files.notExists(current) && Files.exists(legacy)) {
+            try {
+                Files.move(legacy, current);
+            } catch (IOException ignored) {
+                // A failed move only means the page starts empty; the old directory is not removed.
+            }
+        }
     }
 }

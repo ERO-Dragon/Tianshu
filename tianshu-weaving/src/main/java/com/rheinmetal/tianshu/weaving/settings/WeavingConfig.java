@@ -61,7 +61,7 @@ public final class WeavingConfig implements WeavingConfiguration, WeavingSetting
         this.basePath = Objects.requireNonNull(moduleDirectory, "moduleDirectory")
                 .toAbsolutePath()
                 .normalize()
-                .resolve("llm");
+                .resolve("weaving");
         this.languageCode = languageCode == null ? () -> "" : languageCode;
     }
 

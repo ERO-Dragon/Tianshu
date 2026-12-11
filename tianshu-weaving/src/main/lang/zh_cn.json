@@ -114,6 +114,8 @@
   "tianshu.gui.llm.models.card.active_model": "当前模型：%s",
   "tianshu.gui.llm.message.provider_saved": "已保存提供商 %s",
   "tianshu.gui.llm.section.usage_overall": "整体用量",
+  "tianshu.gui.llm.section.usage_actions": "用量操作",
+  "tianshu.gui.llm.action.reset_usage": "重置用量",
   "tianshu.gui.llm.row.cache_hit_ratio": "整体缓存命中率",
   "tianshu.gui.llm.row.input_tokens": "全局输入 token",
   "tianshu.gui.llm.row.cache_hit_tokens": "其中命中 token",

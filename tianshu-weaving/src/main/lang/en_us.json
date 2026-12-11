@@ -114,6 +114,8 @@
   "tianshu.gui.llm.models.card.active_model": "Model: %s",
   "tianshu.gui.llm.message.provider_saved": "Provider %s saved",
   "tianshu.gui.llm.section.usage_overall": "Overall Usage",
+  "tianshu.gui.llm.section.usage_actions": "Usage actions",
+  "tianshu.gui.llm.action.reset_usage": "Reset usage",
   "tianshu.gui.llm.row.cache_hit_ratio": "Overall Cache Hit Ratio",
   "tianshu.gui.llm.row.input_tokens": "Input Tokens",
   "tianshu.gui.llm.row.cache_hit_tokens": "of which cached",
