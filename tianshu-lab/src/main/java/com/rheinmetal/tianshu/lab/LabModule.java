@@ -80,6 +80,14 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
 
     private volatile boolean participantsRegistered;
     private volatile boolean autoRelease = true;
+    /** Whether each optional probe was actually bound, so only what exists is unbound again. */
+    private static boolean weavingBound;
+    private static boolean echoBound;
+
+    private static boolean installed(String modId) {
+        return TianshuRuntimePorts.find(InstalledMods.class).orElseGet(InstalledMods::none).isLoaded(modId);
+    }
+
     private volatile String sessionId = "";
     private volatile String ownerParticipantId = "";
     private volatile String lastDeliveryText = "";
@@ -183,27 +191,28 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
         adapter.subscribeWorldEvents();
         PresenceAcceptanceCase.bind(texts, gameContext != null && TianshuRuntimePorts.find(InstalledMods.class)
                 .orElseGet(InstalledMods::none).isLoaded("tianshu_presence") ? new LabPresenceProbe(runtime) : null);
-        // Weaving's probe is bound only when its jar is loaded: the class is compiled against the module's
-        // published contract, and an installation without it must leave the W cases skipping rather than
-        // fail the bench at start-up.
-        try {
-            boolean weavingInstalled = TianshuRuntimePorts.find(InstalledMods.class)
-                    .orElseGet(InstalledMods::none).isLoaded("tianshu_weaving");
-            com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(
-                    weavingInstalled ? new com.rheinmetal.tianshu.lab.bridge.weaving.LabWeavingProbe(runtime, services, moduleDirectory) : null);
-        } catch (LinkageError absent) {
-            // The module is not on this classpath at all. Nothing was bound, and its rows already skip while unbound;
-            // calling bind(null) here would link the same missing class a second time and fail the bench at start-up.
+        // An absent module is decided by its installation record, before its classes are touched: its rows then stay
+        // unbound and skip. A module that is installed but whose classes do not link is a different thing — a broken
+        // contract — and that is raised with the module named rather than filed away as "not installed".
+        if (installed("tianshu_weaving")) {
+            weavingBound = true;
+            try {
+                com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(
+                        new com.rheinmetal.tianshu.lab.bridge.weaving.LabWeavingProbe(runtime, services, moduleDirectory));
+            } catch (LinkageError broken) {
+                throw new IllegalStateException("tianshu_weaving is installed but its bench contract does not link",
+                        broken);
+            }
         }
-        // Echo's probe follows the same rule: its rows compile against echo's published contract, and an
-        // installation without that jar must leave the E cases skipping rather than fail the bench.
-        try {
-            boolean echoInstalled = TianshuRuntimePorts.find(InstalledMods.class)
-                    .orElseGet(InstalledMods::none).isLoaded("tianshu_echo");
-            com.rheinmetal.tianshu.lab.acceptance.EchoAcceptanceCases.bind(
-                    echoInstalled ? new com.rheinmetal.tianshu.lab.bridge.echo.LabEchoProbe(runtime, services) : null);
-        } catch (LinkageError absent) {
-            // Same rule as weaving: an installation without echo leaves the E rows skipping rather than failing.
+        if (installed("tianshu_echo")) {
+            echoBound = true;
+            try {
+                com.rheinmetal.tianshu.lab.acceptance.EchoAcceptanceCases.bind(
+                        new com.rheinmetal.tianshu.lab.bridge.echo.LabEchoProbe(runtime, services));
+            } catch (LinkageError broken) {
+                throw new IllegalStateException("tianshu_echo is installed but its bench contract does not link",
+                        broken);
+            }
         }
         // The controlled upstream for the two fault rows; it only binds a port when the run names a mode.
         com.rheinmetal.tianshu.lab.acceptance.LabAcceptanceFixture.startIfRequested();
@@ -450,15 +459,13 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
     public void destroy() {
         AcceptanceEnvironment.clear();
         PresenceAcceptanceCase.bind(ClientTextProvider.NOOP, null);
-        try {
+        if (weavingBound) {
             com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(null);
-        } catch (LinkageError absent) {
-            // Weaving was never on this classpath; nothing was bound either.
+            weavingBound = false;
         }
-        try {
+        if (echoBound) {
             com.rheinmetal.tianshu.lab.acceptance.EchoAcceptanceCases.bind(null);
-        } catch (LinkageError absent) {
-            // Echo was never on this classpath; nothing was bound either.
+            echoBound = false;
         }
         com.rheinmetal.tianshu.lab.acceptance.LabAcceptanceFixture.stop();
         LabIntakeWatch.clear();

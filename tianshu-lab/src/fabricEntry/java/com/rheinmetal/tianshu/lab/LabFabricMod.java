@@ -35,13 +35,17 @@ public final class LabFabricMod implements ModInitializer {
     }
 
     static Component requiredPeer() {
-        return Component.literal("This client runs Tianshu Lab but this server does not: install the bench on both "
-                + "sides, or remove it here.");
+        // The receiver may not carry the bench at all, so there is no translation to look up on that side: the key is
+        // for installations that do have it, and the fallback is what a client without the mod actually reads.
+        return Component.translatableWithFallback("tianshu.lab.disconnect.peer_missing",
+                "This client runs Tianshu Lab but this server does not: install the bench on both sides, or "
+                        + "remove it here.");
     }
 
     /** Said by a server that carries the bench to a client that does not. */
     static Component requiredClient() {
-        return Component.literal("This server runs Tianshu Lab, which also has to be installed on the client.");
+        return Component.translatableWithFallback("tianshu.lab.disconnect.client_missing",
+                "This server runs Tianshu Lab, which also has to be installed on the client.");
     }
 
     @Override
