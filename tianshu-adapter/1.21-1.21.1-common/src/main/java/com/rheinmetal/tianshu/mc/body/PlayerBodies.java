@@ -87,6 +87,7 @@ final class PlayerBodies {
         return player;
     }
 
+
     /** A one-way socket: the body has no client, so outbound packets are dropped here and nowhere else. */
     private static final class SilentConnection extends Connection {
 

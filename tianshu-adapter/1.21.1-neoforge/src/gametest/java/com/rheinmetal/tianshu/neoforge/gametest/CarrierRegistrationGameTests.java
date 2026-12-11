@@ -52,8 +52,11 @@ public final class CarrierRegistrationGameTests {
                 helper.fail("a player body must be in the player list and in the level exactly once");
                 return;
             }
-            if (BodyKind.HUMAN.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.MOVE)) {
-                helper.fail("a player body has no native navigation, so it must not declare MOVE");
+            // A player body can be moved (MOVE), but has no pathfinding of its own (no native modes): the platform
+            // plans and presses. The two answers come from different places on purpose.
+            if (!BodyKind.HUMAN.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.MOVE)
+                    || !BodyKind.HUMAN.movementModes().isEmpty()) {
+                helper.fail("a player body must declare MOVE with no native movement mode");
                 return;
             }
             bodies.bindAppearance(body.id(),
@@ -151,6 +154,71 @@ public final class CarrierRegistrationGameTests {
         }
     }
 
+    @GameTest(template = "plaza", timeoutTicks = 600)
+    public void aHumanBodyWalksToADestinationThroughTheRoutePort(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 12; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var targetPos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(9, 5, 1)));
+        var target = new ActorPosition(level.dimension().location().toString(),
+                targetPos.x, targetPos.y, targetPos.z);
+        var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+        // Not joined here: the walk finishes on the server tick, and this test runs on that same thread.
+        motion.move(com.rheinmetal.tianshu.api.entity.ActorRef.body(body.id(), false), target,
+                com.rheinmetal.tianshu.api.entity.MoveOptions.DEFAULT);
+        helper.startSequence()
+                .thenIdle(240)
+                .thenExecute(() -> {
+                    var state = bodies.state(body.id()).orElseThrow();
+                    double left = Math.sqrt(state.position().distanceToSqr(target.x(), target.y(), target.z()));
+                    if (left > 2.0D) {
+                        helper.fail("the human body did not arrive: " + left + " blocks left, position "
+                                + state.position() + ", target " + target.x() + "," + target.y() + "," + target.z());
+                    }
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "plaza", timeoutTicks = 600)
+    public void heldInputMovesAPlayerBody(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 10; x++) {
+            for (int z = 0; z <= 3; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var forward = new com.rheinmetal.tianshu.api.entity.BodyInput(1.0F, 0.0F, 0.0F, false, false, false);
+        bodies.driveInput(body.id(), forward);
+        helper.startSequence()
+                .thenIdle(60)
+                .thenExecute(() -> {
+                    var state = bodies.state(body.id()).orElseThrow();
+                    var entity = (net.minecraft.server.level.ServerPlayer) state.entity();
+                    double moved = Math.abs(state.position().z - start.z);
+                    if (moved < 1.0D) {
+                        helper.fail("no movement after 60 ticks; tickCount=" + entity.tickCount
+                                + " zza=" + entity.zza + " xxa=" + entity.xxa
+                                + " delta=" + entity.getDeltaMovement()
+                                + " onGround=" + entity.onGround()
+                                + " effector=" + entity.isEffectiveAi()
+                                + " pos=" + entity.position() + " startZ=" + start.z);
+                    }
+                })
+                .thenSucceed();
+    }
     @GameTest(template = "plaza", timeoutTicks = 400)
     public void aDeclaredBodyWalksUpAOneBlockStep(GameTestHelper helper) {
         var level = helper.getLevel();

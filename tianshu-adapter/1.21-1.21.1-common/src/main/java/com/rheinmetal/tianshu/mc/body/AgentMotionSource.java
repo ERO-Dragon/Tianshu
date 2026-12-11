@@ -80,7 +80,13 @@ public final class AgentMotionSource implements EntityMotionPort {
         if (options.mode() != MoveMode.WALK) {
             return CompletableFuture.supplyAsync(() -> moveNow(actor, target, options), server);
         }
-        return TickAction.start(server, "walk", result -> startWalk(actor, target, options, result));
+        return TickAction.start(server, "walk", result -> {
+            if (nativeWalker(actor) != null) {
+                startWalk(actor, target, options, result);
+            } else {
+                startDrivenWalk(actor, target, options, result);
+            }
+        });
     }
 
     @Override
@@ -105,6 +111,85 @@ public final class AgentMotionSource implements EntityMotionPort {
         return new MoveResult(ActionOutcome.DONE, positionOf(body), "moved");
     }
 
+    /**
+     * A player body's walk: the proton layer instead of vanilla navigation.
+     *
+     * <p>A player has no {@code PathNavigation} of its own, so {@code move} on a human body is the same two steps any
+     * consumer of the route port would take — plan, then follow — with the answer written when the route reports a
+     * terminal status. Keeping it here rather than in a second tool means there is one verb for "walk over there" and
+     * one place where "there" is decided.</p>
+     */
+    private void startDrivenWalk(ActorRef actor, ActorPosition target, MoveOptions options,
+                                 TickAction<MoveResult> result) {
+        BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
+        if (body == null) {
+            result.complete(new MoveResult(ActionOutcome.REJECTED, current(actor), "the agent body is not present"));
+            return;
+        }
+        ActorPosition here = positionOf(body);
+        if (!here.dimension().equals(target.dimension())) {
+            result.complete(new MoveResult(ActionOutcome.REJECTED, here, "this body cannot change dimension"));
+            return;
+        }
+        ServerTickPort ticks = TianshuRuntimePorts.find(ServerTickPort.class).orElse(null);
+        if (ticks == null) {
+            result.complete(new MoveResult(ActionOutcome.REJECTED, here,
+                    "the server does not offer a tick source"));
+            return;
+        }
+        double arriveRadius = Math.max(0.5D, options.arriveRadius());
+        com.rheinmetal.tianshu.api.entity.RouteOptions routeOptions =
+                new com.rheinmetal.tianshu.api.entity.RouteOptions(true, arriveRadius);
+        result.onClose(() -> bodies.cancelRoute(actor.id()));
+        bodies.planRoute(actor.id(), target, routeOptions).whenComplete((route, failure) -> {
+            // The plan future completes on the server thread, so starting the follow here needs no hand-off.
+            if (failure != null || route == null) {
+                result.complete(new MoveResult(ActionOutcome.REJECTED, here, "no path to the target"));
+                return;
+            }
+            bodies.followRoute(actor.id(), route, routeOptions);
+            Runnable step = new Runnable() {
+                private int elapsed;
+
+                @Override
+                public void run() {
+                    if (BodyOperations.cancelled(actor.id())) {
+                        throw new ToolException(ToolError.CANCELLED, "the call was cancelled");
+                    }
+                    var progress = bodies.routeProgress(actor.id());
+                    if (progress.isEmpty()) {
+                        finish(ActionOutcome.REJECTED, "the route was cleared before the body arrived");
+                        return;
+                    }
+                    switch (progress.get().status()) {
+                        case ARRIVED -> finish(ActionOutcome.DONE, "walked");
+                        case FAILED -> finish(ActionOutcome.REJECTED, "no path to the target");
+                        case CANCELLED -> finish(ActionOutcome.REJECTED, "the walk was cancelled");
+                        case FOLLOWING -> {
+                            if (++elapsed > WALK_TIMEOUT_TICKS) {
+                                finish(ActionOutcome.REJECTED, "the walk timed out");
+                            } else {
+                                result.next(ticks, this);
+                            }
+                        }
+                    }
+                }
+
+                private void finish(ActionOutcome outcome, String detail) {
+                    // The route is left readable on purpose: a terminal status is evidence, and the next move replaces
+                    // it. Releasing the keys happens through the route itself, not by clearing its record here.
+                    ActorPosition ended = current(actor);
+                    result.complete(new MoveResult(outcome, ended, detail));
+                }
+            };
+            result.next(ticks, step);
+        });
+    }
+    /** The carrier when it can find its own way; null for a body the platform has to drive. */
+    private PathfinderMob nativeWalker(ActorRef actor) {
+        BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
+        return body != null && body.entity() instanceof PathfinderMob walker ? walker : null;
+    }
     /** Starts vanilla navigation and completes the move when the body arrives, runs out of path or times out. */
     private void startWalk(ActorRef actor, ActorPosition target, MoveOptions options,
                            TickAction<MoveResult> result) {

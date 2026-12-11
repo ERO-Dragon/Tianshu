@@ -615,6 +615,27 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
         routeTick();
         applyHeldInputs();
+        tickPlayerBodies();
+    }
+
+    /**
+     * Ticks the player bodies nobody else ticks.
+     *
+     * <p>Vanilla drives a player from its network listener: 
+     * {@code ServerGamePacketListenerImpl.tick} is the only caller of {@code ServerPlayer.doTick}, so a body whose
+     * packets go nowhere would otherwise stand still however much input is pressed. Doing it after the input pass
+     * means one tick consumes exactly the input set for that tick, and only bodies with no client are touched — a
+     * real player is never double-ticked.</p>
+     */
+    private void tickPlayerBodies() {
+        for (BodyState state : List.copyOf(bodies.values())) {
+            if (state.kind() != BodyKind.HUMAN) {
+                continue;
+            }
+            if (state.entity() instanceof net.minecraft.server.level.ServerPlayer player && !player.isRemoved()) {
+                player.doTick();
+            }
+        }
     }
 
     /** Presses the keys a player body is holding. Once per tick, for every body that has a driver. */
