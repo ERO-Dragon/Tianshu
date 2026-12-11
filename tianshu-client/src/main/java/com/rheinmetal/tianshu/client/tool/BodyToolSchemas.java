@@ -10,6 +10,14 @@ final class BodyToolSchemas {
     private BodyToolSchemas() {
     }
 
+    /** A yes/no flag, as a real boolean rather than a string that has to be parsed twice. */
+    static JsonObject flag(String description) {
+        JsonObject schema = new JsonObject();
+        schema.addProperty("type", "boolean");
+        schema.addProperty("description", description);
+        return schema;
+    }
+
     static JsonObject text(String description) {
         JsonObject property = new JsonObject();
         property.addProperty("type", "string");

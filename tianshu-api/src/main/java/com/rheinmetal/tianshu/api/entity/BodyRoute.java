@@ -24,13 +24,25 @@ public record BodyRoute(String dimension, List<RouteNode> nodes) {
         nodes = List.copyOf(Objects.requireNonNull(nodes, "nodes"));
     }
 
-    /** One waypoint: where the feet go, not the eyes. */
-    public record RouteNode(double x, double y, double z) {
+    /**
+     * One waypoint: where the feet go, not the eyes, and how to get there.
+     *
+     * <p>{@code step} is how the body reaches this node from the previous one, which is what makes a route usable by a
+     * consumer that drives the body itself. It defaults to {@code WALK}, so a caller holding only coordinates still
+     * builds a valid route.</p>
+     */
+    public record RouteNode(double x, double y, double z, RouteStep step) {
 
         public RouteNode {
             if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
                 throw new IllegalArgumentException("route node must be finite: " + x + "," + y + "," + z);
             }
+            step = step == null ? RouteStep.WALK : step;
+        }
+
+        /** A node reached by walking; the shape most callers build by hand. */
+        public RouteNode(double x, double y, double z) {
+            this(x, y, z, RouteStep.WALK);
         }
 
         /** Distance from a position to this node, ignoring which dimension it is in. */

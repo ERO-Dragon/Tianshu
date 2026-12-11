@@ -5,10 +5,10 @@ import java.util.Optional;
 /**
  * Driving a body by input instead of by destination.
  *
- * <p>A player-typed body has no vanilla navigation: there is no path-finder to hand a target to, so the driving mod
- * plans the route itself and leaves the body's feet to us. This port is how it does that — hold, replace, release —
- * and it is why such a body does not declare {@link EntityCapability#MOVE} and answers
- * {@code UNSUPPORTED_ACTOR} from {@code entity.move} instead of pretending to walk somewhere on its own.</p>
+ * <p>A player-typed body declares {@link EntityCapability#MOVE} — it can be moved — but no native movement mode:
+ * there is no path-finder of its own to hand a target to. This port is the proton layer underneath that: hold, replace,
+ * release. {@code entity.move} on such a body plans a route and then presses these keys, and a consumer that wants to
+ * compose its own behaviour (sprint while jumping, turn without walking) uses this directly.</p>
  *
  * <p>Ownership is checked before the call, so the port carries no lease of its own: only the module that owns the
  * body reaches it, and a second {@code drive} from that same owner replaces the first. Releasing is the platform's
