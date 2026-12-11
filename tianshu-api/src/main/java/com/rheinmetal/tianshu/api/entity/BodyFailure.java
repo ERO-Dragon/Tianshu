@@ -16,7 +16,9 @@ public enum BodyFailure {
     DIMENSION_UNAVAILABLE("body.dimension.unavailable", ToolError.UNAVAILABLE),
     SPAWN_FAILED("body.spawn.failed", ToolError.FAILED),
     BODY_REQUIRED("body.target.required", ToolError.INVALID_ARGS),
-    WRONG_TARGET("body.target.mismatch", ToolError.INVALID_ARGS);
+    WRONG_TARGET("body.target.mismatch", ToolError.INVALID_ARGS),
+    /** The carrier cannot walk a route: only a body the platform drives itself takes one. */
+    ROUTE_UNSUPPORTED("body.route.unsupported", ToolError.INVALID_ARGS);
 
     private final String id;
     private final ToolError code;
