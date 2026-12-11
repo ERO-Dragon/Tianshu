@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleRegistrar;
 import com.rheinmetal.tianshu.core.lifecycle.TianshuModuleSettingsRegistrar;
 import com.rheinmetal.tianshu.echo.settings.EchoConfig;
 import com.rheinmetal.tianshu.echo.settings.EchoSettingsRegistrySource;
+import com.rheinmetal.tianshu.echo.settings.EchoStorage;
 
 /**
  * Echo announces itself to the kernel.
@@ -34,7 +35,7 @@ public final class EchoModuleProvider implements TianshuModuleProvider {
         // The wording of this module's progress lines belongs here; the host only looks the codes up.
         ports.diagnosticChat().register("SYNTHESIS_COMPLETED", DiagnosticChatNotice.single(
                 "tianshu.chat.progress.tts.input", "text", "input", "output"));
-        EchoConfig config = config(ports);
+        EchoConfig config = config(ports, context);
 
         registrar.addModule(new TtsModuleInstaller(
                 context.audioBridge(),
@@ -50,7 +51,7 @@ public final class EchoModuleProvider implements TianshuModuleProvider {
             return;
         }
         ClientPorts ports = context.clientPorts();
-        EchoConfig config = config(ports);
+        EchoConfig config = config(ports, context);
         registrar.addSettings(new EchoSettingsRegistrySource(
                 context.services(),
                 config,
@@ -60,9 +61,12 @@ public final class EchoModuleProvider implements TianshuModuleProvider {
                 ports.texts()));
     }
 
-    private static EchoConfig config(ClientPorts ports) {
+    private static EchoConfig config(ClientPorts ports, TianshuModuleAssemblyContext context) {
+        // Both the settings file and the data folder are named by this module; an older install is
+        // moved before the store is opened, or the player would start with empty settings.
+        EchoStorage.migrate(ports.configStores().moduleDirectory(), context.env());
         return new EchoConfig(
-                ports.configStores().forModule(TtsModuleId.VALUE),
+                ports.configStores().forModule(EchoStorage.NAME),
                 ports.configStores().moduleDirectory());
     }
 }

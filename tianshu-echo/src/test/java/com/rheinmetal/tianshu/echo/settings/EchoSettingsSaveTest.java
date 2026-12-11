@@ -140,6 +140,45 @@ class EchoSettingsSaveTest {
     }
 
     @Test
+    void theDownloadPageCarriesNoFilterOrSortControls(@TempDir Path dir) {
+        var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP), dir);
+        config.setCustomTtsName("PocketTTS-ZH-6L-ONNX");
+        var env = new FakeGameEnvironment();
+        var context = new ModuleSettingsContext() {
+            final SettingsCoordinator coordinator = new SettingsCoordinator();
+            public SettingsCoordinator settingsCoordinator() { return coordinator; }
+            public void showStatus(UiText message, long durationMillis) {}
+        };
+        var scheduler = new ClientScheduler() {
+            public void execute(Runnable repaint) {}
+            public boolean isOnMainThread() { return true; }
+        };
+        try (var executors = new ProtocolExecutorManager(Runnable::run)) {
+            var services = new Services(Map.of(
+                    TtsModelService.class, new TtsModelService(env, config, executors),
+                    TtsModuleService.class, new TtsModuleService(),
+                    TtsVoiceLibraryService.class, new TtsVoiceLibraryService(env, config, executors)));
+            var registry = new TianshuSettingsRegistry();
+            new EchoSettingsRegistrySource(services, config, scheduler, null, null, ClientTextProvider.NOOP)
+                    .contribute(registry, context);
+            var panel = new ModuleSettingsPanelModel();
+            registry.categories().getFirst().panelFactory().build(panel, context);
+            var layout = (SettingsTemplateModel.Columns) panel.templates().getLast();
+            var catalog = (SettingsTemplateModel.CatalogGroup<?>) layout.columns().getLast().stream()
+                    .filter(SettingsTemplateModel.CatalogGroup.class::isInstance)
+                    .findFirst().orElseThrow();
+            assertTrue(catalog.controls().isEmpty(), "模型筛选与排序控件应已移除");
+            @SuppressWarnings("unchecked")
+            List<com.rheinmetal.tianshu.echo.model.TtsModelInfo> models =
+                    (List<com.rheinmetal.tianshu.echo.model.TtsModelInfo>) catalog.list().items().get();
+            assertEquals(List.of("PocketTTS-ZH-6L-ONNX", "MOSS-TTS-Nano-100M-ONNX",
+                            "vits-melo-tts-zh_en", "PocketTTS-EN-ONNX"),
+                    models.stream().map(model -> model.name).toList(),
+                    "没有排序控件时列表按推荐优先排好，而不是目录文件顺序");
+        }
+    }
+
+    @Test
     void cloudPreviewRefreshesBothButtonsAfterEachPlayback(@TempDir Path dir) throws Exception {
         verifyRepeatPreview(dir, true);
     }

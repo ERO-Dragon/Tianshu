@@ -9,7 +9,7 @@ package com.rheinmetal.tianshu.echo;
  */
 public final class TtsModuleId {
 
-    public static final String VALUE = "module.tts";
+    public static final String VALUE = "module.echo";
 
     private TtsModuleId() {
     }

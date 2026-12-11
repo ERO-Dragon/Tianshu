@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.echo.text;
 
+import java.util.Collection;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -21,6 +23,9 @@ import java.util.regex.Pattern;
  *       untouched;</li>
  *   <li><b>Word-free</b>: every substitution either deletes characters or turns them into punctuation (URLs are
  *       dropped, never read as "link"), so this class carries no localized text and needs no resource key.</li>
+ *   <li><b>Script-aware</b>: for a model that declares no English, Latin letters are removed instead of being
+ *       tokenised into noise — see {@link #normalizeWithReport(String, boolean)} and
+ *       {@link #speaksLatin(java.util.Collection)};</li>
  * </ul>
  *
  * <p>The only degradation that is counted: an item id whose namespace-stripped body has nothing readable (for
@@ -64,6 +69,14 @@ public final class TtsTextNormalizer {
             "[\\x{1F000}-\\x{1FAFF}\\x{1F1E6}-\\x{1F1FF}\\x{2190}-\\x{21FF}\\x{2300}-\\x{23FF}"
                     + "\\x{2600}-\\x{27BF}\\x{2B00}-\\x{2BFF}\\x{FE0E}\\x{FE0F}\\x{200D}\\x{20E3}]");
 
+    /**
+     * Latin letters, including accented and full-width forms.
+     *
+     * <p>Only used for a model that declares no English: such a model has no phonemes for these letters,
+     * and its tokenizer turns them into noise instead of words.</p>
+     */
+    private static final Pattern LATIN = Pattern.compile("\\p{IsLatin}+");
+
     // Item ids: minecraft:anvil -> anvil. The namespace carries no information for a listener.
     private static final Pattern IDENTIFIER =
             Pattern.compile("(?<![\\w.\\-])([a-z0-9_.\\-]+):([a-z0-9_./\\-]+)(?![\\w.\\-])");
@@ -95,10 +108,49 @@ public final class TtsTextNormalizer {
     }
 
     /**
+     * Whether a model with these catalog language tags has English phonemes.
+     *
+     * <p>Tags are short subtags such as {@code zh} or {@code en}; a tag carrying a region or a joined pair
+     * ({@code en-US}, {@code zh_en}) is split before the comparison. No tags means "unknown", and unknown
+     * keeps the text: deleting letters from a model that could have said them is worse than the one model
+     * that cannot.</p>
+     */
+    public static boolean speaksLatin(Collection<String> modelLanguages) {
+        if (modelLanguages == null || modelLanguages.isEmpty()) {
+            return true;
+        }
+        for (String tag : modelLanguages) {
+            if (tag == null) {
+                continue;
+            }
+            for (String part : tag.toLowerCase(Locale.ROOT).split("[-_]")) {
+                if ("en".equals(part)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * Same as {@link #normalize}, but also reports how many item ids could not be made readable, so the caller
      * can record a diagnostic.
      */
     public Result normalizeWithReport(String rawText) {
+        return normalizeWithReport(rawText, true);
+    }
+
+    /**
+     * Same as {@link #normalizeWithReport(String)}, with the model's script coverage as an input.
+     *
+     * <p>A model that declares no English has no phonemes for Latin letters: its tokenizer turns them into
+     * noise, and the player hears gibberish inside otherwise correct Chinese. The letters are therefore
+     * removed — a Chinese-only model reading Chinese is the expected outcome, and text that was entirely
+     * English becomes blank so the caller can reject it as empty instead of speaking nonsense.</p>
+     *
+     * @param latinSpeakable {@link #speaksLatin(Collection)} for the model that will speak this text
+     */
+    public Result normalizeWithReport(String rawText, boolean latinSpeakable) {
         if (rawText == null || rawText.isBlank()) {
             return new Result("", 0);
         }
@@ -124,6 +176,9 @@ public final class TtsTextNormalizer {
         text = NUMBER_SEPARATOR.matcher(text).replaceAll(" ");
 
         text = text.replace('\r', ' ').replace('\n', ' ');
+        if (!latinSpeakable) {
+            text = LATIN.matcher(text).replaceAll(" ");
+        }
         text = WHITESPACE.matcher(text).replaceAll(" ");
         text = LEADING_PAUSE.matcher(text).replaceAll("");
         text = TRAILING_PAUSE.matcher(text).replaceAll("");

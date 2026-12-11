@@ -85,7 +85,7 @@ class TtsModelServiceTest {
         try (var executors = new ProtocolExecutorManager(Runnable::run)) {
             var service = new TtsModelService(new FakeGameEnvironment(), config, executors);
             var blocker = ProtocolTaskSpec.builder().moduleId(TtsModuleId.VALUE).lane(ExecutionLane.IO)
-                    .concurrencyKey("module.tts:model.download").maxConcurrency(1).queueCapacity(1).build();
+                    .concurrencyKey("module.echo:model.download").maxConcurrency(1).queueCapacity(1).build();
             executors.submit(blocker, () -> release.await(5, TimeUnit.SECONDS));
             try {
                 service.downloadModel(info, callback);

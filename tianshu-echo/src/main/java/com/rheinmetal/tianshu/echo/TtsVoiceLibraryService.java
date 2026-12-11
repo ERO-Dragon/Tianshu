@@ -105,7 +105,7 @@ public class TtsVoiceLibraryService {
         return ProtocolTaskSpec.builder()
                 .moduleId(TtsModuleId.VALUE)
                 .lane(ExecutionLane.IO)
-                .concurrencyKey("module.tts:voice-library:" + operation)
+                .concurrencyKey(TtsModuleId.VALUE + ":voice-library:" + operation)
                 .maxConcurrency(1)
                 .queueCapacity(queueCapacity)
                 .build();

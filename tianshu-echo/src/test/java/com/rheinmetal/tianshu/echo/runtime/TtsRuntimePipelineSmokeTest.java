@@ -125,6 +125,37 @@ class TtsRuntimePipelineSmokeTest {
         runtime.stopAll("test done");
     }
 
+    @Test
+    void aChineseOnlyModelNeverReceivesLatinLetters() throws Exception {
+        PipelineEngine engine = new PipelineEngine();
+        engine.actAsModelWithLanguages(List.of("zh"));
+        SlowAudioBridge audioBridge = new SlowAudioBridge();
+        TtsRuntime runtime = new TtsRuntime(new FakeGameEnvironment(), executorManager, engine, audioBridge, ignored -> {}, ignored -> {});
+        prepareRuntime(runtime);
+
+        runtime.submit(request("zh-only-1", "你好 world 今天 hello 吗"), null, null);
+
+        assertTrue(engine.awaitInvocations(1), "the request should reach the engine");
+        assertEquals("你好 今天 吗", engine.textOf("zh-only-1"),
+                "a Chinese-only model has no phonemes for English letters; keeping them is what it reads as noise");
+        runtime.stopAll("test done");
+    }
+
+    @Test
+    void aModelThatDeclaresEnglishKeepsLatinLetters() throws Exception {
+        PipelineEngine engine = new PipelineEngine();
+        engine.actAsModelWithLanguages(List.of("zh", "en"));
+        SlowAudioBridge audioBridge = new SlowAudioBridge();
+        TtsRuntime runtime = new TtsRuntime(new FakeGameEnvironment(), executorManager, engine, audioBridge, ignored -> {}, ignored -> {});
+        prepareRuntime(runtime);
+
+        runtime.submit(request("zh-en-1", "你好 world"), null, null);
+
+        assertTrue(engine.awaitInvocations(1), "the request should reach the engine");
+        assertEquals("你好 world", engine.textOf("zh-en-1"), "a model that declares English keeps the letters");
+        runtime.stopAll("test done");
+    }
+
     private static void prepareRuntime(TtsRuntime runtime) {
         CountDownLatch prepared = new CountDownLatch(1);
         TtsOperationResult result = runtime.prepare(initialized -> prepared.countDown());
@@ -153,6 +184,8 @@ class TtsRuntimePipelineSmokeTest {
         private final List<Invocation> invocations = java.util.Collections.synchronizedList(new ArrayList<>());
         private final boolean blockFirstSynthesis;
         private final CountDownLatch releaseFirstSynthesis = new CountDownLatch(1);
+        /** Catalog language tags of the model this fake pretends to run; null means "not loaded". */
+        private volatile List<String> languages;
 
         private PipelineEngine() {
             this(false);
@@ -190,6 +223,33 @@ class TtsRuntimePipelineSmokeTest {
         @Override
         public boolean useModel(String modelName) {
             return true;
+        }
+
+        void actAsModelWithLanguages(List<String> catalogLanguages) {
+            this.languages = List.copyOf(catalogLanguages);
+        }
+
+        @Override
+        public java.util.Optional<com.rheinmetal.tianshu.echo.synthesis.TtsBackendSelection> activeSelection() {
+            List<String> current = languages;
+            if (current == null) {
+                return java.util.Optional.empty();
+            }
+            com.rheinmetal.tianshu.echo.model.TtsModelInfo info = new com.rheinmetal.tianshu.echo.model.TtsModelInfo();
+            info.name = "lab.model." + String.join("_", current);
+            info.lang = current;
+            return java.util.Optional.of(new com.rheinmetal.tianshu.echo.synthesis.LocalTtsBackendSelection(
+                    new com.rheinmetal.tianshu.echo.synthesis.TtsResolvedModel(Path.of("."), info, TtsBackendType.POCKET)));
+        }
+
+        String textOf(String requestId) {
+            synchronized (invocations) {
+                return invocations.stream()
+                        .filter(invocation -> invocation.requestId().equals(requestId))
+                        .map(Invocation::text)
+                        .findFirst()
+                        .orElse("");
+            }
         }
 
         @Override

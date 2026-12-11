@@ -37,11 +37,9 @@ import com.rheinmetal.tianshu.client.api.text.UiText;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -146,8 +144,8 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
     }
 
     private void buildDownloadColumn(ModuleSettingsPanel panel, ModuleSettingsContext context, TtsSettingsDraft draft) {
-        panel.<TtsModelInfo>catalog("tts.download.catalog", tts("section.download_models"), draft::buildDownloadFilters, list -> list
-                        .items(draft::filteredModels)
+        panel.<TtsModelInfo>catalog("tts.download.catalog", tts("section.download_models"), controls -> { }, list -> list
+                        .items(draft::models)
                         .card(draft::downloadModelCard)
                         .itemActions((model, actions) -> draft.buildDownloadItemActions(context, model, actions))
                         .emptyText(tts("download.empty")));
@@ -155,9 +153,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
 
     private static final class TtsSettingsDraft implements com.rheinmetal.tianshu.client.settings.session.ModuleSettingsSession {
         private static final String NO_VOICE_SAMPLE = "__none__";
-        private static final String ALL = "__all__";
-        private static final String SUPPORTS = "supports";
-        private static final String UNSUPPORTED = "unsupported";
 
         private final EchoSettingsAccess config;
         private final ModuleRuntimeServices services;
@@ -175,11 +170,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         private final MutableSettingsValue<String> cloudProvider;
         private final MutableSettingsValue<String> cloudVoice;
         private final List<MutableSettingsValue<?>> savedValues;
-        private final MutableSettingsValue<String> performanceFilter;
-        private final MutableSettingsValue<String> qualityFilter;
-        private final MutableSettingsValue<String> recommendedFilter;
-        private final MutableSettingsValue<String> voiceCloneFilter;
-        private final MutableSettingsValue<SortMode> sortMode;
         private final boolean runtimePage;
         private final List<TtsModelInfo> catalog;
         private long previewSequence;
@@ -223,11 +213,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             this.cloudVoice = new MutableSettingsValue<>(config::getCloudVoice, config::setCloudVoice, Objects::nonNull);
             this.savedValues = List.of(enabled, selectedModelName, previewText, speed,
                     selectedVoiceSample, backendMode, cloudProvider, cloudVoice);
-            this.performanceFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
-            this.qualityFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
-            this.recommendedFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
-            this.voiceCloneFilter = new MutableSettingsValue<>(() -> ALL, ignored -> {});
-            this.sortMode = new MutableSettingsValue<>(() -> SortMode.RECOMMENDED, ignored -> {}, Objects::nonNull);
             if (runtimePage) {
                 modelService.refreshModelAvailabilityAsync(() -> runOnClient(() -> {
                     availabilitySnapshot = modelService.modelAvailability();
@@ -280,14 +265,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
 
         private void buildPreviewText(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
             options.text("tts.preview.text", tts("option.preview_text"), previewText, enabled::get);
-        }
-
-        private void buildDownloadFilters(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
-            options.select("tts.download.performance", tts("option.performance"), scoreFilterValues(this::performanceScore), performanceFilter, this::scoreFilterLabel)
-                    .select("tts.download.quality", tts("option.quality"), scoreFilterValues(this::qualityScore), qualityFilter, this::scoreFilterLabel)
-                    .select("tts.download.recommended", tts("option.recommended"), scoreFilterValues(this::recommendedScore), recommendedFilter, this::scoreFilterLabel)
-                    .select("tts.download.voiceClone", tts("option.voice_clone"), List.of(ALL, SUPPORTS, UNSUPPORTED), voiceCloneFilter, this::voiceCloneOptionLabel)
-                    .select("tts.download.sort", tts("option.sort"), List.of(SortMode.values()), sortMode, SortMode::label);
         }
 
         @Override
@@ -725,45 +702,20 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             return Objects.equals(left.id, right.id);
         }
 
-        private List<TtsModelInfo> filteredModels() {
+        /**
+         * The download list, best recommendation first.
+         *
+         * <p>The page no longer carries filter or sort controls: a catalog of a few rows does not need a
+         * query builder, and hiding models behind filters made "my model is missing" the default question.
+         * The order is fixed so the list still reads as a recommendation instead of catalog file order.</p>
+         */
+        private List<TtsModelInfo> models() {
             return catalog.stream()
-                    .filter(this::matchesFilters)
-                    .sorted(downloadModelComparator())
+                    .sorted(Comparator.comparingInt(this::recommendedScore).reversed()
+                            .thenComparing(Comparator.comparingInt(this::qualityScore).reversed())
+                            .thenComparing(Comparator.comparingInt(this::performanceScore).reversed())
+                            .thenComparing(TtsModelInfo::getDisplayName, String.CASE_INSENSITIVE_ORDER))
                     .toList();
-        }
-
-        private Comparator<TtsModelInfo> downloadModelComparator() {
-            SortMode mode = sortMode.get();
-            if (mode == SortMode.QUALITY) {
-                return Comparator.comparingInt(this::qualityScore).reversed()
-                        .thenComparing(Comparator.comparingInt(this::performanceScore).reversed())
-                        .thenComparing(TtsModelInfo::getDisplayName, String.CASE_INSENSITIVE_ORDER);
-            }
-            if (mode == SortMode.PERFORMANCE) {
-                return Comparator.comparingInt(this::performanceScore).reversed()
-                        .thenComparing(Comparator.comparingInt(this::qualityScore).reversed())
-                        .thenComparing(TtsModelInfo::getDisplayName, String.CASE_INSENSITIVE_ORDER);
-            }
-            if (mode == SortMode.NAME) {
-                return Comparator.comparing(TtsModelInfo::getDisplayName, String.CASE_INSENSITIVE_ORDER);
-            }
-            return Comparator.comparingInt(this::recommendedScore).reversed()
-                    .thenComparing(Comparator.comparingInt(this::qualityScore).reversed())
-                    .thenComparing(Comparator.comparingInt(this::performanceScore).reversed())
-                    .thenComparing(TtsModelInfo::getDisplayName, String.CASE_INSENSITIVE_ORDER);
-        }
-
-        private boolean matchesFilters(TtsModelInfo info) {
-            return info != null
-                    && matchesScore(performanceFilter.get(), info.getPerformanceScore())
-                    && matchesScore(qualityFilter.get(), info.getSynthesisQualityScore())
-                    && matchesScore(recommendedFilter.get(), info.getRecommendationScore())
-                    && matchesVoiceClone(info);
-        }
-
-        private boolean matchesVoiceClone(TtsModelInfo info) {
-            String filter = voiceCloneFilter.get();
-            return filter == null || ALL.equals(filter) || (SUPPORTS.equals(filter) == info.supportsVoiceClone());
         }
 
         private SettingsListCard downloadModelCard(TtsModelInfo info) {
@@ -786,29 +738,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             return new SettingsListCard(title, status, details, badges);
         }
 
-        private List<String> scoreFilterValues(java.util.function.ToIntFunction<TtsModelInfo> mapper) {
-            Set<String> values = new LinkedHashSet<>();
-            values.add(ALL);
-            for (TtsModelInfo info : catalog) {
-                values.add(String.valueOf(mapper.applyAsInt(info)));
-            }
-            return List.copyOf(values);
-        }
-
-        private UiText scoreFilterLabel(String value) {
-            return ALL.equals(value) ? common("all") : tts("score.at_least", value);
-        }
-
-        private UiText voiceCloneOptionLabel(String value) {
-            if (ALL.equals(value)) {
-                return common("all");
-            }
-            if (SUPPORTS.equals(value)) {
-                return common("supported");
-            }
-            return common("unsupported");
-        }
-
         private UiText voiceSampleOptionLabel(String value) {
             return NO_VOICE_SAMPLE.equals(value) ? common("not_selected") : UiText.literal(value);
         }
@@ -821,17 +750,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                     .filter(value -> value != null && !value.isBlank())
                     .map(value -> value.toLowerCase(Locale.ROOT))
                     .toList());
-        }
-
-        private boolean matchesScore(String filter, int score) {
-            if (filter == null || ALL.equals(filter)) {
-                return true;
-            }
-            try {
-                return score >= Integer.parseInt(filter);
-            } catch (NumberFormatException e) {
-                return true;
-            }
         }
 
         private UiText scoreBadge(int score, UiText label) {
@@ -967,23 +885,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                 return paused ? tts("status.paused") : tts("status.downloading");
             }
             return common(!known ? "unknown" : (installed ? "downloaded" : "not_downloaded"));
-        }
-    }
-
-    private enum SortMode {
-        RECOMMENDED("sort.recommended"),
-        QUALITY("sort.quality"),
-        PERFORMANCE("sort.performance"),
-        NAME("sort.name");
-
-        private final String key;
-
-        SortMode(String key) {
-            this.key = key;
-        }
-
-        private UiText label() {
-            return tts(key);
         }
     }
 }

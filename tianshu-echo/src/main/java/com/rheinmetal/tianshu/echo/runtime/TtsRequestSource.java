@@ -1,10 +1,10 @@
 package com.rheinmetal.tianshu.echo.runtime;
 
 public record TtsRequestSource(String value) {
-    public static final TtsRequestSource ALERT = of("module.tts.alert");
-    public static final TtsRequestSource PREVIEW = of("module.tts.preview");
-    public static final TtsRequestSource SYSTEM = of("module.tts.system");
-    public static final TtsRequestSource UI = of("module.tts.ui");
+    public static final TtsRequestSource ALERT = of("module.echo.alert");
+    public static final TtsRequestSource PREVIEW = of("module.echo.preview");
+    public static final TtsRequestSource SYSTEM = of("module.echo.system");
+    public static final TtsRequestSource UI = of("module.echo.ui");
     public static final TtsRequestSource UNKNOWN = of("unknown");
 
     public TtsRequestSource {

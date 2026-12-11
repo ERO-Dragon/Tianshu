@@ -18,6 +18,12 @@ import java.util.function.Function;
  * trained on. The Chinese lexemes and regexes live in a resource so this class contains no
  * localized player text. English terms and decimal points inside English abbreviations are left
  * untouched.</p>
+ *
+ * <p>The English branches currently never fire in production: this normalizer only serves the
+ * Chinese Pocket model, which the catalog declares as {@code zh} alone, and {@code TtsTextNormalizer}
+ * removes Latin letters for a model without English before the text gets here. They stay because
+ * this class is a faithful port of the model's {@code tn.py} and a bilingual Pocket model would
+ * need them again.</p>
  */
 final class PocketTextNormalizer {
     private static final String RESOURCE =

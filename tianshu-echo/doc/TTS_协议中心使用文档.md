@@ -212,7 +212,7 @@ AX 来源的播放与纯合成请求不重复发布产品活动，因为 AX 已�
 
 ## 8. 音色注册和 owner
 
-参考音频已在 `config/Tianshu/module/tts/voices/` 时，发送 `LOAD_VOICE`；联动模组从自己的 jar 读取音频字节时，发送 `IMPORT_VOICE`。TTS common 不读取其他模组的资源系统。
+参考音频已在 `config/Tianshu/module/echo/voices/` 时，发送 `LOAD_VOICE`；联动模组从自己的 jar 读取音频字节时，发送 `IMPORT_VOICE`。TTS common 不读取其他模组的资源系统。
 
 ```java
 TtsControlPayload load = new TtsControlPayload(
@@ -267,7 +267,7 @@ TtsPlaybackStatusPayload、TtsRequestStatus、TtsRequestStatusPayload、TtsSynth
 调用方按依赖性质二选一：
 
 - **必须有回响才能工作** → 声明前置依赖（硬依赖 + depend required），直接 import。
-- **有回响就多说一句** → 联动接入：compileOnly + mods.toml optional + InstalledMods.isLoaded("module.tts")
+- **有回响就多说一句** → 联动接入：compileOnly + mods.toml optional + `InstalledMods.isLoaded("tianshu_echo")`
   守卫 + 单一 bridge 类。完整配方见 doc/architecture/模块架构.md §5 / §8。
 
 舟楫（`tianshu-api` / `core` / `client` / `adapter`）不再持有任何 TTS 载荷。

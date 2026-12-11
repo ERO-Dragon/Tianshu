@@ -7,6 +7,7 @@ import com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity;
 import com.rheinmetal.tianshu.echo.playback.TtsPlaybackController;
 import com.rheinmetal.tianshu.echo.playback.TtsPlaybackListener;
+import com.rheinmetal.tianshu.echo.synthesis.LocalTtsBackendSelection;
 import com.rheinmetal.tianshu.echo.synthesis.TtsAudioSink;
 import com.rheinmetal.tianshu.echo.synthesis.TtsPlaybackBufferEstimate;
 import com.rheinmetal.tianshu.echo.synthesis.TtsBackendSelection;
@@ -1281,9 +1282,13 @@ public final class TtsRuntime implements TtsPlaybackListener {
      * <p>The cleaning itself is pure. This method only adds one duty: when an item id could not be turned into
      * something readable, record a diagnostic, because otherwise the player silently hears a string of
      * unpronounceable characters and nobody knows why.</p>
+     *
+     * <p>The second input is script coverage, read from the model that is loaded right now rather than from
+     * the configured name: a Chinese-only model has no phonemes for English letters and turns them into
+     * noise, while a preview or a failed switch can leave a different model running than the settings say.</p>
      */
     private String normalizeSpeech(String rawText) {
-        TtsTextNormalizer.Result result = normalizer.normalizeWithReport(rawText);
+        TtsTextNormalizer.Result result = normalizer.normalizeWithReport(rawText, latinSpeakable());
         if (result.unresolvedIdentifiers() > 0) {
             env.diagnostics().publish(DiagnosticEvent.now(
                     TtsModuleId.VALUE,
@@ -1294,6 +1299,21 @@ public final class TtsRuntime implements TtsPlaybackListener {
             ));
         }
         return result.text();
+    }
+
+    /**
+     * Whether the loaded model can pronounce Latin letters.
+     *
+     * <p>Unknown coverage keeps the text: an idle or cloud selection has no local language tags, and deleting
+     * letters on a guess would silence English for the models that do speak it.</p>
+     */
+    private boolean latinSpeakable() {
+        TtsBackendSelection selection = synthesisEngine.activeSelection().orElse(null);
+        if (!(selection instanceof LocalTtsBackendSelection local) || local.model() == null
+                || local.model().modelInfo() == null) {
+            return true;
+        }
+        return TtsTextNormalizer.speaksLatin(local.model().modelInfo().lang);
     }
 
     private static final class SpeechContext {

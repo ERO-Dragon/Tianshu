@@ -34,7 +34,7 @@ public final class EchoConfig implements EchoConfiguration, EchoSettingsAccess {
         this.basePath = Objects.requireNonNull(moduleDirectory, "moduleDirectory")
                 .toAbsolutePath()
                 .normalize()
-                .resolve("tts");
+                .resolve(EchoStorage.NAME);
     }
 
     @Override

@@ -131,4 +131,37 @@ class TtsTextNormalizerTest {
             assertEquals(once, twice, "幂等被破坏：" + raw);
         }
     }
+
+    @Test
+    void aModelWithoutEnglishNeverSeesLatinLetters() {
+        assertEquals("你好 今天 吗", normalizer.normalizeWithReport("你好 world 今天 hello 吗", false).text(),
+                "a Chinese-only model has no phonemes for English letters; keeping them is what it reads as noise");
+        String once = normalizer.normalizeWithReport("你好 world 今天 hello 吗", false).text();
+        assertEquals(once, normalizer.normalizeWithReport(once, false).text(), "脚本过滤必须幂等");
+        assertEquals("你好 吗", normalizer.normalizeWithReport("café ＡＢＣ 你好 吗", false).text(),
+                "带重音与全角的拉丁字母同样不能被这个模型念出来");
+    }
+
+    @Test
+    void textThatWasEntirelyEnglishBecomesEmptyForAChineseOnlyModel() {
+        assertEquals("", normalizer.normalizeWithReport("hello world", false).text(),
+                "没有可念的字就留空，让运行时按空文本拒绝，而不是把噪声念出来");
+    }
+
+    @Test
+    void aModelThatDeclaresEnglishKeepsTheLetters() {
+        assertEquals("你好 world", normalizer.normalize("你好 world"));
+        assertEquals("你好 world", normalizer.normalizeWithReport("你好 world", true).text());
+    }
+
+    @Test
+    void languageTagsAreComparedBySubtag() {
+        assertTrue(TtsTextNormalizer.speaksLatin(null), "没有语言标签时保留文本，不猜");
+        assertTrue(TtsTextNormalizer.speaksLatin(java.util.List.of()));
+        assertTrue(TtsTextNormalizer.speaksLatin(java.util.List.of("en")));
+        assertTrue(TtsTextNormalizer.speaksLatin(java.util.List.of("zh", "en-US")));
+        assertTrue(TtsTextNormalizer.speaksLatin(java.util.List.of("zh_en")));
+        assertFalse(TtsTextNormalizer.speaksLatin(java.util.List.of("zh")));
+        assertFalse(TtsTextNormalizer.speaksLatin(java.util.List.of("zh-CN")));
+    }
 }

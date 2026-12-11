@@ -68,6 +68,8 @@ TTS 负责两条业务链：
 
 `COMMAND` 只接受 `DOCUMENT`。`STREAM_CHUNK/STREAM_END` 只接受两种 stream mode。AX 使用 `SENTENCE_STREAM`，因此 AX 的完整句子不会被 TTS 再次做语义分句。
 
+一句话进入推理前会过一次文本清洗（`TtsTextNormalizer`）：Markdown、URL、emoji、括号和物品 id 都转成可朗读的形式，数字三元组里的逗号不当作停顿。清洗还按**当前加载模型的语言标签**决定字母去留：catalog 里只声明 `zh` 的模型（中文 Pocket）没有英文音素，拉丁字母会被删掉，而不是交给分词器念成噪声；声明了 `en` 的模型（MeloTTS、MOSS）保留原文。整句都是英文而模型只认中文时，清理后为空，按空文本拒绝，不会把乱码读出来。
+
 逻辑 Session 身份是 `sourceId + sessionId + turnId`；没有业务 sessionId 的文档请求使用 trace/envelope 身份。不同模块的相同数字 id 不冲突。
 
 placement、协议优先级、音色、speaker 和语速只在首包 admission 时冻结。后续 chunk 即使携带不同值也不能重新排队或改变当前 Session 参数。
@@ -154,7 +156,7 @@ placement、协议优先级、音色、speaker 和语速只在首包 admission �
 | 模型初始化/切换/关闭 | `MODEL_LOAD` |
 | 延迟触发 | `SCHEDULED` |
 
-合成和模型生命周期使用同一个 `module.tts:backend` concurrency key。即使 lane 不同，最终关闭引擎的 shutdown 任务也排在模型 lane 上，因此它在当前推理返回之后才执行，不会在 ORT run 中并发关闭 session。`destroy` 会等这个任务最多 3 秒：任务完成即返回；仍在排队（前面有长推理）时不等，任务保留在 lane 上稍后执行；如果连排队都被拒绝，说明 lane 已经不存在，`destroy` 直接关闭引擎——最后一份引擎引用绝不会被丢掉。
+合成和模型生命周期使用同一个 `module.echo:backend` concurrency key。即使 lane 不同，最终关闭引擎的 shutdown 任务也排在模型 lane 上，因此它在当前推理返回之后才执行，不会在 ORT run 中并发关闭 session。`destroy` 会等这个任务最多 3 秒：任务完成即返回；仍在排队（前面有长推理）时不等，任务保留在 lane 上稍后执行；如果连排队都被拒绝，说明 lane 已经不存在，`destroy` 直接关闭引擎——最后一份引擎引用绝不会被丢掉。
 
 模型重载分两种：**重载当前正在使用的模型**时先释放再加载，因为那份“回退”只是同一批文件的副本，两份同时驻留只会让峰值翻倍；**切换到另一个模型**时仍然是先加载新的、成功后再关旧的，旧模型是真实的回退。
 
@@ -196,7 +198,7 @@ TTS 原文、模型、音色和播放诊断只进入宿主集中诊断服务。D
 
 ## 10. 配置和 GUI
 
-配置由宿主提供的模块配置存储 `config/Tianshu/module/module.tts.properties` 承载；common 只依赖只读 `EchoConfiguration`；client 设置页通过 `TtsModuleService`、`TtsModelService` 和快照工作，不穿透 backend。
+配置由宿主提供的模块配置存储 `config/Tianshu/module/echo.properties` 承载，模型与音色库在 `config/Tianshu/module/echo/`；旧版本存于 `module.tts.properties` / `tts/`，启动时迁移一次。common 只依赖只读 `EchoConfiguration`；client 设置页通过 `TtsModuleService`、`TtsModelService` 和快照工作，不穿透 backend。
 
 `TtsModelService.saveSettings` 必须向调用方传递模型参数写盘错误。模型参数先写同目录临时文件，再替换正式文件（文件系统支持时使用原子替换），避免直接截断原有配置。设置会话只在持久化成功后接受草稿并执行运行时更新；统一配置保存失败时，恢复先前已写入的模型参数和内存配置。
 

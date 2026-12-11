@@ -45,7 +45,7 @@
     "modelFiles": [],
     "supportsVoiceClone": true,
     "synthesisQualityScore": 9,
-    "performanceScore": 4,
+    "performanceScore": 7,
     "recommendationScore": 8,
     "size": 764174738,
     "downloadUri": null
@@ -70,9 +70,9 @@
       "tokenizer.model"
     ],
     "supportsVoiceClone": true,
-    "synthesisQualityScore": 7,
+    "synthesisQualityScore": 9,
     "performanceScore": 9,
-    "recommendationScore": 9,
+    "recommendationScore": 10,
     "size": 233494513,
     "downloadUri": null
   }

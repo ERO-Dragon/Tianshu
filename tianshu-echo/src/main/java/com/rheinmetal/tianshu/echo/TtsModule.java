@@ -91,7 +91,7 @@ public final class TtsModule implements TianshuManagedModule {
                     return;
                 }
                 publishModuleStatus(ModuleStatuses.waitingKeyed(
-                        TtsModuleId.VALUE, "tianshu.runtime.module.tts.loading"));
+                        TtsModuleId.VALUE, "tianshu.runtime.module.echo.loading"));
             }
 
             @Override
@@ -183,7 +183,7 @@ public final class TtsModule implements TianshuManagedModule {
                 // behind it must not wait for one.
                 loadQueue.abandon(NativeModelLoadQueue.Tier.DEFERRED);
             }
-            publishModuleStatus(ModuleStatuses.lifecycleFailed(moduleId(), "tianshu.runtime.module.tts.failed", lifecycleStatusGeneration));
+            publishModuleStatus(ModuleStatuses.lifecycleFailed(moduleId(), "tianshu.runtime.module.echo.failed", lifecycleStatusGeneration));
             return;
         }
         DefaultTtsSynthesisEngine synthesisEngine = new DefaultTtsSynthesisEngine(
@@ -212,7 +212,7 @@ public final class TtsModule implements TianshuManagedModule {
         context.runtimeState().capabilities().markFailed(TtsRuntimeCapabilities.PLAYBACK, moduleId(), "TTS model is not loaded");
         context.runtimeState().capabilities().markFailed(TtsRuntimeCapabilities.VOICE_LIBRARY, moduleId(), "TTS model is not loaded");
         context.runtimeState().capabilities().markFailed(TtsRuntimeCapabilities.MODEL_MANAGEMENT, moduleId(), "TTS model is not loaded");
-        publishModuleStatus(ModuleStatuses.waitingKeyed(moduleId(), "tianshu.runtime.module.tts.loading"));
+        publishModuleStatus(ModuleStatuses.waitingKeyed(moduleId(), "tianshu.runtime.module.echo.loading"));
     }
 
     private void completePreparation(ModuleRuntimeContext context, boolean initialized) {
@@ -224,15 +224,15 @@ public final class TtsModule implements TianshuManagedModule {
             context.runtimeState().capabilities().markReady(TtsRuntimeCapabilities.PLAYBACK, moduleId());
             context.runtimeState().capabilities().markReady(TtsRuntimeCapabilities.VOICE_LIBRARY, moduleId());
             context.runtimeState().capabilities().markReady(TtsRuntimeCapabilities.MODEL_MANAGEMENT, moduleId());
-            publishModuleStatus(ModuleStatuses.readyKeyed(moduleId(), "tianshu.runtime.module.tts.ready"));
+            publishModuleStatus(ModuleStatuses.readyKeyed(moduleId(), "tianshu.runtime.module.echo.ready"));
             publishModuleStatus(ModuleStatuses.lifecycleReady(moduleId(), lifecycleStatusGeneration));
         } else {
             context.runtimeState().capabilities().markFailed(TtsRuntimeCapabilities.SYNTHESIS, moduleId(), "TTS synthesis engine initialization failed");
             context.runtimeState().capabilities().markReady(TtsRuntimeCapabilities.PLAYBACK, moduleId());
             context.runtimeState().capabilities().markFailed(TtsRuntimeCapabilities.VOICE_LIBRARY, moduleId(), "TTS synthesis engine initialization failed");
             context.runtimeState().capabilities().markReady(TtsRuntimeCapabilities.MODEL_MANAGEMENT, moduleId());
-            publishModuleStatus(ModuleStatuses.failedKeyed(moduleId(), "tianshu.runtime.module.tts.failed"));
-            publishModuleStatus(ModuleStatuses.lifecycleFailed(moduleId(), "tianshu.runtime.module.tts.failed", lifecycleStatusGeneration));
+            publishModuleStatus(ModuleStatuses.failedKeyed(moduleId(), "tianshu.runtime.module.echo.failed"));
+            publishModuleStatus(ModuleStatuses.lifecycleFailed(moduleId(), "tianshu.runtime.module.echo.failed", lifecycleStatusGeneration));
         }
     }
 
@@ -291,7 +291,7 @@ public final class TtsModule implements TianshuManagedModule {
                 ProtocolTaskSpec.builder()
                         .moduleId(moduleId())
                         .lane(ExecutionLane.SCHEDULED)
-                        .concurrencyKey("module.tts:auto-load")
+                        .concurrencyKey(TtsModuleId.VALUE + ":auto-load")
                         .maxConcurrency(1)
                         .queueCapacity(1)
                         .interruptible(true)
@@ -522,13 +522,13 @@ public final class TtsModule implements TianshuManagedModule {
         if (ttsRuntime == null) {
             return moduleService.reloadModel();
         }
-        publishModuleStatus(ModuleStatuses.waitingKeyed(moduleId(), "tianshu.runtime.module.tts.reload_started"));
+        publishModuleStatus(ModuleStatuses.waitingKeyed(moduleId(), "tianshu.runtime.module.echo.reload_started"));
         // The capability bits follow the model lane through markModelBusy, which the coordinator drives; a
         // reload is one more span of that lane, not a second source of truth about it.
         ttsRuntime.reloadModel(result -> {
             publishModuleStatus(result != null && result.accepted()
-                    ? ModuleStatuses.readyKeyed(moduleId(), "tianshu.runtime.module.tts.reload_complete")
-                    : ModuleStatuses.failedKeyed(moduleId(), "tianshu.runtime.module.tts.reload_failed"));
+                    ? ModuleStatuses.readyKeyed(moduleId(), "tianshu.runtime.module.echo.reload_complete")
+                    : ModuleStatuses.failedKeyed(moduleId(), "tianshu.runtime.module.echo.reload_failed"));
             completeOrFailControl(context, envelopeId, result);
         });
         return null;

@@ -128,7 +128,7 @@ synthesis/cloud/
 
 **JSON 内不出现任何中英文文案**，标签一律走 `zh_cn.json` / `en_us.json`。加载严格：重复 id、缺默认音色、空音色表直接抛错。
 
-### 4.7 配置键（`module.tts.properties`）
+### 4.7 配置键（`echo.properties`）
 
 | 键 | 默认 | 说明 |
 |---|---|---|
