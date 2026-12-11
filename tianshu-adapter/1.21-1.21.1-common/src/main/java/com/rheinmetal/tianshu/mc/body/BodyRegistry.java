@@ -623,7 +623,9 @@ private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.f
                 // A node is a place to put the feet, not a column: a body that walked under a balcony has not arrived at
                 // the floor above it, and a body still in the wrong storey has not finished the route.
                 double dy = reached.y() - player.getY();
-                if (Math.sqrt(dx * dx + dz * dz) > run.options.tolerance() || Math.abs(dy) > 1.0D) {
+                // A node names the floor level the feet belong on. Half a block of slack takes a slab or a snow layer;
+                // a whole block would let a body stopped under a step count as standing on it.
+                if (Math.sqrt(dx * dx + dz * dz) > run.options.tolerance() || Math.abs(dy) > 0.6D) {
                     break;
                 }
                 run.node++;
