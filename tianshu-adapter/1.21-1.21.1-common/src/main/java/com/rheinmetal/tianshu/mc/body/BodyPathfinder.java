@@ -195,6 +195,11 @@ final class BodyPathfinder {
 
     /** A closed wooden door or fence gate: a body with hands can open it, an iron door it cannot. */
     private static boolean needsOpening(ServerLevel level, BlockPos pos) {
+        // Planning must never load a chunk: reading a block state at an unloaded position makes the level fetch it,
+        // and a search that reaches the edge of the loaded area would then widen it one block at a time.
+        if (!level.isLoaded(pos)) {
+            return false;
+        }
         BlockState state = level.getBlockState(pos);
         if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
             return !state.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)
@@ -299,7 +304,7 @@ final class BodyPathfinder {
      */
     private static boolean standable(ServerLevel level, BlockPos pos) {
         return level.isLoaded(pos) && floorAt(level, pos) && clear(level, pos) && clear(level, pos.above())
-                && !harmful(level.getBlockState(pos)) && !harmful(level.getBlockState(pos.below()));
+                && !harmful(level, pos) && !harmful(level, pos.below());
     }
 
     /**
@@ -308,7 +313,11 @@ final class BodyPathfinder {
      * <p>A body on a route is a body that cannot decide to step out of the fire by itself, so "a place a player could
      * walk" also has to mean "a place a player would come out of alive".</p>
      */
-    private static boolean harmful(BlockState state) {
+    private static boolean harmful(ServerLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            return false;
+        }
+        BlockState state = level.getBlockState(pos);
         return state.is(net.minecraft.world.level.block.Blocks.LAVA)
                 || state.is(net.minecraft.world.level.block.Blocks.FIRE)
                 || state.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE)
