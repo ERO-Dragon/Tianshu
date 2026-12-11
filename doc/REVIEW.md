@@ -20,4 +20,4 @@
 |---|---|---|
 | `OWN-1` | 客户端驱动与释放均核对模组与申请人 UUID，换模组的拒绝已实机复核（`body.controller.mismatch`，坐标不变） | 增强后的 `=persist` → 保存退出 → `=persist-check` 待实机复跑，核对带申请人 UUID 的身体重开后 `bodyId`、归属模组、申请人都不变，且归属模组可驱动、其它模组被拒 |
 | `MOT-1` | `ActorMotion` 挂到 `ActorStatus`：位置、速度、着地、被挡、骑乘、滑翔一次读出 | 真机核对读数：疾跑、跳跃、顶着墙三种情况下 `blocked` 与 `onGround` 是否符合预期 |
-| `PBD-PATH-1` | 玩家型身体在真实世界里走完一条带转向绕障的路线 | 2026-12-11：位移已经通了——根因是玩家实体只由自己的网络监听器 tick，而身体没有客户端，所以从没被 tick 过；平台现在自己 tick 玩家型身体（`BodyRegistry.tickPlayerBodies`）。证据：`heldInputMovesAPlayerBody`（按住前进真的走）与 `aHumanBodyWalksToADestinationThroughTheRoutePort`（`move` 走质子层，7 格全自动到达）。仍缺：真实地形的绕障/跳跃，以及验收台一条 human 用例 |
+| `PBD-PATH-1` | 玩家型身体在真实地形走完一条带转向绕障的路线 | 机制已通：平台自己 tick 玩家型身体，`entity.move` 走“规划 + 按键”。证据：gametest `heldInputMovesAPlayerBody`、`aHumanBodyWalksToADestinationThroughTheRoutePort`（7 格全自动）、`aDeclaredBodyWalksUpAOneBlockStep`、`aRouteComesBackAsStraightLines`、`aRouteThroughAClosedDoorSaysToOpenIt`。仍缺：真实地形里的一段证据——验收台 `ACC-HUM-1` 因出生点四周不可走而 SKIP（验收台在这一侧没法整平地面），要补得先给验收台准备场地的能力 |
