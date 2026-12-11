@@ -24,7 +24,7 @@ import java.util.UUID;
  * <p>Nobody is behind the socket: the connection drops every packet instead of buffering them for a client that will
  * never arrive. Everything the player does is driven server-side.</p>
  */
-final class PlayerBodies {
+public final class PlayerBodies {
 
     private PlayerBodies() {
     }
@@ -44,6 +44,20 @@ final class PlayerBodies {
      */
     static String name(UUID bodyId) {
         return "t_" + bodyId.toString().replace("-", "").substring(0, 12);
+    }
+
+    private static final java.util.regex.Pattern AGENT_NAME =
+            java.util.regex.Pattern.compile("t_[0-9a-f]{12}");
+
+    /**
+     * Whether a login name is one a body could carry.
+     *
+     * <p>The client sees a player join and has to decide, before any server round trip, whether it is a body whose look
+     * the platform might be asked about. The name is derived from the body id, so it answers that locally — and it is
+     * the same rule on both sides instead of two lists to keep in step.</p>
+     */
+    public static boolean isAgentName(String name) {
+        return name != null && AGENT_NAME.matcher(name).matches();
     }
 
     /** A player that has not joined yet, so the caller can position it before the server announces it. */

@@ -59,8 +59,24 @@ final class BodyPathfinder {
     static List<BodyRoute.RouteNode> find(ServerLevel level, Vec3 from, Vec3 to, RouteOptions options) {
         BlockPos start = BlockPos.containing(from);
         BlockPos goal = BlockPos.containing(to);
-        if (!standable(level, start) && !standable(level, start.below())) {
-            return List.of();
+        if (!standable(level, start)) {
+            // Mid-air, on a flower, inside the block a caller placed: the search has to begin from the ground the body
+            // would land on rather than refuse to look at all.
+            BlockPos grounded = nearestStandable(level, start);
+            if (grounded == null) {
+                return List.of();
+            }
+            start = grounded;
+        }
+        if (!standable(level, goal)) {
+            // A caller names a place, not a block a body can stand in: "walk to that spot" lands on a flower, a fence
+            // post or the block under a ceiling. Vanilla stops one block short; so do we, by aiming at the nearest cell
+            // a body can actually occupy.
+            BlockPos snapped = nearestStandable(level, goal);
+            if (snapped == null) {
+                return List.of();
+            }
+            goal = snapped;
         }
         if (start.equals(goal)) {
             // Standing where the caller asked to go: a route of one step, not "no path". A body told to walk to its own
@@ -150,9 +166,11 @@ final class BodyPathfinder {
                 // so a route that can go around still prefers to.
                 moves.add(new Move(ahead, RouteStep.OPEN, unit + 2.0D));
             } else {
-                // One block up is a jump; anything higher is out of reach for a body on foot.
+                // One block up is a jump; anything higher is out of reach for a body on foot. A caller that turned
+                // jumps off gets a route it can actually walk, not one the executor refuses to follow.
                 BlockPos up = ahead.above();
-                if (standable(level, up) && clear(level, pos.above(2)) && clear(level, ahead.above(2))) {
+                if (options.jump() && standable(level, up) && clear(level, pos.above(2))
+                        && clear(level, ahead.above(2))) {
                     moves.add(new Move(up, RouteStep.JUMP, unit + 0.5D));
                 }
                 // Where the column is open, the first standable block below is the landing.
@@ -280,7 +298,23 @@ final class BodyPathfinder {
      * paths a player takes every day, so a thin walkable layer over solid ground counts as floor.</p>
      */
     private static boolean standable(ServerLevel level, BlockPos pos) {
-        return level.isLoaded(pos) && floorAt(level, pos) && clear(level, pos) && clear(level, pos.above());
+        return level.isLoaded(pos) && floorAt(level, pos) && clear(level, pos) && clear(level, pos.above())
+                && !harmful(level.getBlockState(pos)) && !harmful(level.getBlockState(pos.below()));
+    }
+
+    /**
+     * Whether standing in or on this block hurts.
+     *
+     * <p>A body on a route is a body that cannot decide to step out of the fire by itself, so "a place a player could
+     * walk" also has to mean "a place a player would come out of alive".</p>
+     */
+    private static boolean harmful(BlockState state) {
+        return state.is(net.minecraft.world.level.block.Blocks.LAVA)
+                || state.is(net.minecraft.world.level.block.Blocks.FIRE)
+                || state.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE)
+                || state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)
+                || state.is(net.minecraft.world.level.block.Blocks.CACTUS)
+                || state.is(net.minecraft.world.level.block.Blocks.POWDER_SNOW);
     }
 
     /** Whether a body's feet at {@code pos} would rest on something. */

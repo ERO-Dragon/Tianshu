@@ -72,6 +72,14 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     /** Routes a steered body is walking; a body walks at most one at a time. */
     private final Map<UUID, RouteRun> routeRuns = new LinkedHashMap<>();
+    /**
+     * The player-typed bodies, kept as their own list.
+     *
+     * <p>They are the only bodies the platform ticks itself, and doing that means touching the whole registry: a
+     * copy of every body, every tick, so that zero of them can be visited. This list is maintained where the table is
+     * and is empty in a world with no player-typed body, which is the common case.</p>
+     */
+    private final java.util.Set<UUID> playerBodies = new java.util.LinkedHashSet<>();
 
     /** How long one held input survives without being renewed: two seconds, longer than any tick hiccup. */
     private static final int INPUT_LEASE_TICKS = 40;
@@ -80,6 +88,11 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
     /** Degrees per tick a held turn axis asks for; the api leaves the rate to the adapter. */
     private static final float TURN_DEGREES_PER_TICK = 15.0F;
+    /** How long a route may go without reaching a node or moving at all before it is called stuck. */
+    private static final int ROUTE_STALL_TICKS = 60;
+    /** How many nodes a caller-built route may carry, and how far from the body they may reach. */
+    private static final int ROUTE_MAX_NODES = 4096;
+    private static final double ROUTE_MAX_REACH = 512.0D;
     private final MinecraftServer server;
     private final ActionPlayerFactory actionPlayers;
     private final PlayerPayloadSender payloads;
@@ -354,6 +367,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             applyDeclaredHealth(entity, carrier.spec().maxHealth(), false);
         }
         bodies.put(state.id(), state);
+        rememberPlayerBody(state);
         return view(state);
     }
 
@@ -407,11 +421,14 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     /** Drops every trace of one body: the record and the per-body tables that belong to it. */
     private void forget(UUID id) {
         bodies.remove(id);
+        playerBodies.remove(id);
         activeSlots.remove(id);
         accessPolicies.remove(id);
         trusted.remove(id);
         equipment.remove(id);
         heldInputs.remove(id);
+        // A route outlives nothing: keeping it would leave the whole node list of a body that no longer exists.
+        routeRuns.remove(id);
     }
 
     @Override
@@ -430,25 +447,18 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         return List.copyOf(bodies.values());
     }
 
+
     /**
-     * Reconciles the records with the world once per server tick.
+     * Plans a route for a steered body.
      *
-     * <p>Two transitions matter and neither has a reliable event across loaders: a carrier whose chunk unloads keeps
-     * its record but must not keep the entity alive, and a carrier whose chunk comes back has to find its record again.
-     * Clearing and rebinding here is what makes a body survive a walk out of the loaded area without losing its owner,
-     * inventory or equipment.</p>
-     */
-    /**
-     * Plans a route for a steered body through the vanilla pathfinder.
-     *
-     * <p>The pathfinder needs a mob to describe the walker, and a human body is not one. A throwaway walker of the same
-     * size answers that question and is discarded in the same call — it is never added to the level, so nothing in the
-     * world sees it.</p>
+     * <p>The search is ours ({@link BodyPathfinder}), not {@code PathNavigation}: it answers in blocks and steps, is
+     * bounded, and knows about doors, thin walkable floors and the hazards it must not walk a body into. Nothing in the
+     * world is created to describe the body — a player body is described by its own position and size.</p>
      */
     public java.util.concurrent.CompletableFuture<com.rheinmetal.tianshu.api.entity.BodyRoute> planRoute(
             String bodyId, com.rheinmetal.tianshu.api.entity.ActorPosition target,
             com.rheinmetal.tianshu.api.entity.RouteOptions options) {
-        return server.submit(() -> planRouteOnServer(bodyId, target, options));
+        return supplyOnServer(() -> planRouteOnServer(bodyId, target, options));
     }
 
     /**
@@ -482,15 +492,33 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     public java.util.concurrent.CompletableFuture<Void> followRoute(String bodyId,
             com.rheinmetal.tianshu.api.entity.BodyRoute route,
             com.rheinmetal.tianshu.api.entity.RouteOptions options) {
-        return server.submit(() -> followRouteOnServer(bodyId, route, options));
+        return runOnServer(() -> followRouteOnServer(bodyId, route, options));
     }
 
     /** Starts walking a route; for callers already on the server thread. */
     void followRouteOnServer(String bodyId, com.rheinmetal.tianshu.api.entity.BodyRoute route,
                              com.rheinmetal.tianshu.api.entity.RouteOptions options) {
         BodyState state = bodyId == null ? null : bodies.get(parse(bodyId));
-        if (state == null || state.kind() != BodyKind.HUMAN || !state.loaded()) {
+        if (state == null || !state.loaded()) {
             throw BodyFailure.BODY_REQUIRED.exception();
+        }
+        if (state.kind() != BodyKind.HUMAN) {
+            // Planning is data any mover can read, but walking one is something only a body the platform drives can do.
+            throw BodyFailure.ROUTE_UNSUPPORTED.exception();
+        }
+        // A caller may hand us a route of its own. It still has to be a route: a list long enough to pin the body in the
+        // registry, or nodes on the other side of the world, is not something a body can walk and not something we keep.
+        if (route == null || route.nodes().size() > ROUTE_MAX_NODES) {
+            throw BodyFailure.WRONG_TARGET.exception();
+        }
+        var here = state.position();
+        for (var node : route.nodes()) {
+            boolean beside = Math.abs(node.x() - here.x()) <= ROUTE_MAX_REACH
+                    && Math.abs(node.z() - here.z()) <= ROUTE_MAX_REACH
+                    && Math.abs(node.y() - here.y()) <= ROUTE_MAX_REACH;
+            if (!beside || !Double.isFinite(node.x()) || !Double.isFinite(node.z())) {
+                throw BodyFailure.WRONG_TARGET.exception();
+            }
         }
         routeRuns.put(state.id(), new RouteRun(route, options));
     }
@@ -503,9 +531,44 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
         // The map belongs to the server thread; reading it from one is how a caller outside the tick sees a whole
         // progress value rather than half of a replaced one.
-        return server.submit(() -> routeProgressOnServer(id)).join();
+        return callOnServer(() -> routeProgressOnServer(id));
     }
 
+    /**
+     * Runs one piece of registry work on the server thread, from wherever it was asked for.
+     *
+     * <p>A queued task cannot run while the thread that queued it parks waiting for it, so a caller that is already on
+     * the server thread (a tick action, a gametest, a tool invoked in turn) has to run inline instead of hopping.</p>
+     */
+private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.function.Supplier<T> work) {
+        if (server.isSameThread()) {
+            try {
+                return java.util.concurrent.CompletableFuture.completedFuture(work.get());
+            } catch (RuntimeException failure) {
+                return java.util.concurrent.CompletableFuture.failedFuture(failure);
+            }
+        }
+        return server.submit(work);
+    }
+
+    private java.util.concurrent.CompletableFuture<Void> runOnServer(Runnable work) {
+        if (server.isSameThread()) {
+            try {
+                work.run();
+                return java.util.concurrent.CompletableFuture.completedFuture(null);
+            } catch (RuntimeException failure) {
+                return java.util.concurrent.CompletableFuture.failedFuture(failure);
+            }
+        }
+        return server.submit(work);
+    }
+
+    private <T> T callOnServer(java.util.function.Supplier<T> work) {
+        if (server.isSameThread()) {
+            return work.get();
+        }
+        return server.submit(work).join();
+    }
     /** Route progress; for callers already on the server thread. */
     java.util.Optional<com.rheinmetal.tianshu.api.entity.BodyRoutePort.Progress> routeProgressOnServer(UUID id) {
         return java.util.Optional.ofNullable(routeRuns.get(id)).map(RouteRun::progress);
@@ -518,7 +581,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return false;
         }
         // Cancelling touches the body's held input, which is a game object: it happens on the server thread.
-        return server.submit(() -> cancelRouteOnServer(bodyId, id)).join();
+        return callOnServer(() -> cancelRouteOnServer(bodyId, id));
     }
 
     /** Stops a route; for callers already on the server thread. */
@@ -557,13 +620,37 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 var reached = run.route.nodes().get(run.node);
                 double dx = reached.x() - player.getX();
                 double dz = reached.z() - player.getZ();
-                if (Math.sqrt(dx * dx + dz * dz) > run.options.tolerance()) {
+                // A node is a place to put the feet, not a column: a body that walked under a balcony has not arrived at
+                // the floor above it, and a body still in the wrong storey has not finished the route.
+                double dy = reached.y() - player.getY();
+                if (Math.sqrt(dx * dx + dz * dz) > run.options.tolerance() || Math.abs(dy) > 1.0D) {
                     break;
                 }
                 run.node++;
             }
             if (run.node >= run.route.nodes().size()) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.ARRIVED;
+                press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                continue;
+            }
+            long now = server.getTickCount();
+            double walked = Math.sqrt(Math.pow(player.getX() - run.lastX, 2)
+                    + Math.pow(player.getZ() - run.lastZ, 2));
+            if (!run.started) {
+                run.started = true;
+                run.lastX = player.getX();
+                run.lastY = player.getY();
+                run.lastZ = player.getZ();
+                run.lastProgressTick = now;
+            } else if (walked > 0.05D) {
+                run.lastX = player.getX();
+                run.lastY = player.getY();
+                run.lastZ = player.getZ();
+                run.lastProgressTick = now;
+            } else if (now - run.lastProgressTick > ROUTE_STALL_TICKS) {
+                // Nothing moved and no node was reached for three seconds: a wall the plan did not know about, a door
+                // that would not open, a body held in place. Say so and let go, instead of pressing forward forever.
+                run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
                 press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
                 continue;
             }
@@ -614,6 +701,17 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         private int node;
         /** Nodes whose door this run has already used, so a door is not clicked every tick it is in reach. */
         private final java.util.Set<Integer> opened = new java.util.HashSet<>();
+        /**
+         * Where the body was when it last made progress, and on which tick.
+         *
+         * <p>Progress is a node reached or a real move. A route that is neither advancing nor moving is not "walking
+         * slowly" — it is stuck, and the caller should be told that instead of watching {@code FOLLOWING} forever.</p>
+         */
+        private double lastX;
+        private double lastY;
+        private double lastZ;
+        private long lastProgressTick;
+        private boolean started;
         private com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status status =
                 com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING;
 
@@ -638,7 +736,14 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         refreshCarriers(server);
     }
 
-    public void refreshCarriers(MinecraftServer server) {
+    /**
+     * Reconciles the records with the world once per server tick.
+     *
+     * <p>Two transitions matter and neither has a reliable event across loaders: a carrier whose chunk unloads keeps
+     * its record but must not keep the entity alive, and a carrier whose chunk comes back has to find its record again.
+     * Clearing and rebinding here is what makes a body survive a walk out of the loaded area without losing its owner,
+     * inventory or equipment.</p>
+     */    public void refreshCarriers(MinecraftServer server) {
         for (BodyState state : List.copyOf(bodies.values())) {
             if (state.loaded()) {
                 Entity carrier = state.entity();
@@ -683,14 +788,30 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     public static long playerBodyTicks;
 
     private void tickPlayerBodies() {
-        for (BodyState state : List.copyOf(bodies.values())) {
-            if (state.kind() != BodyKind.HUMAN) {
+        // Only the bodies the platform ticks, and nothing at all when there are none: this runs every tick of every
+        // world, and the world that never holds a player-typed body should not pay for the ones that do.
+        if (playerBodies.isEmpty()) {
+            return;
+        }
+        for (UUID id : List.copyOf(playerBodies)) {
+            BodyState state = bodies.get(id);
+            if (state == null) {
+                playerBodies.remove(id);
                 continue;
             }
             if (state.entity() instanceof net.minecraft.server.level.ServerPlayer player && !player.isRemoved()) {
                 playerBodyTicks++;
                 player.doTick();
             }
+        }
+    }
+
+    /** Keeps the list of bodies the platform ticks itself in step with the table. */
+    private void rememberPlayerBody(BodyState state) {
+        if (state.kind() == BodyKind.HUMAN) {
+            playerBodies.add(state.id());
+        } else {
+            playerBodies.remove(state.id());
         }
     }
 
@@ -712,6 +833,13 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                             com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
                 }
                 drivers.remove();
+                continue;
+            }
+            // A body walking a route is driven by the route for as long as that route is following: two drivers writing
+            // the same keys every tick would fight, and the later one would win by accident of ordering.
+            RouteRun walking = routeRuns.get(held.getKey());
+            if (walking != null
+                    && walking.status == com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING) {
                 continue;
             }
             press((net.minecraft.server.level.ServerPlayer) state.entity(), held.getValue().input());
@@ -908,6 +1036,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
         });
         bodies.put(state.id(), state);
+        rememberPlayerBody(state);
         if (state.kind() == BodyKind.HUMAN && state.shouldBeOnline()
                 && server.getPlayerList().getPlayer(state.id()) == null) {
             // The saved flag says the body was in the world when the server stopped: log it back in. Anything that
@@ -931,41 +1060,52 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * A restart needs no call — the saved flag already says the body should be online, and {@link #restore} logs it in
      * while the world loads.</p>
      */
-    public java.util.concurrent.CompletableFuture<EntityActor> recall(String moduleId, String bodyId) {
-        BodyState state = bodyId == null ? null : bodies.get(parse(bodyId));
-        if (state == null) {
-            return java.util.concurrent.CompletableFuture.failedFuture(
-                    BodyFailure.BODY_REQUIRED.exception());
-        }
-        if (state.kind() != BodyKind.HUMAN) {
-            return java.util.concurrent.CompletableFuture.failedFuture(
-                    BodyFailure.WRONG_TARGET.exception());
-        }
-        if (moduleId != null && !moduleId.isBlank() && !moduleId.equals(state.ownerModule())) {
-            return java.util.concurrent.CompletableFuture.failedFuture(
-                    BodyFailure.CONTROLLER_MISMATCH.exception());
-        }
+public java.util.concurrent.CompletableFuture<EntityActor> recall(String moduleId, String bodyId) {
+        // The future is settled by the work, not beside it: a caller that asks for its body back has to learn when the
+        // body is back, and a caller that asks with the wrong module has to be refused before anything happens.
+        java.util.concurrent.CompletableFuture<EntityActor> done = new java.util.concurrent.CompletableFuture<>();
+        UUID id = parse(bodyId);
         server.execute(() -> {
-            if (state.loaded()) {
-                return;
-            }
-            ServerLevel level = levelOf(state);
-            if (level == null) {
-                return;
-            }
-            state.setShouldBeOnline(true);
-            Entity player = PlayerBodies.respawn(server, state.id(), level, state.position());
-            state.attach(player);
-            applyEquipment(state);
-            if (state.appearance() != null) {
-                broadcastAppearance(state);
+            try {
+                BodyState state = id == null ? null : bodies.get(id);
+                if (state == null) {
+                    done.completeExceptionally(BodyFailure.BODY_REQUIRED.exception());
+                    return;
+                }
+                if (state.kind() != BodyKind.HUMAN) {
+                    done.completeExceptionally(BodyFailure.WRONG_TARGET.exception());
+                    return;
+                }
+                // No module, no body: the ownership check is the whole reason this entry point takes a module.
+                if (moduleId == null || moduleId.isBlank()) {
+                    done.completeExceptionally(BodyFailure.CONTROLLER_REQUIRED.exception());
+                    return;
+                }
+                if (!moduleId.equals(state.ownerModule())) {
+                    done.completeExceptionally(BodyFailure.CONTROLLER_MISMATCH.exception());
+                    return;
+                }
+                if (!state.loaded()) {
+                    ServerLevel level = levelOf(state);
+                    if (level == null) {
+                        done.completeExceptionally(BodyFailure.DIMENSION_UNAVAILABLE.exception());
+                        return;
+                    }
+                    state.setShouldBeOnline(true);
+                    Entity player = PlayerBodies.respawn(server, state.id(), level, state.position());
+                    state.attach(player);
+                    applyEquipment(state);
+                    if (state.appearance() != null) {
+                        broadcastAppearance(state);
+                    }
+                }
+                done.complete(view(state));
+            } catch (RuntimeException failure) {
+                done.completeExceptionally(failure);
             }
         });
-        return java.util.concurrent.CompletableFuture.completedFuture(view(state));
+        return done;
     }
-
-
-
     /** The item equipped on one body slot; empty when nothing is equipped there. */
     public ItemStack equipment(String bodyId, EntitySlot slot) {
         UUID id = parse(bodyId);

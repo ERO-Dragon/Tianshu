@@ -36,10 +36,6 @@ public enum BodyKind {
      * <p>It has {@code MOVE}, because it can be moved, but no native movement mode: a player has no pathfinding of
      * its own, so the platform drives it — planning a route and pressing the keys a player would press. That is the
      * same distinction {@code nativeMovementModes()} reports, not a second rule.</p>
-     *
-     * <p>It deliberately declares no {@code MOVE}: there is no vanilla navigation to hand a destination to, so the
-     * driver finds the route and presses the keys through {@code EntityInputPort}. {@code entity.move} therefore
-     * answers {@code UNSUPPORTED_ACTOR} instead of pretending to walk.</p>
      */
     HUMAN(Set.of(EntityCapability.MOVE, EntityCapability.LOOK, EntityCapability.USE, EntityCapability.PLACE,
             EntityCapability.MINE, EntityCapability.ATTACK, EntityCapability.INVENTORY), Set.of());
