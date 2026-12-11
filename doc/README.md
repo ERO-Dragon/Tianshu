@@ -3,7 +3,7 @@
 > 舟楫是天枢的基座（跨模组：`tianshu-api` / `tianshu-core` / `tianshu-client` 共用）：它不替玩家玩，也不替模组做内容，
 > 只回答三个问题——**模块怎么装进来、能力怎么交给智能体、游戏里的事怎么流出去**。
 > 本文是它的说明书，也是所有"这功能该不该进基座""这个权限该由谁判"的判据。
-> 契约细节见 [智能体能力中心](核心/智能体能力中心.md) 与 [实体](功能/实体.md)，跑法与证据见 [验收](验收.md)。
+> 契约细节见 [智能体能力中心](核心/智能体能力中心.md) 与 [实体](功能/实体.md)，跑门禁的命令见 §8。
 
 ## 目录
 
@@ -133,5 +133,17 @@
 **接一具自己的身体**：实现 `EntityProvider`，用实体 UUID 当 `bodyId`，声明 `EntityCapability` 与端口；
 工具入口与 Java API 都走同一道归属检查。细节见 [实体](功能/实体.md) 与 [实体操作](功能/实体操作.md)。
 
-**改东西之前先跑门禁**：十三个 `verify*` + 单测 + 游戏内测试，命令与判据见 [验收](验收.md) §1；
-改完要看"还能说什么"，看 [验收](验收.md) §4 的证据表。
+**改东西之前先跑门禁**（在 `Tianshu-adapter` 工作区跑，三样都要绿）：
+
+```
+gradlew.bat -p <dir> <改动涉及的模块>:test --offline --console=plain
+gradlew.bat -p <dir> verifyAdapterMatrixCoverage verifyAdapterProperties verifyClientMediaWiring \
+  verifyCommonAdapterNeutral verifyEveryToolHasADocument verifyFeatureIsolation \
+  verifyFeatureOptionalDependencies verifyHostHasNoFeatureDependency verifyNoPlatformImport \
+  verifyProtocolVersionSingleSource verifyServerToolRegistration \
+  verifySettingsRenderersCoverOptionEntries verifyUniversalModuleJars --offline --console=plain
+gradlew.bat -p <dir> :tianshu-adapter:1.21.1-neoforge:runGameTestServer --offline --console=plain
+```
+
+客户端的验收台是 `tianshu-lab`（`-PtianshuLabAcceptance=world` 配 `-PquickPlayWorld=<存档>`），
+游戏内用例在 `run-gametest` 独立目录跑。过去逐轮的实测记录留在 git 历史里，本文不维护会过期的清单。
