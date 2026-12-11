@@ -18,11 +18,11 @@ import java.util.List;
  */
 public final class PresenceDebugPipelineSnapshot {
     private static final List<ModuleEntry> MODULES = List.of(
-            new ModuleEntry("module.asr", "tianshu.gui.presence.debug.module.asr"),
+            new ModuleEntry("module.intake", "tianshu.gui.presence.debug.module.intake"),
             new ModuleEntry("module.ia", "tianshu.gui.presence.debug.module.ia"),
             new ModuleEntry("module.dubhe", "tianshu.gui.presence.debug.module.dubhe"),
             new ModuleEntry("module.llm", "tianshu.gui.presence.debug.module.llm"),
-            new ModuleEntry("module.tts", "tianshu.gui.presence.debug.module.tts"),
+            new ModuleEntry("module.echo", "tianshu.gui.presence.debug.module.echo"),
             new ModuleEntry(PresenceProtocolAdapter.MODULE_ID, "tianshu.gui.presence.debug.module.presence")
     );
 
