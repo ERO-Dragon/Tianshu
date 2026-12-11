@@ -13,7 +13,7 @@
 | id | 问题 |
 |---|---|
 | `LAB-OPTIONAL-START-1` | 已修：启动时缺织言/回响的 `catch (LinkageError)` 分支里又调了一次 `bind(null)`，等于把同一个缺失的类再链一次，整台验收台起不来。现在缺装时什么都不绑（对应的 W/E 行本来就按“未绑定”跳过），关机时的解绑已在 try 里。代码侧已编译与单测通过；**仍缺仅装 Lab 的客户端实机复验** |
-| `SIDE-CUSTOM-REG-1` | 舟楫本体保持可选连接；纯客户端模块可进无舟楫服务器；双端模块缺一侧须拒绝连接。三家加载器的表达方式已核实：NeoForge 用“payload 注册不加 `.optional()`”（Lab 已是），Forge 用 `displayTest=MATCH_VERSION`，**Fabric 没有声明机制，只能自己握手 + kick**。Fabric 之前失败的原因是检查时机——Fabric 自己在配置阶段 `canSend` 不可靠（fabric-api PR #3244 留着这条 TODO），要改成“服务端发 presence → 客户端回执 → 服务端在 `CONFIGURE` 用它确认过没回执就断开；客户端配置结束没收到 presence 就自断”。待做：Fabric 握手实现 + 两加载器的四种单侧组合验收 |
+| `SIDE-CUSTOM-REG-1` | 双端强制已按三家加载器的实际做法落地，握手负载改名为 `tianshu_lab:hello`（不再用 `presence`，那是另一个模组的名字）。NeoForge：`registrar("1").configurationBidirectional(...)`，不带 `.optional()`，缺一侧在配置阶段被通道比对拒绝。Fabric：配置阶段 `ServerConfigurationConnectionEvents.CONFIGURE` 先用 `canSend` 问对端能不能收，不能收就断开并给出“两端都要装”的提示，能收才发 `hello`；客户端在 `INIT` 清标记、收到 `hello` 置位、进服 `JOIN` 时若没收到就断开。代码侧两侧入口均已编译通过；**仍缺 Fabric 真机四种组合（客户端单装/服务端单装/双端齐全/纯客户端进原版服）复验** |
 
 ## 2. 待验（已处理，缺环境）
 
