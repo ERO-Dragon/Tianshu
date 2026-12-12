@@ -1,5 +1,5 @@
 {
-  "tianshu.gui.tts.title": "【回响】TTS语音播报",
+  "tianshu.gui.tts.title": "回响",
   "tianshu.gui.tts.description": "管理语音播报模型、试听、语速和音色克隆",
   "tianshu.gui.tts.enabled": "启用 TTS 语音播报",
   "tianshu.gui.tts.section.main": "主设置",

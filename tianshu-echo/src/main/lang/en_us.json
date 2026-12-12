@@ -1,5 +1,5 @@
 {
-  "tianshu.gui.tts.title": "[Echo] TTS Voice Playback",
+  "tianshu.gui.tts.title": "Echo",
   "tianshu.gui.tts.description": "Manage voice playback models, preview, speed, and voice cloning",
   "tianshu.gui.tts.enabled": "Enable TTS Voice Playback",
   "tianshu.gui.tts.section.main": "Main Settings",
