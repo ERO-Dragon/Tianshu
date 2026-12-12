@@ -84,6 +84,12 @@ public final class TianshuNeoForge {
      * missing class means this is an ordinary run and simply nothing is registered.</p>
      */
     private static void installGameTestBodies(net.neoforged.bus.api.IEventBus modEventBus) {
+        // Only the gametest server takes test entries. TEST_INSTANCE is one of the registries Minecraft sends to a
+        // joining client, and a code-registered instance has no data shape to send: registering one in an ordinary
+        // run made the world's registry pack fail with a ClassCastException, and the join hung at 100%.
+        if (!net.neoforged.neoforge.gametest.GameTestHooks.isGametestServer()) {
+            return;
+        }
         modEventBus.addListener((net.neoforged.neoforge.event.RegisterGameTestsEvent event) -> {
             try {
                 Class<?> bodies = Class.forName("com.rheinmetal.tianshu.neoforge.gametest.TianshuTestFunctions");
