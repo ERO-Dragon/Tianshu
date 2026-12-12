@@ -246,18 +246,12 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
         if (declaration == null || unavailablePrograms.contains(declaration)) {
             return;
         }
-        // Binding is what compiles and selects the program in 1.21.2; null means it is not available this session.
+        // Binding compiles and selects the program in 1.21.2. Compilation failures are reported by Minecraft and
+        // produce a null result. Other failures, such as calling from the wrong thread, must keep their normal behavior.
         CompiledShaderProgram shader = RenderSystem.setShader(declaration);
         if (shader == null) {
             unavailablePrograms.add(declaration);
-            // An absent program is a packaging question, not a drawing one: the feature ships the asset, and this line's
-            // loader looks for it somewhere else. Report it once, then stay quiet for the rest of the session.
-            diagnostics.publish(com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent.now(
-                    com.rheinmetal.tianshu.api.ModIdentity.MOD_ID,
-                    CODE_PROGRAM_UNAVAILABLE,
-                    com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity.WARN,
-                    com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy.PUBLIC,
-                    java.util.Map.of("program", String.valueOf(program.id()))));
+            reportUnavailable(program, null);
             return;
         }
         try {
@@ -283,7 +277,28 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
         } catch (RuntimeException failure) {
             // One bad program must not cost a frame every tick: remember it and skip that program for the rest of the session.
             unavailablePrograms.add(declaration);
+            reportUnavailable(program, failure);
         }
+    }
+
+    /**
+     * Says once that this session cannot draw a program.
+     *
+     * <p>A missing or failed program is recorded before this method is called, so each program reports at most once until
+     * resource reload clears the unavailable set.</p>
+     */
+    private static void reportUnavailable(HudProgram<?> program, Exception failure) {
+        Map<String, String> attributes = new LinkedHashMap<>();
+        attributes.put("program", String.valueOf(program.id()));
+        if (failure != null) {
+            attributes.put("error", failure.getClass().getSimpleName());
+        }
+        diagnostics.publish(com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent.now(
+                com.rheinmetal.tianshu.api.ModIdentity.MOD_ID,
+                CODE_PROGRAM_UNAVAILABLE,
+                com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity.WARN,
+                com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy.PUBLIC,
+                attributes));
     }
 
     /** HUD quads composite in submission order, including where the chat overlay has written depth. */

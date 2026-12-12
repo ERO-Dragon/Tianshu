@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.mc.mixin;
 
+import com.rheinmetal.tianshu.mc.host.EntityRenderStateAccess;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;

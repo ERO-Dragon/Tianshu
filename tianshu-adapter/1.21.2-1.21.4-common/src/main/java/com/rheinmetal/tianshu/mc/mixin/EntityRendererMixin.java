@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.mc.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.rheinmetal.tianshu.mc.host.AppearanceDrawHook;
+import com.rheinmetal.tianshu.mc.host.EntityRenderStateAccess;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
