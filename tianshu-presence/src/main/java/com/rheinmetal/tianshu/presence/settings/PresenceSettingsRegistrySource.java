@@ -64,7 +64,7 @@ public final class PresenceSettingsRegistrySource implements TianshuSettingsRegi
                 .actions("presence.hud.position_editor", presence("section.position_editor"),
                         () -> session.hudEnabled.get() && (session.iconEnabled.get()
                                 || session.repliesEnabled.get() && anchorEditor instanceof HudLayoutEditor), actions -> actions
-                        .button("presence.hud.edit_position", presence("action.edit_position"), () -> PresenceLayoutEditor.open(anchorEditor, session)))
+                        .button("presence.hud.edit_position", presence("action.edit_position"), () -> PresenceLayoutEditor.open(anchorEditor, session, textProvider)))
                 .options("presence.hud.icon_style", presence("section.icon_style"),
                         () -> session.hudEnabled.get() && session.iconEnabled.get(), options -> options
                         .select("presence.hud.visual_preset", presence("option.visual_preset"), List.of(PresenceHudVisualPreset.values()), session.visualPreset, this::visualPresetLabel)

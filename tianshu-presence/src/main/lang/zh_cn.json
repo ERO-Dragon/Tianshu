@@ -49,5 +49,8 @@
 "tianshu.presence.status.idle": "",
 "tianshu.runtime.module.presence.starting": "映迹正在启动",
 "tianshu.runtime.module.presence.ready": "映迹已就绪",
-"tianshu.runtime.module.presence.stopped": "映迹已停止"
-}
+"tianshu.runtime.module.presence.stopped": "映迹已停止",
+"tianshu.presence.preview.name": "天枢",
+"tianshu.presence.preview.sample.short": "我在。需要我去砍树吗？",
+"tianshu.presence.preview.sample.medium": "背包里还有 3 个面包和一把铁镐。",
+"tianshu.presence.preview.sample.long": "这句话故意长一些，用来量换行之后的宽度、行距和气泡的圆角，看字号是否还读得舒服。"}

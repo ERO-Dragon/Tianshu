@@ -21,13 +21,13 @@ class PresenceActivityTrackerTest {
         PresenceActivityTracker tracker = new PresenceActivityTracker(now::get);
         tracker.startWorldSession();
 
-        tracker.accept("module.asr", started("asr.speech.7", PresenceActivityType.LISTENING, now.get(), 8_000L));
+        tracker.accept("module.intake", started("asr.speech.7", PresenceActivityType.LISTENING, now.get(), 8_000L));
 
         PresenceActivitySnapshot listening = tracker.snapshot();
         assertEquals(PresencePrimaryState.LISTENING, listening.primaryState());
         assertFalse(listening.backgroundTask());
 
-        tracker.accept("module.asr", ended("asr.speech.7", PresenceActivityType.LISTENING, now.get()));
+        tracker.accept("module.intake", ended("asr.speech.7", PresenceActivityType.LISTENING, now.get()));
 
         assertEquals(PresencePrimaryState.IDLE, tracker.snapshot().primaryState());
     }
@@ -38,8 +38,8 @@ class PresenceActivityTrackerTest {
         PresenceActivityTracker tracker = new PresenceActivityTracker(now::get);
         tracker.startWorldSession();
 
-        tracker.accept("module.asr", started("asr.speech.7", PresenceActivityType.LISTENING, now.get(), 30_000L));
-        tracker.accept("module.llm", started("llm.model.load", PresenceActivityType.LOADING, now.get(), 30_000L));
+        tracker.accept("module.intake", started("asr.speech.7", PresenceActivityType.LISTENING, now.get(), 30_000L));
+        tracker.accept("module.weaving", started("llm.model.load", PresenceActivityType.LOADING, now.get(), 30_000L));
 
         assertEquals(PresencePrimaryState.LISTENING, tracker.snapshot().primaryState(),
                 "a live speech turn outranks an ambient load");
@@ -49,7 +49,7 @@ class PresenceActivityTrackerTest {
         assertEquals(PresencePrimaryState.LISTENING, tracker.snapshot().primaryState(),
                 "the speech turn owns the slot until the arbiter resolves it");
 
-        tracker.accept("module.asr", ended("asr.speech.7", PresenceActivityType.LISTENING, now.get()));
+        tracker.accept("module.intake", ended("asr.speech.7", PresenceActivityType.LISTENING, now.get()));
 
         assertEquals(PresencePrimaryState.THINKING, tracker.snapshot().primaryState(),
                 "ending the turn hands the slot to the conversation that follows it");
@@ -60,7 +60,7 @@ class PresenceActivityTrackerTest {
         AtomicLong now = new AtomicLong(1_500L);
         PresenceActivityTracker tracker = new PresenceActivityTracker(now::get);
         tracker.startWorldSession();
-        tracker.accept("module.asr", started("asr.speech.7", PresenceActivityType.LISTENING, now.get(), 120_000L));
+        tracker.accept("module.intake", started("asr.speech.7", PresenceActivityType.LISTENING, now.get(), 120_000L));
 
         tracker.accept("module.ia", ended("asr.speech.7", PresenceActivityType.LISTENING, now.get()));
 
@@ -86,14 +86,14 @@ class PresenceActivityTrackerTest {
         PresenceActivityTracker tracker = new PresenceActivityTracker(now::get);
         tracker.startWorldSession();
 
-        tracker.accept("module.llm", started("llm.model.load", PresenceActivityType.LOADING, now.get(), 30_000L));
+        tracker.accept("module.weaving", started("llm.model.load", PresenceActivityType.LOADING, now.get(), 30_000L));
         tracker.accept("module.dubhe", started("dubhe.memory.maintenance", PresenceActivityType.PROCESSING_TASK, now.get(), 30_000L));
 
         PresenceActivitySnapshot loading = tracker.snapshot();
         assertEquals(PresencePrimaryState.LOADING, loading.primaryState());
         assertTrue(loading.backgroundTask());
 
-        tracker.accept("module.llm", ended("llm.model.load", PresenceActivityType.LOADING, now.get()));
+        tracker.accept("module.weaving", ended("llm.model.load", PresenceActivityType.LOADING, now.get()));
 
         PresenceActivitySnapshot idle = tracker.snapshot();
         assertEquals(PresencePrimaryState.IDLE, idle.primaryState());
@@ -106,7 +106,7 @@ class PresenceActivityTrackerTest {
         PresenceActivityTracker tracker = new PresenceActivityTracker(now::get);
         tracker.startWorldSession();
 
-        tracker.accept("module.llm", started("llm.model.load", PresenceActivityType.LOADING, now.get(), 30_000L));
+        tracker.accept("module.weaving", started("llm.model.load", PresenceActivityType.LOADING, now.get(), 30_000L));
         tracker.accept("module.dubhe", started("dubhe.chat.1", PresenceActivityType.THINKING, now.get(), 30_000L));
         tracker.accept("module.dubhe", started("dubhe.chat.1", PresenceActivityType.RESPONDING, now.get(), 30_000L));
 
@@ -233,8 +233,35 @@ class PresenceActivityTrackerTest {
         var tracker = new PresenceActivityTracker(now::get);
         tracker.startWorldSession();
         now.set(2000);
-        tracker.accept("module.llm", started("load", PresenceActivityType.LOADING, now.get(), 5000));
-        tracker.accept("module.llm", ended("load", PresenceActivityType.LOADING, 1500));
+        tracker.accept("module.weaving", started("load", PresenceActivityType.LOADING, now.get(), 5000));
+        tracker.accept("module.weaving", ended("load", PresenceActivityType.LOADING, 1500));
+        assertEquals(PresencePrimaryState.LOADING, tracker.snapshot().primaryState());
+    }
+
+    /**
+     * Intake publishes speech as {@code module.intake}, so the reservation must name that identity.
+     *
+     * <p>The two ids agreed by accident while both were {@code module.asr}: intake renamed first and the HUD stayed
+     * idle for every turn, while these tests stayed green because they spoke the old name. Asserting the rule against
+     * the identity the publisher actually uses makes the next rename fail here instead of in game.</p>
+     */
+    @Test
+    void listeningIsReservedForTheIdentityTheSpeechModuleActuallyPublishes() {
+        assertEquals("module.intake", PresenceActivityType.LISTENING.publisherModuleId());
+    }
+
+    /**
+     * Echo publishes its model load as {@code module.echo}; loading is open to every module, so the rename costs it
+     * nothing. This pins that: the reservation above is the only place presence names a module.
+     */
+    @Test
+    void anyModuleMayReportLoadingIncludingTheRenamedEcho() {
+        AtomicLong now = new AtomicLong(2_000L);
+        PresenceActivityTracker tracker = new PresenceActivityTracker(now::get);
+        tracker.startWorldSession();
+
+        tracker.accept("module.echo", started("tts.model.load", PresenceActivityType.LOADING, now.get(), 30_000L));
+
         assertEquals(PresencePrimaryState.LOADING, tracker.snapshot().primaryState());
     }
 

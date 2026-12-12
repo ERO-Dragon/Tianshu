@@ -7,6 +7,7 @@ import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor.Bounds;
 import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor.Limits;
 import com.rheinmetal.tianshu.api.client.host.hud.HudLayoutEditor;
 import com.rheinmetal.tianshu.api.client.host.hud.HudSurface;
+import com.rheinmetal.tianshu.presence.PresenceTextProvider;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudLayout;
 import com.rheinmetal.tianshu.presence.hud.PresenceHudSettings;
 import com.rheinmetal.tianshu.presence.hud.ReplyArea;
@@ -19,10 +20,10 @@ import java.util.List;
 final class PresenceLayoutEditor {
     private PresenceLayoutEditor() {}
 
-    static void open(HudAnchorEditor anchorEditor, PresenceSettingsSession session) {
+    static void open(HudAnchorEditor anchorEditor, PresenceSettingsSession session, PresenceTextProvider texts) {
         if (anchorEditor instanceof HudLayoutEditor editor) {
             List<HudLayoutEditor.Element> elements = new ArrayList<>();
-            if (session.repliesEnabled.get()) elements.add(new ReplyRegionDraft(session));
+            if (session.repliesEnabled.get()) elements.add(new ReplyRegionDraft(session, texts));
             if (session.iconEnabled.get()) elements.add(new IconDraft(session));
             editor.openLayout(elements);
         } else if (session.iconEnabled.get()) {
@@ -86,15 +87,27 @@ final class PresenceLayoutEditor {
 
         private final PresenceSettingsSession session;
         private final ReplyPreview preview;
+        /**
+         * Every editable value lives here until the editor's own Save.
+         *
+         * <p>Closing the editor is a discard, so nothing may reach the settings page while the box is being dragged
+         * or a slider moved: a value written straight into the page's draft would survive the discard and be applied
+         * by a later Save that the player never meant to include it in.</p>
+         */
         private double right, bottom, width, height;
+        private double size, font, opacity, hold;
 
-        ReplyRegionDraft(PresenceSettingsSession session) {
+        ReplyRegionDraft(PresenceSettingsSession session, PresenceTextProvider texts) {
             this.session = session;
-            this.preview = new ReplyPreview(new DraftSettings());
+            this.preview = new ReplyPreview(new DraftSettings(), texts);
             right = session.replyOptions.get(ReplyOption.RIGHT).get();
             bottom = session.replyOptions.get(ReplyOption.BOTTOM).get();
             width = session.replyOptions.get(ReplyOption.WIDTH).get();
             height = session.replyOptions.get(ReplyOption.HEIGHT).get();
+            size = session.replyOptions.get(ReplyOption.SIZE).get();
+            font = session.replyOptions.get(ReplyOption.FONT).get();
+            opacity = session.replyOptions.get(ReplyOption.OPACITY).get();
+            hold = session.replyOptions.get(ReplyOption.HOLD).get();
         }
 
         public String labelKey() { return "tianshu.gui.presence.section.reply"; }
@@ -119,8 +132,8 @@ final class PresenceLayoutEditor {
                 rows.add(new HudLayoutEditor.Adjustment(
                         labelKey(option),
                         option.min, option.max, true,
-                        () -> session.replyOptions.get(option).get(),
-                        value -> session.replyOptions.get(option).set(option.clamp(value))));
+                        () -> current(option),
+                        value -> assign(option, option.clamp(value))));
             }
             return rows;
         }
@@ -141,33 +154,50 @@ final class PresenceLayoutEditor {
             };
         }
 
+        /** The draft's value for any of the reply numbers, saved or not. */
+        private double current(ReplyOption option) {
+            return switch (option) {
+                case RIGHT -> right;
+                case BOTTOM -> bottom;
+                case WIDTH -> width;
+                case HEIGHT -> height;
+                case SIZE -> size;
+                case FONT -> font;
+                case OPACITY -> opacity;
+                case HOLD -> hold;
+            };
+        }
+
+        private void assign(ReplyOption option, double value) {
+            switch (option) {
+                case RIGHT -> right = value;
+                case BOTTOM -> bottom = value;
+                case WIDTH -> width = value;
+                case HEIGHT -> height = value;
+                case SIZE -> size = value;
+                case FONT -> font = value;
+                case OPACITY -> opacity = value;
+                case HOLD -> hold = value;
+            }
+        }
+
+        /** Hands the whole draft over at once, on the editor's Save; closing never calls this. */
         public void apply() {
-            session.replyOptions.get(ReplyOption.RIGHT).set(right);
-            session.replyOptions.get(ReplyOption.BOTTOM).set(bottom);
-            session.replyOptions.get(ReplyOption.WIDTH).set(width);
-            session.replyOptions.get(ReplyOption.HEIGHT).set(height);
+            for (ReplyOption option : ReplyOption.values()) {
+                session.replyOptions.get(option).set(option.clamp(current(option)));
+            }
         }
 
         /**
          * The HUD settings as the draft currently has them, so the preview follows unsaved edits.
          *
-         * <p>The box lives in this draft's own fields, not in the session: dragging resizes the box, and the bubbles
-         * must move with it before anything is saved. Reading the session for right/bottom/width/height would leave
-         * the preview standing where the element used to be, which is exactly the bug this class avoids.</p>
+         * <p>It reads this draft's own fields for every number, never the session: the preview has to show the box the
+         * player is dragging and the font they are dialling, not the last saved pair.</p>
          */
         private final class DraftSettings implements PresenceHudSettings {
             @Override
             public double replyOption(ReplyOption option) {
-                return switch (option) {
-                    case RIGHT -> right;
-                    case BOTTOM -> bottom;
-                    case WIDTH -> width;
-                    case HEIGHT -> height;
-                    default -> {
-                        var value = session.replyOptions.get(option);
-                        yield value == null ? option.initial : value.get();
-                    }
-                };
+                return current(option);
             }
         }
     }

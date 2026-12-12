@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.presence.hud;
 
 import com.rheinmetal.tianshu.api.client.host.hud.HudSurface;
+import com.rheinmetal.tianshu.presence.PresenceTextProvider;
 import com.rheinmetal.tianshu.presence.payload.PresenceReplyPayload;
 import com.rheinmetal.tianshu.presence.payload.PresenceReplyPayload.Message;
 import com.rheinmetal.tianshu.presence.payload.PresenceReplyPayload.Phase;
@@ -13,6 +14,10 @@ import com.rheinmetal.tianshu.presence.payload.PresenceReplyPayload.Role;
  * including one that has to wrap, are what make a font scale or a bubble width an informed choice. The samples go
  * through the same feed and the same renderer as real replies, so the preview cannot drift from the HUD — it
  * <em>is</em> the HUD, fed with stand-in text and the draft settings.</p>
+ *
+ * <p>The text itself is translated, like every other word presence shows: an English client must not open the editor
+ * and find Chinese sample lines. The keys live in presence's own shards, and the built-in fallbacks are English so a
+ * removed or incomplete shard still previews something readable instead of raw keys.</p>
  */
 public final class ReplyPreview {
     private static final String SOURCE = "preview";
@@ -21,22 +26,33 @@ public final class ReplyPreview {
     private static final long ENTER_SETTLED_MS = 1_000L;
     private static final long FEED_REBUILD_MS = 1_000L;
     private static final long[] AGES = {3_000L, 2_000L, 1_000L};
-    private static final String[] SAMPLES = {
-            "我在。需要我去砍树吗？",
-            "背包里还有 3 个面包和一把铁镐。",
-            "这句话故意长一些，用来量换行之后的宽度、行距和气泡的圆角，看字号是否还读得舒服。"
+    private static final String[] SAMPLE_KEYS = {
+            "tianshu.presence.preview.sample.short",
+            "tianshu.presence.preview.sample.medium",
+            "tianshu.presence.preview.sample.long"
     };
+    private static final String[] SAMPLE_FALLBACKS = {
+            "I'm here. Should I go and cut some wood?",
+            "Three loaves of bread and an iron pickaxe are still in the bag.",
+            "This line is deliberately long, so you can judge the width after wrapping, the line spacing and the "
+                    + "bubble's corners, and whether the text still reads comfortably at this size."
+    };
+    private static final String NAME_KEY = "tianshu.presence.preview.name";
+    private static final String NAME_FALLBACK = "Tianshu";
 
     private final PresenceHudSettings settings;
+    private final PresenceTextProvider texts;
     private final ReplyBubbleRenderer renderer;
     private ReplyFeed feed;
     private long feedBuiltAt = Long.MIN_VALUE;
 
     /**
      * @param settings the draft settings, so the preview shows edits that have not been saved yet
+     * @param texts    the platform's text port, so the samples follow the player's language
      */
-    public ReplyPreview(PresenceHudSettings settings) {
+    public ReplyPreview(PresenceHudSettings settings, PresenceTextProvider texts) {
         this.settings = settings;
+        this.texts = texts == null ? PresenceTextProvider.NOOP : texts;
         this.renderer = new ReplyBubbleRenderer(settings);
     }
 
@@ -49,19 +65,25 @@ public final class ReplyPreview {
         renderer.render(surface, feed, wallMillis);
     }
 
-    /** A feed holding the three samples, timed so the enter animation has already finished. */
-    static ReplyFeed feed(long now) {
+    /** A feed holding the samples, timed so the enter animation has already finished. */
+    ReplyFeed feed(long now) {
         ReplyFeed feed = new ReplyFeed();
         long openedAt = now - OPENED_AGO_MS;
         feed.open(openedAt);
         long acceptedAt = now - ENTER_SETTLED_MS;
-        for (int i = 0; i < SAMPLES.length; i++) {
+        String name = resolve(NAME_KEY, NAME_FALLBACK);
+        for (int i = 0; i < SAMPLE_KEYS.length; i++) {
             long startedAt = acceptedAt - AGES[i];
             if (startedAt < openedAt) startedAt = openedAt + 1;
-            Message message = new Message(TURN, TURN + "-" + i, Role.PARTNER, "天枢", "", startedAt);
-            feed.accept(SOURCE, new PresenceReplyPayload(message, i + 1L, Phase.COMPLETE, SAMPLES[i]), acceptedAt);
+            Message message = new Message(TURN, TURN + "-" + i, Role.PARTNER, name, "", startedAt);
+            String text = resolve(SAMPLE_KEYS[i], SAMPLE_FALLBACKS[i]);
+            feed.accept(SOURCE, new PresenceReplyPayload(message, i + 1L, Phase.COMPLETE, text), acceptedAt);
         }
         return feed;
+    }
+
+    private String resolve(String key, String fallback) {
+        return texts.exists(key) ? texts.text(key) : fallback;
     }
 
     /** Whether the settings currently hide replies; the editor still previews, this is only for callers. */

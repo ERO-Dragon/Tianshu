@@ -49,5 +49,8 @@
 "tianshu.presence.status.idle": "",
 "tianshu.runtime.module.presence.starting": "Presence starting",
 "tianshu.runtime.module.presence.ready": "Presence ready",
-"tianshu.runtime.module.presence.stopped": "Presence stopped"
-}
+"tianshu.runtime.module.presence.stopped": "Presence stopped",
+"tianshu.presence.preview.name": "Tianshu",
+"tianshu.presence.preview.sample.short": "I'm here. Should I go and cut some wood?",
+"tianshu.presence.preview.sample.medium": "Three loaves of bread and an iron pickaxe are still in the bag.",
+"tianshu.presence.preview.sample.long": "This line is deliberately long, so you can judge the width after wrapping, the line spacing and the bubble's corners, and whether the text still reads comfortably at this size."}

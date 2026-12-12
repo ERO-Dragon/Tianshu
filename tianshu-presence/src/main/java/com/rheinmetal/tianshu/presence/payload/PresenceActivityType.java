@@ -45,7 +45,7 @@ public enum PresenceActivityType {
      * when the player starts speaking and the module that resolves the turn (the arbiter) closes it. That is why this
      * type alone may be ended by a module other than its owner.</p>
      */
-    LISTENING("module.asr", 70, true, true);
+    LISTENING("module.intake", 70, true, true);
 
     private final String publisherModuleId;
     private final int priority;
