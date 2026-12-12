@@ -233,11 +233,20 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
         if (program == null || params == null) {
             return;
         }
+        // Ask the catalogue now rather than trusting a start-up snapshot: a feature may declare its program after the
+        // platform's registration pass, and a late declaration must still draw.
         String declaration = HudShaderPrograms.declaration(program.id());
         if (declaration == null) {
+            declaration = com.rheinmetal.tianshu.api.client.host.hud.HudShaderCatalog.declarations().get(program.id());
+        }
+        if (declaration == null) {
+            if (unavailablePrograms.add("undeclared:" + program.id())) {
+                reportUnavailable(program, null);
+            }
             return;
         }
-        com.mojang.blaze3d.pipeline.RenderPipeline pipeline = HudShaderPrograms.pipeline(program.id());
+        com.mojang.blaze3d.pipeline.RenderPipeline pipeline =
+                HudShaderPrograms.pipeline(program.id(), declaration);
         if (pipeline == null) {
             // Nothing to bind: report the program once (with what went wrong when the build said so) and leave the
             // frame alone, the same answer this surface gives for a program that failed to compile.

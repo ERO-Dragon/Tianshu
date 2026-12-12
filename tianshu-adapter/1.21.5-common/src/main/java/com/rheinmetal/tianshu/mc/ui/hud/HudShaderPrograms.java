@@ -67,6 +67,17 @@ public final class HudShaderPrograms {
      * @return the pipeline, or null when nothing was declared or the declaration could not be built
      */
     public static RenderPipeline pipeline(HudProgramId program) {
+        return pipeline(program, program == null ? null : DECLARATIONS.get(program));
+    }
+
+    /**
+     * The pipeline for one program, built from a declaration the caller just read.
+     *
+     * <p>The start-up pass copies the feature catalogue into this class, but a feature may declare a program after
+     * that pass has run — the order of two client-start callbacks is not a contract. The surface therefore asks the
+     * catalogue itself at draw time and hands the answer here, so a late declaration still draws.</p>
+     */
+    public static RenderPipeline pipeline(HudProgramId program, String declared) {
         if (program == null) {
             return null;
         }
@@ -74,7 +85,7 @@ public final class HudShaderPrograms {
         if (ready != null) {
             return ready;
         }
-        String declaration = DECLARATIONS.get(program);
+        String declaration = declared == null || declared.isBlank() ? DECLARATIONS.get(program) : declared;
         if (declaration == null || FAILURES.containsKey(program)) {
             return null;
         }
