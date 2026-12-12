@@ -34,6 +34,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobSpawnType;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -472,6 +473,49 @@ public final class CarrierRegistrationGameTests {
         }
         helper.succeed();
     }
+    /**
+     * A block cannot be put where a creature already stands.
+     *
+     * <p>Vanilla decides this in {@code BlockItem.canPlace}: the state's collision box is checked against every
+     * entity that blocks building ({@code Level.isUnobstructed}), so a mob in the cell makes the placement fail.
+     * The body places through vanilla {@code useOn}, so it inherits that rule — this case exists because "the body
+     * puts blocks through other entities" was reported, and the rule is worth pinning down either way.</p>
+     */
+    @GameTest(template = "plaza", timeoutTicks = 200)
+    public void aBlockIsNotPlacedWhereACreatureStands(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 8; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        bodies.state(body.id()).orElseThrow().inventory()
+                .setItem(0, new ItemStack(Blocks.STONE));
+        // Something alive in the cell the body is about to build into.
+        var occupied = helper.absolutePos(new BlockPos(3, 5, 1));
+        var chicken = EntityType.CHICKEN.spawn(level, occupied, MobSpawnType.COMMAND);
+        if (chicken == null) {
+            throw new AssertionError("the fixture could not spawn a chicken in the target cell");
+        }
+        var place = TianshuRuntimePorts.find(BlockPlacePort.class).orElseThrow();
+        var result = place.place(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
+                new BlockPlaceRequest(occupied.getX(), occupied.getY(), occupied.getZ(),
+                        "minecraft:stone", BlockFace.UP)).join();
+        if (result.placed()) {
+            throw new AssertionError("a block was placed into the cell " + occupied + " where a creature stands");
+        }
+        if (!level.getBlockState(occupied).isAir()) {
+            throw new AssertionError("the refusal still changed the cell: " + level.getBlockState(occupied));
+        }
+        chicken.discard();
+        helper.succeed();
+    }
+
     @GameTest(template = "plaza", timeoutTicks = 400)
     public void aBodyAgainstAWallReportsItselfBlocked(GameTestHelper helper) {
         var level = helper.getLevel();

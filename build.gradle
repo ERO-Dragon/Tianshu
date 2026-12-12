@@ -65,6 +65,17 @@ def featureRootsProperty = {
             .join(File.pathSeparator)
 }
 
+// A bare `runClient` / `runServer` names a task in every feature module, and in every adapter project at once — each
+// adapter brings its own from its plugin, so one invocation starts one client per adapter and they fight over the same
+// run directory. The root project offers one task per loader instead (`runneoforge`, `runfabric`, and the server pair);
+// a feature module's own `runClient` is still reached by its full path, e.g. `:tianshu-presence:runClient`.
+def ambiguousDevRun = gradle.startParameter.taskNames.find { name -> name == 'runClient' || name == 'runServer' }
+if (ambiguousDevRun != null) {
+    def perLoader = (ambiguousDevRun == 'runClient' ? 'runneoforge / runfabric' : 'runserverneoforge / runserverfabric')
+    throw new GradleException("'${ambiguousDevRun}' starts one client per adapter because every adapter project owns a"
+            + " task of that name. Use ${perLoader}, or a module path such as ':tianshu-presence:${ambiguousDevRun}'.")
+}
+
 // A feature module owns no loader; its development run delegates to the current adapter branch. The adapter
 // decides the loader, and the existing -PfeatureMods task-path detection then installs only that feature and
 // its hard dependencies.
@@ -1003,16 +1014,41 @@ allprojects {
 //   the adapter       -> the kernel alone, which is what a third-party integration sees
 // The launch itself stays in the adapter; these tasks only delegate to it, and the adapter works out the
 // module set from where the invocation came from.
-tasks.register('runClient') {
-    group = 'tianshu'
-    description = 'Runs the development client with every feature module installed.'
-    dependsOn ":tianshu-adapter:${selectedAdapter}:runClient"
+//
+// One task per loader, and the loader is in the name. A single `runClient` at the root looked like "run the client"
+// but Gradle resolves a bare task name against every project, so it also matched each adapter project's own
+// `runClient` and started one client per loader — two windows fighting over the same run directory. Naming the
+// loader keeps one invocation to one client.
+def adapterForLoader = { String loader ->
+    def candidates = availableAdapters.findAll { it.name.endsWith("-${loader}") }.sort { it.name }
+    if (candidates.isEmpty()) {
+        throw new GradleException("no ${loader} adapter in this branch: expected tianshu-adapter/*-${loader}")
+    }
+    return candidates.first().name
 }
 
-tasks.register('runServer') {
+tasks.register('runneoforge') {
     group = 'tianshu'
-    description = 'Runs the development server with every feature module installed.'
-    dependsOn ":tianshu-adapter:${selectedAdapter}:runServer"
+    description = 'Starts one NeoForge development client with every feature module installed.'
+    dependsOn { ":tianshu-adapter:${adapterForLoader('neoforge')}:runClient" }
+}
+
+tasks.register('runfabric') {
+    group = 'tianshu'
+    description = 'Starts one Fabric development client with every feature module installed.'
+    dependsOn { ":tianshu-adapter:${adapterForLoader('fabric')}:runClient" }
+}
+
+tasks.register('runserverneoforge') {
+    group = 'tianshu'
+    description = 'Starts one NeoForge development server with every feature module installed.'
+    dependsOn { ":tianshu-adapter:${adapterForLoader('neoforge')}:runServer" }
+}
+
+tasks.register('runserverfabric') {
+    group = 'tianshu'
+    description = 'Starts one Fabric development server with every feature module installed.'
+    dependsOn { ":tianshu-adapter:${adapterForLoader('fabric')}:runServer" }
 }
 
 allprojects {
@@ -1028,7 +1064,8 @@ subprojects {
         if (name in featureModules) {
             tasks.register('runClient') {
                 group = 'tianshu'
-                description = "Runs the development client with ${name} and the modules it requires."
+                // `project.name`, not `name`: inside a task registration `name` is the task's own name.
+                description = "Runs the development client with ${project.name} and the modules it requires."
                 dependsOn ":tianshu-adapter:${selectedAdapter}:runClient"
             }
         }
