@@ -63,7 +63,7 @@ final class SettingsListItemWidget extends AbstractWidget {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (active && clicked(mouseX, mouseY) && onClick != null) {
+        if (active && isMouseOver(mouseX, mouseY) && onClick != null) {
             onClick.run();
             return true;
         }

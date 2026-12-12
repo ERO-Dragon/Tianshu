@@ -34,7 +34,7 @@ final class RecipeOutputs {
     static ItemStack assembled(CraftingRecipe recipe, List<Ingredient> required, HolderLookup.Provider registries) {
         List<ItemStack> stacks = new ArrayList<>(9);
         for (Ingredient ingredient : required) {
-            List<Holder<Item>> items = ingredient.items();
+            List<Holder<Item>> items = ingredient.items().toList();
             stacks.add(items.isEmpty() ? ItemStack.EMPTY : new ItemStack(items.getFirst().value()));
         }
         while (stacks.size() < 9) {

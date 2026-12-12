@@ -50,5 +50,5 @@ project(':tianshu-lab').projectDir = file('../Tianshu-lab/tianshu-lab')
 // One project per shipped Minecraft version. The shared `*-common` trees are not projects: each adapter compiles
 // the tree its `shared_layer` property names, so this list is the build surface and `verifyAdapterMatrixCoverage`
 // checks it against the shipped matrix. Adding a version means adding its directory and this line.
-include 'tianshu-adapter:1.21.2-fabric'
-include 'tianshu-adapter:1.21.2-neoforge'
+include 'tianshu-adapter:1.21.4-fabric'
+include 'tianshu-adapter:1.21.4-neoforge'

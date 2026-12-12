@@ -60,7 +60,7 @@ public final class ServerRecipeQuerySource implements RecipeQueryPort {
     private static List<String> inputs(Recipe<?> recipe) {
         List<String> inputs = new ArrayList<>();
         for (Ingredient ingredient : recipe.placementInfo().ingredients()) {
-            List<net.minecraft.core.Holder<net.minecraft.world.item.Item>> choices = ingredient.items();
+            List<net.minecraft.core.Holder<net.minecraft.world.item.Item>> choices = ingredient.items().toList();
             if (choices.isEmpty()) {
                 continue;
             }
