@@ -1011,8 +1011,12 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         BlockPos base = entity.blockPosition();
         for (int dy = 3; dy >= -1; dy--) {
             BlockPos cell = base.offset(0, dy, 0);
-            if (!level.getBlockState(cell).getCollisionShape(level, cell).isEmpty()) {
-                double top = cell.getY() + 1.0D;
+            net.minecraft.world.phys.shapes.VoxelShape shape = level.getBlockState(cell).getCollisionShape(level, cell);
+            if (!shape.isEmpty()) {
+                // The surface is the top of what is actually there, not the top of the block: a slab is half a block
+                // and a stair is whatever its shape is. Using the block's own top lifts a body half a block into the
+                // air over both, and the fall that follows lands it back on the very shape it was already standing on.
+                double top = cell.getY() + shape.max(net.minecraft.core.Direction.Axis.Y);
                 if (entity.getY() < top) {
                     entity.absSnapTo(entity.getX(), top, entity.getZ(), entity.getYRot(), entity.getXRot());
                 }
