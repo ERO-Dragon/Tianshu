@@ -95,6 +95,30 @@ final class PresenceHudShaderTest {
         }
     }
 
+    /**
+     * The jar must not ship the build-time include.
+     *
+     * <p>The sources keep {@code #include "presence_common.glsl"} and the build expands it into a standalone program,
+     * because 1.21.2 compiles GLSL without any include support — a shipped {@code #include} is a compile error there and
+     * the HUD layer silently disappears. The expansion is a resource filter, so nothing in the sources reveals a broken
+     * pattern; only the packaged copy does. This checks the packaged copy when it exists.</p>
+     */
+    @Test
+    void thePackagedProgramsCarryNoIncludeDirective() throws Exception {
+        Path packaged = Path.of("build/resources/main/assets/tianshu_presence/shaders");
+        if (!Files.isDirectory(packaged)) {
+            return;
+        }
+        try (var paths = Files.walk(packaged)) {
+            var programs = paths.filter(path -> path.toString().endsWith(".fsh")).toList();
+            assertFalse(programs.isEmpty(), "the packaged shaders are there: " + packaged);
+            for (Path program : programs) {
+                assertFalse(Files.readString(program, StandardCharsets.UTF_8).contains("#include"),
+                        program.getFileName() + " still contains #include; the resource filter did not match it");
+            }
+        }
+    }
+
     /** The asset path of a namespaced id: the namespace is presence's own, so only the path takes part. */
     private static String pathOf(String id) {
         return id.substring(id.indexOf(':') + 1);

@@ -47,12 +47,22 @@ def tianshuMcRangeFabric = providers.gradleProperty('minecraft_version_range_fab
 def tianshuMcRangeLegacy = providers.gradleProperty('minecraft_version_range_legacy').get()
 
 processResources {
-    // Expand at build time so every supported loader receives a standalone GLSL 150 program.
+    // Expand at build time so every supported loader receives a standalone GLSL 150 program: 1.21.2 compiles GLSL
+    // without any include support, so a shipped #include is a compile error there.
+    //
+    // The filter covers every shader source in the tree rather than the directories that happen to hold the programs
+    // today. A program may be copied into a second layout for another Minecraft line — which is exactly how the
+    // shader assets gained their two copies — and a path list would then leave the copy unexpanded while the build
+    // stayed green. A source without the include passes through untouched.
     def hudCommon = file('src/main/shaders/presence_common.glsl')
     inputs.file(hudCommon)
     filteringCharset = 'UTF-8'
-    filesMatching('assets/tianshu_presence/shaders/core/presence_preset_*.fsh') {
-        filter { line -> line == '#include "presence_common.glsl"' ? hudCommon.getText('UTF-8').stripTrailing() : line }
+    filesMatching(['**/*.fsh', '**/*.vsh']) {
+        filter { line ->
+            line.contains('#include "presence_common.glsl"')
+                    ? line.replace('#include "presence_common.glsl"', hudCommon.getText('UTF-8').stripTrailing())
+                    : line
+        }
     }
     // The manifest is generated from gradle.properties; without these the task stays up to date and the old
     // range keeps shipping after the property changes.
