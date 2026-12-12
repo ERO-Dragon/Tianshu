@@ -73,10 +73,10 @@ import net.neoforged.neoforge.client.ClientHooks;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.ShaderDefines;
+import net.minecraft.client.renderer.ShaderProgram;
 import net.minecraft.resources.ResourceLocation;
 
-import java.io.IOException;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.fml.loading.FMLPaths;
@@ -275,8 +275,8 @@ public final class NeoForgeClientBootstrap {
             currentLifecycleAdapter.onClientReady();
             startingSession.own(worldIdentityCapture::clear);
 
-            // The game's own event stream: the adapter observes, the runtime publishes. Binding the publisher —
-            // rather than a feature runtime — is what lets the host report events whether or not a feature is installed.
+        // The game's own event stream: the adapter observes, the runtime publishes. Binding the publisher
+        // rather than a feature runtime is what lets the host report events whether or not a feature is installed.
             // The anonymous implementation exists for `hasSubscribers`: with no consumer the adapter can skip the
             // payload/envelope entirely instead of routing an event nobody reads.
             WorldEventPublisher worldEventPublisher = new WorldEventPublisher() {
@@ -401,11 +401,12 @@ public final class NeoForgeClientBootstrap {
             return;
         }
         try {
-            event.registerShader(
-                    new ShaderInstance(event.getResourceProvider(), shaderLocation, DefaultVertexFormat.POSITION_TEX),
-                    shader -> HudShaderPrograms.register(program, shader)
-            );
-        } catch (IOException | RuntimeException failure) {
+            // 1.21.2 registers a declaration only; the game compiles it when the reload finishes and the surface binds it.
+            ShaderProgram declaration = new ShaderProgram(shaderLocation, DefaultVertexFormat.POSITION_TEX,
+                    ShaderDefines.EMPTY);
+            event.registerShader(declaration);
+            HudShaderPrograms.register(program, declaration);
+        } catch (RuntimeException failure) {
             // A visual shader is optional; clear this handle so the layer simply draws nothing for the program.
             HudShaderPrograms.register(program, null);
             if (diagnosticRouter != null) {

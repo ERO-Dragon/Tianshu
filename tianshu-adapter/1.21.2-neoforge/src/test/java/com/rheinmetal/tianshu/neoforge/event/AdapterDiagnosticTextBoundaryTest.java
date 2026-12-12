@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.neoforge.event;
 
+import com.rheinmetal.tianshu.mc.SharedSources;
+
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -15,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  * The adapter writes diagnostics through the router, in stable codes, never through a host logger.
  *
  * <p>Both halves are covered: the shared layer and this loader's own sources. The shared half matters more,
- * because the same file is compiled into every loader adapter — a Chinese sentence or a {@code slf4j} call that
+ * because the same file is compiled into every loader adapter 鈥?a Chinese sentence or a {@code slf4j} call that
  * slipped into it would appear in two products at once.</p>
  */
 final class AdapterDiagnosticTextBoundaryTest {
@@ -24,7 +26,7 @@ final class AdapterDiagnosticTextBoundaryTest {
     @Test
     void javaDiagnosticsUseStableCodesOutsideTheTomlDefinition() throws Exception {
         List<Path> roots = List.of(
-                Path.of("../1.21-1.21.1-common/src/main/java/com/rheinmetal/tianshu/mc"),
+                SharedSources.layer("src/main/java/com/rheinmetal/tianshu/mc"),
                 Path.of("src/main/java/com/rheinmetal/tianshu/neoforge"));
         List<Path> sources = new ArrayList<>();
         for (Path root : roots) {

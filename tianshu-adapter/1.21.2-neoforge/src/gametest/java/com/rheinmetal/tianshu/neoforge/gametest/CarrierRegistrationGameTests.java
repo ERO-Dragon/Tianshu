@@ -254,7 +254,7 @@ public final class CarrierRegistrationGameTests {
         var caller = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
         var target = new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z);
         // The body settles onto the floor a tick or two after it spawns. A plan asked for before that answers
-        // `body.target.mismatch` — the planner saying "no route from where you are", which is the truth at that
+        // `body.target.mismatch` 鈥?the planner saying "no route from where you are", which is the truth at that
         // moment and says nothing about straightening. Ask again each tick and assert on the first answer.
         var done = new boolean[1];
         var attempts = new int[1];
@@ -824,7 +824,7 @@ public final class CarrierRegistrationGameTests {
             helper.fail("a missing carrier must remain pending");
             return;
         }
-        WalkerBody original = BodyCarriers.walker().create(level);
+        WalkerBody original = BodyCarriers.walker().create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
         if (original == null) {
             helper.fail("could not create the late carrier");
             return;
@@ -855,7 +855,7 @@ public final class CarrierRegistrationGameTests {
             if (key == null) {
                 throw new AssertionError("carrier " + type + " has no registry key: the world cannot save its entities");
             }
-            if (BuiltInRegistries.ENTITY_TYPE.get(key) != type) {
+            if (BuiltInRegistries.ENTITY_TYPE.get(key).map(net.minecraft.core.Holder.Reference::value).orElse(null) != type) {
                 throw new AssertionError("carrier " + key + " resolves to another type instance in the registry");
             }
         }

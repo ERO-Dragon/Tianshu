@@ -123,7 +123,7 @@ public final class ServerToolHandler {
     /** Installs the server-side tool sources and registers the tools they back. */
     private static void onLivingDeath(LivingDeathEvent event) {
         BodyRuntime.current().ifPresent(bodies -> {
-            boolean keep = event.getEntity().level().getGameRules()
+            boolean keep = ((net.minecraft.server.level.ServerLevel) event.getEntity().level()).getGameRules()
                     .getBoolean(GameRules.RULE_KEEPINVENTORY);
             if (bodies.onDeath(event.getEntity(), keep)) {
                 event.setCanceled(true);

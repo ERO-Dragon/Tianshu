@@ -44,7 +44,7 @@ class GameFactBatchTest {
     @Test
     void largeEventsSplitAtThePayloadLimitAndRetainTheirOrder() {
         var fields = new java.util.LinkedHashMap<String, String>();
-        String text = "木".repeat(30_000);
+        String text = "链".repeat(30_000);
         for (int i = 0; i < 7; i++) fields.put("key-" + i, text);
         var event = new WorldEventPayload("maid:scan", "player", "world", fields, 1L);
         var fact = GameFact.fromEvent(event);

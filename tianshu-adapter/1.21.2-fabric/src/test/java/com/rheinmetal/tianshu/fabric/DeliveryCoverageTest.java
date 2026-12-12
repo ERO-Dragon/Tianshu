@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.fabric;
 
+import com.rheinmetal.tianshu.mc.SharedSources;
+
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -21,12 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * invisible: the product still builds, still starts, and one capability is simply dead on that loader. This test
  * turns the forwarding table into something the build checks.</p>
  *
- * <p>An entry point listed in {@link #DECLARED_GAPS} must also <em>not</em> be referenced — implementing one
+ * <p>An entry point listed in {@link #DECLARED_GAPS} must also <em>not</em> be referenced 鈥?implementing one
  * without updating the list is a failure, so the gap list cannot quietly go stale.</p>
  */
 final class DeliveryCoverageTest {
     private static final Path SHARED_EVENTS =
-            Path.of("../1.21-1.21.1-common/src/main/java/com/rheinmetal/tianshu/mc/event/ClientEvents.java");
+            SharedSources.layer("src/main/java/com/rheinmetal/tianshu/mc/event/ClientEvents.java");
     private static final List<Path> ADAPTER = List.of(
             Path.of("src/main/java/com/rheinmetal/tianshu/fabric/FabricClientEvents.java"),
             Path.of("src/main/java/com/rheinmetal/tianshu/fabric/FabricClientBootstrap.java"));

@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.ui.settings;
 
+import com.rheinmetal.tianshu.mc.SharedSources;
+
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -12,7 +14,7 @@ class UiTextsBoundaryTest {
     @Test
     void adapterPreservesCompositeOrderAndNestedTranslationArguments() throws Exception {
         String source = Files.readString(
-                Path.of("../1.21-1.21.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/UiTexts.java"),
+                SharedSources.layer("src/main/java/com/rheinmetal/tianshu/mc/ui/settings/UiTexts.java"),
                 StandardCharsets.UTF_8
         );
 

@@ -23,7 +23,7 @@ class NativeFilePickerTest {
 
     @Test
     void opensOnceWithTranslatedLabelsAndReturnsTheSelectedPath() {
-        Path sample = Path.of("音色 sample.wav");
+        Path sample = Path.of("损坏 sample.wav");
         try (var picker = new NativeFilePicker(texts, tasks::add, (caption, pattern, label) -> {
             assertEquals(title.value(), caption);
             assertEquals(filter.value(), label);

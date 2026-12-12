@@ -80,7 +80,7 @@ public final class SettingsLayerScreen extends Screen {
             parent.render(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE, partialTick);
             graphics.flush();
             // Keep the page colour but start the modal with its own depth ordering.
-            RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+            RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT);
         }
         // With a layer stack, the page below is already drawn at a lower depth; drawing it again here would
         // put its text above this panel, so this screen starts with the dim and the panel.

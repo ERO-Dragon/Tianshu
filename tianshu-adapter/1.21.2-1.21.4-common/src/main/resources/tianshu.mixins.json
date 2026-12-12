@@ -3,10 +3,11 @@
   "minVersion": "0.8",
   "package": "com.rheinmetal.tianshu.mc.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["PlayerEatMixin"],
+  "mixins": ["FoodConsumptionMixin"],
   "client": [
     "ClientPacketListenerMixin",
-    "LivingEntityRendererMixin"
+    "EntityRendererMixin",
+    "EntityRenderStateMixin"
   ],
   "injectors": {
     "defaultRequire": 1

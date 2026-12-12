@@ -1,8 +1,7 @@
 package com.rheinmetal.tianshu.mc.ui.hud;
 
-import com.mojang.blaze3d.shaders.AbstractUniform;
 import com.rheinmetal.tianshu.api.client.host.hud.HudUniformSink;
-import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.CompiledShaderProgram;
 
 /**
  * The platform's only uniform writer: it resolves a feature's names against the compiled program.
@@ -12,10 +11,10 @@ import net.minecraft.client.renderer.ShaderInstance;
  */
 final class ShaderUniformSink implements HudUniformSink {
 
-    private ShaderInstance shader;
+    private CompiledShaderProgram shader;
     private float frameTimeSeconds;
 
-    void begin(ShaderInstance shader, float frameTimeSeconds) {
+    void begin(CompiledShaderProgram shader, float frameTimeSeconds) {
         this.shader = shader;
         this.frameTimeSeconds = frameTimeSeconds;
     }
@@ -27,7 +26,7 @@ final class ShaderUniformSink implements HudUniformSink {
 
     @Override
     public boolean setFloat(String name, float value) {
-        AbstractUniform uniform = uniform(name);
+        var uniform = uniform(name);
         if (uniform == null) {
             return false;
         }
@@ -37,7 +36,7 @@ final class ShaderUniformSink implements HudUniformSink {
 
     @Override
     public boolean setInt(String name, int value) {
-        AbstractUniform uniform = uniform(name);
+        var uniform = uniform(name);
         if (uniform == null) {
             return false;
         }
@@ -47,7 +46,7 @@ final class ShaderUniformSink implements HudUniformSink {
 
     @Override
     public boolean setVec2(String name, float x, float y) {
-        AbstractUniform uniform = uniform(name);
+        var uniform = uniform(name);
         if (uniform == null) {
             return false;
         }
@@ -57,7 +56,7 @@ final class ShaderUniformSink implements HudUniformSink {
 
     @Override
     public boolean setVec3(String name, float x, float y, float z) {
-        AbstractUniform uniform = uniform(name);
+        var uniform = uniform(name);
         if (uniform == null) {
             return false;
         }
@@ -67,7 +66,7 @@ final class ShaderUniformSink implements HudUniformSink {
 
     @Override
     public boolean setVec4(String name, float x, float y, float z, float w) {
-        AbstractUniform uniform = uniform(name);
+        var uniform = uniform(name);
         if (uniform == null) {
             return false;
         }
@@ -75,7 +74,7 @@ final class ShaderUniformSink implements HudUniformSink {
         return true;
     }
 
-    private AbstractUniform uniform(String name) {
+    private com.mojang.blaze3d.shaders.Uniform uniform(String name) {
         if (shader == null || name == null || name.isBlank()) {
             return null;
         }

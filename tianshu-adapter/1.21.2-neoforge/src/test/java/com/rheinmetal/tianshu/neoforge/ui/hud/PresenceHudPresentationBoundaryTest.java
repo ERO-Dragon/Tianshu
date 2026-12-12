@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.neoforge.ui.hud;
 
+import com.rheinmetal.tianshu.mc.SharedSources;
+
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -19,9 +21,9 @@ import com.rheinmetal.tianshu.mc.ui.hud.HudSurfaceRenderer;
  */
 final class PresenceHudPresentationBoundaryTest {
     private static final Path ANCHOR_SCREEN =
-            Path.of("../1.21-1.21.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/hud/HudAnchorEditorScreen.java");
+            SharedSources.layer("src/main/java/com/rheinmetal/tianshu/mc/ui/hud/HudAnchorEditorScreen.java");
     private static final Path SURFACE =
-            Path.of("../1.21-1.21.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/hud/HudSurfaceRenderer.java");
+            SharedSources.layer("src/main/java/com/rheinmetal/tianshu/mc/ui/hud/HudSurfaceRenderer.java");
     private static final Path PRESENCE_ICON =
             Path.of("../../../Tianshu-presence/tianshu-presence/src/main/java/com/rheinmetal/tianshu/presence/hud/PresenceIconElementRenderer.java");
 
@@ -101,7 +103,8 @@ final class PresenceHudPresentationBoundaryTest {
                 "the platform registers what features declared, instead of naming their files");
         assertTrue(source.contains("ResourceLocation.tryParse(shaderId)"),
                 "a declared id is a namespaced resource location, not a path under the kernel namespace");
-        assertTrue(source.contains("new ShaderInstance(event.getResourceProvider(), shaderLocation"));
+        assertTrue(source.contains("new ShaderProgram(shaderLocation, DefaultVertexFormat.POSITION_TEX"),
+                "the declaration is built from the feature's own shader id");
         assertFalse(source.contains("fromNamespaceAndPath"), "the kernel must not build a feature's asset path");
         assertFalse(source.contains("hud_loading"), "no shader file name is hard-coded in the platform");
     }

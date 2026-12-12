@@ -16,7 +16,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.CompiledShaderProgram;
+import net.minecraft.client.renderer.ShaderProgram;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.Collections;
@@ -52,7 +53,7 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
     };
     private final Map<String, ResourceLocation> textures = new HashMap<>();
     private final Set<String> missingTextures = new java.util.HashSet<>();
-    private final Set<ShaderInstance> unavailablePrograms =
+    private final Set<ShaderProgram> unavailablePrograms =
             Collections.newSetFromMap(new IdentityHashMap<>());
     private final ShaderUniformSink uniforms = new ShaderUniformSink();
 
@@ -197,7 +198,9 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
             // Keep half-pixels in the pose: blit's integer origin would shift an odd-sized quad off its pivot.
             graphics.pose().translate(-0.5F * drawWidth, -0.5F * drawHeight, 0.0F);
             beginOverlay(Math.min(1.0F, alpha));
+            // 1.21.2 asks which render type the quad belongs to instead of inferring it from the texture.
             graphics.blit(
+                    RenderType::guiTextured,
                     location,
                     0,
                     0,
@@ -228,8 +231,13 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
         if (program == null || params == null) {
             return;
         }
-        ShaderInstance shader = HudShaderPrograms.get(program.id());
-        if (shader == null || unavailablePrograms.contains(shader)) {
+        ShaderProgram declaration = HudShaderPrograms.get(program.id());
+        if (declaration == null || unavailablePrograms.contains(declaration)) {
+            return;
+        }
+        // Binding is what compiles and selects the program in 1.21.2; null means it is not available this session.
+        CompiledShaderProgram shader = RenderSystem.setShader(declaration);
+        if (shader == null) {
             return;
         }
         try {
@@ -248,14 +256,13 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
             }
             beginOverlay(1.0F);
             try {
-                RenderSystem.setShader(() -> shader);
-                BufferUploader.drawWithShader(mesh);
+                    BufferUploader.drawWithShader(mesh);
             } finally {
                 endOverlay();
             }
         } catch (RuntimeException failure) {
             // One bad program must not cost a frame every tick: remember it and skip that program for the rest of the session.
-            unavailablePrograms.add(shader);
+            unavailablePrograms.add(declaration);
         }
     }
 

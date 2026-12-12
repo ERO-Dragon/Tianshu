@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import com.rheinmetal.tianshu.mc.SharedSources;
+
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -15,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ContainerTransferSourceBoundaryTest {
 
-    private static final String SOURCES = "../1.21-1.21.1-common/src/main/java/com/rheinmetal/tianshu/mc/tool/";
+    private static final String SOURCES = SharedSources.layerString("src/main/java/com/rheinmetal/tianshu/mc/tool/");
 
     @Test
     void transferMovesByTheRequestedSlotThroughTheResolvedStore() throws Exception {

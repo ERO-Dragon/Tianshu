@@ -15,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/** Server-side recipe lookup for 1.20.2闁?.20.4 (recipe holders). */
+/** Server-side recipe lookup for the lines that carry recipe holders. */
 public final class ServerRecipeQuerySource implements RecipeQueryPort {
 
     private final MinecraftServer server;
@@ -85,3 +85,4 @@ public final class ServerRecipeQuerySource implements RecipeQueryPort {
         return null;
     }
 }
+

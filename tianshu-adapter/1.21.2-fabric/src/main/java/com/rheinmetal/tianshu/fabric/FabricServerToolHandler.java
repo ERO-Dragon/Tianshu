@@ -101,7 +101,7 @@ public final class FabricServerToolHandler {
     public static void register(FabricGameFactCollector facts) {
         ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> BodyRuntime.current()
                 .map(bodies -> !bodies.onDeath(entity,
-                        entity.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY)))
+                        ((net.minecraft.server.level.ServerLevel) entity.level()).getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY)))
                 .orElse(true));
         // Declarations that cannot work are reported once modules have published; an empty audit logs nothing.
         ServerLifecycleEvents.SERVER_STARTED.register(server -> com.rheinmetal.tianshu.api.capability.CapabilityDiagnostics
