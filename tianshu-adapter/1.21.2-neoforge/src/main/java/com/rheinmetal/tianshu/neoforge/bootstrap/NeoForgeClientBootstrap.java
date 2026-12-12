@@ -170,6 +170,7 @@ public final class NeoForgeClientBootstrap {
             ClientSession.Ownership diagnosticsOwnership = startingSession.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
         com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
+        com.rheinmetal.tianshu.mc.ui.hud.HudSurfaceRenderer.bindDiagnostics(diagnosticRouter);
         com.rheinmetal.tianshu.mc.host.ManagedBodies.bind(entity ->
                 (entity instanceof net.minecraft.world.entity.player.Player player
                         && com.rheinmetal.tianshu.mc.body.PlayerBodies.isAgentName(

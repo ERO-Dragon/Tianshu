@@ -38,6 +38,17 @@ import java.util.Set;
  * texture lookups are cached because both are per-frame questions with stable answers.</p>
  */
 public final class HudSurfaceRenderer implements ScalableTextSurface {
+    /** Stable code: a feature declared a HUD program this Minecraft line cannot find. */
+    public static final String CODE_PROGRAM_UNAVAILABLE = "HUD_PROGRAM_UNAVAILABLE";
+
+    private static volatile com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink diagnostics =
+            com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink.NOOP;
+
+    /** Bound at client start, like every other platform sink: the shared layer logs nothing on its own. */
+    public static void bindDiagnostics(com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink sink) {
+        diagnostics = sink == null ? com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink.NOOP : sink;
+    }
+
     /**
      * Measured widths are keyed by the text itself, so a HUD layer that renders changing text (coordinates,
      * timers, counters) would otherwise grow this map for the whole session. The cap is far above what a
@@ -238,6 +249,15 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
         // Binding is what compiles and selects the program in 1.21.2; null means it is not available this session.
         CompiledShaderProgram shader = RenderSystem.setShader(declaration);
         if (shader == null) {
+            unavailablePrograms.add(declaration);
+            // An absent program is a packaging question, not a drawing one: the feature ships the asset, and this line's
+            // loader looks for it somewhere else. Report it once, then stay quiet for the rest of the session.
+            diagnostics.publish(com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent.now(
+                    com.rheinmetal.tianshu.api.ModIdentity.MOD_ID,
+                    CODE_PROGRAM_UNAVAILABLE,
+                    com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity.WARN,
+                    com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy.PUBLIC,
+                    java.util.Map.of("program", String.valueOf(program.id()))));
             return;
         }
         try {
