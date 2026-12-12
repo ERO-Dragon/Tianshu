@@ -185,7 +185,9 @@ public final class AgentActionSource implements EntityActionPort {
         if (distanceSquared(body.position(), victim.position()) > REACH_SQUARED) {
             return ActionResult.rejected("the target is out of reach");
         }
-        boolean struck = victim.hurt(victim.level().damageSources().mobAttack(attacker), attackDamageOf(activeItem(body)));
+        // 1.21.2 moved the server-side answer to hurtServer: hurt itself no longer reports whether it landed.
+        boolean struck = victim.hurtServer((net.minecraft.server.level.ServerLevel) victim.level(),
+                victim.level().damageSources().mobAttack(attacker), attackDamageOf(activeItem(body)));
         if (struck) {
             wearActive(body);
         }

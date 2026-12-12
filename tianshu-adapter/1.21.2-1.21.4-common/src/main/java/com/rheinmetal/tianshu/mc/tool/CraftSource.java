@@ -68,7 +68,7 @@ public final class CraftSource implements CraftPort {
         if (id == null) {
             return failure("that is not a recipe id");
         }
-        Optional<RecipeHolder<?>> found = level.getRecipeManager().byKey(id);
+        Optional<RecipeHolder<?>> found = level.getServer().getRecipeManager().byKey(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.RECIPE, id));
         if (found.isEmpty()) {
             return failure("no such recipe");
         }
@@ -81,7 +81,7 @@ public final class CraftSource implements CraftPort {
         }
         int width = crafting instanceof ShapedRecipe shaped ? shaped.getWidth() : 3;
         int height = crafting instanceof ShapedRecipe shaped ? shaped.getHeight() : 3;
-        List<Ingredient> ingredients = crafting.getIngredients();
+        List<Ingredient> ingredients = crafting.placementInfo().ingredients();
         if (width > 3 || height > 3 || ingredients.size() > width * height) {
             return failure("only crafting-table recipes are supported");
         }
@@ -136,7 +136,7 @@ public final class CraftSource implements CraftPort {
         java.util.Arrays.fill(assigned, -1);
         int slots = Math.min(MAIN_INVENTORY_SIZE, inventory.getContainerSize());
         for (int i = 0; i < ingredients.size(); i++) {
-            if (!ingredients.get(i).isEmpty() && !assign(i, inventory, ingredients, assigned, new boolean[slots])) {
+            if (!assign(i, inventory, ingredients, assigned, new boolean[slots])) {
                 return null;
             }
         }

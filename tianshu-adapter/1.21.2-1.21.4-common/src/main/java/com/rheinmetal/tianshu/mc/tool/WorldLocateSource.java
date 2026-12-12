@@ -117,15 +117,14 @@ public final class WorldLocateSource implements WorldLocatePort, AutoCloseable {
             BlockPos from = BlockPos.containing(actor.position());
             if (biome) {
                 var key = ResourceKey.create(Registries.BIOME, id);
-                if (server.registryAccess().registryOrThrow(Registries.BIOME).containsKey(id)) {
+                if (server.registryAccess().lookupOrThrow(Registries.BIOME).containsKey(key)) {
                     if (request.scope() == LocateRequest.Scope.GENERATED) {
                         return GeneratedChunkSearch.biome(actor.level(), from, key, request.radiusBlocks());
                     }
                     return biomeSearch(actor.level(), from, key, request.radiusBlocks());
                 }
             } else {
-                var structure = server.registryAccess().registryOrThrow(Registries.STRUCTURE)
-                        .getHolder(ResourceKey.create(Registries.STRUCTURE, id));
+                var structure = server.registryAccess().lookupOrThrow(Registries.STRUCTURE).get(id);
                 if (structure.isPresent()) {
                     if (request.scope() == LocateRequest.Scope.GENERATED) {
                         return GeneratedChunkSearch.structure(actor.level(), from, structure.get().value(), id,

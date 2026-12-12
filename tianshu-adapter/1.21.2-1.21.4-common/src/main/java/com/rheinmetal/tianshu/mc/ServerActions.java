@@ -112,7 +112,7 @@ public final class ServerActions {
         }
         ServerLevel level = player.serverLevel();
         for (int index = 0; index < count; index++) {
-            Entity entity = type.create(level);
+            Entity entity = type.create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
             if (entity == null) {
                 return ServerActionResult.of(ServerActionResult.Status.FAILED, "entity could not be created");
             }
@@ -171,7 +171,7 @@ public final class ServerActions {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "malformed effect id: " + id);
         }
         java.util.Optional<net.minecraft.core.Holder.Reference<net.minecraft.world.effect.MobEffect>> holder =
-                BuiltInRegistries.MOB_EFFECT.getHolder(key);
+                BuiltInRegistries.MOB_EFFECT.get(key);
         if (holder.isEmpty()) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown effect: " + id);
         }
@@ -232,7 +232,7 @@ public final class ServerActions {
         if (entity == player) {
             return ServerActionResult.of(ServerActionResult.Status.DENIED, "refusing to kill the requesting player");
         }
-        entity.kill();
+        entity.kill(player.serverLevel());
         return ServerActionResult.ok("removed " + id);
     }
 
@@ -243,7 +243,7 @@ public final class ServerActions {
         }
         // Enchantments are data-driven since 1.21: they live in the server's registry access, not BuiltInRegistries.
         var holder = player.getServer().registryAccess()
-                .registryOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT).getHolder(key);
+                .lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT).get(key);
         if (holder.isEmpty()) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown enchantment");
         }

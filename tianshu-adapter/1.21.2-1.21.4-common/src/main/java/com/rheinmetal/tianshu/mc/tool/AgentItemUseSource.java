@@ -21,7 +21,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
-import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
@@ -115,11 +114,11 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                     : new ActionResult(ActionOutcome.NO_EFFECT, "nothing happened"));
             return;
         }
-        InteractionResultHolder<ItemStack> used = hand.use(level, player, InteractionHand.MAIN_HAND);
-        player.setItemInHand(InteractionHand.MAIN_HAND, used.getObject());
+        // 1.21.2 dropped InteractionResultHolder: an item changes its own stack, so there is nothing to put back.
+        InteractionResult used = hand.use(level, player, InteractionHand.MAIN_HAND);
         if (!player.isUsingItem()) {
             context.commit();
-            result.complete(used.getResult().consumesAction()
+            result.complete(used.consumesAction()
                     ? ActionResult.done("used " + itemId)
                     : new ActionResult(ActionOutcome.NO_EFFECT, "nothing happened"));
             return;

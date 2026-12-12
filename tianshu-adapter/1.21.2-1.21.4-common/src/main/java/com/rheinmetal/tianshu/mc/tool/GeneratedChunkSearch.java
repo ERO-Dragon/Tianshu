@@ -44,11 +44,11 @@ final class GeneratedChunkSearch {
     }
 
     static WorldLocateSource.Search biome(ServerLevel level, BlockPos from, ResourceKey<Biome> target, int radius) {
-        var registry = level.registryAccess().registryOrThrow(Registries.BIOME);
-        var plains = registry.getHolderOrThrow(Biomes.PLAINS);
+        var registry = level.registryAccess().lookupOrThrow(Registries.BIOME);
+        var plains = registry.get(Biomes.PLAINS.location()).orElseThrow();
         Codec<PalettedContainerRO<Holder<Biome>>> codec = PalettedContainer.codecRO(registry.asHolderIdMap(),
                 registry.holderByNameCodec(), PalettedContainer.Strategy.SECTION_BIOMES, plains);
-        int y = Mth.clamp(from.getY(), level.getMinBuildHeight(), level.getMaxBuildHeight() - 1);
+        int y = Mth.clamp(from.getY(), level.getMinY(), level.getMaxY() - 1);
         int quartY = QuartPos.fromBlock(y);
         return new LocateGridSearch(from.getX(), from.getY(), from.getZ(), from.getX(), from.getZ(), radius, "biome",
                 target.location().toString(), (x, z) -> {

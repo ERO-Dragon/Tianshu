@@ -4,7 +4,6 @@ import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.game.CraftableRecipe;
 import com.rheinmetal.tianshu.api.game.CraftableRecipeList;
 import com.rheinmetal.tianshu.api.game.RecipeAvailabilityPort;
-import net.minecraft.core.NonNullList;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -49,13 +48,15 @@ public final class CraftAvailableSource implements RecipeAvailabilityPort {
             return new CraftableRecipeList(List.of(), bounded);
         }
         List<CraftableRecipe> craftable = new ArrayList<>();
-        for (RecipeHolder<CraftingRecipe> held : server.getRecipeManager().getAllRecipesFor(RecipeType.CRAFTING)) {
-            CraftingRecipe recipe = held.value();
+        for (RecipeHolder<?> held : server.getRecipeManager().getRecipes()) {
+            if (!(held.value() instanceof CraftingRecipe recipe) || recipe.getType() != RecipeType.CRAFTING) {
+                continue;
+            }
             List<Ingredient> required = requiredIngredients(recipe);
             if (required.isEmpty() || CraftSource.assignIngredients(holder.inventory(), required) == null) {
                 continue;
             }
-            ItemStack output = recipe.getResultItem(server.registryAccess());
+            ItemStack output = RecipeOutputs.assembled(recipe, required, server.registryAccess());
             if (output.isEmpty()) {
                 continue;
             }
@@ -72,17 +73,11 @@ public final class CraftAvailableSource implements RecipeAvailabilityPort {
         return new CraftableRecipeList(craftable, bounded);
     }
 
-    /** Empty ingredients are the padding of a shaped grid; a recipe is paid for by its non-empty slots only. */
+    /** The placement's ingredients; 1.21.2 already drops the padding of a shaped grid, so there is nothing to skip. */
     private static List<Ingredient> requiredIngredients(CraftingRecipe recipe) {
-        NonNullList<Ingredient> ingredients = recipe.getIngredients();
-        List<Ingredient> required = new ArrayList<>(ingredients.size());
-        for (Ingredient ingredient : ingredients) {
-            if (!ingredient.isEmpty()) {
-                required.add(ingredient);
-            }
-        }
-        return required;
+        return recipe.placementInfo().ingredients();
     }
+
 
     /**
      * Whether a player's own 2x2 grid cannot hold this one.

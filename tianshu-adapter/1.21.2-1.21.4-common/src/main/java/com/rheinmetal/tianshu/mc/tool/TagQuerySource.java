@@ -12,6 +12,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -58,22 +59,20 @@ public final class TagQuerySource implements TagQueryPort {
     }
 
     private static <T> List<String> tagsOf(Registry<T> registry, ResourceLocation id) {
-        ResourceKey<? extends Registry<T>> registryKey = registry.key();
-        return registry.getHolder(ResourceKey.create(registryKey, id))
+        return registry.get(id)
                 .map(holder -> holder.tags().map(tag -> tag.location().toString()).sorted().toList())
                 .orElse(List.of());
     }
 
     private static <T> List<String> entriesOf(Registry<T> registry, ResourceLocation id) {
         TagKey<T> tag = TagKey.create(registry.key(), id);
-        return registry.getTag(tag)
-                .map(set -> set.stream()
-                        .map(Holder::value)
-                        .map(registry::getKey)
-                        .filter(Objects::nonNull)
-                        .map(ResourceLocation::toString)
-                        .sorted()
-                        .toList())
-                .orElse(List.of());
+        List<String> entries = new ArrayList<>();
+        registry.getTagOrEmpty(tag).forEach(holder -> {
+            ResourceLocation key = registry.getKey(holder.value());
+            if (key != null) {
+                entries.add(key.toString());
+            }
+        });
+        return entries.stream().sorted().toList();
     }
 }

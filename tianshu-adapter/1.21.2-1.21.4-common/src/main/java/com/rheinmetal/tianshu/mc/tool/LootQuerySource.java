@@ -65,15 +65,15 @@ public final class LootQuerySource implements LootQueryPort {
             if (id == null) {
                 return null;
             }
-            Block block = BuiltInRegistries.BLOCK.get(id);
-            return block == null ? null : block.getLootTable();
+            Block block = BuiltInRegistries.BLOCK.get(id).map(net.minecraft.core.Holder.Reference::value).orElse(null);
+            return block == null ? null : block.getLootTable().orElse(null);
         }
         ResourceLocation id = ResourceLocation.tryParse(query.entityId());
         if (id == null) {
             return null;
         }
-        EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.get(id);
-        return type == null ? null : type.getDefaultLootTable();
+        EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.get(id).map(net.minecraft.core.Holder.Reference::value).orElse(null);
+        return type == null ? null : type.getDefaultLootTable().orElse(null);
     }
 
     private JsonElement read(ResourceLocation tableId) {

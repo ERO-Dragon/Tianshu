@@ -331,7 +331,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         Entity entity = switch (kind) {
             case MARKER -> throw new IllegalStateException("markers are recorded before an entity is chosen");
             case CUSTOM -> {
-                WalkerBody walker = carrier.type().create(level);
+                WalkerBody walker = carrier.type().create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
                 if (walker == null) {
                     throw BodyFailure.SPAWN_FAILED.exception();
                 }

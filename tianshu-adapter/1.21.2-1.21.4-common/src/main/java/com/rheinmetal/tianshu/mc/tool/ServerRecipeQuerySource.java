@@ -15,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/** Server-side recipe lookup for 1.20.2–1.20.4 (recipe holders). */
+/** Server-side recipe lookup for 1.20.2闁?.20.4 (recipe holders). */
 public final class ServerRecipeQuerySource implements RecipeQueryPort {
 
     private final MinecraftServer server;
@@ -34,19 +34,14 @@ public final class ServerRecipeQuerySource implements RecipeQueryPort {
         if (output == null) {
             return List.of();
         }
-        var level = server.overworld();
         List<RecipeInfo> found = new ArrayList<>();
         for (RecipeHolder<?> holder : server.getRecipeManager().getRecipes()) {
-            ItemStack result = holder.value().getResultItem(level.registryAccess());
-            if (result.isEmpty()) {
+            Recipe<?> recipe = holder.value();
+            ResourceLocation produced = producedBy(recipe, output);
+            if (produced == null) {
                 continue;
             }
-            ResourceLocation produced = BuiltInRegistries.ITEM.getKey(result.getItem());
-            if (!output.equals(produced)) {
-                continue;
-            }
-            found.add(new RecipeInfo(holder.id().toString(), typeId(holder.value()), inputs(holder.value()),
-                    produced.toString()));
+            found.add(new RecipeInfo(holder.id().toString(), typeId(recipe), inputs(recipe), produced.toString()));
             if (found.size() >= query.limit()) {
                 break;
             }
@@ -61,16 +56,32 @@ public final class ServerRecipeQuerySource implements RecipeQueryPort {
 
     private static List<String> inputs(Recipe<?> recipe) {
         List<String> inputs = new ArrayList<>();
-        for (Ingredient ingredient : recipe.getIngredients()) {
-            ItemStack[] choices = ingredient.getItems();
-            if (choices.length == 0 || choices[0].isEmpty()) {
+        for (Ingredient ingredient : recipe.placementInfo().ingredients()) {
+            List<net.minecraft.core.Holder<net.minecraft.world.item.Item>> choices = ingredient.items();
+            if (choices.isEmpty()) {
                 continue;
             }
-            ResourceLocation id = BuiltInRegistries.ITEM.getKey(choices[0].getItem());
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(choices.getFirst().value());
             if (id != null) {
                 inputs.add(id.toString());
             }
         }
         return List.copyOf(inputs);
+    }
+
+    /**
+     * The id this recipe displays as its result, when it is the one being asked for.
+     *
+     * <p>1.21.2 removed {@code getResultItem}: a recipe now describes its output as a display, which may name one item per
+     * slot of a composite. Everything that needs "what does this make" therefore reads the same displays.</p>
+     */
+    private static ResourceLocation producedBy(Recipe<?> recipe, ResourceLocation wanted) {
+        for (ItemStack result : RecipeOutputs.displayed(recipe)) {
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(result.getItem());
+            if (wanted.equals(id)) {
+                return id;
+            }
+        }
+        return null;
     }
 }

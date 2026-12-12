@@ -98,7 +98,7 @@ public final class BlockMachineSource implements BlockMachinePort {
         if (source.isEmpty()) {
             return failure(machine, request, "the actor slot is empty");
         }
-        if (!AbstractFurnaceBlockEntity.getFuel().containsKey(source.getItem())) {
+        if (!((net.minecraft.server.level.ServerLevel) furnace.getLevel()).fuelValues().isFuel(source)) {
             return failure(machine, request, "that item is not a fuel");
         }
         int moved = moveIntoSlot(furnace, SLOT_FUEL, source, source.getCount());
@@ -116,7 +116,7 @@ public final class BlockMachineSource implements BlockMachinePort {
         if (source.isEmpty()) {
             return failure(machine, request, "the actor slot is empty");
         }
-        boolean smeltable = level.getRecipeManager()
+        boolean smeltable = level.getServer().getRecipeManager()
                 .getRecipeFor(RecipeType.SMELTING, new SingleRecipeInput(source), level)
                 .isPresent();
         if (!smeltable) {

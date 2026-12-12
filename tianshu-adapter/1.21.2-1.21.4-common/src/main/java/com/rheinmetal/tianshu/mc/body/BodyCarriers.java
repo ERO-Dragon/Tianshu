@@ -40,7 +40,9 @@ public final class BodyCarriers {
         if (spec.fireImmune()) {
             builder.fireImmune();
         }
-        return builder.build(spec.id());
+        return builder.build(net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.ENTITY_TYPE,
+                net.minecraft.resources.ResourceLocation.parse(spec.id())));
     }
 
     public static void track(EntityTypeSpec spec, EntityType<WalkerBody> type) {
