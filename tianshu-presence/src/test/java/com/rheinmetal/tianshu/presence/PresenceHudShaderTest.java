@@ -13,7 +13,10 @@ import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,8 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * test keeps the parameter record and the shader's uniform names from drifting apart.</p>
  */
 final class PresenceHudShaderTest {
-    private static final Path SHADER_DIR =
-            Path.of("src/main/resources/assets/tianshu_presence/shaders/core");
+    private static final Path SHADER_ROOT = Path.of("src/main/resources/assets/tianshu_presence/shaders");
+    private static final Path SHADER_DIR = SHADER_ROOT.resolve("core");
 
     @Test
     void everyProgramIsDeclaredWithAPresenceAsset() {
@@ -47,6 +50,54 @@ final class PresenceHudShaderTest {
         } finally {
             HudShaderCatalog.clear();
         }
+    }
+
+    /**
+     * Every Minecraft line must find the same declared program in this one jar.
+     *
+     * <p>The loaders disagree about where a program lives: up to 1.21.1 a declared id is looked up as
+     * {@code shaders/core/<id>.json}, from 1.21.2 as {@code shaders/<id>.json}, and each line resolves the vertex and
+     * fragment stages against its own layout. Shipping both copies is what lets one package run on every version, so
+     * this checks that both copies exist, that they are byte-identical (a fix may not land in one and not the other),
+     * and that every stage a config names is reachable from both layouts.</p>
+     */
+    @Test
+    void oneJarServesEveryLoaderShaderLayout() throws Exception {
+        HudShaderCatalog.clear();
+        try {
+            PresenceHudShaders.declare();
+            Map<HudProgramId, String> declared = HudShaderCatalog.declarations();
+            assertFalse(declared.isEmpty(), "presence declares its programs");
+
+            for (String shaderId : declared.values()) {
+                String resource = pathOf(shaderId) + ".json";
+                Path legacy = SHADER_DIR.resolve(resource);
+                Path current = SHADER_ROOT.resolve(resource);
+                assertTrue(Files.isRegularFile(legacy), "1.21-1.21.1 cannot find " + legacy);
+                assertTrue(Files.isRegularFile(current), "1.21.2 and later cannot find " + current);
+                assertArrayEquals(Files.readAllBytes(legacy), Files.readAllBytes(current),
+                        "both layouts must ship the same program: " + resource);
+
+                String config = Files.readString(current, StandardCharsets.UTF_8);
+                for (String stage : new String[]{"vertex", "fragment"}) {
+                    String suffix = stage.equals("vertex") ? ".vsh" : ".fsh";
+                    Matcher matcher = Pattern.compile("\"" + stage + "\": \"([^\"]+)\"").matcher(config);
+                    assertTrue(matcher.find(), resource + " names its " + stage + " stage");
+                    String stageFile = pathOf(matcher.group(1)) + suffix;
+                    assertTrue(Files.isRegularFile(SHADER_DIR.resolve(stageFile)),
+                            resource + " cannot reach its " + stage + " before 1.21.2");
+                    assertTrue(Files.isRegularFile(SHADER_ROOT.resolve(stageFile)),
+                            resource + " cannot reach its " + stage + " from 1.21.2 on");
+                }
+            }
+        } finally {
+            HudShaderCatalog.clear();
+        }
+    }
+
+    /** The asset path of a namespaced id: the namespace is presence's own, so only the path takes part. */
+    private static String pathOf(String id) {
+        return id.substring(id.indexOf(':') + 1);
     }
 
     @Test
