@@ -675,7 +675,7 @@ tianshu-adapter/1.21.1-neoforge/src/main/java/.../neoforge/event/
 
 待实现：
 
-- 五组 `runClient` 启动矩阵与实机 HUD 验收（见 `doc/architecture/未完成事项.md`）
+- 五组 `runClient` 启动矩阵与实机 HUD 验收
 
 待继续观察：
 
