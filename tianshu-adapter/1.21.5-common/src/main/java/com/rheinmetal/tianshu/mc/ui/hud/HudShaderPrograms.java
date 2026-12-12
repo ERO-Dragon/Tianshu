@@ -75,7 +75,7 @@ public final class HudShaderPrograms {
             return ready;
         }
         String declaration = DECLARATIONS.get(program);
-        if (declaration == null || FAILURES.containsKey(program) || !renderThread()) {
+        if (declaration == null || FAILURES.containsKey(program)) {
             return null;
         }
         try {
@@ -97,12 +97,6 @@ public final class HudShaderPrograms {
         DECLARATIONS.clear();
         PIPELINES.clear();
         FAILURES.clear();
-    }
-
-    private static boolean renderThread() {
-        return net.minecraft.client.Minecraft.getInstance() != null
-                && java.util.Objects.equals(
-                        Thread.currentThread().getName(), "Render thread");
     }
 
     private static RenderPipeline build(HudProgramId program, String declaration) {
