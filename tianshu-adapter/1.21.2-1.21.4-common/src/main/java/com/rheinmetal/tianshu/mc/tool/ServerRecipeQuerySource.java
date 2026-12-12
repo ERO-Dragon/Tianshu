@@ -5,11 +5,13 @@ import com.rheinmetal.tianshu.api.game.RecipeQuery;
 import com.rheinmetal.tianshu.api.game.RecipeQueryPort;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.context.ContextMap;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.display.SlotDisplayContext;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,9 +37,10 @@ public final class ServerRecipeQuerySource implements RecipeQueryPort {
             return List.of();
         }
         List<RecipeInfo> found = new ArrayList<>();
+        ContextMap displayContext = SlotDisplayContext.fromLevel(server.overworld());
         for (RecipeHolder<?> holder : server.getRecipeManager().getRecipes()) {
             Recipe<?> recipe = holder.value();
-            ResourceLocation produced = producedBy(recipe, output);
+            ResourceLocation produced = producedBy(recipe, output, displayContext);
             if (produced == null) {
                 continue;
             }
@@ -72,11 +75,11 @@ public final class ServerRecipeQuerySource implements RecipeQueryPort {
     /**
      * The id this recipe displays as its result, when it is the one being asked for.
      *
-     * <p>1.21.2 removed {@code getResultItem}: a recipe now describes its output as a display, which may name one item per
-     * slot of a composite. Everything that needs "what does this make" therefore reads the same displays.</p>
+     * <p>1.21.2 removed {@code getResultItem}: the recipe's display resolves its output using the active level context,
+     * including displays that expand tags or alternatives into multiple item stacks.</p>
      */
-    private static ResourceLocation producedBy(Recipe<?> recipe, ResourceLocation wanted) {
-        for (ItemStack result : RecipeOutputs.displayed(recipe)) {
+    private static ResourceLocation producedBy(Recipe<?> recipe, ResourceLocation wanted, ContextMap displayContext) {
+        for (ItemStack result : RecipeOutputs.displayed(recipe.display(), displayContext)) {
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(result.getItem());
             if (wanted.equals(id)) {
                 return id;

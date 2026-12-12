@@ -2,14 +2,13 @@ package com.rheinmetal.tianshu.mc.tool;
 
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.display.RecipeDisplay;
-import net.minecraft.world.item.crafting.display.SlotDisplay;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -47,28 +46,18 @@ final class RecipeOutputs {
     /**
      * The items a recipe displays as its result, for recipes of any type.
      *
-     * <p>A display may name its result directly, or describe it as a composition; the composition is walked because that
-     * is how the game itself builds one out of the pieces.</p>
+     * <p>The game's resolver handles concrete items, item tags, alternatives, remainders and other display variants,
+     * including variants registered by other mods.</p>
      */
-    static List<ItemStack> displayed(Recipe<?> recipe) {
+    static List<ItemStack> displayed(List<RecipeDisplay> displays, ContextMap context) {
         List<ItemStack> results = new ArrayList<>();
-        for (RecipeDisplay display : recipe.display()) {
-            collect(display.result(), results);
-        }
-        return results;
-    }
-
-    private static void collect(SlotDisplay slot, List<ItemStack> results) {
-        if (slot instanceof SlotDisplay.ItemStackSlotDisplay stack) {
-            if (!stack.stack().isEmpty()) {
-                results.add(stack.stack());
-            }
-        } else if (slot instanceof SlotDisplay.ItemSlotDisplay item) {
-            results.add(new ItemStack(item.item().value()));
-        } else if (slot instanceof SlotDisplay.Composite composite) {
-            for (SlotDisplay part : composite.contents()) {
-                collect(part, results);
+        for (RecipeDisplay display : displays) {
+            for (ItemStack result : display.result().resolveForStacks(context)) {
+                if (!result.isEmpty()) {
+                    results.add(result);
+                }
             }
         }
+        return List.copyOf(results);
     }
 }
