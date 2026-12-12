@@ -59,6 +59,12 @@ final class LlmPromptRequestHandler {
         LLMPromptResultPayload response = null;
         Throwable failure = null;
         try {
+            // A request with no messages is malformed whatever the lane is doing, so it is refused as such before
+            // anything asks whether a service exists. Checking the service first made the answer depend on load
+            // order: the same request reported LLM_SERVICE_NOT_READY until the lane came up.
+            if (payload.messages().isEmpty()) {
+                throw new LlmRequestRejectedException("LLM_EMPTY_MESSAGES", "LLM_EMPTY_MESSAGES");
+            }
             LLMService service = adapter.currentLlmService();
             if (service == null) {
                 throw new LlmRequestRejectedException("LLM_SERVICE_NOT_READY", "LLM service is not initialized");
