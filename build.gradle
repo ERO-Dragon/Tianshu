@@ -1064,3 +1064,38 @@ subprojects.findAll { it.path.startsWith(':tianshu-adapter:') }.each { adapter -
     }
 }
 tasks.named('build') { dependsOn releaseToShelf }
+// ---------------------------------------------------------------- one entry point per loader
+// A bare `runClient` / `runServer` in this project matches every adapter, so it starts one client per loader (and, on
+// a branch with one adapter per loader, two windows). These four tasks name one loader each and discover that loader's
+// adapter directory, so the same names exist on every Minecraft line and nothing here names a version.
+def devAdapterFor = { String loader ->
+    def candidates = availableAdapters.findAll { it.name.endsWith("-${loader}") }.sort { it.name }
+    if (candidates.isEmpty()) {
+        throw new GradleException("no ${loader} adapter in this branch: expected tianshu-adapter/*-${loader}")
+    }
+    return candidates.first().name
+}
+
+tasks.register('runneoforge') {
+    group = 'tianshu'
+    description = 'Starts one NeoForge development client for this line adapter.'
+    dependsOn { ":tianshu-adapter:${devAdapterFor('neoforge')}:runClient" }
+}
+
+tasks.register('runfabric') {
+    group = 'tianshu'
+    description = 'Starts one Fabric development client for this line adapter.'
+    dependsOn { ":tianshu-adapter:${devAdapterFor('fabric')}:runClient" }
+}
+
+tasks.register('runserverneoforge') {
+    group = 'tianshu'
+    description = 'Starts one NeoForge development server for this line adapter.'
+    dependsOn { ":tianshu-adapter:${devAdapterFor('neoforge')}:runServer" }
+}
+
+tasks.register('runserverfabric') {
+    group = 'tianshu'
+    description = 'Starts one Fabric development server for this line adapter.'
+    dependsOn { ":tianshu-adapter:${devAdapterFor('fabric')}:runServer" }
+}
