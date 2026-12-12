@@ -1,5 +1,5 @@
 {
-  "tianshu.gui.llm.title": "Zhiyan LLM",
+  "tianshu.gui.llm.title": "Weaving",
   "tianshu.gui.llm.description": "Configure the cloud language model and the local RAG embedding engine",
   "tianshu.gui.llm.enabled": "Enabled",
   "tianshu.gui.llm.option.api_style": "API protocol",
