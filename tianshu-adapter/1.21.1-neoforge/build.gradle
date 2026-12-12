@@ -52,7 +52,9 @@ tasks.register('generateTianshuBuildProfile') {
 }
 
 base {
-    archivesName = mod_id
+    // Every line names its jar <mod>-<loader>-<minecraft>: two loaders and several lines share one shelf, so a bare
+    // name would collide with the other loader and lose the line it was built for.
+    archivesName = "${mod_id}-neoforge-${mcVersion}"
 }
 
 java.toolchain.languageVersion = JavaLanguageVersion.of((findProperty('java_version') ?: '21') as int)
