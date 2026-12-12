@@ -169,8 +169,52 @@ dependencies {
     jarJarPayload 'javazoom:jlayer:1.0.1'
 }
 
+// A nested jar is a nested *mod* to Fabric: the loader reads its fabric.mod.json and, finding none, drops the jar
+// without a word (`ModDiscoverer.ModScanTask.computeJarStream` returns null). A plain Java library therefore has to
+// carry a minimal manifest to be nested, or its classes never reach the classpath — which is how cloud TTS ends up
+// reporting a missing decoder on Fabric while NeoForge works, whose jarjar never asks for metadata.
+//
+// The packaged copy is rebuilt with that manifest instead of changing how the library ships: the file keeps its
+// name, so jarjar/metadata.json and fabric.mod.json keep pointing at it, and it stays a separate, replaceable jar.
+def nestedPayload = configurations.jarJarPayload.singleFile
+def nestedManifestDir = layout.buildDirectory.dir('nested-mod')
+
+def writeNestedModManifest = tasks.register('writeNestedModManifest') {
+    def payload = nestedPayload
+    def outputDir = nestedManifestDir
+    inputs.file(payload)
+    outputs.dir(outputDir)
+    doLast {
+        // jlayer-1.0.1.jar -> id jlayer, version 1.0.1: the artifact name already states both.
+        def artifact = payload.name
+        def id = artifact.split('-')[0]
+        def version = artifact.substring(id.length() + 1, artifact.length() - '.jar'.length())
+        def manifest = groovy.json.JsonOutput.toJson([
+                schemaVersion: 1,
+                id           : id,
+                version      : version,
+                name         : "${id} ${version}" as String,
+                description  : "${id} ${version}, nested as a library by tianshu-echo" as String
+        ])
+        def out = new File(outputDir.get().asFile, 'fabric.mod.json')
+        out.parentFile.mkdirs()
+        out.setText(manifest, 'UTF-8')
+    }
+}
+
+def nestedLibraryJar = tasks.register('nestedLibraryJar', Jar) {
+    dependsOn writeNestedModManifest
+    archiveFileName = nestedPayload.name
+    destinationDirectory = layout.buildDirectory.dir('nested-jar')
+    // The library's own manifest would collide with the one Jar writes.
+    from({ zipTree(nestedPayload) }) {
+        exclude 'META-INF/MANIFEST.MF'
+    }
+    from(nestedManifestDir)
+}
+
 jar {
-    from(configurations.jarJarPayload) {
+    from(nestedLibraryJar) {
         into 'META-INF/jarjar'
     }
     // The metadata belongs to the packaged jar only: keeping it out of the dev class output is what stops NeoForge
