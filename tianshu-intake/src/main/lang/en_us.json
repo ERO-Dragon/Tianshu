@@ -1,5 +1,5 @@
 {
-  "tianshu.gui.intake.title": "[Intake] ASR Voice Recognition",
+  "tianshu.gui.intake.title": "Intake",
   "tianshu.gui.intake.description": "Manage speech recognition models, push-to-talk, preview, and local downloads",
   "tianshu.gui.intake.enabled": "Enable ASR Voice Recognition",
   "tianshu.gui.intake.section.main": "Main Settings",

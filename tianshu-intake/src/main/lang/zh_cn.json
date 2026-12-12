@@ -1,5 +1,5 @@
 {
-  "tianshu.gui.intake.title": "【听澜】ASR语音识别",
+  "tianshu.gui.intake.title": "听澜",
   "tianshu.gui.intake.description": "管理语音识别模型、按键说话、试听和本地下载",
   "tianshu.gui.intake.enabled": "启用 ASR 语音识别",
   "tianshu.gui.intake.section.main": "主设置",
