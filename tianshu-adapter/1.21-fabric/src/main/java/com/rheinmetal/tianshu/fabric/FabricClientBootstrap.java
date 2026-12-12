@@ -4,8 +4,10 @@ import com.rheinmetal.tianshu.api.LogSink;
 import com.rheinmetal.tianshu.api.assembly.ClientPorts;
 import com.rheinmetal.tianshu.api.assembly.SignalFailures;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
-import com.rheinmetal.tianshu.api.client.host.hud.HudProgramId;
-import com.rheinmetal.tianshu.api.client.host.hud.HudShaderCatalog;
+import com.rheinmetal.tianshu.api.game.TagQueryPort;
+import com.rheinmetal.tianshu.mc.tool.TagQuerySource;
+import com.rheinmetal.tianshu.api.game.InventoryQueryPort;
+import com.rheinmetal.tianshu.mc.tool.InventoryQuerySource;
 import com.rheinmetal.tianshu.api.game.NamedObjectDictionary;
 import com.rheinmetal.tianshu.api.game.WorldEventPublisher;
 import com.rheinmetal.tianshu.api.game.WorldFactsSource;
@@ -43,7 +45,7 @@ import com.rheinmetal.tianshu.mc.host.LiveGameContext;
 import com.rheinmetal.tianshu.mc.host.LocalPresentation;
 import com.rheinmetal.tianshu.mc.host.MainThreadScheduler;
 import com.rheinmetal.tianshu.mc.host.RegistryDictionaryProvider;
-import com.rheinmetal.tianshu.mc.host.SwingFilePicker;
+import com.rheinmetal.tianshu.mc.host.NativeFilePicker;
 import com.rheinmetal.tianshu.mc.host.UiHost;
 import com.rheinmetal.tianshu.mc.event.HostKeys;
 import com.rheinmetal.tianshu.mc.host.WorldIdentityCapture;
@@ -128,6 +130,15 @@ public final class FabricClientBootstrap {
             );
             session.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
+        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
+        com.rheinmetal.tianshu.mc.host.ManagedBodies.bind(entity ->
+                (entity instanceof net.minecraft.world.entity.player.Player player
+                        && com.rheinmetal.tianshu.mc.body.PlayerBodies.isAgentName(
+                                player.getGameProfile().getName()))
+                        || com.rheinmetal.tianshu.mc.body.BodyCarriers.types().contains(entity.getType()));
+        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindRequester(entityId ->
+                net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+                        new com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket(entityId)));
             environment.bindLogs(diagnosticRouter);
             ClientDiagnosticRouter failureReporter = diagnosticRouter;
             SignalFailures.setHandler((bus, channel, failure) ->
@@ -139,27 +150,42 @@ public final class FabricClientBootstrap {
             createNamedObjectDictionary();
             refreshNamedObjectSnapshot();
             GameTextProvider clientTexts = new GameTextProvider();
-            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter, view -> {
-                Minecraft minecraft = Minecraft.getInstance();
-                minecraft.setScreen(new HudAnchorEditorScreen(minecraft.screen, view));
-            });
+            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter, HudAnchorEditorScreen.EDITOR);
             this.hudHost = hudHost;
             LiveGameContext gameContextPort = new LiveGameContext(languageSnapshot, diagnosticRouter);
+            TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.game.ClientGameContextPort.class,
+                    gameContextPort);
+            var clientSettings = new com.rheinmetal.tianshu.mc.host.ClientSettings();
+            TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.settings.ClientAudioSettingsPort.class,
+                    clientSettings);
+            TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.settings.ClientPackSettingsPort.class,
+                    clientSettings);
             WorldIdentityCapture worldIdentityCapture = new WorldIdentityCapture(gameDirectory);
             TianshuRuntimePorts.register(WorldFactsSource.class, worldIdentityCapture::current);
+                TianshuRuntimePorts.register(TagQueryPort.class, new TagQuerySource());
+            TianshuRuntimePorts.register(InventoryQueryPort.class, new InventoryQuerySource());
+            // Speaking is what any player may do: a client act, so it needs no server switch or whitelist entry.
+            TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.ClientChatPort.class, text -> {
+                net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+                if (minecraft == null || minecraft.getConnection() == null) {
+                    return false;
+                }
+                minecraft.getConnection().sendChat(text);
+                return true;
+            });
 
             audioManager = new AudioManager(diagnosticRouter, diagnosticRouter);
             session.own(audioManager::shutdown);
 
             MainThreadScheduler clientScheduler = new MainThreadScheduler();
-            SwingFilePicker clientFilePicker = new SwingFilePicker(clientTexts);
+            // A client host service, like the game context beside it: a kernel tool that needs the main thread finds
+            // it here; the assembly's ClientPorts are only for modules.
+            TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.ClientScheduler.class, clientScheduler);
+            NativeFilePicker clientFilePicker = new NativeFilePicker(clientTexts);
             session.own(clientFilePicker::close);
             UiHost clientUiHost = new UiHost(() -> settingsModule);
             NativeModelLoadQueue loadQueue = new NativeModelLoadQueue();
-            moduleSettingsSources = new ModuleSettingsSourceRegistry();
-            // The action channel belongs to the entry point (the network registration needs it before any world
-            // connects); the port only exposes it to modules.
-            com.rheinmetal.tianshu.mc.host.ServerActionClient actions = TianshuFabric.actionClient();
+            moduleSettingsSources = new ModuleSettingsSourceRegistry(diagnosticRouter);
             ClientPorts clientPorts = new ClientPorts(
                     clientScheduler,
                     clientUiHost,
@@ -173,8 +199,7 @@ public final class FabricClientBootstrap {
                     gameContextPort,
                     config::isDebugEnabled,
                     chatCatalogue,
-                    new LocalPresentation(),
-                    actions
+                    new LocalPresentation()
             );
             coreManager = new TianshuCoreManager(environment, audioManager, clientPorts,
                     context -> new ClientTianshuModuleAssembler(
@@ -182,7 +207,9 @@ public final class FabricClientBootstrap {
                             context,
                             moduleSettingsSources));
             TianshuCoreManager assembledCoreManager = coreManager;
-            session.own(() -> assembledCoreManager.destroy().join());
+            ClientSession.Ownership coreOwnership = session.own(
+                    () -> assembledCoreManager.destroy().join()
+            );
 
             TianshuClientRuntime clientRuntime = new TianshuClientRuntime(
                     new ClientRuntimeServices(coreManager, audioManager, diagnosticRouter),
@@ -192,6 +219,7 @@ public final class FabricClientBootstrap {
             lifecycleAdapter = new ClientLifecycleAdapter(clientRuntime);
             ClientLifecycleAdapter currentLifecycleAdapter = lifecycleAdapter;
             session.own(currentLifecycleAdapter::onClientShutdown);
+            coreOwnership.release();
             currentLifecycleAdapter.onClientReady();
             session.own(worldIdentityCapture::clear);
 
@@ -225,7 +253,6 @@ public final class FabricClientBootstrap {
                     () -> textInputKey,
                     keyBindings,
                     clientUiHost,
-                    actions,
                     () -> TianshuFabric.PROTOCOL_VERSION,
                     diagnosticRouter
             );
@@ -279,12 +306,6 @@ public final class FabricClientBootstrap {
         if (host != null) {
             host.onResourcesReloaded();
         }
-        FabricShaders.reload(diagnosticRouter);
-    }
-
-    /** The HUD programs features declared; the platform owns the {@code ShaderInstance} lifecycle. */
-    public static Set<HudProgramId> declaredPrograms() {
-        return new HashSet<>(HudShaderCatalog.declarations().keySet());
     }
 
     public synchronized void shutdown() {
@@ -356,7 +377,10 @@ public final class FabricClientBootstrap {
     private TianshuSettingsRegistrySource createSettingsRegistrySource(ClientPorts ports) {
         TianshuSettingsRegistrySource moduleSource = new ModuleSettingsRegistrySource(coreManager::managedModules);
         TianshuSettingsRegistrySource externalSource = new ExternalSettingsRegistrySource(externalSettingsContributors);
-        return CompositeSettingsRegistrySource.of(moduleSource, externalSource, moduleSettingsSources);
+        return new CompositeSettingsRegistrySource(
+                List.of(moduleSource, externalSource, moduleSettingsSources),
+                diagnosticRouter
+        );
     }
 
     private synchronized RegistryDictionaryProvider createNamedObjectDictionary() {

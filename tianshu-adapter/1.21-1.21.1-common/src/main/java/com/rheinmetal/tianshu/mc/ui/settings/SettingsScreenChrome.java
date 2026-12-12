@@ -32,14 +32,13 @@ public final class SettingsScreenChrome {
         return new SettingsScreenLayout(leftX, rightX, contentTop, contentBottom, leftWidth, rightWidth);
     }
 
-    public void drawFrame(GuiGraphics guiGraphics, SettingsScreenLayout layout, ScrollState rightPanelScroll) {
+    public void drawFrame(GuiGraphics guiGraphics, SettingsScreenLayout layout) {
         drawListBackground(guiGraphics, layout.leftX(), layout.leftListTop(), layout.leftWidth(), layout.leftListHeight());
         drawListBackground(guiGraphics, layout.rightX(), layout.viewportTop(), layout.rightWidth(), layout.viewportBottom() - layout.viewportTop());
         guiGraphics.fill(layout.leftX(), layout.contentTop(), layout.leftX() + layout.leftWidth(), layout.leftListTop(), HEADER_BACKGROUND);
         guiGraphics.fill(layout.rightX(), layout.contentTop(), layout.rightX() + layout.rightWidth(), layout.viewportTop(), HEADER_BACKGROUND);
         guiGraphics.fill(layout.leftX(), layout.leftListTop(), layout.leftX() + layout.leftWidth(), layout.leftListTop() + 1, PANEL_BORDER);
         guiGraphics.fill(layout.rightX(), layout.viewportTop(), layout.rightX() + layout.rightWidth(), layout.viewportTop() + 1, PANEL_BORDER);
-        drawScrollbar(guiGraphics, layout, rightPanelScroll);
     }
 
     public void drawForeground(GuiGraphics guiGraphics, Font font, int screenWidth, int screenHeight, Component title, Component leftTitle, ModuleSettingsCategory selected, Component status) {
@@ -58,7 +57,7 @@ public final class SettingsScreenChrome {
     public void drawOverlay(GuiGraphics guiGraphics, SettingsScreenLayout layout, ScrollState rightPanelScroll) {
         guiGraphics.renderOutline(layout.leftX(), layout.contentTop(), layout.leftWidth(), layout.panelHeight(), PANEL_BORDER);
         guiGraphics.renderOutline(layout.rightX(), layout.contentTop(), layout.rightWidth(), layout.panelHeight(), PANEL_BORDER);
-        drawScrollbar(guiGraphics, layout, rightPanelScroll);
+        scrollbar(layout, rightPanelScroll).draw(guiGraphics);
     }
 
     private void drawListBackground(GuiGraphics guiGraphics, int x, int y, int width, int height) {
@@ -68,20 +67,8 @@ public final class SettingsScreenChrome {
         guiGraphics.fill(x, y, x + width, y + height, LIST_BACKGROUND_COLOR);
     }
 
-    private void drawScrollbar(GuiGraphics guiGraphics, SettingsScreenLayout layout, ScrollState scroll) {
-        if (scroll.contentHeight() <= scroll.viewportHeight() || scroll.viewportHeight() <= 0) {
-            return;
-        }
-        int scrollbarX = layout.rightX() + layout.rightWidth() - 6;
-        int trackTop = layout.viewportTop();
-        int trackBottom = layout.viewportBottom();
-        int trackHeight = Math.max(1, trackBottom - trackTop);
-        int thumbHeight = Math.max(18, trackHeight * scroll.viewportHeight() / Math.max(1, scroll.contentHeight()));
-        int maxScroll = Math.max(1, scroll.contentHeight() - scroll.viewportHeight());
-        int thumbY = trackTop + (trackHeight - thumbHeight) * scroll.offset() / maxScroll;
-        guiGraphics.fill(scrollbarX, trackTop, scrollbarX + 3, trackBottom, 0x66000000);
-        guiGraphics.fill(scrollbarX, thumbY, scrollbarX + 3, thumbY + thumbHeight, 0xFFB0B0B0);
+    SettingsScrollbar scrollbar(SettingsScreenLayout layout, ScrollState scroll) {
+        return new SettingsScrollbar(layout.rightX() + layout.rightWidth() - 1, layout.viewportTop(),
+                layout.viewportBottom() - layout.viewportTop(), scroll);
     }
 }
-
-

@@ -22,8 +22,66 @@ tasks.withType(JavaCompile).configureEach {
 //   4. the kernel (core/client/adapter) referencing a payload at all is the only reason it belongs in api —
 //      never move a feature payload into api just to avoid writing a guard.
 
-def featureModules = ['tianshu-intake', 'tianshu-echo', 'tianshu-weaving', 'tianshu-auxilium', 'tianshu-presence']
+// A gate that discovers its own inputs can discover none of them — a moved directory, a renamed suffix — and then pass
+// by inspecting nothing. Three gates in this file did exactly that for a while (see the note on verifyFeatureIsolation),
+// so every gate that iterates a discovered set asserts the set is not empty before it starts.
+def requireNonEmpty = { list, what ->
+    if (list == null || list.isEmpty()) {
+        throw new GradleException("no ${what} matched; this gate would pass vacuously")
+    }
+}
+
+def featureModules = ['tianshu-intake', 'tianshu-echo', 'tianshu-weaving', 'tianshu-dubhe', 'tianshu-presence']
 def neutralModules = featureModules + ['tianshu-api', 'tianshu-core', 'tianshu-client', 'tianshu-testkit']
+
+// Where a module's directory is.
+//
+// The modules live in their own worktrees: the kernel modules under `../Tianshu-ferry/<module>` and each feature
+// module in a worktree of its own (`../Tianshu-echo` and siblings, whose root *is* the module); an older layout
+// kept them under `core/`. The gates below were written against `core/<module>/...`, which no longer exists here,
+// so their inputs came back empty and they passed by inspecting nothing — three architecture invariants reported
+// green while unchecked. Resolve through the included project, with `core/` kept as the fallback for the old layout.
+def moduleDir = { String module ->
+    def legacy = file("core/${module}")
+    if (legacy.isDirectory()) {
+        return legacy
+    }
+    def included = rootProject.findProject(":${module}")
+    return included != null ? included.projectDir : legacy
+}
+// The package roots a feature module owns, taken from where its sources actually are.
+def featurePackages = { String module ->
+    def root = new File(moduleDir(module), 'src/main/java/com/rheinmetal/tianshu')
+    return root.isDirectory() ? root.listFiles().findAll { it.isDirectory() }*.name : []
+}
+// The feature worktrees as `<gradle module>=<worktree root>` pairs, joined by the platform path separator.
+//
+// A test resolves a repository-relative path such as `tianshu-echo/src/...` through this map instead of walking
+// up from its own working directory: with one worktree per module there is no single features directory to walk
+// up to, and the map is derived from the included projects, so it cannot drift away from `settings.gradle`.
+def featureRootsProperty = {
+    (featureModules + ['tianshu-lab'])
+            .collect { module -> "${module}=${moduleDir(module).absolutePath}" }
+            .join(File.pathSeparator)
+}
+
+// A feature module owns no loader; its development run delegates to the current adapter branch. The adapter
+// decides the loader, and the existing -PfeatureMods task-path detection then installs only that feature and
+// its hard dependencies.
+def availableAdapters = file('tianshu-adapter').listFiles()?.findAll {
+    it.isDirectory() && new File(it, 'adapter.properties').isFile()
+} ?: []
+def requestedAdapter = findProperty('adapter')?.toString()
+def requestedLoader = (findProperty('loader') ?: 'neoforge').toString()
+def selectedAdapter = requestedAdapter ?: {
+    def matching = availableAdapters.findAll { it.name.endsWith("-${requestedLoader}") }
+    def fallback = availableAdapters.findAll { it.name.endsWith('-fabric') }
+    return (matching ?: fallback)?.sort { it.name }?.first()?.name
+}()
+if (selectedAdapter == null || !availableAdapters.any { it.name == selectedAdapter }) {
+    throw new GradleException("no adapter selected; pass -Padapter=<adapter directory> or -Ploader=fabric|neoforge")
+}
+
 
 // One jar per Minecraft line, and the oldest line the product ships for (1.20.1) runs Java 17: the platform-neutral
 // modules therefore emit 17-compatible bytecode. That is the common denominator — a 21/25 JVM runs 17 bytecode
@@ -34,14 +92,6 @@ def neutralModules = featureModules + ['tianshu-api', 'tianshu-core', 'tianshu-c
 // set, and a shell left at the build JVM's level cannot be instantiated by a Java 17 game (the adapter then reports
 // "Failed to load class <Entry>" with UnsupportedClassVersionError). Test sources keep the build JVM's level by
 // source-set name, since they never leave the build.
-allprojects {
-    tasks.withType(Test).configureEach {
-        systemProperty 'tianshu.workspaceRoot', rootProject.projectDir.absolutePath
-        systemProperty 'tianshu.ferryRoot', new File(rootProject.projectDir.parentFile, 'Tianshu-ferry').absolutePath
-        systemProperty 'tianshu.featuresRoot', new File(rootProject.projectDir.parentFile, 'Tianshu-features').absolutePath
-    }
-}
-
 subprojects {
     if (name in neutralModules) {
         plugins.withId('java') {
@@ -62,21 +112,21 @@ subprojects {
 //   optional — "integrate when present": compileOnly plus a runtime presence guard.
 //   none     — no relation at all: no Gradle dependency, no manifest entry, no gate permission. This is
 //              the default; an edge exists only because it is listed below.
-//   auxilium -> weaving (required), intake/echo (optional)
+//   dubhe -> weaving (required), intake/echo (optional)
 //   intake, weaving, echo are leaves
 // Dialogue is two-way (delivery flows down, participant and session control flow up) but all of its
-// vocabulary lives on the intake side: intake imports nothing from auxilium, so the dependency stays
+// vocabulary lives on the intake side: intake imports nothing from dubhe, so the dependency stays
 // one-directional and no cycle forms. That edge is required today because without intake nothing delivers
-// dialogue to auxilium at all; making it optional needs a bridge over the 12 files that use those types.
+// dialogue to dubhe at all; making it optional needs a bridge over the 12 files that use those types.
 def requiredFeatureEdges = [
-        'auxilium': ['weaving', 'presence'],
+        'dubhe': ['weaving', 'presence'],
         'intake'  : ['presence'],
         'weaving' : [],
         'echo'    : [],
         'presence': [],
 ]
 def optionalFeatureEdges = [
-        'auxilium': ['intake', 'echo'],
+        'dubhe': ['intake', 'echo'],
         'intake'  : [],
         'weaving' : ['presence'],
         'echo'    : ['presence'],
@@ -93,40 +143,118 @@ ext.requiredFeatureEdges = requiredFeatureEdges
 ext.optionalFeatureEdges = optionalFeatureEdges
 // Development-only modules a run installs on top of its required partners. They are not features: no adapter
 // packages them, nothing depends on them, and they exist so a feature can be exercised with a bench in the
-// development client. `root` means a full-assembly run started from the repository root.
+// development client. `root` means a full-assembly run started from the repository root, `adapter` means a run
+// started from the adapter itself: that one is deliberately the kernel alone plus the bench, so a loader change
+// can be exercised without six feature modules changing under it.
 def devRunFeatureEdges = [
-        'intake': ['lab'],
-        'root'  : ['lab'],
+        'intake' : ['lab'],
+        'root'   : ['lab'],
+        'adapter': ['lab'],
 ]
 ext.devRunFeatureEdges = devRunFeatureEdges
+
+// Which modules a development run installs. Decided here, once, because it is a property of the module matrix and
+// not of a loader: the two adapters used to decide it separately and drifted (one read the matrix, the other kept a
+// hardcoded list and a shelf that was never cleaned).
+//
+//   repository root  -> every feature, plus the bench
+//   an adapter       -> the kernel plus that adapter's bench, so a loader change is visible on its own
+//   a feature module -> that feature, the modules it requires, plus its bench
+//
+// `-PfeatureMods=` states the set outright; an empty value is the kernel alone.
+def featureModuleNames = ['intake', 'echo', 'weaving', 'dubhe', 'presence']
+ext.featureModuleNames = featureModuleNames
+ext.devRunModules = { Project caller, List<String> taskNames, File currentDir ->
+    def explicit = caller.findProperty('featureMods')
+    if (explicit != null) {
+        def requested = explicit.toString().split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+        def known = (featureModuleNames + devRunFeatureEdges.values().flatten()).unique()
+        def unknown = requested - known
+        if (!unknown.isEmpty()) {
+            throw new GradleException("unknown dev module(s) ${unknown.join(', ')}; known: ${known.sort().join(', ')}")
+        }
+        return requested
+    }
+    def startedFrom = { ->
+        def explicitFeature = taskNames.findResult { name ->
+            def match = name =~ /^:?(tianshu-(intake|echo|weaving|dubhe|presence)):run(Client|Server)$/
+            match.find() ? match.group(2) : null
+        }
+        if (explicitFeature != null) {
+            return explicitFeature
+        }
+        if (taskNames.any { name -> name == ':runClient' || name == ':runServer' }) {
+            return 'root'
+        }
+        if (taskNames.any { name -> (name.endsWith('runClient') || name.endsWith('runServer')) && name.contains('tianshu-adapter') }) {
+            return 'adapter'
+        }
+        // A bare `runClient` carries no path: the directory it was typed in decides.
+        def owner = ([caller] + featureModuleNames.collect { rootProject.project(":tianshu-${it}") })
+                .find { it.projectDir == currentDir }
+        if (owner == null) {
+            return 'root'
+        }
+        return owner == caller ? 'adapter' : (owner.name - 'tianshu-')
+    }()
+    def base
+    if (startedFrom == 'root') {
+        base = featureModuleNames
+    } else if (startedFrom == 'adapter') {
+        base = []
+    } else {
+        // A feature run boots its required partners too: without them it cannot assemble at all.
+        base = [startedFrom] + (requiredFeatureEdges[startedFrom] ?: [])
+    }
+    return (base + (devRunFeatureEdges[startedFrom] ?: [])).unique()
+}
 // Shipped kernel modules. tianshu-testkit is not one: it is a dev-only fixtures artifact that never enters
 // a mod jar, so it is allowed to speak the feature modules' vocabulary on purpose.
 def hostModules = ['tianshu-api', 'tianshu-core', 'tianshu-client', 'tianshu-adapter']
 
+// Every Java file of every feature module, as a flat list.
+//
+// A flat list on purpose: the gate iterates this, and `inputs.files(...)` over a *directory* only reports the directory
+// itself, so the loop that used it saw no `.java` file at all and reported green by inspecting nothing.
+def featureSourceFiles = featureModules.collectMany {
+    fileTree(new File(moduleDir(it), 'src/main/java')) { include '**/*.java' }.files
+}
+
 tasks.register('verifyFeatureIsolation') {
     group = 'verification'
     description = 'Feature modules may only reference each other along the declared optional edges.'
-    inputs.files(files(featureModules.collect { "core/${it}/src/main/java" }))
+    inputs.files(featureSourceFiles)
     doLast { task ->
         def names = featureModules.collect { it - 'tianshu-' } as Set
         def violations = []
-        task.inputs.files.files.each { source ->
-            if (!source.path.endsWith('.java')) return
+        featureSourceFiles.each { source ->
             def path = source.path.replace('\\', '/')
             def ownerMatch = path =~ /tianshu-([a-z]+)\/src\/main\/java/
             if (!ownerMatch.find()) return
             def owner = ownerMatch.group(1)
             if (!(owner in names)) return
             def allowed = allowedFeatureEdges[owner] ?: []
-            source.eachLine('UTF-8') { line ->
-                def m = line.trim() =~ /^import com\.rheinmetal\.tianshu\.function\.(intake|echo|weaving|auxilium|presence)\./
-                if (m.find() && m.group(1) != owner && !(m.group(1) in allowed)) {
-                    violations << "${source.name}: ${owner} -> ${m.group(1)} is not an allowed edge: ${line.trim()}"
+            // The package prefix anywhere in the file, not just at the start of an import line. Matching
+            // `^import ...` let a fully-qualified inline reference and an `import static` through untouched, so the
+            // "no relations" invariant could be turned into a real dependency without any gate noticing. Javadoc
+            // {@link} references are caught too, which is intended: they need the class on the classpath.
+            def offenders = new TreeSet<String>()
+            def referenced = source.getText('UTF-8') =~
+                    /com\.rheinmetal\.tianshu\.(intake|echo|weaving|dubhe|presence)\./
+            referenced.each { match ->
+                // Groovy hands this closure the match, and `match[1]` reads group 1 on both a Matcher and the list
+                // form it produces; `match.group(1)` only exists on the former.
+                def target = match[1]
+                if (target != owner && !(target in allowed)) {
+                    offenders << target
                 }
+            }
+            offenders.each { target ->
+                violations << "${source.name}: ${owner} -> ${target} is not an allowed edge"
             }
         }
         if (!violations.isEmpty()) {
-            throw new GradleException("Illegal cross-feature imports:\n" + violations.join('\n'))
+            throw new GradleException("Illegal cross-feature references:\n" + violations.join('\n'))
         }
     }
 }
@@ -135,24 +263,24 @@ tasks.register('verifyFeatureOptionalDependencies') {
     group = 'verification'
     description = 'The matrix is the whole truth: every listed edge is declared in Gradle and both manifests, every edge is used, and nothing undeclared exists.'
     def buildFiles = featureModules.collectEntries { module ->
-        [(module): file("core/${module}/build.gradle")]
+        [(module): new File(moduleDir(module), 'build.gradle')]
     }
     def sourcesByModule = featureModules.collectEntries { module ->
-        [(module): fileTree("core/${module}/src/main/java") { include '**/*.java' }.files]
+        [(module): fileTree(new File(moduleDir(module), 'src/main/java')) { include '**/*.java' }.files]
     }
     def modsTomlByModule = featureModules.collectEntries { module ->
         // Both NeoForge manifests: the modern one (FML 10+) and the legacy one (1.20.1-1.20.3) ship in the same jar,
         // so an edge that is declared in only one of them is missing on half the supported line.
-        [(module): fileTree("core/${module}/src") { include '**/neoforge.mods.toml', '**/mods.toml' }.files]
+        [(module): fileTree(new File(moduleDir(module), 'src')) { include '**/neoforge.mods.toml', '**/mods.toml' }.files]
     }
     def fabricManifestByModule = featureModules.collectEntries { module ->
-        [(module): file("core/${module}/src/main/resources/fabric.mod.json")]
+        [(module): new File(moduleDir(module), 'src/main/resources/fabric.mod.json')]
     }
     // The package roots each module owns, read from where its sources live. Package name and module name do
-    // not always match: the arbitration module ships inside intake as `function.ia`, so usage has to be
+    // not always match: the arbitration module ships inside intake as `ia`, so usage has to be
     // detected against what the target module actually owns.
     def packagesByModule = featureModules.collectEntries { module ->
-        def root = file("core/${module}/src/main/java/com/rheinmetal/tianshu/function")
+        def root = new File(moduleDir(module), 'src/main/java/com/rheinmetal/tianshu')
         [(module): root.isDirectory() ? root.listFiles().findAll { it.isDirectory() }*.name : []]
     }
     inputs.files(buildFiles.values())
@@ -180,12 +308,15 @@ tasks.register('verifyFeatureOptionalDependencies') {
             (required + optional).each { target ->
                 // Usage is detected against the packages the target module actually owns: package name and
                 // module name are not the same thing (the arbitration module ships inside intake as
-                // `function.ia`), so matching on the module name alone would misreport auxilium -> intake.
+                // `ia`), so matching on the module name alone would misreport dubhe -> intake.
                 // The key is coerced to String because an interpolated Groovy string is a GString, whose
                 // hashCode differs from String's and therefore never matches a map key.
                 def used = packagesByModule[("tianshu-" + target)].any { pkg ->
-                    def importPrefix = "import com.rheinmetal.tianshu.function.${pkg}."
-                    sources.any { candidate -> candidate.text.contains(importPrefix) }
+                    // The package root anywhere in the file, not only inside an import statement: a fully-qualified
+                    // inline reference is a real dependency, and missing it made this gate complain that a declared
+                    // edge was unused.
+                    def packageRoot = "com.rheinmetal.tianshu.${pkg}."
+                    sources.any { candidate -> candidate.getText('UTF-8').contains(packageRoot) }
                 }
                 // An edge nobody uses is a promise the code does not keep. The matrix has to describe
                 // relations that exist, not relations that were once planned.
@@ -324,6 +455,7 @@ tasks.register('verifyClientMediaWiring') {
         [base]
     }.findAll { it.exists() })
     doLast {
+        requireNonEmpty(adapterDirs, 'adapter directories under tianshu-adapter/*-{neoforge,fabric}')
         def required = ['new AudioManager(', 'new HudLayerHost(']
         def missing = []
         adapterDirs.each { dir ->
@@ -355,6 +487,8 @@ tasks.register('verifyServerToolRegistration') {
         it.isDirectory() && (it.name.endsWith('-neoforge') || it.name.endsWith('-fabric'))
                 && new File(it, 'adapter.properties').isFile()
     } ?: []
+    def sessions = commonAdapterSources.matching { include '**/ServerToolSession.java' }.files
+    inputs.files(sessions)
     inputs.files(adapterDirs.collectMany { dir ->
         def base = dir.name.endsWith('-neoforge')
                 ? new File(dir, 'src/main/java/com/rheinmetal/tianshu/neoforge/server/ServerToolHandler.java')
@@ -362,9 +496,15 @@ tasks.register('verifyServerToolRegistration') {
         [base]
     }.findAll { it.exists() })
     doLast {
-        def required = ['RecipeQueryTool', 'CraftRecipeTool', 'BlockMachineTool',
-                        'ServerRecipeQuerySource', 'CraftSource', 'BlockMachineSource']
+        requireNonEmpty(adapterDirs, 'adapter directories under tianshu-adapter/*-{neoforge,fabric}')
+        def required = ['SESSION.start(', 'ServerRecipeQuerySource', 'CraftSource', 'BlockMachineSource']
         def missing = []
+        requireNonEmpty(sessions, 'shared server tool sessions')
+        sessions.each { source ->
+            if (!source.getText('UTF-8').contains('BuiltinServerTools.forEach(registrations::tool)')) {
+                missing << "${source.name}: missing shared tool registration"
+            }
+        }
         adapterDirs.each { dir ->
             def base = dir.name.endsWith('-neoforge')
                     ? new File(dir, 'src/main/java/com/rheinmetal/tianshu/neoforge/server/ServerToolHandler.java')
@@ -392,28 +532,36 @@ tasks.register('verifyHostHasNoFeatureDependency') {
     description = 'The kernel modules must never reference or depend on a feature module.'
     def plainHostModules = hostModules.findAll { it != 'tianshu-adapter' }
     def adapterProjectDirs = adapterProjects.collect { it.projectDir }
-    def hostBuildFiles = plainHostModules.collect { file("core/${it}/build.gradle") } +
+    def hostBuildFiles = plainHostModules.collect { new File(moduleDir(it), 'build.gradle') } +
             adapterProjectDirs.collect { new File(it, 'build.gradle') }
-    inputs.files(files(plainHostModules.collect { "core/${it}/src/main/java" }))
+    // Flat file lists: `inputs.dir(...)` reports the directory to the loop, so a scan over it sees no file at all.
+    def hostSourceFiles = plainHostModules.collectMany {
+        fileTree(new File(moduleDir(it), 'src/main/java')) { include '**/*.java' }.files
+    }
+    def adapterSourceFiles = adapterProjectDirs.collectMany {
+        fileTree(new File(it, 'src/main/java')) { include '**/*.java' }.files
+    }
+    inputs.files(hostSourceFiles)
     inputs.files(commonAdapterSources)
-    adapterProjectDirs.each { dir -> inputs.dir(new File(dir, 'src/main/java')) }
+    inputs.files(adapterSourceFiles)
     inputs.files(hostBuildFiles)
     doLast { task ->
         // A source-free build dependency is the same coupling in a different place: it is what makes the
         // kernel fail to build when a feature jar is removed, even though no import says so.
         hostBuildFiles.each { buildFile ->
             if (!buildFile.exists()) return
-            (buildFile.text =~ /(api|implementation|compileOnly) project\(':tianshu-(intake|echo|weaving|auxilium|presence)'\)/).each { match ->
+            (buildFile.text =~ /(api|implementation|compileOnly) project\(':tianshu-(intake|echo|weaving|dubhe|presence)'\)/).each { match ->
                 throw new GradleException("${buildFile} declares a dependency on tianshu-${match[2]}; the kernel must not depend on a feature module")
             }
         }
         def violations = new ArrayList<String>(hostProjectDependencyViolations)
-        task.inputs.files.files.each { source ->
-            if (!source.path.endsWith('.java')) return
-            source.eachLine('UTF-8') { line ->
-                if (line.trim() =~ /^import com\.rheinmetal\.tianshu\.function\.(intake|echo|weaving|auxilium|presence)\./) {
-                    violations << "${source.name}: ${line.trim()}"
-                }
+        (hostSourceFiles + adapterSourceFiles).each { source ->
+            // The package root anywhere in the file, not only at the start of an import line: an inline
+            // fully-qualified reference and an `import static` were both invisible to the line-anchored pattern.
+            def referenced = source.getText('UTF-8') =~
+                    /com\.rheinmetal\.tianshu\.(intake|echo|weaving|dubhe|presence)\./
+            if (referenced.find()) {
+                violations << "${source.name}: references a feature module (${referenced.group(1)})"
             }
         }
         if (!violations.isEmpty()) {
@@ -464,16 +612,22 @@ tasks.register('verifyNoPlatformImport') {
     doLast { task ->
         def forbidden = ['net/minecraft/', 'net/neoforged/', 'org/lwjgl/', 'com/mojang/blaze3d/']
         def violations = []
+        def classFiles = []
         task.inputs.files.files.each { root ->
             if (root.isDirectory()) {
                 root.eachFileRecurse(groovy.io.FileType.FILES) { entry ->
-                    if (!entry.name.endsWith('.class')) return
-                    def constantPool = new String(entry.bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
-                    forbidden.each { prefix ->
-                        if (constantPool.contains(prefix)) {
-                            violations << "${entry}: references a forbidden platform package: ${prefix}"
-                        }
-                    }
+                    if (entry.name.endsWith('.class')) classFiles << entry
+                }
+            }
+        }
+        if (classFiles.isEmpty()) {
+            throw new GradleException("No compiled classes matched the neutral modules' output; this gate would pass vacuously")
+        }
+        classFiles.each { entry ->
+            def constantPool = new String(entry.bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
+            forbidden.each { prefix ->
+                if (constantPool.contains(prefix)) {
+                    violations << "${entry}: references a forbidden platform package: ${prefix}"
                 }
             }
         }
@@ -497,6 +651,7 @@ tasks.register('verifyUniversalModuleJars') {
     inputs.files(jarsByModule.values())
 
     doLast {
+        requireNonEmpty(featureModules, 'feature modules for the jar check')
         def violations = []
         jarsByModule.each { module, archive ->
             def jarFile = archive.get().asFile
@@ -511,7 +666,7 @@ tasks.register('verifyUniversalModuleJars') {
             }
             def feature = module - 'tianshu-'
             def shell = feature.capitalize()
-            def packagePath = "com/rheinmetal/tianshu/function/${feature}"
+            def packagePath = "com/rheinmetal/tianshu/${feature}"
             // Normalised to String: interpolated Groovy strings are GStrings, and a GString's hashCode is not
             // a String's, so Set.contains would report every interpolated entry as missing.
             def expected = [
@@ -739,12 +894,15 @@ tasks.register('verifyAdapterMatrixCoverage') {
 tasks.register('verifyProtocolVersionSingleSource') {
     group = 'verification'
     description = 'Adapters must reference ProtocolWireVersion.VERSION instead of writing the wire version themselves.'
-    inputs.files(commonAdapterSources)
-    adapterProjects.each { adapterProject -> inputs.dir(new File(adapterProject.projectDir, 'src/main/java')) }
-    doLast { task ->
+    // A flat file list: `inputs.dir(...)` reports the directory itself to the loop below, so the `.java` filter skipped
+    // every adapter source — which are exactly the files this gate exists to check.
+    def versionSourceFiles = commonAdapterSources + adapterProjects.collectMany { adapterProject ->
+        fileTree(new File(adapterProject.projectDir, 'src/main/java')) { include '**/*.java' }.files
+    }
+    inputs.files(versionSourceFiles)
+    doLast {
         def violations = []
-        task.inputs.files.files.each { source ->
-            if (!source.path.endsWith('.java')) return
+        versionSourceFiles.each { source ->
             source.eachLine('UTF-8') { line ->
                 if (line =~ /PROTOCOL_VERSION\s*=\s*"/) {
                     violations << "${source.name}: ${line.trim()}".toString()
@@ -783,6 +941,7 @@ tasks.register('verifySettingsRenderersCoverOptionEntries') {
             throw new GradleException("Cannot read the option-entry set from ${modelFile.name}; the permits clause changed shape")
         }
         def variants = permits.group(1).split(',').collect { it.trim().replaceAll('<.*>', '') }.findAll { !it.isEmpty() }
+        requireNonEmpty(commonTrees, 'shared settings renderer trees under tianshu-adapter/*-common')
         def violations = []
         commonTrees.each { tree ->
             def renderer = rendererOf(tree)
@@ -847,7 +1006,21 @@ allprojects {
 tasks.register('runClient') {
     group = 'tianshu'
     description = 'Runs the development client with every feature module installed.'
-    dependsOn ':tianshu-adapter:1.21.1-neoforge:runClient'
+    dependsOn ":tianshu-adapter:${selectedAdapter}:runClient"
+}
+
+tasks.register('runServer') {
+    group = 'tianshu'
+    description = 'Runs the development server with every feature module installed.'
+    dependsOn ":tianshu-adapter:${selectedAdapter}:runServer"
+}
+
+allprojects {
+    tasks.withType(Test).configureEach {
+        systemProperty 'tianshu.workspaceRoot', rootProject.projectDir.absolutePath
+        systemProperty 'tianshu.ferryRoot', new File(rootProject.projectDir.parentFile, 'Tianshu-ferry').absolutePath
+        systemProperty 'tianshu.featureRoots', featureRootsProperty()
+    }
 }
 
 subprojects {
@@ -856,8 +1029,14 @@ subprojects {
             tasks.register('runClient') {
                 group = 'tianshu'
                 description = "Runs the development client with ${name} and the modules it requires."
-                dependsOn ':tianshu-adapter:1.21.1-neoforge:runClient'
+                dependsOn ":tianshu-adapter:${selectedAdapter}:runClient"
             }
         }
     }
+}
+// The client contract tests walk the same declarations used during bootstrap, including tool families.
+tasks.register('verifyEveryToolHasADocument') {
+    group = 'verification'
+    description = 'Checks shipped tool references and their JSON examples against the built-in tools.'
+    dependsOn ':tianshu-client:test'
 }

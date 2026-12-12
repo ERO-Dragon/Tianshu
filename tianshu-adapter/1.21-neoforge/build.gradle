@@ -57,11 +57,28 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of((findProperty('java_version') ?: '21') as int)
 
+// Lab's platform entry is compiled for its own mod; Ferry's jar contains only the main source set.
+def labProject = evaluationDependsOn(':tianshu-lab')
+sourceSets {
+    labEntry {
+        java.setSrcDirs([labProject.file('src/neoforgeEntry/java')])
+        compileClasspath += sourceSets.main.compileClasspath + labProject.sourceSets.main.output
+    }
+    // Game-side tests: they need a real server world, which a feature module can never have (module code stays
+    // loader- and Minecraft-free). `runGameTestServer` runs them. The source set's default directories are
+    // `src/gametest/{java,resources}` — only the classpaths need wiring, because a test compiles against exactly what
+    // the mod compiles against; declaring the directories again put every resource in the set twice.
+    gametest {
+        compileClasspath = sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath = sourceSets.main.runtimeClasspath + sourceSets.main.output
+    }
+}
+
 // ---------------------------------------------------------------- shared Minecraft layer
 // Everything that talks to Minecraft but not to a loader lives in tianshu-adapter/common and is compiled here
 // from source. A Gradle project cannot be compiled once against two loaders' Minecraft artifacts, so the tree
 // is shared and each adapter supplies its own classpath; `verifyCommonAdapterNeutral` keeps loader imports out
-// of it, which is the whole contract. A sibling adapter (1.21.1-fabric) includes the same directory.
+// of it, which is the whole contract. The sibling adapter for this line (1.21-fabric) includes the same directory.
 sourceSets {
     main {
         java.srcDir "${sharedLayerRoot}/src/main/java"
@@ -70,9 +87,30 @@ sourceSets {
     test {
         java.srcDir "${sharedLayerRoot}/src/test/java"
     }
+    // Output-only: holds the kernel modules that ship inside the `tianshu` mod but are compiled by their
+    // own projects. Its folder is what keeps those classes inside the mod's module layer — the plain
+    // runtime classpath is not visible to a mod's class loader. See the mods block below.
+    kernel
+}
+
+// The three platform-neutral kernel modules. `classes` builds both the compiled classes and the processed
+// resources (the generated language shard included), which is exactly what the mod folder has to contain.
+def kernelProjects = [':tianshu-client', ':tianshu-core', ':tianshu-api']
+kernelProjects.each { path ->
+    def kernelProject = project(path)
+    sourceSets.kernel.output.dir(kernelProject.layout.buildDirectory.dir('classes/java/main'))
+    sourceSets.kernel.output.dir(kernelProject.layout.buildDirectory.dir('resources/main'))
+}
+tasks.withType(JavaExec).configureEach {
+    dependsOn(kernelProjects.collect { "${it}:classes" })
 }
 
 repositories {
+    // ModDev registers its mirrors during plugin application. Resolve ordinary JVM libraries
+    // from Maven Central first, so a mirror connection failure cannot block an Echo launch.
+    def central = mavenCentral()
+    remove(central)
+    addFirst(central)
 }
 
 neoForge {
@@ -93,10 +131,50 @@ neoForge {
             if (quickPlayWorld != null && !quickPlayWorld.isBlank()) {
                 programArguments.addAll '--quickPlaySingleplayer', quickPlayWorld
             }
+            // Optional unattended acceptance run: the lab bench runs once after the registry settles and
+            // writes its report under the run directory. Pass -PtianshuLabAcceptance=1.
+            def labAcceptance = providers.gradleProperty('tianshuLabAcceptance').getOrNull()
+            if (labAcceptance != null && !labAcceptance.isBlank()) {
+                systemProperty 'tianshu.lab.acceptance', labAcceptance
+            }
+            // Targeted re-runs and the two-phase restart check; see WeavingAcceptanceCases.
+            def labCases = providers.gradleProperty('tianshuLabCases').getOrNull()
+            if (labCases != null && !labCases.isBlank()) {
+                systemProperty 'tianshu.lab.acceptance.cases', labCases
+            }
+            def labPhase = providers.gradleProperty('tianshuLabPhase').getOrNull()
+            if (labPhase != null && !labPhase.isBlank()) {
+                systemProperty 'tianshu.lab.acceptance.phase', labPhase
+            }
+            def labLoader = providers.gradleProperty('tianshuLabLoader').getOrNull()
+            if (labLoader != null && !labLoader.isBlank()) {
+                systemProperty 'tianshu.lab.acceptance.loader', labLoader
+            }
+            def labFixture = providers.gradleProperty('tianshuLabFixture').getOrNull()
+            if (labFixture != null && !labFixture.isBlank()) {
+                systemProperty 'tianshu.lab.acceptance.fixture', labFixture
+            }
+            // Optional: join a server instead of a save. Pass -PquickPlayServer=host:port; the acceptance run needs
+            // an operator player, and a dedicated server is where cheat-grade actions really belong.
+            def quickPlayServer = providers.gradleProperty('quickPlayServer').getOrNull()
+            if (quickPlayServer != null && !quickPlayServer.isBlank()) {
+                programArguments.addAll '--quickPlayMultiplayer', quickPlayServer
+            }
         }
 
         server {
             server()
+        }
+
+        // Server-side world tests. Feature modules may not touch Minecraft types at all, so anything that has to see a
+        // real world (a chest's contents after a transfer, a furnace's output after a burn) belongs to the adapter,
+        // not to the client bench. The classes live in `src/gametest` and are listed as part of the same mod, so the
+        // mod file the game scans contains them; they are not part of any shipped source set.
+        gameTestServer {
+            type = 'gameTestServer'
+            // Its own game directory: a developer's world, configs and leftover jars must not decide what a test sees.
+            gameDirectory = file('run-gametest')
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
 
         data {
@@ -110,22 +188,22 @@ neoForge {
         }
     }
 
-    // Which mods a development run installs:
-    //   repository root  -> every feature (the full assembly)
-    //   this adapter     -> every feature plus the development bench (the full assembly, from the adapter)
-    //   a feature module -> that feature plus the modules it requires, never its optional partners
-    // so launching `runClient` from echo installs kernel+echo, and launching it from auxilium installs
-    // kernel+auxilium+intake+weaving (its hard dependencies) but not echo (an optional integration).
-    // `-PfeatureMods=` overrides the whole thing: `-PfeatureMods=` is the kernel alone.
-    def runFeatureNames = ['intake', 'echo', 'weaving', 'auxilium', 'presence']
+    // Which mods a development run installs is decided in the root build, from the module matrix and where the run was
+    // started from; both adapters read that one answer. `-PfeatureMods=` overrides it (`-PfeatureMods=` is the kernel
+    // alone).
     def startedFrom = {
         def startParameter = gradle.startParameter
         def explicitFeature = startParameter.taskNames.findResult { name ->
-            def match = name =~ /^:?(tianshu-(intake|echo|weaving|auxilium|presence)):run(Client|Server)$/
+            def match = name =~ /^:?(tianshu-(intake|echo|weaving|dubhe|presence)):run(Client|Server)$/
             match.find() ? match.group(2) : null
         }
         if (explicitFeature != null) {
             return explicitFeature
+        }
+        if (startParameter.taskNames.any { name ->
+                    name == ':runClient' || name == ':runServer'
+                }) {
+            return 'root'
         }
         if (startParameter.taskNames.any { name ->
                     (name.endsWith('runClient') || name.endsWith('runServer')) && name.contains('tianshu-adapter')
@@ -133,28 +211,15 @@ neoForge {
             return 'adapter'
         }
         // A bare `runClient` carries no path: the directory it was typed in decides.
-        def currentDir = startParameter.currentDir
-        def owner = ([project] + runFeatureNames.collect { rootProject.project(":tianshu-${it}") })
-                .find { it.projectDir == currentDir }
+        def owner = ([project] + rootProject.featureModuleNames.collect { rootProject.project(":tianshu-${it}") })
+                .find { it.projectDir == startParameter.currentDir }
         if (owner == null) {
             return 'root'
         }
         return owner == project ? 'adapter' : (owner.name - 'tianshu-')
     }()
-    def devFeatureMods = {
-        def explicit = findProperty('featureMods')
-        if (explicit != null) {
-            return explicit.toString().split(',').collect { it.trim() }.findAll { !it.isEmpty() }
-        }
-        if (startedFrom == 'adapter') {
-            return (runFeatureNames + (rootProject.devRunFeatureEdges['root'] ?: [])).unique()
-        }
-        if (startedFrom == 'root') {
-            return runFeatureNames
-        }
-        // A feature run boots its required partners too: without them it cannot assemble at all.
-        return ([startedFrom] + (rootProject.requiredFeatureEdges[startedFrom] ?: [])).unique()
-    }()
+    def devFeatureMods = rootProject.devRunModules(project, gradle.startParameter.taskNames,
+            gradle.startParameter.currentDir)
     if (gradle.startParameter.taskNames.any { name ->
                 name.endsWith('runClient') || name.endsWith('runServer')
             }) {
@@ -162,14 +227,32 @@ neoForge {
                 (devFeatureMods.isEmpty() ? 'the kernel alone' : devFeatureMods.join(', ')))
     }
 
+    // The mods block below reads the feature projects' source sets. Under --configure-on-demand a project
+    // that nothing else evaluates is not configured yet, and reading its source sets would fail; asking
+    // for it here is the dependency the closure always had implicitly.
+    devFeatureMods.each { feature ->
+        def featureProject = project.evaluationDependsOn(":tianshu-${feature}")
+        if (featureProject.configurations.findByName('nestedRuntimeLibraries') != null) {
+            project.dependencies.add('additionalRuntimeClasspath',
+                    project.dependencies.project(path: featureProject.path, configuration: 'nestedRuntimeLibraries'))
+        }
+    }
+
     mods {
-        // One entry per mod id. The kernel mod owns the adapter plus every platform-neutral module
-        // that carries no metadata of its own; each feature is a separate mod with its own manifest.
+        // One entry per mod id. The kernel mod is the adapter plus every platform-neutral module that
+        // carries no metadata of its own; each feature is a separate mod with its own manifest.
+        //
+        // ModDevGradle keys a mod's source sets by name and aborts the launch when two of them are called
+        // `main`, so the three sibling projects cannot be listed here directly. They contribute their
+        // compiled output through `kernel` instead: an adapter-owned, output-only source set, which keeps
+        // the classes in this mod's folder (and therefore in its class loader) where the game expects them.
         "${mod_id}" {
             sourceSet(sourceSets.main)
-            sourceSet(project(':tianshu-client').sourceSets.main)
-            sourceSet(project(':tianshu-core').sourceSets.main)
-            sourceSet(project(':tianshu-api').sourceSets.main)
+            sourceSet(sourceSets.kernel)
+            // The game-side tests carry the same mod id and must not ship: the game finds tests by scanning a mod's
+            // classes, and a source set it cannot see is a source set whose tests never run.
+            sourceSet(sourceSets.gametest)
+
         }
         // A feature's entry source set is what makes it a mod at all. The @Mod class lives there, so a
         // mod declared with only `main` is listed in game (its manifest is on the classpath) while no
@@ -193,16 +276,23 @@ neoForge {
                 sourceSet(project(':tianshu-weaving').sourceSets.neoforgeEntry)
             }
         }
-        if ('auxilium' in devFeatureMods) {
+        if ('dubhe' in devFeatureMods) {
             tianshu {
-                sourceSet(project(':tianshu-auxilium').sourceSets.main)
-                sourceSet(project(':tianshu-auxilium').sourceSets.neoforgeEntry)
+                sourceSet(project(':tianshu-dubhe').sourceSets.main)
+                sourceSet(project(':tianshu-dubhe').sourceSets.neoforgeEntry)
             }
         }
         if ('presence' in devFeatureMods) {
             tianshu_presence {
                 sourceSet(project(':tianshu-presence').sourceSets.main)
                 sourceSet(project(':tianshu-presence').sourceSets.neoforgeEntry)
+            }
+        }
+        // Dev-only bench. It is not a shipped feature, so only an explicit `-PfeatureMods=...lab` installs it.
+        if ('lab' in devFeatureMods) {
+            tianshu_lab {
+                sourceSet(project(':tianshu-lab').sourceSets.main)
+                sourceSet(sourceSets.labEntry)
             }
         }
     }
@@ -217,6 +307,7 @@ dependencies {
     compileOnly fileTree('../../libs') { include 'tianshu_foundry-*.jar' }
     localRuntime fileTree('../../libs') { include 'tianshu_foundry-*.jar' }
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'com.google.code.gson:gson:2.10.1'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
@@ -285,4 +376,16 @@ idea {
 }
 tasks.named('processResources') {
     dependsOn tasks.named('generateTianshuBuildProfile')
+}
+
+// A game-test world is a fixture, not a save. An interrupted run (or a crash) leaves session.lock in it, and the next
+// run then spins at startup printing progress bars instead of failing — a ten-minute mystery that looks like a hang in
+// the code under test. Deleting the world first makes every run start from the same state, which is the only thing a
+// test world should ever do.
+tasks.matching { it.name == 'runGameTestServer' }.configureEach {
+    // Resolved at configuration time: the configuration cache refuses to let a task body reach back into the script.
+    def worldDir = file('run-gametest/world')
+    doFirst {
+        worldDir.deleteDir()
+    }
 }

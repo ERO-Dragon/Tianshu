@@ -27,6 +27,20 @@ public final class WorldIdentityCapture {
         facts = capture();
     }
 
+    /**
+     * Re-samples and keeps the result only when something about the world changed.
+     *
+     * <p>Cheap enough to call every tick: the sample reads the level, the player and the server entry, and a dimension
+     * change is a change of {@code dimensionId} — which a "refresh only while unavailable" rule never noticed, so a
+     * player who walked through a portal kept reporting the overworld until they rejoined.</p>
+     */
+    public void refreshIfChanged() {
+        WorldFacts next = capture();
+        if (!next.equals(facts)) {
+            facts = next;
+        }
+    }
+
     public void clear() {
         facts = WorldFacts.UNKNOWN;
     }
@@ -47,7 +61,10 @@ public final class WorldIdentityCapture {
         String dimension = minecraft.level.dimension().location().toString();
         ServerData server = minecraft.getCurrentServer();
         if (server != null) {
-            String address = server.ip == null ? "unknown" : server.ip.trim().toLowerCase(Locale.ROOT);
+            if (server.ip == null || server.ip.isBlank()) {
+                return WorldFacts.UNKNOWN;
+            }
+            String address = server.ip.trim().toLowerCase(Locale.ROOT);
             String name = server.name == null || server.name.isBlank() ? address : server.name.trim();
             return new WorldFacts(WorldFacts.KIND_SERVER_WORLD, "server|" + address, name, dimension, true);
         }
@@ -56,18 +73,37 @@ public final class WorldIdentityCapture {
         // The save folder is what makes two worlds distinct; the display name is only a label, and two saves
         // may share it. The stable identity therefore uses the folder id, while the label stays player-facing.
         String saveId = localSaveId(minecraft);
-        String identityPart = saveId.isBlank() ? levelName : saveId;
-        String stableIdentity = "local|" + gameDirectory + "|" + identityPart;
+        if (saveId.isBlank()) {
+            return WorldFacts.UNKNOWN;
+        }
+        String stableIdentity = "local|" + gameDirectory + "|" + saveId;
         return new WorldFacts(WorldFacts.KIND_LOCAL_WORLD, stableIdentity, levelName, dimension, true);
     }
 
     private String localSaveId(Minecraft minecraft) {
         try {
             if (minecraft.getSingleplayerServer() != null) {
+                // The save folder is the stable part. Asking for LevelResource.ROOT returns "<save>/." on 1.21.1 —
+                // getFileName() then yields "." for every world, which collapsed two saves onto one identity. The
+                // level.dat's parent is the folder itself, whatever the resource name happens to expand to.
+                Path levelData = minecraft.getSingleplayerServer()
+                        .getWorldPath(net.minecraft.world.level.storage.LevelResource.LEVEL_DATA_FILE);
+                if (levelData != null) {
+                    Path folder = levelData.toAbsolutePath().normalize().getParent();
+                    if (folder != null && folder.getFileName() != null) {
+                        return folder.getFileName().toString().trim();
+                    }
+                }
                 Path worldPath = minecraft.getSingleplayerServer()
                         .getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
-                if (worldPath != null && worldPath.getFileName() != null) {
-                    return worldPath.getFileName().toString().trim();
+                if (worldPath != null) {
+                    Path folder = worldPath.toAbsolutePath().normalize();
+                    if (folder.getFileName() != null) {
+                        String name = folder.getFileName().toString().trim();
+                        if (!name.isEmpty() && !name.equals(".")) {
+                            return name;
+                        }
+                    }
                 }
             }
         } catch (RuntimeException ignored) {

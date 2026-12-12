@@ -105,7 +105,7 @@ final class MainThreadBoundaryTest {
                 StandardCharsets.UTF_8
         );
         String layer = Files.readString(
-                Path.of("../../../Tianshu-features/tianshu-presence/src/main/java/com/rheinmetal/tianshu/function/presence/hud/PresenceHudLayer.java"),
+                Path.of("../../../Tianshu-presence/tianshu-presence/src/main/java/com/rheinmetal/tianshu/presence/hud/PresenceHudLayer.java"),
                 StandardCharsets.UTF_8
         );
 
@@ -113,7 +113,6 @@ final class MainThreadBoundaryTest {
         assertTrue(methodBody(events, "public void onRenderGui").contains("hudHost.render(graphics)"));
         assertTrue(host.contains("System.nanoTime()"), "the platform samples the render clock");
         assertTrue(methodBody(host, "public void render").contains("layer.render(frame, surface)"));
-        assertTrue(methodBody(layer, "public void render").contains("statusTextController.update("));
         assertTrue(methodBody(layer, "public void render").contains("iconController.update("));
         assertFalse(layer.contains("System.nanoTime()"), "the feature reads the frame clock, never the system one");
     }

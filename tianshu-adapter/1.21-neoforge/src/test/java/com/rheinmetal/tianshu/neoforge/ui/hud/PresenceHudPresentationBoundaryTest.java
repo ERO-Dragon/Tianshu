@@ -23,7 +23,7 @@ final class PresenceHudPresentationBoundaryTest {
     private static final Path SURFACE =
             Path.of("../1.21-1.21.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/hud/HudSurfaceRenderer.java");
     private static final Path PRESENCE_ICON =
-            Path.of("../../../Tianshu-features/tianshu-presence/src/main/java/com/rheinmetal/tianshu/function/presence/hud/PresenceIconElementRenderer.java");
+            Path.of("../../../Tianshu-presence/tianshu-presence/src/main/java/com/rheinmetal/tianshu/presence/hud/PresenceIconElementRenderer.java");
 
     private static String read(Path path) throws Exception {
         return Files.readString(path, StandardCharsets.UTF_8);
@@ -33,7 +33,9 @@ final class PresenceHudPresentationBoundaryTest {
     void anchorEditorUsesATransparentCanvasWithoutVanillaBlur() throws Exception {
         String source = read(ANCHOR_SCREEN);
 
-        assertTrue(source.contains("renderTransparentBackground(graphics)"));
+        assertTrue(source.contains("graphics.fill(0, 0, width, height,"));
+        assertFalse(source.contains("renderTransparentBackground("));
+        assertFalse(source.contains("drawGrid("));
         assertFalse(source.contains("renderBackground(graphics"));
     }
 
@@ -49,7 +51,7 @@ final class PresenceHudPresentationBoundaryTest {
     @Test
     void presenceSettingsExposePositionOnlyThroughTheEditor() throws Exception {
         String source = read(
-                Path.of("../../../Tianshu-features/tianshu-presence/src/main/java/com/rheinmetal/tianshu/function/presence/settings/PresenceSettingsRegistrySource.java")
+                Path.of("../../../Tianshu-presence/tianshu-presence/src/main/java/com/rheinmetal/tianshu/presence/settings/PresenceSettingsRegistrySource.java")
         );
 
         assertTrue(source.contains("presence.hud.edit_position"));

@@ -25,7 +25,6 @@ final class ServerFactCoverageTest {
 
     /** Produced through a native Fabric server event. */
     private static final Set<String> PRODUCED = Set.of(
-            "EVENT_DAMAGE_TAKEN",
             "EVENT_PLAYER_DEATH",
             "EVENT_MOB_KILLED",
             "EVENT_BLOCK_BROKEN",
@@ -35,8 +34,18 @@ final class ServerFactCoverageTest {
             "EVENT_ITEM_PICKUP",
             "EVENT_BLOCK_PLACED");
 
-    /** Would need a mixin or a poll; absent here, and their consumers simply receive nothing on this loader. */
+    /**
+     * Would need a mixin or a poll; absent here, and their consumers simply receive nothing on this loader.
+     *
+     * <p>The two damage facts are on this list for the 1.21 line only: {@code ServerLivingEntityEvents.AFTER_DAMAGE}
+     * arrived in a later Fabric API, and 0.102.0+1.21 is the last release for that Minecraft version. The 1.21.1
+     * adapter has a handler for both, but it does not deliver {@code fall_damage} either — that was observed in game
+     * and is recorded in {@code doc/功能/游戏内事件.md} §9.1 — so "produced" in this table only ever means "the code
+     * subscribes and publishes", never "a player has seen it".</p>
+     */
     private static final Set<String> ABSENT = Set.of(
+            "EVENT_DAMAGE_TAKEN",
+            "EVENT_FALL_DAMAGE",
             "EVENT_ITEM_CRAFTED",
             "EVENT_FISHING_CATCH",
             "EVENT_TAMED",

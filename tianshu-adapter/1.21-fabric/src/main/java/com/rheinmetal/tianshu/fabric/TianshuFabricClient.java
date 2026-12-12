@@ -1,14 +1,17 @@
 package com.rheinmetal.tianshu.fabric;
 
 import com.rheinmetal.tianshu.api.assembly.ClientKeyBindings;
+import com.rheinmetal.tianshu.api.assembly.LocalPlayerIdentity;
 import com.rheinmetal.tianshu.api.assembly.KeyBindings;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.mc.event.NamedObjectReloadListener;
 import com.rheinmetal.tianshu.mc.ui.VanillaKeyBindings;
+import com.rheinmetal.tianshu.mc.host.ClientPlayerIdentity;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback;
 import net.fabricmc.fabric.api.resource.IdentifiableResourceReloadListener;
 import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.minecraft.server.packs.PackType;
@@ -34,6 +37,9 @@ public final class TianshuFabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         bootstrap = new FabricClientBootstrap();
+        for (var type : com.rheinmetal.tianshu.mc.body.BodyCarriers.types()) {
+            net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(type, FabricBodyWalkerRenderer::new);
+        }
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             if (TianshuFabric.toolClient() != null) {
                 TianshuFabric.toolClient().onDisconnect();
@@ -42,12 +48,14 @@ public final class TianshuFabricClient implements ClientModInitializer {
         // A module's settings row may want to send the player to the controls screen; the binding is a Minecraft
         // object, so opening that screen is a platform job offered through a port.
         TianshuRuntimePorts.register(ClientKeyBindings.class, new VanillaKeyBindings());
+        TianshuRuntimePorts.register(LocalPlayerIdentity.class, new ClientPlayerIdentity());
         // A module that wants a key declares it here while its jar loads; the platform registers it below, so the
         // module never touches a KeyMapping.
         TianshuRuntimePorts.register(KeyBindings.class, bootstrap.keyBindings());
         bootstrap.registerKeyMappings();
         // Client-observed world facts: only what Fabric notifies natively (a container screen opening).
         FabricClientFactWatch.register();
+        CoreShaderRegistrationCallback.EVENT.register(FabricShaders::register);
         ResourceManagerHelper.get(PackType.CLIENT_RESOURCES)
                 .registerReloadListener(identifiable("named_objects", bootstrap.reloadListener()));
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> bootstrap.start());

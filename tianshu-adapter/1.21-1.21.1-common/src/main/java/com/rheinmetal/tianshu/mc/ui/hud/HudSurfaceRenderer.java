@@ -11,6 +11,7 @@ import com.mojang.math.Axis;
 import com.rheinmetal.tianshu.api.client.host.hud.HudFrameContext;
 import com.rheinmetal.tianshu.api.client.host.hud.HudProgram;
 import com.rheinmetal.tianshu.api.client.host.hud.HudSurface;
+import com.rheinmetal.tianshu.api.client.host.hud.ScalableTextSurface;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -35,7 +36,7 @@ import java.util.Set;
  * <p>The instance is bound to one frame at a time and reused; nothing here may be retained by a caller. Text widths and
  * texture lookups are cached because both are per-frame questions with stable answers.</p>
  */
-public final class HudSurfaceRenderer implements HudSurface {
+public final class HudSurfaceRenderer implements ScalableTextSurface {
     /**
      * Measured widths are keyed by the text itself, so a HUD layer that renders changing text (coordinates,
      * timers, counters) would otherwise grow this map for the whole session. The cap is far above what a
@@ -43,9 +44,9 @@ public final class HudSurfaceRenderer implements HudSurface {
      */
     private static final int TEXT_WIDTH_CACHE_CAPACITY = 256;
 
-    private final Map<String, Integer> textWidths = new LinkedHashMap<>(TEXT_WIDTH_CACHE_CAPACITY, 0.75F, true) {
+    private final Map<String, Float> textWidths = new LinkedHashMap<>(TEXT_WIDTH_CACHE_CAPACITY, 0.75F, true) {
         @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<String, Float> eldest) {
             return size() > TEXT_WIDTH_CACHE_CAPACITY;
         }
     };
@@ -57,19 +58,36 @@ public final class HudSurfaceRenderer implements HudSurface {
 
     private GuiGraphics graphics;
     private Font font;
+    private double guiScale;
+    private long textMetricsRevision;
     private HudFrameContext frame;
 
-    void bind(GuiGraphics graphics, Font font, HudFrameContext frame) {
+    void bind(GuiGraphics graphics, Font font, HudFrameContext frame, double guiScale) {
+        if (this.font != font || this.guiScale != guiScale) {
+            invalidateTextMetrics();
+        }
         this.graphics = graphics;
         this.font = font;
         this.frame = frame;
+        this.guiScale = guiScale;
     }
 
     /** Resource and language reloads change both caches' answers, so the platform clears them together. */
     void resetCaches() {
-        textWidths.clear();
+        invalidateTextMetrics();
         textures.clear();
         missingTextures.clear();
+        unavailablePrograms.clear();
+    }
+
+    private void invalidateTextMetrics() {
+        textWidths.clear();
+        textMetricsRevision++;
+    }
+
+    @Override
+    public long textMetricsRevision() {
+        return textMetricsRevision;
     }
 
     @Override
@@ -84,14 +102,23 @@ public final class HudSurfaceRenderer implements HudSurface {
 
     @Override
     public int textWidth(String text) {
+        return (int) Math.ceil(measuredWidth(text));
+    }
+
+    @Override
+    public float textWidth(String text, float scale) {
+        return measuredWidth(text) * ScalableTextSurface.effectiveScale(scale);
+    }
+
+    private float measuredWidth(String text) {
         if (text == null || text.isEmpty() || font == null) {
             return 0;
         }
-        Integer cached = textWidths.get(text);
+        Float cached = textWidths.get(text);
         if (cached != null) {
             return cached;
         }
-        int width = font.width(text);
+        float width = font.getSplitter().stringWidth(text);
         textWidths.put(text, width);
         return width;
     }
@@ -118,10 +145,28 @@ public final class HudSurfaceRenderer implements HudSurface {
 
     @Override
     public void text(String text, float x, float y, int argb, boolean shadow) {
+        text(text, x, y, argb, shadow, 1.0F);
+    }
+
+    @Override
+    public void text(String text, float x, float y, int argb, boolean shadow, float scale) {
         if (graphics == null || font == null || text == null || text.isBlank()) {
             return;
         }
-        graphics.drawString(font, text, Math.round(x), Math.round(y), argb, shadow);
+        float factor = ScalableTextSurface.effectiveScale(scale);
+        if (factor == 1.0F) {
+            graphics.drawString(font, text, Math.round(x), Math.round(y), argb, shadow);
+            return;
+        }
+        var pose = graphics.pose();
+        pose.pushPose();
+        try {
+            pose.translate(x, y, 0.0F);
+            pose.scale(factor, factor, 1.0F);
+            graphics.drawString(font, text, 0, 0, argb, shadow);
+        } finally {
+            pose.popPose();
+        }
     }
 
     @Override
@@ -149,11 +194,13 @@ public final class HudSurfaceRenderer implements HudSurface {
             graphics.pose().translate(centreX, centreY, 0.0F);
             graphics.pose().mulPose(Axis.ZP.rotation(rotationRadians));
             graphics.pose().scale(Math.max(0.01F, scale), Math.max(0.01F, scale), 1.0F);
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, Math.min(1.0F, alpha));
+            // Keep half-pixels in the pose: blit's integer origin would shift an odd-sized quad off its pivot.
+            graphics.pose().translate(-0.5F * drawWidth, -0.5F * drawHeight, 0.0F);
+            beginOverlay(Math.min(1.0F, alpha));
             graphics.blit(
                     location,
-                    -drawWidth / 2,
-                    -drawHeight / 2,
+                    0,
+                    0,
                     0.0F,
                     0.0F,
                     drawWidth,
@@ -164,7 +211,7 @@ public final class HudSurfaceRenderer implements HudSurface {
         } catch (RuntimeException missing) {
             missingTextures.add(textureId);
         } finally {
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            endOverlay();
             graphics.pose().popPose();
         }
     }
@@ -185,9 +232,6 @@ public final class HudSurfaceRenderer implements HudSurface {
         if (shader == null || unavailablePrograms.contains(shader)) {
             return;
         }
-        MeshData mesh = null;
-        boolean depthTestDisabled = false;
-        boolean depthMaskDisabled = false;
         try {
             float time = (frame == null ? 0L : frame.renderMillis()) / 1_000.0F;
             uniforms.begin(shader, time);
@@ -198,31 +242,36 @@ public final class HudSurfaceRenderer implements HudSurface {
             buffer.addVertex(right, bottom, 0.0F).setUv(1.0F, 1.0F);
             buffer.addVertex(right, top, 0.0F).setUv(1.0F, 0.0F);
             buffer.addVertex(left, top, 0.0F).setUv(0.0F, 0.0F);
-            mesh = buffer.build();
+            MeshData mesh = buffer.build();
             if (mesh == null) {
                 return;
             }
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            RenderSystem.disableDepthTest();
-            depthTestDisabled = true;
-            RenderSystem.depthMask(false);
-            depthMaskDisabled = true;
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-            RenderSystem.setShader(() -> shader);
-            BufferUploader.drawWithShader(mesh);
+            beginOverlay(1.0F);
+            try {
+                RenderSystem.setShader(() -> shader);
+                BufferUploader.drawWithShader(mesh);
+            } finally {
+                endOverlay();
+            }
         } catch (RuntimeException failure) {
             // One bad program must not cost a frame every tick: remember it and skip that program for the rest of the session.
             unavailablePrograms.add(shader);
-        } finally {
-            if (depthMaskDisabled) {
-                RenderSystem.depthMask(true);
-            }
-            if (depthTestDisabled) {
-                RenderSystem.enableDepthTest();
-            }
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         }
+    }
+
+    /** HUD quads composite in submission order, including where the chat overlay has written depth. */
+    private static void beginOverlay(float alpha) {
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableDepthTest();
+        RenderSystem.depthMask(false);
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, alpha);
+    }
+
+    private static void endOverlay() {
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        RenderSystem.depthMask(true);
+        RenderSystem.enableDepthTest();
     }
 
     private ResourceLocation resolve(String textureId) {
