@@ -99,11 +99,6 @@ public final class HudShaderPrograms {
         }
     }
 
-    /** Why a program could not be built, or null when it is fine. */
-    public static String failure(HudProgramId program) {
-        return program == null ? null : FAILURES.get(program);
-    }
-
     public static void clear() {
         DECLARATIONS.clear();
         PIPELINES.clear();
@@ -114,10 +109,15 @@ public final class HudShaderPrograms {
         Declaration spec = read(declaration);
         ResourceLocation location = ResourceLocation.fromNamespaceAndPath(
                 "tianshu_hud", snake(program.toString()));
+        // The shader pair is named in the declaration with its namespace. The string overload of the builder reads
+        // its argument as a path and keeps the vanilla namespace, which turns "ns:name" into an illegal path — the
+        // parsed location carries the namespace the feature actually ships.
+        ResourceLocation vertex = ResourceLocation.parse(spec.vertex());
+        ResourceLocation fragment = ResourceLocation.parse(spec.fragment());
         RenderPipeline.Builder builder = RenderPipeline.builder()
                 .withLocation(location)
-                .withVertexShader(spec.vertex())
-                .withFragmentShader(spec.fragment())
+                .withVertexShader(vertex)
+                .withFragmentShader(fragment)
                 .withVertexFormat(DefaultVertexFormat.POSITION_TEX, VertexFormat.Mode.QUADS)
                 // The overlay is a picture on top of the frame: no depth, no culling, alpha blending as declared.
                 .withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST)
@@ -187,7 +187,7 @@ public final class HudShaderPrograms {
         return BlendFunction.TRANSLUCENT;
     }
 
-    private static UniformType uniformType(String type, int count) {
+    static UniformType uniformType(String type, int count) {
         return switch (type) {
             case "matrix4x4" -> UniformType.MATRIX4X4;
             case "int" -> UniformType.INT;
@@ -195,7 +195,12 @@ public final class HudShaderPrograms {
             case "vec2" -> UniformType.VEC2;
             case "vec3" -> UniformType.VEC3;
             case "vec4" -> UniformType.VEC4;
-            default -> count > 1 && count % 4 == 0 ? UniformType.VEC4 : UniformType.FLOAT;
+            default -> switch (count) {
+                case 2 -> UniformType.VEC2;
+                case 3 -> UniformType.VEC3;
+                case 4 -> UniformType.VEC4;
+                default -> UniformType.FLOAT;
+            };
         };
     }
 

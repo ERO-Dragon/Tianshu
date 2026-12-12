@@ -12,9 +12,8 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -56,8 +55,7 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
     };
     private final Map<String, ResourceLocation> textures = new HashMap<>();
     private final Set<String> missingTextures = new java.util.HashSet<>();
-    private final Set<String> unavailablePrograms =
-            Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<String> unavailablePrograms = new HashSet<>();
 
     private GuiGraphics graphics;
     private Font font;
@@ -270,8 +268,8 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
      * Draws one quad with a feature's own pipeline.
      *
      * <p>1.21.5 has no immediate-mode shader draw: the pipeline is bound on a pass, the pass carries the uniforms,
-     * and the vertex and index buffers are uploaded for this single draw. A failure here is reported once and the
-     * layer stays absent instead of throwing out of the GUI loop.</p>
+     * and the vertex format supplies reusable immediate buffers. Those buffers are owned by the vertex format and
+     * must remain open for later draws. A failure here is reported without throwing out of the GUI loop.</p>
      */
     private void draw(
             com.mojang.blaze3d.pipeline.RenderPipeline pipeline,
@@ -279,9 +277,22 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
             UniformRecorder uniforms
     ) {
         com.mojang.blaze3d.vertex.VertexFormat format = pipeline.getVertexFormat();
-        com.mojang.blaze3d.buffers.GpuBuffer vertices = format.uploadImmediateVertexBuffer(mesh.vertexBuffer());
-        com.mojang.blaze3d.buffers.GpuBuffer indices = format.uploadImmediateIndexBuffer(mesh.indexBuffer());
+        com.mojang.blaze3d.vertex.MeshData.DrawState drawState = mesh.drawState();
+        java.nio.ByteBuffer indexData = mesh.indexBuffer();
         try {
+            com.mojang.blaze3d.buffers.GpuBuffer vertices =
+                    format.uploadImmediateVertexBuffer(mesh.vertexBuffer());
+            com.mojang.blaze3d.buffers.GpuBuffer indices;
+            com.mojang.blaze3d.vertex.VertexFormat.IndexType indexType;
+            if (indexData != null) {
+                indices = format.uploadImmediateIndexBuffer(indexData);
+                indexType = drawState.indexType();
+            } else {
+                com.mojang.blaze3d.systems.RenderSystem.AutoStorageIndexBuffer sequentialIndices =
+                        com.mojang.blaze3d.systems.RenderSystem.getSequentialBuffer(drawState.mode());
+                indices = sequentialIndices.getBuffer(drawState.indexCount());
+                indexType = sequentialIndices.type();
+            }
             com.mojang.blaze3d.pipeline.RenderTarget target =
                     Minecraft.getInstance().getMainRenderTarget();
             com.mojang.blaze3d.systems.RenderPass pass = RenderSystem.getDevice()
@@ -297,8 +308,8 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
                 pass.setUniform("ProjMat", RenderSystem.getProjectionMatrix());
                 uniforms.apply(pass);
                 pass.setVertexBuffer(0, vertices);
-                pass.setIndexBuffer(indices, mesh.drawState().indexType());
-                pass.drawIndexed(0, mesh.drawState().indexCount());
+                pass.setIndexBuffer(indices, indexType);
+                pass.drawIndexed(0, drawState.indexCount());
             }
         } catch (RuntimeException broken) {
             unavailablePrograms.add(String.valueOf(pipeline.getLocation()));
@@ -309,9 +320,6 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
                     com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy.PUBLIC,
                     Map.of("program", String.valueOf(pipeline.getLocation()),
                             "error", broken.getClass().getSimpleName())));
-        } finally {
-            vertices.close();
-            indices.close();
         }
     }
 
