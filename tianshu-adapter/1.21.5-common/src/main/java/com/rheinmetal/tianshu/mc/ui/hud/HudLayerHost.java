@@ -28,6 +28,10 @@ public final class HudLayerHost implements HudHost {
     /** Consecutive failing frames after which a layer is dropped instead of retried forever. */
     private static final int MAX_CONSECUTIVE_FAILURES = 3;
 
+    /** Reported once per session: how many layers this line actually has to draw. */
+    private static final java.util.concurrent.atomic.AtomicBoolean REPORTED_FIRST_FRAME =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
     private final LogSink logSink;
     private final HudAnchorEditor anchorEditor;
     private final HudSurfaceRenderer surface = new HudSurfaceRenderer();
@@ -66,8 +70,24 @@ public final class HudLayerHost implements HudHost {
     }
 
     /** One frame: every registered layer, in order, with the platform's drawing surface. */
+    /** Says once how many layers the first frame had. */
+    private void reportFrame(int layers) {
+        if (logSink == null) {
+            return;
+        }
+        try {
+            logSink.info("hud.first_frame layers=" + layers);
+        } catch (RuntimeException ignored) {
+            // A log line must never be the reason a frame fails.
+        }
+    }
     public void render(GuiGraphics graphics) {
         List<HudLayer> active = orderedLayers;
+        if (REPORTED_FIRST_FRAME.compareAndSet(false, true)) {
+            // One line, once: "no feature registered a layer on this line" and "the layers are there and one of them
+            // is quiet" are different bugs, and only the count tells them apart without guessing.
+            reportFrame(active.size());
+        }
         if (graphics == null || active.isEmpty()) {
             return;
         }
