@@ -21,6 +21,7 @@ public interface HudLayoutEditor extends HudAnchorEditor {
         Bounds resolve(int screenWidth, int screenHeight);
         Limits limits(int screenWidth, int screenHeight);
         void update(Bounds bounds, int screenWidth, int screenHeight);
+        /** Transfers this editor's draft to the parent settings page when the user chooses Save. */
         void apply();
 
         /**
@@ -57,8 +58,9 @@ public interface HudLayoutEditor extends HudAnchorEditor {
      * @param min      lowest accepted value
      * @param max      highest accepted value
      * @param integer  whether the value is a whole number
-     * @param value    current value from the editing session
-     * @param setter   writes to that session; the editor never saves by itself
+     * @param value    current value from the element's editor-local draft
+     * @param setter   updates the draft used by the preview; only {@link Element#apply()} transfers it
+     *                 to the parent page, so closing the editor discards slider and geometry edits together
      */
     record Adjustment(String labelKey, double min, double max, boolean integer,
                       DoubleSupplier value, DoubleConsumer setter) {

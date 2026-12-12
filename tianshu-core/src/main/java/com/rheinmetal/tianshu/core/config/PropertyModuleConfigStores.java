@@ -5,9 +5,11 @@ import com.rheinmetal.tianshu.api.config.ModuleConfigStore;
 import com.rheinmetal.tianshu.api.config.ModuleConfigStores;
 
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * Creates one store per module id under a single directory.
@@ -17,9 +19,15 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class PropertyModuleConfigStores implements ModuleConfigStores {
 
+    // File names must also work on Windows when a game directory is moved between platforms.
+    private static final Pattern INVALID_FILENAME = Pattern.compile("[\\p{Cntrl}<>:\"/\\\\|?*]");
+    private static final Pattern DEVICE_NAME = Pattern.compile(
+            "(?i)(?:con|prn|aux|nul|conin\\$|conout\\$|(?:com|lpt)[1-9¹²³]) *(?:\\..*)?");
+
     private final Path moduleDirectory;
     private final LogSink logs;
-    private final Map<String, ModuleConfigStore> stores = new ConcurrentHashMap<>();
+    private final Map<String, PropertyModuleConfigStore> stores = new HashMap<>();
+    private final Map<String, String> fileOwners = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
     public PropertyModuleConfigStores(Path moduleDirectory, LogSink logs) {
         this.moduleDirectory = Objects.requireNonNull(moduleDirectory, "moduleDirectory")
@@ -29,24 +37,36 @@ public final class PropertyModuleConfigStores implements ModuleConfigStores {
     }
 
     @Override
-    public ModuleConfigStore forModule(String moduleId) {
-        if (moduleId == null || moduleId.isBlank()) {
-            throw new IllegalArgumentException("moduleId must not be blank");
-        }
-        return stores.computeIfAbsent(moduleId, id ->
-                new PropertyModuleConfigStore(moduleDirectory.resolve(id + ".properties"), logs));
+    public synchronized ModuleConfigStore forModule(String moduleId) {
+        PropertyModuleConfigStore existing = stores.get(moduleId);
+        return existing != null ? existing : forModule(moduleId, moduleId);
     }
 
     @Override
-    public ModuleConfigStore forModule(String moduleId, String storageName) {
+    public synchronized ModuleConfigStore forModule(String moduleId, String storageName) {
         if (moduleId == null || moduleId.isBlank()) {
             throw new IllegalArgumentException("moduleId must not be blank");
         }
-        if (storageName == null || storageName.isBlank()) {
-            throw new IllegalArgumentException("storageName must not be blank");
+        if (storageName == null || storageName.isBlank() || storageName.equals(".") || storageName.equals("..")
+                || INVALID_FILENAME.matcher(storageName).find() || DEVICE_NAME.matcher(storageName).matches()) {
+            throw new IllegalArgumentException("Expected a portable config file name: " + storageName);
         }
-        return stores.computeIfAbsent(moduleId + '\u0000' + storageName, key ->
-                new PropertyModuleConfigStore(moduleDirectory.resolve(storageName + ".properties"), logs));
+        String filename = storageName + ".properties";
+        PropertyModuleConfigStore existing = stores.get(moduleId);
+        if (existing != null) {
+            if (!filename.equalsIgnoreCase(existing.file().getFileName().toString())) {
+                throw new IllegalStateException("Config file already selected for " + moduleId + ": " + existing.file());
+            }
+            return existing;
+        }
+        String owner = fileOwners.get(filename);
+        if (owner != null) {
+            throw new IllegalStateException("Config file " + filename + " already belongs to " + owner);
+        }
+        PropertyModuleConfigStore store = new PropertyModuleConfigStore(moduleDirectory.resolve(filename), logs);
+        stores.put(moduleId, store);
+        fileOwners.put(filename, moduleId);
+        return store;
     }
 
     @Override

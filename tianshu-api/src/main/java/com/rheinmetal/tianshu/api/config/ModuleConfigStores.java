@@ -11,15 +11,18 @@ import java.nio.file.Path;
  */
 public interface ModuleConfigStores {
 
+    /** Returns the module's store, using its id as the default file stem on first access. */
     ModuleConfigStore forModule(String moduleId);
 
     /**
      * The store for one module, written under a file name of the module's choosing.
      *
-     * <p>The module id is protocol identity; the file name is presentation in the game directory.
-     * A module that renamed itself keeps its old id for compatibility but asks for the cleaner file
-     * name here. The default ignores the name so a store implementation without file names keeps
-     * working.</p>
+     * <p>Choose the file stem on first access. The file-backed host appends {@code .properties}
+     * and binds one file to one module for the lifetime of the registry. Further lookups by id
+     * return the same store. Conflicting registrations fail before the settings are opened.
+     * Hosts without named files may use the default implementation.</p>
+     *
+     * @param storageName a portable file stem within the module directory, unique ignoring case
      */
     default ModuleConfigStore forModule(String moduleId, String storageName) {
         return forModule(moduleId);

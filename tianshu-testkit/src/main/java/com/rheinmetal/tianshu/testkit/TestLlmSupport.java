@@ -2,7 +2,9 @@ package com.rheinmetal.tianshu.testkit;
 
 import com.rheinmetal.tianshu.dubhe.shared.storage.DubheStorageConfiguration;
 import com.rheinmetal.tianshu.echo.settings.EchoConfiguration;
+import com.rheinmetal.tianshu.echo.settings.EchoStorage;
 import com.rheinmetal.tianshu.intake.settings.IntakeConfiguration;
+import com.rheinmetal.tianshu.intake.settings.IntakeStorage;
 import com.rheinmetal.tianshu.weaving.settings.WeavingConfiguration;
 
 import java.nio.file.Path;
@@ -110,7 +112,7 @@ public final class TestLlmSupport {
 
         @Override
         public Path getAsrBasePath() {
-            return root.resolve("asr");
+            return IntakeStorage.dataDirectory(root);
         }
 
         @Override
@@ -120,12 +122,12 @@ public final class TestLlmSupport {
 
         @Override
         public Path getTtsBasePath() {
-            return root.resolve("tts");
+            return EchoStorage.dataDirectory(root);
         }
 
         @Override
         public Path getVoiceLibraryPath() {
-            return getTtsBasePath().resolve("voice");
+            return getTtsBasePath().resolve("voices");
         }
 
         @Override
