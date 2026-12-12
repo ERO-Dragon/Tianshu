@@ -23,7 +23,7 @@ class MossTtsBackendTest {
 
     @Test
     void loadingAModelThatWasNeverDownloadedDoesNotCreateItsDirectory() {
-        Path modelDir = tempDir.resolve("tts").resolve("model").resolve("moss-never-downloaded");
+        Path modelDir = tempDir.resolve("model").resolve("moss-never-downloaded");
         FakeGameEnvironment env = new FakeGameEnvironment();
         // The codec lane is never reached: the model check fails during init, before any synthesis.
         MossTtsBackend backend = new MossTtsBackend(env, work -> {

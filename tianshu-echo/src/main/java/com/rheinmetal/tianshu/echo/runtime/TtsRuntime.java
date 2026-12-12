@@ -344,6 +344,10 @@ public final class TtsRuntime implements TtsPlaybackListener {
                 sentences.add(normalized.text());
             }
         }
+        if (inputMode != TtsTextInputMode.DOCUMENT) {
+            // A stream is many packets; the count and "did it say anything at all" belong to the stream.
+            speechInputAssembler.noteScriptLoss(key, removedLatin, !sentences.isEmpty());
+        }
         if (inputMode == TtsTextInputMode.DOCUMENT) {
             if (sentences.isEmpty()) {
                 speechInputAssembler.cancel(key);
@@ -352,13 +356,9 @@ public final class TtsRuntime implements TtsPlaybackListener {
                 return reject(failure.code(), failure.message(), onFailure);
             }
         } else if (end && batch.opened() && sentences.isEmpty()) {
-            // An end packet for a stream that is not open: its earlier end already closed it. Accepting
-            // the repeat as a no-op keeps a second STREAM_END from opening a new session.
-            if (removedLatin > 0) {
-                // The stream carried nothing this model can say. A stream cannot be rejected per packet,
-                // so the reason is recorded where the developer is looking instead of disappearing.
-                publishScriptFiltered(removedLatin);
-            }
+            // An end packet that both opened and closed a stream with nothing this model can say. The
+            // stream is already finished, so the bookkeeping closes with it.
+            finishSpeechStream(key);
             return TtsOperationResult.accepted(request.requestId());
         }
 
@@ -398,6 +398,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
         }
         if (batch.ended()) {
             speechSessionCoordinator.end(key);
+            finishSpeechStream(key);
         }
         publishSpeechTerminations();
         scheduleNextSpeechSentence();
@@ -568,13 +569,20 @@ public final class TtsRuntime implements TtsPlaybackListener {
      */
     private void closeIdleStream(TtsSpeechSessionKey key) {
         TtsSpeechInputAssembler.Batch batch = speechInputAssembler.endStream(key);
+        int removedLatin = 0;
+        boolean spoke = false;
         for (String sentence : batch.sentences()) {
-            String normalized = normalizeSpeech(sentence);
-            if (!normalized.isBlank()) {
-                speechSessionCoordinator.appendSentence(key, normalized);
+            TtsTextNormalizer.Result normalized = normalizeSpeechResult(sentence);
+            removedLatin += normalized.removedLatinCharacters();
+            if (!normalized.text().isBlank()) {
+                speechSessionCoordinator.appendSentence(key, normalized.text());
+                spoke = true;
             }
         }
+        // The flushed tail counts like any other packet; the stream record is still open until finish.
+        speechInputAssembler.noteScriptLoss(key, removedLatin, spoke);
         speechSessionCoordinator.end(key);
+        finishSpeechStream(key);
         publishSpeechTerminations();
         scheduleNextSpeechSentence();
         scheduleSpeechPreparation();
@@ -1348,6 +1356,21 @@ public final class TtsRuntime implements TtsPlaybackListener {
                 Map.of("removedCharacters", Integer.toString(removedLatinCharacters),
                         "model", activeModelName())
         ));
+    }
+
+
+    /**
+     * Closes a stream's bookkeeping, reporting it once when it never had a word this model can say.
+     *
+     * <p>The record and its lifetime belong to the assembler, which also owns the stream: a cancelled or
+     * dropped stream takes its record with it, so there is nothing here to keep in sync.</p>
+     */
+    private void finishSpeechStream(TtsSpeechSessionKey key) {
+        TtsSpeechInputAssembler.ScriptLoss loss = speechInputAssembler.scriptLoss(key);
+        if (loss.silent()) {
+            publishScriptFiltered(loss.removedLatinCharacters());
+        }
+        speechInputAssembler.finish(key);
     }
 
     private String activeModelName() {

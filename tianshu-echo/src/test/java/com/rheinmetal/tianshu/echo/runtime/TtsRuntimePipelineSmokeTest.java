@@ -183,6 +183,76 @@ class TtsRuntimePipelineSmokeTest {
         runtime.stopAll("test done");
     }
 
+    @Test
+    void aStreamOfEnglishIsReportedOnceWhenItsEndPacketArrives() throws Exception {
+        PipelineEngine engine = new PipelineEngine();
+        engine.actAsModelWithLanguages(List.of("zh"));
+        SlowAudioBridge audioBridge = new SlowAudioBridge();
+        List<com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent> diagnostics =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        TtsRuntime runtime = new TtsRuntime(recordingEnvironment(diagnostics),
+                executorManager, engine, audioBridge, ignored -> {}, ignored -> {});
+        prepareRuntime(runtime);
+        TtsSpeechSessionKey key = TtsSpeechSessionKey.of("module.dubhe", 71L, 1, "context");
+
+        runtime.submitSpeech(key, TtsTextInputMode.SENTENCE_STREAM, false, request("stream-1", "Hello there."));
+        runtime.submitSpeech(key, TtsTextInputMode.SENTENCE_STREAM, false, request("stream-2", "How are you?"));
+        assertTrue(scriptFiltered(diagnostics).isEmpty(),
+                "a stream cannot be judged until it ends; no per-packet report");
+
+        runtime.submitSpeech(key, TtsTextInputMode.SENTENCE_STREAM, true, request("stream-3", "Fine, thanks."));
+
+        assertEquals(0, engine.invocations.size(), "nothing in the stream was sayable");
+        List<com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent> reports = scriptFiltered(diagnostics);
+        assertEquals(1, reports.size(), "the whole stream reports once, when it ends");
+        assertEquals("29", reports.getFirst().attributes().get("removedCharacters"),
+                "the count is the stream's, not the last packet's");
+        runtime.stopAll("test done");
+    }
+
+    @Test
+    void aStreamThatSaidSomethingDoesNotReportTheEnglishFeet() throws Exception {
+        PipelineEngine engine = new PipelineEngine();
+        engine.actAsModelWithLanguages(List.of("zh"));
+        SlowAudioBridge audioBridge = new SlowAudioBridge();
+        List<com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent> diagnostics =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        TtsRuntime runtime = new TtsRuntime(recordingEnvironment(diagnostics),
+                executorManager, engine, audioBridge, ignored -> {}, ignored -> {});
+        prepareRuntime(runtime);
+        TtsSpeechSessionKey key = TtsSpeechSessionKey.of("module.dubhe", 72L, 1, "context");
+
+        runtime.submitSpeech(key, TtsTextInputMode.SENTENCE_STREAM, false, request("mixed-1", "你好。"));
+        runtime.submitSpeech(key, TtsTextInputMode.SENTENCE_STREAM, true, request("mixed-2", "Bye."));
+
+        assertTrue(engine.awaitInvocations(1), "the Chinese sentence must still be spoken");
+        assertTrue(scriptFiltered(diagnostics).isEmpty(),
+                "a stream that produced speech is not a silent stream, even if its tail was dropped");
+        runtime.stopAll("test done");
+    }
+
+    private static List<com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent> scriptFiltered(
+            List<com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent> diagnostics) {
+        return diagnostics.stream().filter(event -> "TTS_TEXT_SCRIPT_FILTERED".equals(event.code())).toList();
+    }
+
+    private static IGameEnvironment recordingEnvironment(
+            List<com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent> diagnostics) {
+        FakeGameEnvironment delegate = new FakeGameEnvironment();
+        return new IGameEnvironment() {
+            @Override public void executeOnMainThread(Runnable task) { delegate.executeOnMainThread(task); }
+            @Override public Path getGameDirectory() { return delegate.getGameDirectory(); }
+            @Override public boolean isClientSide() { return delegate.isClientSide(); }
+            @Override public void openFolder(Path dir) { delegate.openFolder(dir); }
+            @Override public void info(String msg) { delegate.info(msg); }
+            @Override public void warn(String msg) { delegate.warn(msg); }
+            @Override public void error(String msg, Throwable failure) { delegate.error(msg, failure); }
+            @Override public com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink diagnostics() {
+                return diagnostics::add;
+            }
+        };
+    }
+
     private static void prepareRuntime(TtsRuntime runtime) {
         CountDownLatch prepared = new CountDownLatch(1);
         TtsOperationResult result = runtime.prepare(initialized -> prepared.countDown());

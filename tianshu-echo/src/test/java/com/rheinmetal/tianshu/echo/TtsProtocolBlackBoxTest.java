@@ -338,7 +338,7 @@ class TtsProtocolBlackBoxTest {
             assertEquals(EnvelopeStatus.FAILED, awaitStatus(harness.protocol, escaping.envelopeId()),
                     () -> "a path-escaping voice id must be refused: " + trail(harness.protocol, escaping.envelopeId()));
 
-            Path voiceRoot = tempDir.resolve("tts").resolve("voice").toAbsolutePath().normalize();
+            Path voiceRoot = new TestLlmSupport.FakeConfig(tempDir).getVoiceLibraryPath().toAbsolutePath().normalize();
             List<Path> outsideVoiceRoot = regularFilesOutside(voiceRoot);
             assertTrue(outsideVoiceRoot.isEmpty(),
                     () -> "the import created files outside the voice library: " + outsideVoiceRoot);

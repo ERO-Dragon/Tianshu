@@ -10,6 +10,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+/**
+ * Turns the packets of one speech session into whole sentences, and owns what that session lost.
+ *
+ * <p>A stream is many packets and one lifetime: this is the only component that knows when a stream opens,
+ * ends, is cancelled or is reclaimed as idle. The runtime's script bookkeeping therefore lives here — per
+ * {@link StreamState}, not per packet and not in a second map the runtime would have to clear at every
+ * abort path. A cancelled stream takes its record with it; only the runtime's own end/close calls report.</p>
+ */
 public final class TtsSpeechInputAssembler {
     private final Map<TtsSpeechSessionKey, StreamState> streams = new HashMap<>();
 
@@ -28,6 +36,12 @@ public final class TtsSpeechInputAssembler {
         }
 
         StreamState state = streams.get(key);
+        if (state != null && state.ending) {
+            // The runtime reported the last batch but has not cleared the stream yet. A packet that arrives
+            // now belongs to a new stream: the old one is over and its record has already been read.
+            streams.remove(key);
+            state = null;
+        }
         boolean opened = state == null;
         if (state == null) {
             state = new StreamState(mode);
@@ -50,7 +64,9 @@ public final class TtsSpeechInputAssembler {
             if (mode == TtsTextInputMode.RAW_TEXT_STREAM) {
                 state.buffer.flush().ifPresent(sentences::add);
             }
-            streams.remove(key);
+            // Keep the stream record until the runtime has read what it lost and called finish: the count
+            // belongs to the whole stream, and this batch is the stream's last chance to report it.
+            state.ending = true;
         }
         return new Batch(opened, List.copyOf(sentences), end);
     }
@@ -62,25 +78,60 @@ public final class TtsSpeechInputAssembler {
         }
     }
 
-    public synchronized boolean isOpen(TtsSpeechSessionKey key) {
-        return key != null && streams.containsKey(key);
+    /**
+     * Records how much of one packet the loaded model could not say.
+     *
+     * <p>The stream keeps the total: an English stream arrives as many packets, and each of them may look
+     * empty on its own. The assembler owns the stream's lifetime, so the bookkeeping cannot outlive it and
+     * a cancelled stream takes its record with it.</p>
+     */
+    public synchronized void noteScriptLoss(TtsSpeechSessionKey key, int removedLatinCharacters, boolean spoke) {
+        StreamState state = key == null ? null : streams.get(key);
+        if (state == null) {
+            return;
+        }
+        state.removedLatinCharacters += Math.max(0, removedLatinCharacters);
+        state.spoke |= spoke;
     }
 
-    /** Every stream that has been opened but not ended yet, so a stop can leave a barrier for it. */
+    /** What this open stream has lost to the model's script coverage so far. */
+    public synchronized ScriptLoss scriptLoss(TtsSpeechSessionKey key) {
+        StreamState state = key == null ? null : streams.get(key);
+        return state == null ? ScriptLoss.NONE : new ScriptLoss(state.removedLatinCharacters, state.spoke);
+    }
+
+    /** Drops the stream record after the runtime has read its last batch. */
+    public synchronized void finish(TtsSpeechSessionKey key) {
+        streams.remove(key);
+    }
+
+    public synchronized boolean isOpen(TtsSpeechSessionKey key) {
+        StreamState state = key == null ? null : streams.get(key);
+        return state != null && !state.ending;
+    }
+
+    /** Every stream that can still take text, so a stop can leave a barrier for it. */
     public synchronized java.util.Set<TtsSpeechSessionKey> openKeys() {
-        return java.util.Set.copyOf(streams.keySet());
+        java.util.Set<TtsSpeechSessionKey> open = new java.util.LinkedHashSet<>();
+        for (Map.Entry<TtsSpeechSessionKey, StreamState> entry : streams.entrySet()) {
+            if (!entry.getValue().ending) {
+                open.add(entry.getKey());
+            }
+        }
+        return java.util.Set.copyOf(open);
     }
 
     /**
-     * Closes a stream the way its own end packet would, returning whatever text it still held. The caller
-     * uses this to reclaim a stream whose sender went silent.
+     * Marks a stream ended the way its own end packet would, returning whatever text it still held. The
+     * record stays until the runtime calls {@link #finish}: the flushed tail still has to be counted.
      */
     public synchronized Batch endStream(TtsSpeechSessionKey key) {
-        StreamState state = streams.remove(key);
+        StreamState state = key == null ? null : streams.get(key);
         if (state == null) {
             return new Batch(false, List.of(), true);
         }
         Optional<String> tail = state.buffer.flush();
+        state.ending = true;
         return new Batch(false, tail.map(List::of).orElse(List.of()), true);
     }
 
@@ -94,6 +145,9 @@ public final class TtsSpeechInputAssembler {
     public synchronized List<TtsSpeechSessionKey> idleKeys(long now, long idleMillis) {
         List<TtsSpeechSessionKey> idle = new ArrayList<>();
         for (Map.Entry<TtsSpeechSessionKey, StreamState> entry : streams.entrySet()) {
+            if (entry.getValue().ending) {
+                continue;
+            }
             if (now - entry.getValue().lastPacketMillis >= idleMillis) {
                 idle.add(entry.getKey());
             }
@@ -123,11 +177,33 @@ public final class TtsSpeechInputAssembler {
         }
     }
 
+    /**
+     * What an open stream has lost to the loaded model's script coverage: how many letters were dropped, and
+     * whether the stream ever produced a sentence the model could say.
+     */
+    public record ScriptLoss(int removedLatinCharacters, boolean spoke) {
+        public static final ScriptLoss NONE = new ScriptLoss(0, false);
+
+        public ScriptLoss {
+            removedLatinCharacters = Math.max(0, removedLatinCharacters);
+        }
+
+        /** A stream that never said a word and had text dropped to nothing is worth exactly one report. */
+        public boolean silent() {
+            return !spoke && removedLatinCharacters > 0;
+        }
+    }
+
     private static final class StreamState {
         private final TtsTextInputMode mode;
         private final TtsStreamBuffer buffer = new TtsStreamBuffer(SentenceSegmenter.spokenDialogue());
         /** When the last packet of this stream arrived; the only thing that keeps it alive. */
         private long lastPacketMillis = System.currentTimeMillis();
+        /** What the stream lost to script coverage, accumulated over its packets. */
+        private int removedLatinCharacters;
+        private boolean spoke;
+        /** The end packet arrived; the record waits for the runtime to read it and call {@link #finish}. */
+        private boolean ending;
 
         private StreamState(TtsTextInputMode mode) {
             this.mode = mode;
