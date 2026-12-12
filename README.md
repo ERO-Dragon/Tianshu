@@ -109,7 +109,7 @@
 
 - 舟楫自己的文档在 [doc/](doc)，**按模组组织**：跨模组（舟楫）、`tianshu-api`（智能体能力中心、实体）、
   `tianshu-core`（模块宿主、协议中心）、`tianshu-client`（技能撰写规范）。产品入口是 [doc/README.md](doc/README.md)，工程入口是 [doc/开发.md](doc/开发.md)
-- 多加载器与多版本、API 弃用清单随代码在本仓库 `doc/工程/`；模块架构与未完成事项跨仓库，在入口仓的 `doc/` 维护
+- 多加载器与多版本、API 弃用清单随代码在本仓库 `doc/工程/`；模块架构跨仓库，在入口仓的 `doc/architecture/` 维护
 - [舟楫说明](tianshu-core/README.zh-CN.md) — 基座提供什么、支持哪些版本、与功能模组的关系（[English](tianshu-core/README.md)）
 
 ---
