@@ -237,12 +237,154 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
         if (declaration == null) {
             return;
         }
-        // 1.21.5 draws through a declared RenderPipeline instead of a bound program, and a feature's declaration does
-        // not carry the pipeline state (vertex format, blend, depth, uniforms) that a pipeline needs. Until it does,
-        // the layer reports itself once and draws nothing — the same answer this surface gives for a program that
-        // failed to compile, rather than a layer that silently disappears.
-        if (unavailablePrograms.add(declaration)) {
-            reportUnavailable(program, null);
+        com.mojang.blaze3d.pipeline.RenderPipeline pipeline = HudShaderPrograms.pipeline(program.id());
+        if (pipeline == null) {
+            // Nothing to bind: report the program once (with what went wrong when the build said so) and leave the
+            // frame alone, the same answer this surface gives for a program that failed to compile.
+            if (unavailablePrograms.add(declaration)) {
+                reportUnavailable(program, null);
+            }
+            return;
+        }
+        org.joml.Matrix4f pose = graphics == null ? new org.joml.Matrix4f() : graphics.pose().last().pose();
+        Quad quad = new Quad(pose, left, top, right, bottom);
+        // The quad is built in GUI space; the matrices the shader expects are the ones the GUI pass already uses, so
+        // the caller's pose stack has to be honoured the same way the posed rect path honours it.
+        try (com.mojang.blaze3d.vertex.MeshData mesh = quad.build(pipeline)) {
+            UniformRecorder uniforms = new UniformRecorder(program.id(), frame == null ? 0.0F : frame.renderMillis() / 1000.0F);
+            program.bind(uniforms, params);
+            draw(pipeline, mesh, uniforms);
+        }
+    }
+
+    /**
+     * Draws one quad with a feature's own pipeline.
+     *
+     * <p>1.21.5 has no immediate-mode shader draw: the pipeline is bound on a pass, the pass carries the uniforms,
+     * and the vertex and index buffers are uploaded for this single draw. A failure here is reported once and the
+     * layer stays absent instead of throwing out of the GUI loop.</p>
+     */
+    private void draw(
+            com.mojang.blaze3d.pipeline.RenderPipeline pipeline,
+            com.mojang.blaze3d.vertex.MeshData mesh,
+            UniformRecorder uniforms
+    ) {
+        com.mojang.blaze3d.vertex.VertexFormat format = pipeline.getVertexFormat();
+        com.mojang.blaze3d.buffers.GpuBuffer vertices = format.uploadImmediateVertexBuffer(mesh.vertexBuffer());
+        com.mojang.blaze3d.buffers.GpuBuffer indices = format.uploadImmediateIndexBuffer(mesh.indexBuffer());
+        try {
+            com.mojang.blaze3d.pipeline.RenderTarget target =
+                    Minecraft.getInstance().getMainRenderTarget();
+            com.mojang.blaze3d.systems.RenderPass pass = RenderSystem.getDevice()
+                    .createCommandEncoder()
+                    .createRenderPass(
+                            target.getColorTexture(),
+                            java.util.OptionalInt.empty(),
+                            target.getDepthTexture(),
+                            java.util.OptionalDouble.empty());
+            try (pass) {
+                pass.setPipeline(pipeline);
+                pass.setUniform("ModelViewMat", RenderSystem.getModelViewMatrix());
+                pass.setUniform("ProjMat", RenderSystem.getProjectionMatrix());
+                uniforms.apply(pass);
+                pass.setVertexBuffer(0, vertices);
+                pass.setIndexBuffer(indices, mesh.drawState().indexType());
+                pass.drawIndexed(0, mesh.drawState().indexCount());
+            }
+        } catch (RuntimeException broken) {
+            unavailablePrograms.add(String.valueOf(pipeline.getLocation()));
+            diagnostics.publish(com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent.now(
+                    com.rheinmetal.tianshu.api.ModIdentity.MOD_ID,
+                    CODE_PROGRAM_UNAVAILABLE,
+                    com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity.WARN,
+                    com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy.PUBLIC,
+                    Map.of("program", String.valueOf(pipeline.getLocation()),
+                            "error", broken.getClass().getSimpleName())));
+        } finally {
+            vertices.close();
+            indices.close();
+        }
+    }
+
+    /** One quad in GUI space, as the vertex buffer a POSITION_TEX pipeline expects. */
+    private record Quad(org.joml.Matrix4f pose, float left, float top, float right, float bottom) {
+        com.mojang.blaze3d.vertex.MeshData build(com.mojang.blaze3d.pipeline.RenderPipeline pipeline) {
+            com.mojang.blaze3d.vertex.Tesselator tesselator = com.mojang.blaze3d.vertex.Tesselator.getInstance();
+            com.mojang.blaze3d.vertex.BufferBuilder buffer =
+                    tesselator.begin(com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS,
+                            com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_TEX);
+            buffer.addVertex(pose, left, top, 0.0F).setUv(0.0F, 0.0F);
+            buffer.addVertex(pose, left, bottom, 0.0F).setUv(0.0F, 1.0F);
+            buffer.addVertex(pose, right, bottom, 0.0F).setUv(1.0F, 1.0F);
+            buffer.addVertex(pose, right, top, 0.0F).setUv(1.0F, 0.0F);
+            return buffer.buildOrThrow();
+        }
+    }
+
+    /** Records the values a feature writes, so they can be handed to the pass by name. */
+    private static final class UniformRecorder
+            implements com.rheinmetal.tianshu.api.client.host.hud.HudUniformSink {
+        private final String program;
+        private final float frameTimeSeconds;
+        private final Map<String, float[]> floats = new LinkedHashMap<>();
+        private final Map<String, int[]> ints = new LinkedHashMap<>();
+
+        UniformRecorder(com.rheinmetal.tianshu.api.client.host.hud.HudProgramId program, float frameTimeSeconds) {
+            this.program = String.valueOf(program);
+            this.frameTimeSeconds = frameTimeSeconds;
+        }
+
+        @Override
+        public float frameTimeSeconds() {
+            return frameTimeSeconds;
+        }
+
+        @Override
+        public boolean setFloat(String name, float value) {
+            return set(name, new float[]{value});
+        }
+
+        @Override
+        public boolean setInt(String name, int value) {
+            ints.put(name, new int[]{value});
+            return true;
+        }
+
+        @Override
+        public boolean setVec2(String name, float x, float y) {
+            return set(name, new float[]{x, y});
+        }
+
+        @Override
+        public boolean setVec3(String name, float x, float y, float z) {
+            return set(name, new float[]{x, y, z});
+        }
+
+        @Override
+        public boolean setVec4(String name, float x, float y, float z, float w) {
+            return set(name, new float[]{x, y, z, w});
+        }
+
+        private boolean set(String name, float[] values) {
+            if (name == null || name.isBlank()) {
+                return false;
+            }
+            floats.put(name, values);
+            return true;
+        }
+
+        void apply(com.mojang.blaze3d.systems.RenderPass pass) {
+            for (Map.Entry<String, float[]> uniform : floats.entrySet()) {
+                pass.setUniform(uniform.getKey(), uniform.getValue());
+            }
+            for (Map.Entry<String, int[]> uniform : ints.entrySet()) {
+                pass.setUniform(uniform.getKey(), uniform.getValue());
+            }
+        }
+
+        @Override
+        public String toString() {
+            return "uniforms(" + program + ")";
         }
     }
 
