@@ -26,7 +26,7 @@
   "tianshu.gui.lab.presence.no_participants": "请开启调试并注册听澜测试参与者",
   "tianshu.gui.lab.presence.no_lease_fixture": "需要唤醒词、非零租期、自动释放和空闲会话",
   "tianshu.gui.lab.presence.fact_fixture": "请手持物品并带有状态效果，供六组事实完整核验。",
-  "tianshu.gui.lab.title": "【听澜】仲裁测试台",
+  "tianshu.gui.lab.title": "实验室",
   "tianshu.gui.lab.description": "三个测试参与者分别按准星、手持物品和唤醒词申请仲裁，用来观察 IA 的判定与投递",
   "tianshu.gui.lab.section.participants": "参与者条件",
   "tianshu.gui.lab.option.crosshair": "Alpha 准星实体（逗号分隔，留空=任意实体）",

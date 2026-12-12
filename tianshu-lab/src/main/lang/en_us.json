@@ -26,7 +26,7 @@
   "tianshu.gui.lab.presence.no_participants": "Requires registered Lab dialogue participants",
   "tianshu.gui.lab.presence.no_lease_fixture": "Requires a wake word, a lease tier, automatic release and a free session",
   "tianshu.gui.lab.presence.fact_fixture": "Hold an item and apply a status effect to verify all six fact groups.",
-  "tianshu.gui.lab.title": "[Intake] Arbitration Lab",
+  "tianshu.gui.lab.title": "Lab",
   "tianshu.gui.lab.description": "Three test participants claim by crosshair, held item and wake word, so IA's decision and delivery can be watched",
   "tianshu.gui.lab.section.participants": "Participant Conditions",
   "tianshu.gui.lab.option.crosshair": "Alpha crosshair entities (comma separated, blank = any entity)",
