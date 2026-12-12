@@ -5,7 +5,7 @@ Intake is Tianshu's voice input and dialogue arbitration module. It recognizes s
 **Game versions**: unrestricted. Intake is distributed as a single universal jar with both NeoForge and Fabric entrypoints; per-version compatibility is handled by Tianshu.
 **Loaders**: NeoForge / Fabric
 **Runs with**: the Tianshu client, together with Ferry, Foundry and Presence.
-**Third-party integration**: external mods can register dialogue participants; see the [external integration guide](EXTERNAL_INTEGRATION_GUIDE.md).
+**Third-party integration**: external mods can register dialogue participants; see the [IA participant guide](tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md).
 
 ---
 
@@ -34,7 +34,7 @@ Models download on demand and then run offline; they can be switched in the sett
 
 ## Third-party participants
 
-Other mods can register a `DialogueParticipant` and declare claims such as wake words, crosshair targets, held items, equipment or interaction state. Intake collects the claims, picks the owner, creates the turn session and delivers it only to the winner. See the [external integration guide](EXTERNAL_INTEGRATION_GUIDE.md) and the [IA participant guide](tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md).
+Other mods can register a `DialogueParticipant` and declare claims such as wake words, crosshair targets, held items, equipment or interaction state. Intake collects the claims, picks the owner, creates the turn session and delivers it only to the winner. See the [IA participant guide](tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md).
 
 ## License and credits
 

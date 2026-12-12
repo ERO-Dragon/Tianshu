@@ -5,7 +5,7 @@
 **游戏版本**：不限。听澜以单个 universal jar 分发，同时带 NeoForge / Fabric 入口；各 Minecraft 版本的兼容性由天枢适配。
 **加载器**：NeoForge / Fabric
 **运行环境**：天枢客户端，与舟楫（Ferry）、百工（Foundry）、映迹（Presence）协同。
-**外部接入**：第三方模组可以注册对话参与方，接入方式见[外部接入指南](EXTERNAL_INTEGRATION_GUIDE.md)。
+**外部接入**：第三方模组可以注册对话参与方，接入方式见 [IA 外部模组仲裁接入说明](tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md)。
 
 ---
 
@@ -34,7 +34,7 @@
 
 ## 第三方参与方
 
-其他模组可以注册 `DialogueParticipant`，声明唤醒词、准星目标、手持物品、装备或交互状态等 claim；听澜负责收集 claim、选出中标者、建立会话并把这一轮定向投递给胜出者。详细契约见[外部接入指南](EXTERNAL_INTEGRATION_GUIDE.md)与 [IA 外部模组仲裁接入说明](tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md)。
+其他模组可以注册 `DialogueParticipant`，声明唤醒词、准星目标、手持物品、装备或交互状态等 claim；听澜负责收集 claim、选出中标者、建立会话并把这一轮定向投递给胜出者。详细契约见 [IA 外部模组仲裁接入说明](tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md)。
 
 ## 许可与致谢
 
