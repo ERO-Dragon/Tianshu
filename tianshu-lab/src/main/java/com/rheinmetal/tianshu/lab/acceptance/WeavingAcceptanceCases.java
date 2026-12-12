@@ -799,6 +799,9 @@ public final class WeavingAcceptanceCases {
 
     private static AcceptanceOutcome statusNotices(LabWeavingProbe p) throws Exception {
         String id = "W-ENV-03";
+        if (!cloudReady(p)) {
+            return skip(id, NOT_READY);
+        }
         Optional<LlmModuleService> service = p.moduleService();
         if (service.isEmpty()) {
             return skip(id, "LlmModuleService is not in the registry, so the lane cannot be cycled from here");
@@ -1892,6 +1895,9 @@ public final class WeavingAcceptanceCases {
 
     private static AcceptanceOutcome tokenCount(LabWeavingProbe p) throws Exception {
         String id = "W-PRI-01";
+        if (!cloudReady(p)) {
+            return skip(id, NOT_READY);
+        }
         String base = "lab.pri01." + System.nanoTime();
         List<LLMPrimitiveResultPayload> results = new ArrayList<>();
         results.add(primitive(p, LLMPrimitiveQueryPayload.tokenCount(base + ".text", "一段用于估算的文本", List.of())));
@@ -2001,6 +2007,9 @@ public final class WeavingAcceptanceCases {
 
     private static AcceptanceOutcome statusQuery(LabWeavingProbe p) throws Exception {
         String id = "W-PRI-05";
+        if (!cloudReady(p)) {
+            return skip(id, NOT_READY);
+        }
         LLMRuntimeSnapshotPayload snapshot = runtimeStatus(p);
         boolean sane = snapshot.contextSize() > 0
                 && snapshot.contextTokenBudget() >= 0
@@ -2032,6 +2041,9 @@ public final class WeavingAcceptanceCases {
 
     private static AcceptanceOutcome unknownQueryType(LabWeavingProbe p) throws Exception {
         String id = "W-PRI-06";
+        if (!cloudReady(p)) {
+            return skip(id, NOT_READY);
+        }
         LLMPrimitiveResultPayload result = primitive(p, new LLMPrimitiveQueryPayload(
                 "lab.pri06." + System.nanoTime(), "NOT_A_QUERY", "", List.of(), List.of(), false, false));
         if (result == null) {
@@ -2270,6 +2282,9 @@ public final class WeavingAcceptanceCases {
 
     private static AcceptanceOutcome installationAndDiscovery(LabWeavingProbe p) throws Exception {
         String id = "W-LIFE-01";
+        if (!cloudReady(p)) {
+            return skip(id, NOT_READY);
+        }
         int capabilities = 0;
         for (String capability : LabWeavingProbe.CAPABILITIES) {
             if (p.providerCount(capability) == 1) {

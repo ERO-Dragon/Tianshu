@@ -18,6 +18,10 @@ import java.util.List;
  * worker thread because a case may wait on a future; nothing here touches the game thread.</p>
  */
 public final class AcceptanceRunner {
+    /** No single case may hold the suite: a world-driving case that never returns used to silence the whole run. */
+    private static final long CASE_TIMEOUT_MILLIS = 300_000L;
+    private static final System.Logger PROGRESS = System.getLogger("tianshu-acceptance");
+
 
     private final List<AcceptanceCase> cases;
 
@@ -88,7 +92,35 @@ public final class AcceptanceRunner {
         return AcceptanceOutcome.fail(id, "unknown acceptance case", "no case with this id is registered");
     }
 
+    /**
+     * Runs one case under a deadline and logs its start.
+     *
+     * <p>A bench case drives a real world: it can wait on a body that never arrives or a tool call that never
+     * returns. The runner used to call the next case only after this one returned, so one blocked case stopped the
+     * whole run and no report was ever written. Each case runs on its own daemon thread now, and a case that overruns
+     * is recorded as a failure instead of taking the suite down with it.</p>
+     */
     private static AcceptanceOutcome runSafely(AcceptanceCase acceptanceCase) {
+        PROGRESS.log(System.Logger.Level.INFO, "acceptance case start: " + acceptanceCase.id());
+        java.util.concurrent.atomic.AtomicReference<AcceptanceOutcome> outcomeRef = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread worker = new Thread(() -> outcomeRef.set(runDirect(acceptanceCase)), "tianshu-acceptance-" + acceptanceCase.id());
+        worker.setDaemon(true);
+        worker.start();
+        try {
+            worker.join(CASE_TIMEOUT_MILLIS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return AcceptanceOutcome.fail(acceptanceCase.id(), acceptanceCase.title(), "the runner was interrupted");
+        }
+        AcceptanceOutcome outcome = outcomeRef.get();
+        if (outcome == null) {
+            return AcceptanceOutcome.fail(acceptanceCase.id(), acceptanceCase.title(),
+                    "the case did not finish within " + (CASE_TIMEOUT_MILLIS / 1000) + "s; treated as a failure");
+        }
+        return outcome;
+    }
+
+    private static AcceptanceOutcome runDirect(AcceptanceCase acceptanceCase) {
         try {
             AcceptanceOutcome outcome = acceptanceCase.run();
             if (outcome == null) {
