@@ -233,7 +233,17 @@ public final class AgentMotionSource implements EntityMotionPort {
         var destination = net.minecraft.core.BlockPos.containing(target.x(), target.y(), target.z());
         var path = navigation.createPath(destination, 0);
         if (path == null || !navigation.moveTo(path, 1.0D)) {
-            result.complete(new MoveResult(ActionOutcome.REJECTED, here, "no path to the target"));
+            // A carrier can be a PathfinderMob and still have no usable navigator: a declared body type that never
+            // installed one answers every request with "no path", including a two-block walk on flat ground. The
+            // world is not out of paths in that case, so plan and follow the route the way every other body walks
+            // it instead of reporting a failure the world does not support.
+            try {
+                startDrivenWalk(actor, target, options, result);
+            } catch (RuntimeException refused) {
+                // The route port can refuse the body as well; that answer still has to reach the caller as a result
+                // rather than as an exception out of a tick action.
+                result.complete(new MoveResult(ActionOutcome.REJECTED, here, refused.getMessage()));
+            }
             return;
         }
         Runnable step = new Runnable() {
