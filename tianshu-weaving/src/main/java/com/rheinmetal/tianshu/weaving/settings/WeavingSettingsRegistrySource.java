@@ -563,7 +563,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             if (modelEditor == null) {
                 return;
             }
-            EditorPlan plan = editorPlan();
+            EditorPlan plan = formPlan();
             if (!plan.applicable()) {
                 context.showStatus(plan.failure(), EDITOR_STATUS_MILLIS);
                 return;
@@ -580,7 +580,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
          *
          * @return {@code null} while no form is open
          */
-        private EditorPlan editorPlan() {
+        private EditorPlan formPlan() {
             ModelEditorBuffer editor = modelEditor;
             if (editor == null) {
                 return null;
@@ -630,7 +630,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
 
         /**
          * Writes a plan into the draft and closes the form. The only place an editor buffer becomes
-         * draft state, so the two save paths cannot apply it differently.
+         * draft state: the page save never applies it.
          */
         private void commitEditor(EditorPlan plan) {
             WeavingModelEntry entry = plan.entry();
@@ -674,7 +674,7 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
          *
          * <p>Every row keeps the window it was created with, except the model in use: that one carries the
          * window the form's control declares, which is how a custom endpoint states something other than
-         * the shipped default. That value is range-checked by {@link #editorPlan()} before this runs, so
+         * the shipped default. That value is range-checked by {@link #formPlan()} before this runs, so
          * an unreadable custom text never reaches {@link WeavingModelSpec}'s fallback.
          */
         private CatalogPlan catalogPlan(ModelEditorBuffer editor) {

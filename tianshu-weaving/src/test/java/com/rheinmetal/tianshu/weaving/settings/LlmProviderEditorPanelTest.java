@@ -286,6 +286,7 @@ final class LlmProviderEditorPanelTest {
             harness.access().setLlmWireCompat(id, compat);
             harness.runProviderAction("llm.provider.edit");
             harness.typeEditorText("llm.editor.api_key", TYPED_KEY);
+            harness.runEditorAction("llm.editor.save");
             assertTrue(harness.session().save().success());
             assertEquals(compat, harness.access().getLlmWireCompat(id));
         }
@@ -466,10 +467,11 @@ final class LlmProviderEditorPanelTest {
                 new WeavingModelEntry("alpha", "alpha", "deepseek", "https://relay.example.test/v1",
                         List.of(new WeavingModelSpec("model-alpha", "model-alpha", 102_400)), "model-alpha"))))) {
             harness.runProviderAction(0, "llm.provider.edit");
+            harness.runEditorAction("llm.editor.save");
 
             assertTrue(harness.session().save().success());
             assertNull(harness.access().getLlmWireCompat("alpha"),
-                    "an open form is not a draft, so it writes nothing");
+                    "inheriting the provider default means no override is written");
         }
     }
 
@@ -505,6 +507,7 @@ final class LlmProviderEditorPanelTest {
                         List.of(new WeavingModelSpec("deepseek-flash", "deepseek-flash", 102_400)), "deepseek-flash"))))) {
             harness.runProviderAction(0, "llm.provider.edit");
             harness.typeEditorText("llm.editor.api_key", TYPED_KEY);
+            harness.runEditorAction("llm.editor.save");
 
             assertTrue(harness.session().save().success());
             assertNull(harness.firstProvider().activeModel().reasoning(),
