@@ -532,8 +532,10 @@ public final class LlmModule implements TianshuManagedModule {
      * The credential itself never appears in a log, a diagnostic or a status line.
      *
      * <p>This is not yet a final failure: the lane schedules a retry, so the player-facing "failed" status
-     * is published only once the attempts are spent. Until then presence shows the retry line, because a
-     * transient outage is not something the player has to act on.
+     * is published only once the attempts are spent — about half a minute at the shipped backoff. Until
+     * then presence shows the retry line. A missing credential is retried rather than reported at once
+     * because saving the settings page restarts the lane either way; the cost is that the HUD says
+     * "reconnecting" while the real fault is a field nobody filled in.
      */
     private void markRemoteFailure(String missingSetting) {
         String statusKey = REMOTE_SETTING_API_KEY.equals(missingSetting)

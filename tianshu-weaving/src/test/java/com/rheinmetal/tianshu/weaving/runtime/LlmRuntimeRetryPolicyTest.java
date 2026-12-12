@@ -9,12 +9,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LlmRuntimeRetryPolicyTest {
 
     @Test
-    void backsOffFromFiveSecondsToOneMinute() {
-        assertEquals(5_000L, LlmRuntimeRetryPolicy.delayMillisForAttempt(1));
-        assertEquals(10_000L, LlmRuntimeRetryPolicy.delayMillisForAttempt(2));
-        assertEquals(20_000L, LlmRuntimeRetryPolicy.delayMillisForAttempt(3));
-        assertEquals(40_000L, LlmRuntimeRetryPolicy.delayMillisForAttempt(4));
-        assertEquals(60_000L, LlmRuntimeRetryPolicy.delayMillisForAttempt(5));
+    void backsOffFromOneSecondToSixteenSeconds() {
+        assertEquals(1_000L, LlmRuntimeRetryPolicy.delayMillisForAttempt(1));
+        assertEquals(2_000L, LlmRuntimeRetryPolicy.delayMillisForAttempt(2));
+        assertEquals(4_000L, LlmRuntimeRetryPolicy.delayMillisForAttempt(3));
+        assertEquals(8_000L, LlmRuntimeRetryPolicy.delayMillisForAttempt(4));
+        assertEquals(16_000L, LlmRuntimeRetryPolicy.delayMillisForAttempt(5));
+    }
+
+    /**
+     * The whole budget is half a minute, not two.
+     *
+     * <p>The old schedule spent two minutes before admitting a failed start, and the common cause is a
+     * setting the player has to fill in, not an outage that heals itself. A player who is told after half a
+     * minute still has every retry that matters; a player who waits two minutes just reads "reconnecting"
+     * for longer.</p>
+     */
+    @Test
+    void theWholeBudgetIsHalfAMinute() {
+        long total = 0L;
+        for (int attempt = 1; attempt <= LlmRuntimeRetryPolicy.MAX_ATTEMPTS; attempt++) {
+            total += LlmRuntimeRetryPolicy.delayMillisForAttempt(attempt);
+        }
+        assertEquals(31_000L, total);
     }
 
     @Test

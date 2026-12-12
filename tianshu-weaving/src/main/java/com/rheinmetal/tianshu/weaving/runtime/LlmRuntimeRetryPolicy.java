@@ -5,9 +5,9 @@ package com.rheinmetal.tianshu.weaving.runtime;
  *
  * <p>A failed start is almost always a missing or wrong setting, and a player who fixes it in the settings
  * page saves while the lane is down, so the retry has to be automatic; but a retry every second against a
- * dead endpoint is pointless traffic. The schedule therefore backs off: 5s, 10s, 20s, 40s, 60s, five
- * attempts in total, which is about two minutes of covering a transient network or provider outage before
- * the player is told instead of retried forever.
+ * dead endpoint is pointless traffic. The schedule therefore backs off: 1s, 2s, 4s, 8s, 16s, five
+ * attempts in total, about half a minute of covering a transient blip before the player is told instead of
+ * retried forever.
  *
  * <p>The numbers are named constants rather than configuration on purpose: they bound how long the lane may
  * stay silently unavailable, and a player-set interval could contradict that promise.
@@ -18,10 +18,10 @@ public final class LlmRuntimeRetryPolicy {
     public static final int MAX_ATTEMPTS = 5;
 
     /** Wait before the first retry. */
-    public static final long BASE_DELAY_MILLIS = 5_000L;
+    public static final long BASE_DELAY_MILLIS = 1_000L;
 
-    /** Ceiling for the backoff, so the last attempts stay minutes rather than hours away. */
-    public static final long MAX_DELAY_MILLIS = 60_000L;
+    /** Ceiling for the backoff, so the last attempts stay seconds rather than minutes away. */
+    public static final long MAX_DELAY_MILLIS = 16_000L;
 
     private LlmRuntimeRetryPolicy() {
     }
