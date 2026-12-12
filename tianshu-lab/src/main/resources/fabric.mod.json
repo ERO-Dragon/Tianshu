@@ -13,7 +13,7 @@
   },
   "depends": {
     "fabricloader": ">=0.16.0",
-    "minecraft": ">=1.21.1",
+    "minecraft": "${minecraft_version_range_fabric}",
     "java": ">=21",
     "fabric-networking-api-v1": "*",
     "tianshu_ferry": "*"

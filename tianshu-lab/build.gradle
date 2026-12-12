@@ -60,6 +60,7 @@ test {
 
 def tianshuModVersion = providers.gradleProperty('mod_version').get()
 def tianshuMcRange = providers.gradleProperty('minecraft_version_range').get()
+def tianshuMcRangeFabric = providers.gradleProperty('minecraft_version_range_fabric').get()
 def tianshuLibsRange = providers.gradleProperty('tianshu_foundry_version_range').get()
 def tianshuHostRange = providers.gradleProperty('tianshu_ferry_version_range').get()
 def tianshuHostRangeFabric = providers.gradleProperty('tianshu_ferry_version_range_fabric').get()
@@ -68,6 +69,7 @@ def tianshuModName = providers.gradleProperty('mod_name').get()
 processResources {
     inputs.property('tianshuModVersion', tianshuModVersion)
     inputs.property('tianshuMcRange', tianshuMcRange)
+    inputs.property('tianshuMcRangeFabric', tianshuMcRangeFabric)
     inputs.property('tianshuLibsRange', tianshuLibsRange)
     inputs.property('tianshuModName', tianshuModName)
     inputs.property('tianshuHostRange', tianshuHostRange)
@@ -78,6 +80,7 @@ processResources {
                 tianshu_host_version_range_fabric: tianshuHostRangeFabric,
                 mod_version               : tianshuModVersion,
                 minecraft_version_range   : tianshuMcRange,
+                minecraft_version_range_fabric: tianshuMcRangeFabric,
                 tianshu_foundry_version_range: tianshuLibsRange,
                 mod_name                  : tianshuModName
         )
@@ -91,13 +94,43 @@ jar {
 // ---------------------------------------------------------------- loader entrypoint
 // Two thin shells (NeoForge @Mod, Fabric ModInitializer) over one loader-neutral bench; both are development-only.
 // Each adapter compiles Lab's loader entry against its mapped Minecraft API.
+//
+// The bench never pins a Minecraft line. Naming `1.21.1-neoforge` here meant every other version branch stopped
+// configuring the moment it was checked out — the project it named was not included in that branch — so the adapter
+// directories are discovered instead, with the same manifest test the root build uses, and `-Padapter=` names one
+// explicitly when a branch ships several. A branch may also ship one loader only (the matrix gate allows it), so each
+// shell is added when its adapter is actually present.
 def adapters = project(':tianshu-adapter')
-def fabricEntry = adapters.project('1.21.1-fabric').layout.buildDirectory.file('lab/entry.jar')
-def neoForgeEntry = adapters.project('1.21.1-neoforge').layout.buildDirectory.dir('classes/java/labEntry')
+def shippedAdapters = (new File(rootProject.projectDir, 'tianshu-adapter').listFiles() ?: [] as File[])
+        .findAll { it.isDirectory() && new File(it, 'adapter.properties').isFile() }
+        .collect { it.name }
+        .sort()
+if (shippedAdapters.isEmpty()) {
+    throw new GradleException('no adapter beside this bench; Lab compiles its entry shells against one')
+}
+def requestedAdapter = providers.gradleProperty('adapter').getOrNull()
+def benchLine = (requestedAdapter ?: shippedAdapters.first()).tokenize('-').first()
+def adapterFor = { String loader ->
+    def name = shippedAdapters.find { it == "${benchLine}-${loader}" }
+            ?: shippedAdapters.find { it.endsWith("-${loader}") }
+    return name == null ? null : adapters.project(name)
+}
+def fabricAdapter = adapterFor('fabric')
+def neoForgeAdapter = adapterFor('neoforge')
+if (neoForgeAdapter == null && fabricAdapter == null) {
+    throw new GradleException("this branch ships no adapter for Lab's line ${benchLine} (${shippedAdapters.join(', ')})")
+}
+def fabricEntry = fabricAdapter?.layout?.buildDirectory?.file('lab/entry.jar')
+def neoForgeEntry = neoForgeAdapter?.layout?.buildDirectory?.dir('classes/java/labEntry')
 jar {
-    dependsOn ':tianshu-adapter:1.21.1-fabric:remapLabFabricEntry', ':tianshu-adapter:1.21.1-neoforge:labEntryClasses'
-    from neoForgeEntry
-    from(zipTree(fabricEntry)) { include 'com/rheinmetal/tianshu/lab/**' }
+    if (neoForgeAdapter != null) {
+        dependsOn "${neoForgeAdapter.path}:labEntryClasses"
+        from neoForgeEntry
+    }
+    if (fabricAdapter != null) {
+        dependsOn "${fabricAdapter.path}:remapLabFabricEntry"
+        from(zipTree(fabricEntry)) { include 'com/rheinmetal/tianshu/lab/**' }
+    }
 }
 
 // ---------------------------------------------------------------- launch from the lab itself
@@ -107,7 +140,7 @@ jar {
 tasks.register('runClient', Exec) {
     group = 'run'
     description = 'Launch the dev client with every module (Intake, Echo, Weaving, Dubhe, Presence, Lab).'
-    def adapterName = providers.gradleProperty('adapter').orElse('1.21.1-neoforge').get()
+    def adapterName = providers.gradleProperty('adapter').orElse(neoForgeAdapter?.name ?: fabricAdapter.name).get()
     def featureList = providers.gradleProperty('mods')
             .orElse('intake,echo,weaving,dubhe,presence,lab').get()
     def gradleArgs = [":tianshu-adapter:${adapterName}:runClient", "-PfeatureMods=${featureList}", '--console=plain']
