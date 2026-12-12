@@ -5,7 +5,7 @@
   "tianshu.gui.presence.option.reply_font": "字号（%）",
   "tianshu.gui.presence.option.reply_opacity": "底板不透明度（%）",
   "tianshu.gui.presence.option.reply_hold": "停留时间（秒）",
-"tianshu.gui.presence.title": "【映迹】HUD设置",
+"tianshu.gui.presence.title": "映迹",
 "tianshu.gui.presence.description": "控制游戏 HUD 中展示的模块状态和显示元素",
 "tianshu.gui.presence.section.hud_elements": "HUD 元素",
 "tianshu.gui.presence.section.debug_pipeline": "模块流水线",
