@@ -22,7 +22,7 @@
 | `LLM.CACHE_MANAGE` | `LLMCacheManageResultPayload` |
 | `LLM.PRIMITIVE_QUERY` | `LLMPrimitiveResultPayload` |
 
-模块 id 为 `module.llm`，能力名由本模块在装配期注册。
+模块 id 为 `module.weaving`，能力名由本模块在装配期注册。
 
 ### 基础模式的调用顺序
 
@@ -232,7 +232,7 @@ Java 调用方可用 `LLMSessionResultPayload.recoveryFor(errorCode)` 获取会�
 
 ### 3.1 存储
 
-持久 RAG 位于 `config/Tianshu/module/llm/ragCache/entries/`，按 `uid` 分文件；命名空间由向量模型决定，模型变化后旧向量被视为不可用并等待重建。写入先更新内存，磁盘按约 1 秒 debounce 合并；`CLEAR_UID` 立即删除；模块停止时 flush。
+持久 RAG 位于 `config/Tianshu/module/weaving/ragCache/entries/`，按 `uid` 分文件；命名空间由向量模型决定，模型变化后旧向量被视为不可用并等待重建。写入先更新内存，磁盘按约 1 秒 debounce 合并；`CLEAR_UID` 立即删除；模块停止时 flush。
 
 ## 4. `LLM.PRIMITIVE_QUERY`
 

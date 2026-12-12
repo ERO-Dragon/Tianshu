@@ -8,7 +8,6 @@ Weaving is a base capability on Tianshu's AI foundation: it turns "talking to a 
 **Loaders**: NeoForge / Fabric
 **Runs with**: the Tianshu client; installed separately as an independent capability mod.
 **Callers**: every mod. Tianshu (AX) is one of them; others can integrate directly.
-**Third-party integration**: see the [external integration guide](EXTERNAL_INTEGRATION_GUIDE.md).
 
 ---
 
