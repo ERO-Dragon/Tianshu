@@ -1040,3 +1040,29 @@ tasks.register('verifyEveryToolHasADocument') {
     description = 'Checks shipped tool references and their JSON examples against the built-in tools.'
     dependsOn ':tianshu-client:test'
 }
+
+// ---------------------------------------------------------------- release shelf
+// `build` leaves the shippable jars in ../Tianshu/build. The rule is one line long: a jar whose name is already on the
+// shelf is replaced, a jar whose name is not there yet is added, and nothing else in that directory is touched. Several
+// Minecraft lines can share the shelf because both adapters carry their loader and their line in the artifact name, so
+// rebuilding one line never disturbs another, and a module jar that did not change keeps its name instead of turning up
+// twice under a new one.
+def releaseShelfDir = file('../Tianshu/build')
+def releaseToShelf = tasks.register('releaseToShelf', Copy) {
+    group = 'build'
+    description = 'Publish both loader jars and every feature jar to ../Tianshu/build, replacing same names only.'
+    into releaseShelfDir
+    featureModuleNames.each { module ->
+        from(project(":tianshu-${module}").tasks.named('jar').flatMap { it.archiveFile })
+    }
+}
+// An adapter's shippable jar is not always its `jar` task: Loom builds the dev variant there and the remapped one under
+// `remapJar`, and shipping the dev jar would publish intermediary names that no client can load. The task names exist
+// only once the adapter is evaluated, so the lookup waits for that.
+subprojects.findAll { it.path.startsWith(':tianshu-adapter:') }.each { adapter ->
+    adapter.afterEvaluate {
+        def shippable = adapter.tasks.findByName('remapJar') ?: adapter.tasks.getByName('jar')
+        releaseToShelf.configure { from(adapter.tasks.named(shippable.name).flatMap { it.archiveFile }) }
+    }
+}
+tasks.named('build') { dependsOn releaseToShelf }

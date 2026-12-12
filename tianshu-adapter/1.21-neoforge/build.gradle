@@ -51,8 +51,11 @@ tasks.register('generateTianshuBuildProfile') {
     }
 }
 
+// Both adapters ship a jar with the same mod id, so the artifact name says which loader and which Minecraft line it
+// belongs to. Without it a release shelf holding several versions cannot tell the jars apart: every line would write
+// `tianshu_ferry-0.1.0.jar` and the newest build would silently replace the previous one.
 base {
-    archivesName = mod_id
+    archivesName = "${mod_id}-neoforge-${mcVersion}"
 }
 
 java.toolchain.languageVersion = JavaLanguageVersion.of((findProperty('java_version') ?: '21') as int)
