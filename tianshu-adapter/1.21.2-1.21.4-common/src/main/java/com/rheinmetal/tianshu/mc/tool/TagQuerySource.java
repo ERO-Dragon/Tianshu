@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 
@@ -16,7 +17,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The tag source behind {@code tianshu:tag.query}. Item and block tags are synced to the client, so the lookup is
+ * The tag source behind {@code minecraft:tag.query}. Item and block tags are synced to the client, so the lookup is
  * local; the work runs on the client thread because the registries belong to the running game.
  */
 public final class TagQuerySource implements TagQueryPort {
@@ -57,14 +58,15 @@ public final class TagQuerySource implements TagQueryPort {
     }
 
     private static <T> List<String> tagsOf(Registry<T> registry, ResourceLocation id) {
-        return registry.get(id)
+        ResourceKey<? extends Registry<T>> registryKey = registry.key();
+        return registry.getHolder(ResourceKey.create(registryKey, id))
                 .map(holder -> holder.tags().map(tag -> tag.location().toString()).sorted().toList())
                 .orElse(List.of());
     }
 
     private static <T> List<String> entriesOf(Registry<T> registry, ResourceLocation id) {
         TagKey<T> tag = TagKey.create(registry.key(), id);
-        return registry.get(tag)
+        return registry.getTag(tag)
                 .map(set -> set.stream()
                         .map(Holder::value)
                         .map(registry::getKey)

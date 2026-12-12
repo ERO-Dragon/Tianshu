@@ -4,11 +4,13 @@ import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerElement;
 import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 import com.rheinmetal.tianshu.client.api.text.UiText;
 import com.rheinmetal.tianshu.client.settings.layout.SettingsLayoutMetrics;
+import com.rheinmetal.tianshu.client.settings.layout.ScrollState;
 
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
@@ -36,7 +38,6 @@ import java.util.function.Consumer;
  */
 final class VanillaSettingsLayerRenderer {
     private static final int PANEL_MARGIN = 16;
-    private static final int MIN_PANEL_WIDTH = 220;
     private static final int MAX_PANEL_WIDTH = 320;
     private static final int VISIBLE_ROWS = 8;
     private static final int ROW_HEIGHT = SettingsLayoutMetrics.CONTROL_HEIGHT;
@@ -50,8 +51,7 @@ final class VanillaSettingsLayerRenderer {
     private static final int ROW_SELECTED_COLOR = 0xFFFFD479;
     private static final int STATUS_COLOR = 0xFFB9D5DE;
     private static final int EMPTY_COLOR = 0xFF9A9A9A;
-    private static final int SCROLLBAR_TRACK_COLOR = 0x30FFFFFF;
-    private static final int SCROLLBAR_THUMB_COLOR = 0x90FFFFFF;
+    final SettingsScrollbar.Drag scrollbarDrag = new SettingsScrollbar.Drag();
 
     private final Consumer<AbstractWidget> widgetSink;
     private final Runnable closeRequest;
@@ -65,8 +65,11 @@ final class VanillaSettingsLayerRenderer {
     private int contentWidth;
     private int listTop;
     private int listHeight;
-    private int statusTop;
+    private record StatusRow(SettingsLayerElement.Status element, int y) {}
+    private final List<StatusRow> statuses = new ArrayList<>();
+    private int visibleRows = VISIBLE_ROWS;
     private int listOffset;
+    private final List<Checkbox> checkboxes = new ArrayList<>();
     private SettingsLayerElement.List list;
     private EditBox initialFocus;
     private List<String> rowIds = List.of();
@@ -91,12 +94,27 @@ final class VanillaSettingsLayerRenderer {
      * walks share {@link #heightOf}, so they cannot disagree about how tall the panel is.
      */
     void build(SettingsLayerModel layer, Font font, int screenWidth, int screenHeight) {
-        panelWidth = Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, screenWidth - 2 * PANEL_MARGIN));
+        panelWidth = Math.max(1, Math.min(MAX_PANEL_WIDTH, screenWidth - 2 * PANEL_MARGIN));
         contentWidth = panelWidth - 2 * SettingsLayoutMetrics.SECTION_PADDING;
-        int height = SettingsLayoutMetrics.SECTION_PADDING * 2
-                + font.lineHeight + SettingsLayoutMetrics.GROUP_GAP;
+        // Lists and check groups share the scrollable row viewport.
+        boolean hasRows = false;
         for (SettingsLayerElement element : layer.elements()) {
-            height += heightOf(element, font) + SettingsLayoutMetrics.GAP;
+            if (element instanceof SettingsLayerElement.List) {
+                hasRows = true;
+            } else if (element instanceof SettingsLayerElement.Checks checks) {
+                visibleRows = Math.min(VISIBLE_ROWS, checks.options().size());
+                hasRows = visibleRows > 0;
+            }
+        }
+        int height = SettingsLayoutMetrics.SECTION_PADDING * 2
+                + font.lineHeight + SettingsLayoutMetrics.SECTION_GAP;
+        for (SettingsLayerElement element : layer.elements()) {
+            height += heightOf(element, font) + SettingsLayoutMetrics.ROW_GAP;
+        }
+        if (hasRows) {
+            int fixedHeight = height - visibleRows * ROW_HEIGHT;
+            visibleRows = Math.clamp((screenHeight - 2 * PANEL_MARGIN - fixedHeight) / ROW_HEIGHT, 1, visibleRows);
+            height = fixedHeight + visibleRows * ROW_HEIGHT;
         }
         panelHeight = height;
         panelX = (screenWidth - panelWidth) / 2;
@@ -104,9 +122,9 @@ final class VanillaSettingsLayerRenderer {
         contentX = panelX + SettingsLayoutMetrics.SECTION_PADDING;
 
         int cursorY = panelY + SettingsLayoutMetrics.SECTION_PADDING
-                + font.lineHeight + SettingsLayoutMetrics.GROUP_GAP;
+                + font.lineHeight + SettingsLayoutMetrics.SECTION_GAP;
         for (SettingsLayerElement element : layer.elements()) {
-            cursorY = place(element, font, cursorY) + SettingsLayoutMetrics.GAP;
+            cursorY = place(element, font, cursorY) + SettingsLayoutMetrics.ROW_GAP;
         }
         refresh(layer);
     }
@@ -141,15 +159,20 @@ final class VanillaSettingsLayerRenderer {
         graphics.drawCenteredString(font, UiTexts.toComponent(layer.title()),
                 panelX + panelWidth / 2, panelY + SettingsLayoutMetrics.SECTION_PADDING, TITLE_COLOR);
         renderRows(graphics, font, mouseX, mouseY);
+        scrollbar().draw(graphics);
         renderEmptyHint(graphics, font);
-        renderStatus(graphics, font, layer);
+        renderStatus(graphics, font);
     }
 
     /** A click on a row selects it; every other click belongs to the screen's widget pass. */
     boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button != 0 || list == null || !insideList(mouseX, mouseY)) {
+        if (button != 0 || !insideList(mouseX, mouseY)) {
             return false;
         }
+        SettingsScrollbar bar = scrollbar();
+        if (scrollbarDrag.press(bar, mouseX, mouseY, this::setListOffset)) return true;
+        if (mouseX >= bar.contentRight()) return true;
+        if (list == null) return false; // Checkbox widgets handle their own clicks.
         int index = (int) ((mouseY - listTop) / ROW_HEIGHT) + listOffset;
         if (index < 0 || index >= rowIds.size()) {
             return false;
@@ -160,16 +183,36 @@ final class VanillaSettingsLayerRenderer {
 
     /** The wheel scrolls the list window only while the pointer is over it. */
     boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-        if (list == null || !insideList(mouseX, mouseY)) {
+        if (!insideList(mouseX, mouseY)) {
             return false;
         }
-        int maxOffset = Math.max(0, rowIds.size() - VISIBLE_ROWS);
-        int next = Math.max(0, Math.min(maxOffset, listOffset - (int) Math.signum(scrollY)));
+        setListOffset(listOffset - (int) Math.signum(scrollY));
+        return true;
+    }
+
+    private void setListOffset(int offset) {
+        int next = Math.clamp(offset, 0, Math.max(0, rowCount() - visibleRows));
         if (next != listOffset) {
             listOffset = next;
-            rows = rowWidgets();
+            if (checkboxes.isEmpty()) {
+                rows = rowWidgets();
+            } else {
+                positionCheckboxes();
+            }
         }
-        return true;
+    }
+
+    private int rowCount() {
+        return checkboxes.isEmpty() ? rowIds.size() : checkboxes.size();
+    }
+
+    private void positionCheckboxes() {
+        for (int i = 0; i < checkboxes.size(); i++) {
+            Checkbox checkbox = checkboxes.get(i);
+            int row = i - listOffset;
+            checkbox.visible = row >= 0 && row < visibleRows;
+            checkbox.setY(listTop + row * ROW_HEIGHT);
+        }
     }
 
     /** Whether a point is inside the panel; the screen closes on a click outside it. */
@@ -185,20 +228,23 @@ final class VanillaSettingsLayerRenderer {
 
     private int heightOf(SettingsLayerElement element, Font font) {
         if (element instanceof SettingsLayerElement.Text) {
-            return SettingsLayoutMetrics.LABEL_HEIGHT + SettingsLayoutMetrics.GAP
+            return SettingsLayoutMetrics.LABEL_HEIGHT + SettingsLayoutMetrics.ROW_GAP
                     + SettingsLayoutMetrics.CONTROL_HEIGHT;
         }
         if (element instanceof SettingsLayerElement.List described) {
-            int height = font.lineHeight + SettingsLayoutMetrics.GAP + VISIBLE_ROWS * ROW_HEIGHT;
+            int height = font.lineHeight + SettingsLayoutMetrics.ROW_GAP + visibleRows * ROW_HEIGHT;
             if (described.searchable()) {
-                height += SettingsLayoutMetrics.LABEL_HEIGHT + SettingsLayoutMetrics.GAP
-                        + SettingsLayoutMetrics.CONTROL_HEIGHT + SettingsLayoutMetrics.GAP;
+                height += SettingsLayoutMetrics.LABEL_HEIGHT + SettingsLayoutMetrics.ROW_GAP
+                        + SettingsLayoutMetrics.CONTROL_HEIGHT + SettingsLayoutMetrics.ROW_GAP;
             }
             return height;
         }
+        if (element instanceof SettingsLayerElement.Checks) {
+            return font.lineHeight + SettingsLayoutMetrics.ROW_GAP + visibleRows * ROW_HEIGHT;
+        }
         if (element instanceof SettingsLayerElement.Actions actions) {
             return actionRows(actions) * SettingsLayoutMetrics.CONTROL_HEIGHT
-                    + Math.max(0, actionRows(actions) - 1) * SettingsLayoutMetrics.GAP;
+                    + Math.max(0, actionRows(actions) - 1) * SettingsLayoutMetrics.ROW_GAP;
         }
         return font.lineHeight;
     }
@@ -206,7 +252,7 @@ final class VanillaSettingsLayerRenderer {
     private int place(SettingsLayerElement element, Font font, int cursorY) {
         if (element instanceof SettingsLayerElement.Text text) {
             addLabel(text.label(), cursorY);
-            int inputY = cursorY + SettingsLayoutMetrics.LABEL_HEIGHT + SettingsLayoutMetrics.GAP;
+            int inputY = cursorY + SettingsLayoutMetrics.LABEL_HEIGHT + SettingsLayoutMetrics.ROW_GAP;
             EditBox box = new EditBox(font, contentX, inputY, contentWidth,
                     SettingsLayoutMetrics.CONTROL_HEIGHT, UiTexts.toComponent(text.hint()));
             box.setMaxLength(TEXT_MAX_LENGTH);
@@ -224,7 +270,7 @@ final class VanillaSettingsLayerRenderer {
             if (described.searchable()) {
                 SettingsLayerElement.List.Search search = described.search();
                 addLabel(search.label(), cursor);
-                int inputY = cursor + SettingsLayoutMetrics.LABEL_HEIGHT + SettingsLayoutMetrics.GAP;
+                int inputY = cursor + SettingsLayoutMetrics.LABEL_HEIGHT + SettingsLayoutMetrics.ROW_GAP;
                 EditBox box = new EditBox(font, contentX, inputY, contentWidth,
                         SettingsLayoutMetrics.CONTROL_HEIGHT, UiTexts.toComponent(search.label()));
                 box.setMaxLength(TEXT_MAX_LENGTH);
@@ -235,12 +281,12 @@ final class VanillaSettingsLayerRenderer {
                 if (initialFocus == null) {
                     initialFocus = box;
                 }
-                cursor = inputY + SettingsLayoutMetrics.CONTROL_HEIGHT + SettingsLayoutMetrics.GAP;
+                cursor = inputY + SettingsLayoutMetrics.CONTROL_HEIGHT + SettingsLayoutMetrics.ROW_GAP;
             }
             addLabel(described.title(), cursor);
             list = described;
-            listTop = cursor + font.lineHeight + SettingsLayoutMetrics.GAP;
-            listHeight = VISIBLE_ROWS * ROW_HEIGHT;
+            listTop = cursor + font.lineHeight + SettingsLayoutMetrics.ROW_GAP;
+            listHeight = visibleRows * ROW_HEIGHT;
             return listTop + listHeight;
         }
         if (element instanceof SettingsLayerElement.Actions actions) {
@@ -249,7 +295,7 @@ final class VanillaSettingsLayerRenderer {
             for (SettingsLayerElement.Action action : actions.actions()) {
                 if (x + ACTION_WIDTH > contentX + contentWidth) {
                     x = contentX;
-                    cursor += SettingsLayoutMetrics.CONTROL_HEIGHT + SettingsLayoutMetrics.GAP;
+                    cursor += SettingsLayoutMetrics.CONTROL_HEIGHT + SettingsLayoutMetrics.ROW_GAP;
                 }
                 Button button = Button.builder(UiTexts.toComponent(action.label()), clicked -> runAction(action))
                         .pos(x, cursor)
@@ -261,7 +307,26 @@ final class VanillaSettingsLayerRenderer {
             }
             return cursor + SettingsLayoutMetrics.CONTROL_HEIGHT;
         }
-        statusTop = cursorY;
+        if (element instanceof SettingsLayerElement.Checks checks) {
+            addLabel(checks.title(), cursorY);
+            listTop = cursorY + font.lineHeight + SettingsLayoutMetrics.ROW_GAP;
+            listHeight = visibleRows * ROW_HEIGHT;
+            for (SettingsLayerElement.Check option : checks.options()) {
+                Checkbox checkbox = Checkbox.builder(UiTexts.toComponent(option.label()), font)
+                        .pos(contentX, listTop)
+                        .maxWidth(Math.max(1, scrollbar().contentRight() - contentX))
+                        .selected(option.isSelected())
+                        .onValueChange((changed, selected) -> option.setSelected().accept(selected))
+                        .build();
+                checkboxes.add(checkbox);
+                widgetSink.accept(checkbox);
+            }
+            positionCheckboxes();
+            return listTop + listHeight;
+        }
+        if (element instanceof SettingsLayerElement.Status status) {
+            statuses.add(new StatusRow(status, cursorY));
+        }
         return cursorY + font.lineHeight;
     }
 
@@ -295,7 +360,7 @@ final class VanillaSettingsLayerRenderer {
         }
         rowIds = visible;
         rowSelection = selection;
-        listOffset = Math.max(0, Math.min(listOffset, Math.max(0, visible.size() - VISIBLE_ROWS)));
+        listOffset = Math.max(0, Math.min(listOffset, Math.max(0, visible.size() - visibleRows)));
         rows = rowWidgets();
     }
 
@@ -328,7 +393,8 @@ final class VanillaSettingsLayerRenderer {
             return List.of();
         }
         String selected = list.currentSelection();
-        int visibleCount = Math.min(VISIBLE_ROWS, Math.max(0, rowIds.size() - listOffset));
+        int visibleCount = Math.min(visibleRows, Math.max(0, rowIds.size() - listOffset));
+        int rowWidth = Math.max(1, scrollbar().contentRight() - contentX);
         List<SettingsListItemWidget> widgets = new ArrayList<>(visibleCount);
         for (int row = 0; row < visibleCount; row++) {
             String value = rowIds.get(listOffset + row);
@@ -337,7 +403,7 @@ final class VanillaSettingsLayerRenderer {
             Component shown = isSelected
                     ? Component.translatable("tianshu.gui.settings.list.selected", label)
                     : label;
-            widgets.add(new SettingsListItemWidget(contentX, listTop + row * ROW_HEIGHT, contentWidth, ROW_HEIGHT,
+            widgets.add(new SettingsListItemWidget(contentX, listTop + row * ROW_HEIGHT, rowWidth, ROW_HEIGHT,
                     shown, isSelected ? ROW_SELECTED_COLOR : ROW_COLOR));
         }
         return List.copyOf(widgets);
@@ -355,19 +421,11 @@ final class VanillaSettingsLayerRenderer {
         } finally {
             graphics.disableScissor();
         }
-        renderScrollbar(graphics);
     }
 
-    private void renderScrollbar(GuiGraphics graphics) {
-        if (rowIds.size() <= VISIBLE_ROWS) {
-            return;
-        }
-        int trackX = contentX + contentWidth - 2;
-        int thumbHeight = Math.max(12, listHeight * VISIBLE_ROWS / rowIds.size());
-        int maxOffset = rowIds.size() - VISIBLE_ROWS;
-        int thumbTop = listTop + (listHeight - thumbHeight) * listOffset / maxOffset;
-        graphics.fill(trackX, listTop, trackX + 2, listTop + listHeight, SCROLLBAR_TRACK_COLOR);
-        graphics.fill(trackX, thumbTop, trackX + 2, thumbTop + thumbHeight, SCROLLBAR_THUMB_COLOR);
+    private SettingsScrollbar scrollbar() {
+        return new SettingsScrollbar(contentX + contentWidth, listTop, listHeight,
+                new ScrollState(listOffset, rowCount(), visibleRows));
     }
 
     private void renderEmptyHint(GuiGraphics graphics, Font font) {
@@ -382,22 +440,16 @@ final class VanillaSettingsLayerRenderer {
                 listTop + (listHeight - font.lineHeight) / 2, EMPTY_COLOR);
     }
 
-    private void renderStatus(GuiGraphics graphics, Font font, SettingsLayerModel layer) {
-        for (SettingsLayerElement element : layer.elements()) {
-            if (!(element instanceof SettingsLayerElement.Status status)) {
-                continue;
-            }
-            Component text = UiTexts.toComponent(status.currentText());
-            if (text.getString().isEmpty()) {
-                return;
-            }
-            graphics.enableScissor(contentX, statusTop, contentX + contentWidth, statusTop + font.lineHeight);
+    private void renderStatus(GuiGraphics graphics, Font font) {
+        for (StatusRow row : statuses) {
+            Component text = UiTexts.toComponent(row.element().currentText());
+            if (text.getString().isEmpty()) continue;
+            graphics.enableScissor(contentX, row.y(), contentX + contentWidth, row.y() + font.lineHeight);
             try {
-                graphics.drawString(font, text, contentX, statusTop, STATUS_COLOR, false);
+                graphics.drawString(font, text, contentX, row.y(), STATUS_COLOR, false);
             } finally {
                 graphics.disableScissor();
             }
-            return;
         }
     }
 

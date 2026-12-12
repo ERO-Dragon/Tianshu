@@ -32,10 +32,10 @@ import com.rheinmetal.tianshu.integration.CoreBackedTianshuIntegrationApi;
 import com.rheinmetal.tianshu.integration.TianshuIntegrationAccess;
 import com.rheinmetal.tianshu.mc.host.ClientLanguagePolicy;
 import com.rheinmetal.tianshu.mc.host.ClientLanguageSnapshot;
-import com.rheinmetal.tianshu.mc.host.SwingFilePicker;
+import com.rheinmetal.tianshu.mc.host.NativeFilePicker;
 import com.rheinmetal.tianshu.mc.host.LocalPresentation;
 import com.rheinmetal.tianshu.mc.host.MainThreadScheduler;
-import com.rheinmetal.tianshu.mc.host.ServerActionClient;
+
 import com.rheinmetal.tianshu.mc.host.GameTextProvider;
 import com.rheinmetal.tianshu.mc.host.UiHost;
 import com.rheinmetal.tianshu.mc.host.GameEnvironment;
@@ -73,6 +73,7 @@ import net.neoforged.neoforge.client.ClientHooks;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 
 import java.io.IOException;
@@ -101,7 +102,6 @@ import com.rheinmetal.tianshu.mc.host.LiveGameContext;
 import com.rheinmetal.tianshu.mc.host.LocalPresentation;
 import com.rheinmetal.tianshu.mc.host.MainThreadScheduler;
 import com.rheinmetal.tianshu.mc.host.RegistryDictionaryProvider;
-import com.rheinmetal.tianshu.mc.host.SwingFilePicker;
 import com.rheinmetal.tianshu.mc.host.UiHost;
 import com.rheinmetal.tianshu.mc.host.WorldIdentityCapture;
 import com.rheinmetal.tianshu.mc.ui.hud.HudAnchorEditorScreen;
@@ -115,7 +115,7 @@ public final class NeoForgeClientBootstrap {
     private final ClientLanguageSnapshot languageSnapshot = new ClientLanguageSnapshot();
     private final Path gameDirectory;
     private final ClientConfig config;
-    private final ServerActionClient serverActions;
+
     private KeyMapping voiceKey;
     private KeyMapping textInputKey;
     private final DeclaredKeyBindings keyBindings = new DeclaredKeyBindings();
@@ -134,12 +134,12 @@ public final class NeoForgeClientBootstrap {
     private ClientSession clientSession;
     private boolean shutdownHookRegistered;
 
-    public NeoForgeClientBootstrap(ServerActionClient serverActions) {
-        this(FMLPaths.GAMEDIR.get(), serverActions);
+    public NeoForgeClientBootstrap() {
+        this(FMLPaths.GAMEDIR.get());
     }
 
-    NeoForgeClientBootstrap(Path gameDirectory, ServerActionClient serverActions) {
-        this.serverActions = Objects.requireNonNull(serverActions, "serverActions");
+    NeoForgeClientBootstrap(Path gameDirectory) {
+
         this.gameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory").toAbsolutePath().normalize();
         this.config = new ClientConfig(gameDirectory);
     }
@@ -169,6 +169,16 @@ public final class NeoForgeClientBootstrap {
             );
             ClientSession.Ownership diagnosticsOwnership = startingSession.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
+        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
+        com.rheinmetal.tianshu.mc.host.ManagedBodies.bind(entity ->
+                (entity instanceof net.minecraft.world.entity.player.Player player
+                        && com.rheinmetal.tianshu.mc.body.PlayerBodies.isAgentName(
+                                player.getGameProfile().getName()))
+                        || com.rheinmetal.tianshu.mc.body.BodyCarriers.types().contains(entity.getType()));
+        // Asking is one packet per body the client cannot draw yet; the answer arrives on the appearance channel.
+        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindRequester(entityId ->
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                        new com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket(entityId)));
             environment.bindLogs(diagnosticRouter);
             // A subscriber that throws is contained by the bus; report it where every other failure goes,
             // so "a key stopped working" has a line in the diagnostics log instead of a silent disappearance.
@@ -184,29 +194,48 @@ public final class NeoForgeClientBootstrap {
             refreshNamedObjectSnapshot();
             GameTextProvider clientTexts = new GameTextProvider();
             // The HUD host is the platform half: it renders whatever layers are registered and knows none of them.
-            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter, view -> {
-                Minecraft minecraft = Minecraft.getInstance();
-                minecraft.setScreen(new HudAnchorEditorScreen(minecraft.screen, view));
-            });
+            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter, HudAnchorEditorScreen.EDITOR);
             this.hudHost = hudHost;
             // The game context port. A feature reads it; the platform only captures.
             var gameContextPort = new LiveGameContext(languageSnapshot, diagnosticRouter);
+            // Registered as a runtime port: a feature module reads the game through it, and it must be findable
+            // without being wired into every tool by hand.
+            TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.game.ClientGameContextPort.class,
+                    gameContextPort);
+            var clientSettings = new com.rheinmetal.tianshu.mc.host.ClientSettings();
+            TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.settings.ClientAudioSettingsPort.class,
+                    clientSettings);
+            TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.settings.ClientPackSettingsPort.class,
+                    clientSettings);
             WorldIdentityCapture worldIdentityCapture = new WorldIdentityCapture(gameDirectory);
             TianshuRuntimePorts.register(WorldFactsSource.class, worldIdentityCapture::current);
-            TianshuRuntimePorts.register(TagQueryPort.class, new TagQuerySource());
+                TianshuRuntimePorts.register(TagQueryPort.class, new TagQuerySource());
             TianshuRuntimePorts.register(InventoryQueryPort.class, new InventoryQuerySource());
+            // Speaking is what any player may do: a client act, so it needs no server switch or whitelist entry.
+            TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.ClientChatPort.class, text -> {
+                net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+                if (minecraft == null || minecraft.getConnection() == null) {
+                    return false;
+                }
+                minecraft.getConnection().sendChat(text);
+                return true;
+            });
 
             audioManager = new AudioManager(diagnosticRouter, diagnosticRouter);
             ClientSession.Ownership audioOwnership = startingSession.own(audioManager::shutdown);
 
             MainThreadScheduler clientScheduler = new MainThreadScheduler();
-            SwingFilePicker clientFilePicker = new SwingFilePicker(clientTexts);
+            // The scheduler is a client host service like the game context beside it: a client tool that needs the
+            // main thread (`container.inspect` reads what the player has open) finds it here, not through the assembly,
+            // which a kernel tool never sees.
+            TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.ClientScheduler.class, clientScheduler);
+            NativeFilePicker clientFilePicker = new NativeFilePicker(clientTexts);
             startingSession.own(clientFilePicker::close);
             UiHost clientUiHost = new UiHost(() -> settingsModule);
             // One gate for every native model load in the process: retrieval claims it as the primary
             // lane and the speech modules queue behind it, so their native peaks never add up.
             NativeModelLoadQueue loadQueue = new NativeModelLoadQueue();
-            moduleSettingsSources = new ModuleSettingsSourceRegistry();
+            moduleSettingsSources = new ModuleSettingsSourceRegistry(diagnosticRouter);
             ClientPorts clientPorts = new ClientPorts(
                     clientScheduler,
                     clientUiHost,
@@ -220,8 +249,7 @@ public final class NeoForgeClientBootstrap {
                     gameContextPort,
                     config::isDebugEnabled,
                     chatCatalogue,
-                    new LocalPresentation(),
-                    serverActions
+                    new LocalPresentation()
             );
             coreManager = new TianshuCoreManager(environment, audioManager, clientPorts,
                     context -> new ClientTianshuModuleAssembler(
@@ -283,7 +311,6 @@ public final class NeoForgeClientBootstrap {
                     () -> textInputKey,
                     keyBindings,
                     clientUiHost,
-                    serverActions,
                     TianshuNetwork::protocolVersion,
                     diagnosticRouter
             ));
@@ -352,24 +379,38 @@ public final class NeoForgeClientBootstrap {
     }
 
     /**
-     * Registers one descriptor per declared HUD program.
+     * Creates the HUD programs features declared.
      *
-     * <p>The renderer applies a program itself through {@code RenderSystem.setShader}, so the platform only states
-     * which asset stands for each id: the shader manager compiles it from the pack that just loaded, and a
-     * declaration that cannot be parsed is cleared so the layer simply draws nothing.</p>
+     * <p>The platform owns the {@code ShaderInstance} lifecycle and the failure fallback; the features own the files,
+     * their uniforms, their binding and their look. Nothing here names a feature: an absent one declares nothing, its
+     * program simply has no shader, and that layer draws nothing.</p>
      */
-    private void registerHudShaders() {
+    public void registerShaders(RegisterShadersEvent event) {
         for (java.util.Map.Entry<HudProgramId, String> declaration : HudShaderCatalog.declarations().entrySet()) {
-            ResourceLocation location = ResourceLocation.tryParse(declaration.getValue());
-            if (location == null) {
-                HudShaderPrograms.register(declaration.getKey(), null);
-                if (diagnosticRouter != null) {
-                    diagnosticRouter.warn("neoforge.hud.shader_declaration_invalid id=" + declaration.getValue());
-                }
-                continue;
+            registerShader(event, declaration.getKey(), declaration.getValue());
+        }
+    }
+
+    private void registerShader(RegisterShadersEvent event, HudProgramId program, String shaderId) {
+        ResourceLocation shaderLocation = ResourceLocation.tryParse(shaderId);
+        if (shaderLocation == null) {
+            HudShaderPrograms.register(program, null);
+            if (diagnosticRouter != null) {
+                diagnosticRouter.warn("neoforge.hud.shader_declaration_invalid id=" + shaderId);
             }
-            HudShaderPrograms.register(declaration.getKey(),
-                    new com.rheinmetal.tianshu.mc.compat.ShaderProgramHudShader(location));
+            return;
+        }
+        try {
+            event.registerShader(
+                    new ShaderInstance(event.getResourceProvider(), shaderLocation, DefaultVertexFormat.POSITION_TEX),
+                    shader -> HudShaderPrograms.register(program, shader)
+            );
+        } catch (IOException | RuntimeException failure) {
+            // A visual shader is optional; clear this handle so the layer simply draws nothing for the program.
+            HudShaderPrograms.register(program, null);
+            if (diagnosticRouter != null) {
+                diagnosticRouter.error("neoforge.hud.shader_registration_failed name=" + shaderLocation, failure);
+            }
         }
     }
 
@@ -465,10 +506,9 @@ public final class NeoForgeClientBootstrap {
         TianshuSettingsRegistrySource externalSource = new ExternalSettingsRegistrySource(externalSettingsContributors);
         // Feature pages arrive through `moduleSettingsSources`: every feature contributes its own page when it is
         // assembled, so the platform holds no list of them.
-        return CompositeSettingsRegistrySource.of(
-                moduleSource,
-                externalSource,
-                moduleSettingsSources
+        return new CompositeSettingsRegistrySource(
+                List.of(moduleSource, externalSource, moduleSettingsSources),
+                diagnosticRouter
         );
     }
 

@@ -38,11 +38,11 @@ public final class LocalPresentation implements ClientPresentationPort {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.getToastManager() == null) {
+        if (minecraft == null || minecraft.getToasts() == null) {
             return;
         }
         Component body = description == null ? Component.empty() : UiTexts.toComponent(description);
-        minecraft.getToastManager().addToast(new SystemToast(
+        minecraft.getToasts().addToast(new SystemToast(
                 SystemToast.SystemToastId.PERIODIC_NOTIFICATION,
                 UiTexts.toComponent(title),
                 body

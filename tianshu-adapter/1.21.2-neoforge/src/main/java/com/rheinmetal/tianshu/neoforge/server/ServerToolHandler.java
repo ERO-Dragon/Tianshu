@@ -1,120 +1,297 @@
 package com.rheinmetal.tianshu.neoforge.server;
 
-import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.api.entity.EntitySpawnPort;
+import com.rheinmetal.tianshu.mc.tool.ServerToolSession;
+import com.rheinmetal.tianshu.api.entity.EntityActionPort;
+import com.rheinmetal.tianshu.api.entity.EntityQueryPort;
+import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
+import com.rheinmetal.tianshu.api.entity.EntityUsePort;
+import com.rheinmetal.tianshu.api.entity.EntityItemPort;
+import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
+import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
+import com.rheinmetal.tianshu.api.assembly.PlayerAuthority;
+import com.rheinmetal.tianshu.api.game.ActorStatusPort;
+import com.rheinmetal.tianshu.api.game.BlockInspectPort;
+import com.rheinmetal.tianshu.api.game.EntityInspectPort;
+import com.rheinmetal.tianshu.api.game.ItemInspectPort;
 import com.rheinmetal.tianshu.api.game.BlockInteractPort;
 import com.rheinmetal.tianshu.api.game.BlockMachinePort;
+import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.ContainerTransferPort;
 import com.rheinmetal.tianshu.api.game.CraftPort;
 import com.rheinmetal.tianshu.api.game.LootQueryPort;
+import com.rheinmetal.tianshu.api.game.RecipeAvailabilityPort;
 import com.rheinmetal.tianshu.api.game.RecipeQueryPort;
+import com.rheinmetal.tianshu.api.game.WorldInfoPort;
+import com.rheinmetal.tianshu.api.tool.ServerAutonomyCeiling;
+import com.rheinmetal.tianshu.api.tool.ServerBodyAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
+import com.rheinmetal.tianshu.mc.tool.ToolRequestCaller;
+import com.rheinmetal.tianshu.api.server.ServerActionExecutionPort;
 import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
-import com.rheinmetal.tianshu.client.tool.BlockInteractTool;
-import com.rheinmetal.tianshu.client.tool.BlockMachineTool;
-import com.rheinmetal.tianshu.client.tool.ContainerTransferTool;
-import com.rheinmetal.tianshu.client.tool.CraftRecipeTool;
-import com.rheinmetal.tianshu.client.tool.LootQueryTool;
-import com.rheinmetal.tianshu.client.tool.RecipeQueryTool;
+import com.rheinmetal.tianshu.neoforge.config.ServerActionConfig;
+import net.neoforged.neoforge.common.util.FakePlayer;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCatalogPacket;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.common.NeoForge;
+import net.minecraft.world.level.GameRules;
+import com.rheinmetal.tianshu.mc.tool.WorldInfoSource;
+import com.rheinmetal.tianshu.mc.tool.ActorStatusSource;
+import com.rheinmetal.tianshu.mc.tool.CraftAvailableSource;
+import com.rheinmetal.tianshu.mc.tool.BlockInspectSource;
+import com.rheinmetal.tianshu.mc.tool.EntityInspectSource;
+import com.rheinmetal.tianshu.mc.tool.ItemInspectSource;
+import com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe;
+import com.rheinmetal.tianshu.mc.host.ServerTicks;
+import com.rheinmetal.tianshu.mc.host.ServerPlayerAuthority;
 import com.rheinmetal.tianshu.mc.tool.BlockInteractSource;
+import com.rheinmetal.tianshu.mc.tool.BlockPlaceSource;
+import com.rheinmetal.tianshu.mc.tool.BodyQuerySource;
+import com.rheinmetal.tianshu.mc.tool.AgentItemSource;
 import com.rheinmetal.tianshu.mc.tool.BlockMachineSource;
 import com.rheinmetal.tianshu.mc.tool.ContainerTransferSource;
 import com.rheinmetal.tianshu.mc.tool.CraftSource;
 import com.rheinmetal.tianshu.mc.tool.LootQuerySource;
 import com.rheinmetal.tianshu.mc.tool.ServerRecipeQuerySource;
-import com.rheinmetal.tianshu.neoforge.config.ServerActionConfig;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import com.rheinmetal.tianshu.mc.body.BodyCommands;
+import com.rheinmetal.tianshu.mc.body.ActionPlayerFactory;
+import com.rheinmetal.tianshu.mc.body.BodyRegistry;
+import com.rheinmetal.tianshu.mc.body.BodyRuntime;
+import com.rheinmetal.tianshu.client.tool.routing.ActionRouter;
+import com.rheinmetal.tianshu.client.tool.routing.CraftRouter;
+import com.rheinmetal.tianshu.client.tool.routing.UseItemRouter;
+import com.rheinmetal.tianshu.client.tool.routing.EntityUseRouter;
+import com.rheinmetal.tianshu.client.tool.routing.InteractRouter;
+import com.rheinmetal.tianshu.client.tool.routing.MachineRouter;
+import com.rheinmetal.tianshu.client.tool.routing.TransferRouter;
+import com.rheinmetal.tianshu.client.tool.routing.ItemRouter;
+import com.rheinmetal.tianshu.client.tool.routing.PlaceRouter;
+import com.rheinmetal.tianshu.client.tool.routing.QueryRouter;
+import com.rheinmetal.tianshu.client.tool.routing.MotionRouter;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 import java.util.List;
 
 /**
- * The server half of the tool channel: announces the server-side tools that exist here and answers calls.
+ * The server half of the tool channel: announces which server-side tools exist and answers calls.
  *
- * <p>This generation has no recipe/display access that would let craft.recipe read a recipe's ingredients, and its
- * fuel API differs from 1.21.1, so this line offers loot.query, block.interact and container.transfer only.</p>
+ * <p>It never invents results: every call goes through the same registry and policy checks as a local one, with the
+ * caller carrying the requesting player's identity and operator state, so a server tool sees exactly the permission
+ * the player has.</p>
  */
 public final class ServerToolHandler {
 
     private static final int OPERATOR_PERMISSION_LEVEL = 2;
 
+    /** What the current server start installed, so the stop can take exactly that back. */
+    private static final ServerToolSession SESSION = new ServerToolSession();
+
+    /** Handles a config reload only while this process is serving, because only then are these tools registered. */
+    private static final SwitchReload SWITCH_RELOAD = new SwitchReload();
+
+    private static IEventBus modBus;
+
     private ServerToolHandler() {
     }
 
-    public static void register(IEventBus gameBus) {
+    /** Sends the catalog when a player joins, like the action channel does. */
+    public static void register(IEventBus gameBus, IEventBus modBus, GameFactCollector facts) {
+        ServerToolHandler.modBus = modBus;
         gameBus.addListener(ServerToolHandler::onPlayerLogin);
         gameBus.addListener(ServerToolHandler::onPlayerLogout);
-        gameBus.addListener(ServerToolHandler::onServerStarting);
+        gameBus.addListener((ServerStartingEvent event) -> onServerStarting(event, facts));
+        NeoForge.EVENT_BUS.addListener(ServerToolHandler::onLivingDeath);
+        gameBus.addListener(ServerToolHandler::onServerStopping);
+        gameBus.addListener(ServerToolHandler::onServerStarted);
+        gameBus.addListener(ServerToolHandler::onRegisterCommands);
+        gameBus.addListener(ServerToolHandler::onServerTick);
     }
 
-    private static void onServerStarting(ServerStartingEvent event) {
-        TianshuRuntimePorts.register(LootQueryPort.class, new LootQuerySource(event.getServer()));
-        TianshuRuntimePorts.register(RecipeQueryPort.class, new ServerRecipeQuerySource(event.getServer()));
-        if (TianshuTools.find(RecipeQueryTool.ID) == null) {
-            TianshuTools.register(new RecipeQueryTool());
-        }
-        TianshuRuntimePorts.register(BlockInteractPort.class, new BlockInteractSource(event.getServer()));
-        TianshuRuntimePorts.register(ContainerTransferPort.class,
-                new ContainerTransferSource(event.getServer()));
-        TianshuRuntimePorts.register(CraftPort.class, new CraftSource(event.getServer()));
-        TianshuRuntimePorts.register(BlockMachinePort.class, new BlockMachineSource(event.getServer()));
-        if (TianshuTools.find(CraftRecipeTool.ID) == null) {
-            TianshuTools.register(new CraftRecipeTool());
-        }
-        if (TianshuTools.find(BlockMachineTool.ID) == null) {
-            TianshuTools.register(new BlockMachineTool());
-        }
-        TianshuTools.setEnabled(CraftRecipeTool.ID, ServerActionConfig.CRAFT_RECIPE.get());
-        TianshuTools.setEnabled(BlockMachineTool.ID, ServerActionConfig.BLOCK_MACHINE.get());
-        register(new LootQueryTool());
-        register(new BlockInteractTool());
-        register(new ContainerTransferTool());
-        TianshuTools.setEnabled(BlockInteractTool.ID, ServerActionConfig.BLOCK_INTERACT.get());
-        TianshuTools.setEnabled(ContainerTransferTool.ID, ServerActionConfig.CONTAINER_TRANSFER.get());
-    }
-
-    private static void register(com.rheinmetal.tianshu.api.tool.TianshuTool<?, ?> tool) {
-        if (TianshuTools.find(tool.id()) == null) {
-            TianshuTools.register(tool);
-        }
-    }
-
-    private static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || player.connection == null) {
-            return;
-        }
-        String playerId = player.getUUID().toString();
-        boolean operator = player.hasPermissions(OPERATOR_PERMISSION_LEVEL);
-        ToolCatalogPushRegistry.register(playerId, operator, (ignored, ids) -> sendCatalog(player, ids));
-    }
-
-    private static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) {
-            ToolCatalogPushRegistry.unregister(player.getUUID().toString());
-        }
-    }
-
-    private static void sendCatalog(ServerPlayer player, List<String> ids) {
-        MinecraftServer server = player.level().getServer();
-        if (server == null) {
-            return;
-        }
-        server.execute(() -> {
-            if (player.connection != null) {
-                PacketDistributor.sendToPlayer(player, new ToolCatalogPacket(ids));
+    /** Installs the server-side tool sources and registers the tools they back. */
+    private static void onLivingDeath(LivingDeathEvent event) {
+        BodyRuntime.current().ifPresent(bodies -> {
+            boolean keep = event.getEntity().level().getGameRules()
+                    .getBoolean(GameRules.RULE_KEEPINVENTORY);
+            if (bodies.onDeath(event.getEntity(), keep)) {
+                event.setCanceled(true);
             }
         });
     }
 
+    private static void onServerStarting(ServerStartingEvent event, GameFactCollector facts) {
+        SESSION.start(event.getServer(), new com.rheinmetal.tianshu.neoforge.network.NeoForgeCatalogueChannel(), facts::enqueue,
+                registrations -> {
+            ActionPlayerFactory actionPlayers = FakePlayer::new;
+            // One probe for the whole session: the block side of inspect and transfer must resolve the same store.
+            com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe =
+                    new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
+            BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe,
+                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender());
+            registrations.port(EntitySpawnPort.class, bodies);
+            registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
+            registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
+            // The operator's ceiling on server-side tools; read live from the config so a reload takes effect.
+            registrations.port(ServerAutonomyCeiling.class, ServerActionConfig::autonomyCeiling);
+            registrations.port(ServerBodyAutonomyCeiling.class, ServerActionConfig::permitsTier);
+            // The cheat-grade tools are server tools: the server owns their implementation and executes them here.
+            registrations.port(ServerActionExecutionPort.class,
+                    new NeoForgeActionExecution(event.getServer()));
+            // What this server will actually allow, and from which file: the one line that settles "I edited it and
+            // nothing changed".
+            com.mojang.logging.LogUtils.getLogger().info("tianshu server config: file={} {}",
+                    net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve("tianshu_ferry-server.toml"),
+                    ServerActionConfig.describe());
+            // Only after registration: the advertised state belongs to a tool that exists in this registry.
+            com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(
+                    action -> { var value = ServerActionConfig.switchFor(action); return value != null && value.get(); });
+            ServerTicks.INSTANCE.onNextTick(() -> bodies.persistence().load(event.getServer(), bodies));
+            registrations.port(LootQueryPort.class, new LootQuerySource(event.getServer()));
+            registrations.port(RecipeQueryPort.class, new ServerRecipeQuerySource(event.getServer()));
+            registrations.port(BlockInteractPort.class,
+                    new InteractRouter(new BlockInteractSource(event.getServer(), bodies)));
+            registrations.port(BlockPlacePort.class,
+                    new PlaceRouter(new BlockPlaceSource(event.getServer(), bodies)));
+            registrations.port(CraftPort.class, new CraftRouter(new CraftSource(event.getServer())));
+            registrations.port(ContainerTransferPort.class,
+                    new TransferRouter(new ContainerTransferSource(event.getServer(), blockProbe)));
+            registrations.port(BlockMachinePort.class, new MachineRouter(new BlockMachineSource(event.getServer())));
+            registrations.port(EntityInspectPort.class, new EntityInspectSource(event.getServer()));
+            registrations.port(ItemInspectPort.class, new ItemInspectSource(event.getServer()));
+            registrations.port(BlockInspectPort.class,
+                    new BlockInspectSource(event.getServer(), blockProbe));
+            registrations.port(ActorStatusPort.class, new ActorStatusSource(event.getServer()));
+            registrations.port(WorldInfoPort.class, new WorldInfoSource(event.getServer()));
+            registrations.port(RecipeAvailabilityPort.class, new CraftAvailableSource(event.getServer()));
+            registrations.port(EntityMotionPort.class, new MotionRouter());
+            registrations.port(EntityActionPort.class, new ActionRouter());
+            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(event.getServer())));
+            registrations.port(EntityItemPort.class, new ItemRouter(new AgentItemSource(event.getServer(), bodies)));
+            registrations.port(EntityItemUsePort.class, new UseItemRouter());
+            registrations.port(EntityUsePort.class, new EntityUseRouter());
+            // Asking to run a command is allowed to anyone; running it needs an operator's one-shot approval, so the
+            // tool itself is not operator-only — an operator-only tool could never be asked for in the first place.
+            registrations.port(com.rheinmetal.tianshu.api.game.CommandExecutionPort.class,
+                    new com.rheinmetal.tianshu.mc.command.CommandExecutionSource(event.getServer(),
+                            com.rheinmetal.tianshu.api.game.CommandApprovals.shared(),
+                            () -> ServerActionConfig.COMMAND_PERMISSION_LEVEL.get()));
+            TianshuTools.setEnabled(com.rheinmetal.tianshu.client.tool.CommandRunTool.ID,
+                    ServerActionConfig.COMMAND_RUN.get());
+        });
+        // Now that the switch has a table to act on, a reload can keep it honest. The listener lives exactly as long as
+        // the session: on a client connected to a server the same config file is loaded, and flipping the state of a
+        // tool this process never registered is an error, not a no-op.
+        if (modBus != null) {
+            modBus.register(SWITCH_RELOAD);
+        }
+    }
+
+
+    /**
+     * Reports declarations that cannot work, once modules have published what they publish.
+     *
+     * <p>At "started", not at "starting": modules declare their capabilities while they load, and auditing earlier
+     * would call every provider "not installed". A session with nothing wrong logs nothing.</p>
+     */
+    private static void onServerStarted(net.neoforged.neoforge.event.server.ServerStartedEvent event) {
+        var logger = com.mojang.logging.LogUtils.getLogger();
+        com.rheinmetal.tianshu.api.capability.CapabilityDiagnostics.report(problem -> logger.warn("tianshu: {}", problem));
+    }
+
+    private static void onServerStopping(ServerStoppingEvent event) {
+        if (modBus != null) {
+            modBus.unregister(SWITCH_RELOAD);
+        }
+        // An approval belongs to the session that asked for it; the next one must not start pre-approved.
+        com.rheinmetal.tianshu.api.game.CommandApprovals.shared().clear();
+        SESSION.stop(event.getServer());
+    }
+
+    /** A switch edited while the server runs changes what the catalogue advertises, or the client keeps a dead tool. */
+    public static final class SwitchReload {
+
+        @net.neoforged.bus.api.SubscribeEvent
+        public void onReload(net.neoforged.fml.event.config.ModConfigEvent.Reloading event) {
+            if (event.getConfig().getSpec() != ServerActionConfig.SPEC) {
+                return;
+            }
+            com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(action -> {
+                var value = ServerActionConfig.switchFor(action);
+                return value != null && value.get();
+            });
+            TianshuTools.setEnabled(com.rheinmetal.tianshu.client.tool.CommandRunTool.ID,
+                    ServerActionConfig.COMMAND_RUN.get());
+            ToolCatalogPushRegistry.refresh();
+        }
+    }
+
+
+    private static void onServerTick(ServerTickEvent.Post event) {
+        SESSION.tick();
+        BodyRuntime.current().ifPresent(registry -> {
+                // Rebind unloaded carriers before the timer can save a registry that lost them.
+                registry.refreshCarriers(event.getServer());
+                registry.persistence().tick(event.getServer(), registry);
+            });
+    }
+
+    private static void onRegisterCommands(RegisterCommandsEvent event) {
+        BodyCommands.register(event.getDispatcher());
+        // The human half of command.run: only this creates an approval, and it needs permission level 2.
+        com.rheinmetal.tianshu.mc.command.TianshuCommandApprovalCommands.register(event.getDispatcher(),
+                com.rheinmetal.tianshu.api.game.CommandApprovals.shared());
+    }
+
+    /**
+     * Sends an appearance payload to one player, if that player's client can take it.
+     *
+     * <p>NeoForge refuses a payload on a connection that never negotiated the channel — a vanilla client, or one of
+     * our own players whose handshake has not finished. Asking first keeps that a "this client keeps the default
+     * look" instead of an exception thrown inside the server tick.</p>
+     */
+    private static void sendToPlayer(ServerPlayer player,
+                                     net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+        var server = player.level().getServer();
+        if (server == null) {
+            return;
+        }
+        server.execute(() -> {
+            if (com.rheinmetal.tianshu.neoforge.network.PlayerChannels.canReceive(player, payload.type())) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, payload);
+            }
+        });
+    }
+
+    private static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            // The client may still be announcing its channels; the session keeps asking and sends the catalogue the
+            // moment the channel is usable, instead of dropping the player for joining "too early".
+            SESSION.onPlayerJoin(player);
+            // A player arriving after the bodies were bound was not there for the broadcast: tell them what is on show.
+            // No appearance push here: a client asks for the look of a body it cannot draw yet, so a joining player
+        // receives only the bodies it actually sees.
+        }
+    }
+
+    private static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            SESSION.onPlayerLogout(player);
+        }
+    }
+
+/** Called on the network thread for one request; the work is moved to the server thread. */
     public static void handle(ToolCallRequestPacket packet, IPayloadContext context) {
         if (!(context.player() instanceof ServerPlayer player)) {
             return;
@@ -125,10 +302,20 @@ public final class ServerToolHandler {
         if (player == null) {
             return;
         }
-        ToolCaller caller = ToolCaller.player(player.getUUID().toString(), player.hasPermissions(OPERATOR_PERMISSION_LEVEL));
+        ToolCaller caller = ToolRequestCaller.of(packet, player, OPERATOR_PERMISSION_LEVEL);
         ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
-                .thenAccept(reply -> send(player, new ToolCallResultPacket(reply.requestId(), reply.ok(),
-                        reply.valueJson(), reply.errorCode(), reply.message())));
+                .whenComplete((reply, failure) -> {
+                    if (reply != null) {
+                        send(player, new ToolCallResultPacket(reply.requestId(), reply.ok(),
+                                reply.valueJson(), reply.errorCode(), reply.message()));
+                    } else if (failure != null) {
+                        // Answer instead of staying silent: a dropped reply arrives at the client as a timeout,
+                        // which blames the network for a server-side failure.
+                        send(player, new ToolCallResultPacket(packet.requestId(), false, "",
+                                com.rheinmetal.tianshu.api.tool.ToolError.FAILED.name(),
+                                "the server failed to run the tool"));
+                    }
+                });
     }
     private static void send(ServerPlayer player, ToolCallResultPacket result) {
         MinecraftServer server = player.level().getServer();

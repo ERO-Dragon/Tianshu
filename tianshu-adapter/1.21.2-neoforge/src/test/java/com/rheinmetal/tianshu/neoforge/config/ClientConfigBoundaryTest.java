@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.neoforge.config;
 
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -18,13 +19,13 @@ final class ClientConfigBoundaryTest {
     private static final Path CONFIG_HOST =
             Path.of("src/main/java/com/rheinmetal/tianshu/neoforge/config/ClientConfig.java");
     private static final Path PRESENCE_CONFIG =
-            Path.of("../../../Tianshu-features/tianshu-presence/src/main/java/com/rheinmetal/tianshu/function/presence/PresenceModuleConfig.java");
+            Path.of("../../../Tianshu-presence/tianshu-presence/src/main/java/com/rheinmetal/tianshu/presence/PresenceModuleConfig.java");
     private static final Path INTAKE_CONFIG =
-            Path.of("../../../Tianshu-features/tianshu-intake/src/main/java/com/rheinmetal/tianshu/function/intake/settings/IntakeConfig.java");
+            Path.of("../../../Tianshu-intake/tianshu-intake/src/main/java/com/rheinmetal/tianshu/intake/settings/IntakeConfig.java");
     private static final Path WEAVING_CONFIG =
-            Path.of("../../../Tianshu-features/tianshu-weaving/src/main/java/com/rheinmetal/tianshu/function/weaving/settings/WeavingConfig.java");
+            Path.of("../../../Tianshu-weaving/tianshu-weaving/src/main/java/com/rheinmetal/tianshu/weaving/settings/WeavingConfig.java");
     private static final Path WEAVING_MODEL_SETTINGS =
-            Path.of("../../../Tianshu-features/tianshu-weaving/src/main/java/com/rheinmetal/tianshu/function/weaving/settings/LlmModelSettings.java");
+            Path.of("../../../Tianshu-weaving/tianshu-weaving/src/main/java/com/rheinmetal/tianshu/weaving/settings/LlmModelSettings.java");
 
     private static String read(Path path) throws Exception {
         return Files.readString(path, StandardCharsets.UTF_8);
@@ -34,8 +35,11 @@ final class ClientConfigBoundaryTest {
     void debugConfigurationHasOneGlobalSourceOfTruth() throws Exception {
         String source = read(CONFIG_HOST);
 
+        // The default follows the build profile: a debug build starts with debugging on, a release build
+        // always resolves to off because isDebugEnabled() gates on the profile too.
         assertTrue(source.contains("DEBUG_ENABLED = builder.define(\"enabled\", com.rheinmetal.tianshu.mc.config.TianshuBuildProfile.debugBuild())"),
                 "the debug default comes from the build profile, not a literal");
+        assertTrue(source.contains("TianshuBuildProfile.debugBuild()"));
         assertTrue(source.contains("public boolean isDebugEnabled()"));
         assertTrue(source.contains("public void setDebugEnabled(boolean enabled)"));
         assertFalse(source.contains("DIAGNOSTICS_ENABLED"));
@@ -48,12 +52,12 @@ final class ClientConfigBoundaryTest {
     void configHostNamesNoFeatureModule() throws Exception {
         String source = read(CONFIG_HOST);
 
-        assertFalse(source.contains("com.rheinmetal.tianshu.function."),
+        assertFalse(Pattern.compile("com\\.rheinmetal\\.tianshu\\.(intake|echo|weaving|dubhe|presence|lab)\\.").matcher(source).find(),
                 "a feature module contract in the config host is what forces the kernel to follow every module");
         assertFalse(source.contains("IntakeConfiguration"));
         assertFalse(source.contains("EchoConfiguration"));
         assertFalse(source.contains("WeavingConfiguration"));
-        assertFalse(source.contains("AuxiliumAssistantSettings"));
+        assertFalse(source.contains("DubheAssistantSettings"));
     }
 
     @Test
@@ -66,7 +70,7 @@ final class ClientConfigBoundaryTest {
 
         String presence = read(PRESENCE_CONFIG);
         assertTrue(presence.contains("\"hud.enabled\""));
-        assertTrue(presence.contains("\"hud.status_text.enabled\""));
+        assertFalse(presence.contains("\"hud.status_text.enabled\""));
         assertTrue(presence.contains("\"hud.icon.enabled\""));
         assertTrue(presence.contains("\"hud.icon.size\""));
         assertTrue(presence.contains("\"hud.icon.preset\""));
@@ -76,7 +80,7 @@ final class ClientConfigBoundaryTest {
         assertFalse(presence.contains("ASR_STATUS_VISIBLE"));
         assertFalse(presence.contains("LLM_STATUS_VISIBLE"));
         assertFalse(presence.contains("TTS_STATUS_VISIBLE"));
-        assertFalse(presence.contains("AX_STATUS_VISIBLE"));
+        assertFalse(presence.contains("DUBHE_STATUS_VISIBLE"));
         assertFalse(presence.contains("PANEL_"));
     }
 

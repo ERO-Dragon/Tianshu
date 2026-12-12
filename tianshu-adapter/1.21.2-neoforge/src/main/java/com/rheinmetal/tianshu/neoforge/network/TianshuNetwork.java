@@ -1,11 +1,9 @@
 package com.rheinmetal.tianshu.neoforge.network;
 
 import com.rheinmetal.tianshu.mc.event.WorldEventHooks;
-import com.rheinmetal.tianshu.mc.host.ServerActionClient;
+
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
-import com.rheinmetal.tianshu.mc.network.ServerActionCatalogPacket;
-import com.rheinmetal.tianshu.mc.network.ServerActionRequestPacket;
-import com.rheinmetal.tianshu.mc.network.ServerActionResultPacket;
+
 import com.rheinmetal.tianshu.client.tool.ToolCallClient;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
@@ -24,39 +22,47 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  */
 public final class TianshuNetwork {
 
-    /** Bumped when a payload changes shape; an older client simply refuses the channel. */
-    private static final String PROTOCOL_VERSION = ProtocolWireVersion.VERSION;
-
     private TianshuNetwork() {
     }
 
     /** The protocol version currently on the wire; also reported in the session summary. */
     public static String protocolVersion() {
-        return PROTOCOL_VERSION;
+        return ProtocolWireVersion.VERSION;
     }
 
-    public static void register(RegisterPayloadHandlersEvent event, ServerActionClient actions,
+    public static void register(RegisterPayloadHandlersEvent event,
                                 ToolCallClient tools) {
-        PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
+        // One registrar for every channel: a connection negotiates a single version, so splitting the catalogue onto
+        // a newer one than the rest gave the server a channel it was allowed to name (hasChannel said yes) and a
+        // payload it could never actually put on that connection. All Ferry channels are optional.
+        PayloadRegistrar registrar = event.registrar(ProtocolWireVersion.VERSION).optional();
         // One enqueue keeps a batch atomic with respect to other client work: consumers see the facts in the
         // order the server produced them, not interleaved with another packet.
         registrar.playToClient(GameFactBatchPacket.TYPE, GameFactBatchPacket.STREAM_CODEC, (packet, context) -> {
-            var events = packet.toEvents();
+            var events = packet.toEvents(context.player().getStringUUID());
             if (events.isEmpty()) {
                 return;
             }
             context.enqueueWork(() -> events.forEach(WorldEventHooks::publish));
         });
-        registrar.playToClient(ServerActionResultPacket.TYPE, ServerActionResultPacket.STREAM_CODEC,
-                (packet, context) -> actions.receiveResult(packet, context::enqueueWork));
-        registrar.playToClient(ServerActionCatalogPacket.TYPE, ServerActionCatalogPacket.STREAM_CODEC,
-                (packet, context) -> actions.receiveCatalog(packet, context::enqueueWork));
-        registrar.playToServer(ServerActionRequestPacket.TYPE, ServerActionRequestPacket.STREAM_CODEC,
-                com.rheinmetal.tianshu.neoforge.server.ServerActionHandler::handle);
         registrar.playToClient(ToolCallResultPacket.TYPE, ToolCallResultPacket.STREAM_CODEC,
                 (packet, context) -> context.enqueueWork(() -> tools.receiveResult(packet.requestId(), packet.ok(), packet.valueJson(), packet.errorCode(), packet.message())));
         registrar.playToClient(ToolCatalogPacket.TYPE, ToolCatalogPacket.STREAM_CODEC,
-                (packet, context) -> context.enqueueWork(() -> tools.receiveCatalog(packet.toolIds())));
+                (packet, context) -> context.enqueueWork(() -> tools.receiveCatalog(packet.tools())));
+        registrar.playToClient(com.rheinmetal.tianshu.mc.network.AppearancePacket.TYPE,
+                com.rheinmetal.tianshu.mc.network.AppearancePacket.STREAM_CODEC,
+                (packet, context) -> context.enqueueWork(
+                        () -> com.rheinmetal.tianshu.mc.host.ClientAppearances.accept(packet)));
+        // A client that cannot draw a body yet asks; the answer is the same packet the broadcast would have sent.
+        registrar.playToServer(com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket.TYPE,
+                com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket.STREAM_CODEC,
+                (packet, context) -> context.enqueueWork(() -> {
+                    if (context.player() instanceof net.minecraft.server.level.ServerPlayer viewer) {
+                        var carrier = viewer.level().getEntity(packet.entityId());
+                        com.rheinmetal.tianshu.mc.body.BodyRuntime.current()
+                                .ifPresent(bodies -> bodies.sendAppearanceOf(carrier, viewer));
+                    }
+                }));
         registrar.playToServer(ToolCallRequestPacket.TYPE, ToolCallRequestPacket.STREAM_CODEC,
                 com.rheinmetal.tianshu.neoforge.server.ServerToolHandler::handle);
     }

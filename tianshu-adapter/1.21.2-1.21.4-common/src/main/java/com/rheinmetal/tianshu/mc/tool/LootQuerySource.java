@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import java.util.concurrent.CompletableFuture;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.game.LootQuery;
@@ -37,16 +39,8 @@ public final class LootQuerySource implements LootQueryPort {
     }
 
     @Override
-    public java.util.concurrent.CompletableFuture<LootQueryResult> query(LootQuery query) {
-        java.util.concurrent.CompletableFuture<LootQueryResult> result = new java.util.concurrent.CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(lookup(query));
-            } catch (RuntimeException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+    public CompletableFuture<LootQueryResult> query(LootQuery query) {
+        return CompletableFuture.supplyAsync(() -> lookup(query), server);
     }
 
     private LootQueryResult lookup(LootQuery query) {
@@ -68,13 +62,18 @@ public final class LootQuerySource implements LootQueryPort {
     private ResourceKey<LootTable> tableOf(LootQuery query) {
         if (query.blockId() != null) {
             ResourceLocation id = ResourceLocation.tryParse(query.blockId());
-            return id == null ? null
-                    : BuiltInRegistries.BLOCK.get(id).flatMap(holder -> holder.value().getLootTable()).orElse(null);
+            if (id == null) {
+                return null;
+            }
+            Block block = BuiltInRegistries.BLOCK.get(id);
+            return block == null ? null : block.getLootTable();
         }
         ResourceLocation id = ResourceLocation.tryParse(query.entityId());
-        return id == null ? null
-                : BuiltInRegistries.ENTITY_TYPE.get(id).flatMap(holder -> holder.value().getDefaultLootTable())
-                        .orElse(null);
+        if (id == null) {
+            return null;
+        }
+        EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.get(id);
+        return type == null ? null : type.getDefaultLootTable();
     }
 
     private JsonElement read(ResourceLocation tableId) {

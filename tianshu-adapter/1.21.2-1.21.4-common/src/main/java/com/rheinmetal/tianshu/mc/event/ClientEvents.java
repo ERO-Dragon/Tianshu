@@ -8,7 +8,7 @@ import com.rheinmetal.tianshu.core.TianshuCoreManager;
 import com.rheinmetal.tianshu.core.lifecycle.module.TianshuManagedModule;
 import com.rheinmetal.tianshu.mc.host.UiHost;
 import com.rheinmetal.tianshu.mc.host.WorldIdentityCapture;
-import com.rheinmetal.tianshu.mc.ui.PauseMenuConsoleSlot;
+import com.rheinmetal.tianshu.mc.ui.ConsoleMenuButton;
 import com.rheinmetal.tianshu.mc.ui.TextDialogueScreen;
 import com.rheinmetal.tianshu.mc.ui.hud.HudLayerHost;
 import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsModule;
@@ -18,13 +18,8 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.events.GuiEventListener;
-import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.Component;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -41,11 +36,6 @@ import java.util.function.Supplier;
  * vanilla {@link Button}s: the loader only supplies the act of adding a widget, passed in as {@code addWidget}.</p>
  */
 public final class ClientEvents {
-    /** Vanilla's pause-menu grid buttons are 120 wide; the full-width entries below the grid are 200. */
-    private static final int GRID_BUTTON_MAX_WIDTH = 120;
-    private static final int BUTTON_HEIGHT = 20;
-    private static final int BUTTON_GAP = 4;
-
     private final LogSink logSink;
     private final TianshuCoreManager coreManager;
     private final TianshuSettingsModule settingsModule;
@@ -56,7 +46,6 @@ public final class ClientEvents {
     private final Supplier<KeyMapping> textInputKeySupplier;
     private final DeclaredKeyBindings keyBindings;
     private final UiHost uiHost;
-    private final ServerActionStatus serverActions;
     private final Supplier<String> protocolVersion;
     private final VoiceInputController voiceInputController = new VoiceInputController();
     private boolean sessionSummaryLogged;
@@ -71,7 +60,6 @@ public final class ClientEvents {
             Supplier<KeyMapping> textInputKeySupplier,
             DeclaredKeyBindings keyBindings,
             UiHost uiHost,
-            ServerActionStatus serverActions,
             Supplier<String> protocolVersion,
             LogSink logSink
     ) {
@@ -84,7 +72,6 @@ public final class ClientEvents {
         this.textInputKeySupplier = Objects.requireNonNull(textInputKeySupplier, "textInputKeySupplier");
         this.keyBindings = Objects.requireNonNull(keyBindings, "keyBindings");
         this.uiHost = Objects.requireNonNull(uiHost, "uiHost");
-        this.serverActions = Objects.requireNonNull(serverActions, "serverActions");
         this.protocolVersion = Objects.requireNonNull(protocolVersion, "protocolVersion");
         this.logSink = logSink == null ? LogSink.NOOP : logSink;
     }
@@ -107,7 +94,6 @@ public final class ClientEvents {
         worldIdentityCapture.clear();
         hudHost.resetLayers();
         WorldEventHooks.resetWorldSession();
-        serverActions.reset();
         // The gate is global state written by a module; leaving it latched would swallow the next session's keys.
         // Only the gate is cleared here: the signal buses belong to the modules that subscribed to them.
         RuntimeGates.clear();
@@ -116,6 +102,7 @@ public final class ClientEvents {
 
     public void onClientTick() {
         Minecraft minecraft = Minecraft.getInstance();
+        ConsoleMenuButton.refresh(minecraft.screen);
         if (minecraft.player == null) {
             return;
         }
@@ -123,9 +110,9 @@ public final class ClientEvents {
             sessionSummaryLogged = true;
             logSessionSummary();
         }
-        if (!worldIdentityCapture.isAvailable()) {
-            worldIdentityCapture.refresh();
-        }
+        // Keeps the snapshot honest across a dimension change, not only after a join: the sample is cheap and the
+        // write only happens when the world or dimension actually differs.
+        worldIdentityCapture.refreshIfChanged();
         // The event layer owns two time-based doors (the deferred window and the immediate queue); this is the clock
         // that opens them. Modules that need a per-tick clock subscribe to it themselves.
         TickSignals.publish(TickSignals.TICK, System.currentTimeMillis());
@@ -169,10 +156,7 @@ public final class ClientEvents {
             }
             modules.append(module.moduleId());
         }
-        logSink.info("platform.session.summary modules=[" + modules + "] actions="
-                + serverActions.enabledActionsSnapshot()
-                + " catalogKnown=" + serverActions.catalogReceivedSnapshot()
-                + " protocol=" + protocolVersion.get());
+        logSink.info("platform.session.summary modules=[" + modules + "] protocol=" + protocolVersion.get());
     }
 
     /**
@@ -198,50 +182,8 @@ public final class ClientEvents {
         }
     }
 
-    /**
-     * Puts the console entry on the pause screen, at the bottom, without moving anything vanilla built.
-     *
-     * @param addWidget how this loader adds a widget to a screen; the only loader-specific input
-     */
     public void onScreenInit(Screen screen, Consumer<Button> addWidget) {
-        if (!(screen instanceof PauseScreen)) {
-            return;
-        }
-        List<Button> narrow = new ArrayList<>();
-        List<Button> wide = new ArrayList<>();
-        for (GuiEventListener widget : screen.children()) {
-            if (widget instanceof Button button) {
-                // PauseScreen's two-column grid uses narrow buttons; everything below it ("Mods", "Save and Quit")
-                // spans the full width. The width is the only thing that tells the two apart.
-                (button.getWidth() <= GRID_BUTTON_MAX_WIDTH ? narrow : wide).add(button);
-            }
-        }
-        PauseMenuConsoleSlot.Bounds slot = PauseMenuConsoleSlot.resolve(
-                boundsOf(narrow), boundsOf(wide), BUTTON_HEIGHT, BUTTON_GAP);
-        if (slot == null) {
-            // No grid to anchor to: keep an entry so a modded pause menu still reaches the console.
-            int width = GRID_BUTTON_MAX_WIDTH;
-            addWidget.accept(Button.builder(
-                    Component.translatable("tianshu.gui.settings.console"),
-                    button -> settingsModule.openScreen()
-            ).pos((screen.width - width) / 2, screen.height / 2).size(width, BUTTON_HEIGHT).build());
-            return;
-        }
-        logSink.info("platform.pause.console_slot x=" + slot.x() + " y=" + slot.y()
-                + " width=" + slot.width() + " grid=" + narrow.size() + " wide=" + wide.size()
-                + " screenHeight=" + screen.height);
-        addWidget.accept(Button.builder(
-                Component.translatable("tianshu.gui.settings.console"),
-                button -> settingsModule.openScreen()
-        ).pos(slot.x(), slot.y()).size(slot.width(), BUTTON_HEIGHT).build());
-    }
-
-    private static List<PauseMenuConsoleSlot.Bounds> boundsOf(List<Button> buttons) {
-        List<PauseMenuConsoleSlot.Bounds> bounds = new ArrayList<>(buttons.size());
-        for (Button button : buttons) {
-            bounds.add(new PauseMenuConsoleSlot.Bounds(button.getX(), button.getY(), button.getWidth(), button.getHeight()));
-        }
-        return bounds;
+        ConsoleMenuButton.install(screen, addWidget, settingsModule::openScreen);
     }
 
     public void onRenderGui(GuiGraphics graphics) {
