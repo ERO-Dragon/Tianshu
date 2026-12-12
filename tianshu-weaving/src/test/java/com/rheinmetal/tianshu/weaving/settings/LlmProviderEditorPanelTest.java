@@ -198,6 +198,7 @@ final class LlmProviderEditorPanelTest {
         try (Harness harness = new Harness(gameDirectory)) {
             harness.runProviderAction("llm.provider.edit");
             harness.typeEditorText("llm.editor.api_key", TYPED_KEY);
+            harness.runEditorAction("llm.editor.save");
 
             SettingsValidationResult validation = harness.session().validate();
             assertTrue(validation.success(),
@@ -334,6 +335,29 @@ final class LlmProviderEditorPanelTest {
     }
 
     @Test
+    void anUnconfirmedEditToAnExistingProviderNeitherBlocksNorJoinsAPageSave() throws Exception {
+        try (Harness harness = new Harness(gameDirectory,
+                access -> access.setLlmApiKey(WeavingModelEntry.LEGACY_ID, "stored-key"))) {
+            SettingsCoordinator page = harness.context.settingsCoordinator();
+            int originalWindow = harness.firstProvider().activeModel().contextWindowTokens();
+            harness.runProviderAction("llm.provider.edit");
+            harness.typeEditorText("llm.editor.api_key", TYPED_KEY);
+
+            // The page becomes dirty through a setting that was actually confirmed. The form is
+            // still open; it must neither block this save nor be carried along by it.
+            harness.runEmbeddingAction("llm.embedding.position");
+
+            assertTrue(page.canSave(), "the page has a confirmed change of its own");
+            assertTrue(page.saveAll().success(), "an open form must not block the page save");
+            assertTrue(harness.editorOpen(), "the form stays open and unsaved");
+            assertEquals("stored-key", harness.access().getLlmApiKey(WeavingModelEntry.LEGACY_ID),
+                    "the typed key was never part of the draft");
+            assertEquals(originalWindow, harness.access().getLlmModels().get(0).activeModel().contextWindowTokens(),
+                    "the stored model is untouched");
+        }
+    }
+
+    @Test
     void theOfficialDeepSeekLadderOffersOnlyItsOwnLevels() throws Exception {
         try (Harness harness = new Harness(gameDirectory)) {
             harness.runProviderAction("llm.provider.edit");
@@ -381,6 +405,7 @@ final class LlmProviderEditorPanelTest {
             harness.runProviderAction(1, "llm.provider.edit");
             harness.chooseTiers(false, "off");
             harness.chooseTiers(true);
+            harness.runEditorAction("llm.editor.save");
             assertTrue(harness.session().save().success());
             assertEquals(LlmReasoningProfile.NONE, harness.access().getLlmModels().get(1).activeModel().reasoning(),
                     "clearing every tier stores 'no control' instead of falling back to the model's preset");
@@ -403,6 +428,7 @@ final class LlmProviderEditorPanelTest {
             picker = harness.openPickerLayer();
             picker.addCustomModel("gamma");
             picker.click(LlmModelPickerLayers.ACTION_CONFIRM);
+            harness.runEditorAction("llm.editor.save");
             assertTrue(harness.session().save().success());
 
             List<WeavingModelSpec> saved = harness.firstProvider().models();
@@ -426,6 +452,7 @@ final class LlmProviderEditorPanelTest {
             assertEquals(List.of("off", "effort.low"), checks.options().stream()
                     .filter(SettingsLayerElement.Check::isSelected).map(SettingsLayerElement.Check::id).toList());
             layer.onClosed().run();
+            harness.runEditorAction("llm.editor.save");
             assertTrue(harness.session().save().success());
             LlmReasoningProfile saved = harness.firstProvider().activeModel().reasoning();
             assertTrue(saved.includesNoThinking());
@@ -442,7 +469,7 @@ final class LlmProviderEditorPanelTest {
 
             assertTrue(harness.session().save().success());
             assertNull(harness.access().getLlmWireCompat("alpha"),
-                    "inheriting the provider default means no override is written");
+                    "an open form is not a draft, so it writes nothing");
         }
     }
 
@@ -454,6 +481,7 @@ final class LlmProviderEditorPanelTest {
             harness.runProviderAction(0, "llm.provider.edit");
             harness.setEditorSelect("llm.editor.context_window", Integer.valueOf(204_800));
             harness.chooseTiers(true, "off", "effort.max");
+            harness.runEditorAction("llm.editor.save");
 
             SettingsSaveResult saved = harness.session().save();
             assertTrue(saved.success(), () -> "the page save failed: " + saved.message().value());
@@ -596,6 +624,8 @@ final class LlmProviderEditorPanelTest {
                     "确认 puts the checked-out model into the form");
             assertEquals(0, harness.access().saveCount(), "the form is draft state, not configuration");
 
+            harness.runEditorAction("llm.editor.save");
+            assertFalse(harness.editorOpen(), "the form save closes the form");
             SettingsValidationResult validation = harness.session().validate();
             assertTrue(validation.success(), () -> "the page save refused the confirmed model: "
                     + validation.message().value());
@@ -678,6 +708,7 @@ final class LlmProviderEditorPanelTest {
             harness.setEditorSelect("llm.editor.context_window", Integer.valueOf(-1));
             harness.typeEditorText("llm.editor.context_window_custom", "300000");
 
+            harness.runEditorAction("llm.editor.save");
             SettingsSaveResult saved = harness.session().save();
             assertTrue(saved.success(), () -> "the page save failed: " + saved.message().value());
             assertEquals(300_000, harness.access().getLlmModels().get(0).activeModel().contextWindowTokens(),
@@ -694,9 +725,14 @@ final class LlmProviderEditorPanelTest {
             harness.setEditorSelect("llm.editor.context_window", Integer.valueOf(-1));
             harness.typeEditorText("llm.editor.context_window_custom", "1000");
 
-            SettingsSaveResult saved = harness.session().save();
-            assertFalse(saved.success(), "a window below the floor must not reach the catalog");
-            assertEquals("tianshu.gui.llm.validation.context_window_out_of_range", saved.message().value());
+            harness.runEditorAction("llm.editor.save");
+
+            assertTrue(harness.editorOpen(), "an invalid window keeps the form open");
+            assertFalse(harness.session().dirty(), "nothing was staged");
+            assertEquals(102_400, harness.access().getLlmModels().get(0).activeModel().contextWindowTokens(),
+                    "a window below the floor must not reach the catalog");
+            assertTrue(harness.session().save().success(),
+                    "the page has nothing to save and must not be blocked by the form");
         }
     }
 
@@ -712,6 +748,7 @@ final class LlmProviderEditorPanelTest {
             picker.click(LlmModelPickerLayers.ACTION_FETCH);
             picker.select("gpt-5.4-mini");
             picker.click(LlmModelPickerLayers.ACTION_CONFIRM);
+            harness.runEditorAction("llm.editor.save");
 
             SettingsSaveResult saved = harness.session().save();
             assertTrue(saved.success(), () -> "the page save failed: " + saved.message().value());
@@ -775,7 +812,7 @@ final class LlmProviderEditorPanelTest {
     }
 
     @Test
-    void validationSeparatesAKeyThatWasNeverTypedFromOneThatWasNotApplied() throws Exception {
+    void aKeyTypedIntoAnUnconfirmedFormDoesNotSatisfyPageValidation() throws Exception {
         try (Harness harness = new Harness(gameDirectory, access -> {
             // Two providers: the active one has no credential, and the form is open on the other.
             access.seedProviders(List.of(
@@ -792,9 +829,15 @@ final class LlmProviderEditorPanelTest {
 
             harness.typeEditorText("llm.editor.api_key", TYPED_KEY);
 
-            assertEquals("tianshu.gui.llm.validation.api_key_not_applied",
+            assertEquals("tianshu.gui.llm.validation.missing_api_key",
                     harness.session().validate().message().value(),
-                    "the key belongs to another provider's form, so that form has to be saved first");
+                    "an unconfirmed form is not a draft, so its key cannot satisfy the page");
+
+            harness.runEditorAction("llm.editor.save");
+
+            assertEquals("tianshu.gui.llm.validation.missing_api_key",
+                    harness.session().validate().message().value(),
+                    "even a staged key belongs to beta, while the active provider is alpha");
         }
     }
 

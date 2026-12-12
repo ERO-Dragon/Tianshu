@@ -10,7 +10,7 @@
   "tianshu.gui.llm.validation.invalid_base_url": "API 地址需以 http:// 或 https:// 开头",
   "tianshu.gui.llm.validation.missing_model": "请填写模型 ID",
   "tianshu.gui.llm.validation.missing_api_key": "云端 LLM 未配置：请在「提供商设置」中填写 API 密钥",
-  "tianshu.gui.llm.validation.api_key_not_applied": "已填写的 API 密钥还未应用到当前提供商：请先保存提供商表单，再保存设置",
+
   "tianshu.gui.llm.section.embedding": "RAG 向量模型（可选）",
   "tianshu.gui.llm.row.embedding_model": "当前向量模型",
   "tianshu.gui.llm.row.embedding_state": "下载状态",

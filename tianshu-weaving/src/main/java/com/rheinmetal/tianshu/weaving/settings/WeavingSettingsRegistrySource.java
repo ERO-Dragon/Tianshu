@@ -411,14 +411,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             return modelEditor != null;
         }
 
-        private boolean editingExistingProvider() {
-            return editing() && modelEditor.entryId() != null;
-        }
-
-        private EditorPlan pageEditorPlan() {
-            return editingExistingProvider() ? editorPlan() : null;
-        }
-
         /** Cancel discards the form; it is the only path that leaves neither a draft nor an entry. */
         private void cancelEditing() {
             modelPicker = null;
@@ -999,13 +991,9 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
 
         @Override
         public SettingsValidationResult validate() {
-            // The vector model is optional, so a missing embedding file is never a reason to refuse a
-            // cloud profile: chat answers without retrieval, and only retrieval-dependent features stay
-            // off until the model is downloaded.
-            EditorPlan plan = pageEditorPlan();
-            if (plan != null && !plan.applicable()) {
-                return SettingsValidationResult.failure(plan.failure());
-            }
+            // Only confirmed drafts are validated. An open provider form is not part of the draft:
+            // its save is what stages it, so the page can neither see its half-filled fields nor
+            // refuse an unrelated save because of them.
             if (!enabled.get()) {
                 return SettingsValidationResult.successful();
             }
@@ -1013,20 +1001,14 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
             if (active == null) {
                 return SettingsValidationResult.failure(llm("validation.model_list_empty"));
             }
-            boolean editingActive = plan != null && plan.entry().id().equals(active.id());
-            if (editingActive) {
-                active = plan.entry();
-            }
             if (!isHttpUrl(active.baseUrl())) {
                 return SettingsValidationResult.failure(llm("validation.invalid_base_url"));
             }
             if (active.modelId().isBlank()) {
                 return SettingsValidationResult.failure(llm("validation.missing_model"));
             }
-            boolean keyInPlan = plan != null && !plan.apiKey().isEmpty();
-            if (!(editingActive && keyInPlan) && !apiKeyConfigured(active.id())) {
-                return SettingsValidationResult.failure(keyInPlan
-                        ? llm("validation.api_key_not_applied") : llm("validation.missing_api_key"));
+            if (!apiKeyConfigured(active.id())) {
+                return SettingsValidationResult.failure(llm("validation.missing_api_key"));
             }
             if (!validContextWindow(active.contextWindowTokens())) {
                 return SettingsValidationResult.failure(contextWindowRangeMessage());
@@ -1036,13 +1018,6 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
 
         @Override
         public SettingsSaveResult save() {
-            EditorPlan pendingPlan = pageEditorPlan();
-            if (pendingPlan != null) {
-                if (!pendingPlan.applicable()) {
-                    return SettingsSaveResult.failure(pendingPlan.failure(), SettingsSaveResult.FailureType.VALIDATION);
-                }
-                commitEditor(pendingPlan);
-            }
             boolean cloudSettingsChanged = cloudSettingsDirty();
             // Only a staged position is written. A save that never touched the button must not rewrite the
             // key from whatever this page happened to read first, which is what turned a stale page into a

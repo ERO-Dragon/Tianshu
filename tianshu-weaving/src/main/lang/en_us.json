@@ -10,7 +10,7 @@
   "tianshu.gui.llm.validation.invalid_base_url": "The API URL must start with http:// or https://",
   "tianshu.gui.llm.validation.missing_model": "Enter the model ID",
   "tianshu.gui.llm.validation.missing_api_key": "The cloud LLM is not configured: enter the API key under \"Provider Settings\"",
-  "tianshu.gui.llm.validation.api_key_not_applied": "The API key is filled in but not applied to this provider yet: save the provider form first, then save the settings",
+
   "tianshu.gui.llm.section.embedding": "RAG Embedding Model (Optional)",
   "tianshu.gui.llm.row.embedding_model": "Current Embedding Model",
   "tianshu.gui.llm.row.embedding_state": "Download State",
