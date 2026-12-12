@@ -90,6 +90,8 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private static final float TURN_DEGREES_PER_TICK = 15.0F;
     /** How long a route may go without reaching a node or moving at all before it is called stuck. */
     private static final int ROUTE_STALL_TICKS = 60;
+    /** How fast a mob body walks a route: the move control takes a speed multiplier, one is the type's own pace. */
+    private static final double MOB_WALK_SPEED = 1.0D;
     /** How many nodes a caller-built route may carry, and how far from the body they may reach. */
     private static final int ROUTE_MAX_NODES = 4096;
     private static final double ROUTE_MAX_REACH = 512.0D;
@@ -339,7 +341,11 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
             case HUMAN -> PlayerBodies.create(server, level, PlayerBodies.profile(playerBodyId));
         };
+        // The spawn point names a block, and a block is not a surface: standing on the middle of the block puts a
+        // body inside the ground on a slab and half a block up in the air over a stair. The surface is the top of the
+        // collision shape that is actually there.
         entity.moveTo(at.x, at.y, at.z, yaw, pitch);
+        standOnTop(level, entity);
         if (entity instanceof net.minecraft.world.entity.Mob mob) {
             // A body is an NPC the world keeps, not a mob that wandered in: nothing about distance or idleness may
             // decide it stops existing. This is what a maid-style carrier does, and it is also the only thing that
@@ -505,8 +511,10 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (state == null || !state.loaded()) {
             throw BodyFailure.BODY_REQUIRED.exception();
         }
-        if (state.kind() != BodyKind.HUMAN) {
-            // Planning is data any mover can read, but walking one is something only a body the platform drives can do.
+        if (state.kind() != BodyKind.HUMAN && !(state.entity() instanceof net.minecraft.world.entity.Mob)) {
+            // Planning is data any mover can read; walking one needs a body the platform can push along it. A player
+            // body is pushed with input and a mob body through its move control, so both qualify — a marker has no
+            // carrier at all, which is the case this still refuses.
             throw BodyFailure.ROUTE_UNSUPPORTED.exception();
         }
         // A caller may hand us a route of its own. It still has to be a route: a list long enough to pin the body in the
@@ -627,21 +635,32 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 // answer, and a status nobody can observe is a status nobody can act on.
                 continue;
             }
-            if (state == null || !(state.entity() instanceof ServerPlayer player) || !player.isAlive()) {
+            Entity carrier = state == null ? null : state.entity();
+            if (carrier == null || !carrier.isAlive()) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
                 continue;
             }
-            if (!player.level().dimension().location().toString().equals(run.route.dimension())) {
+            // Two ways to push a body along a planned route and one set of rules about what the route means: a
+            // player body is steered with input, a mob body through its own move control, which walks towards a
+            // point without planning anything. Node advancing, arrival and "stuck" below are the same for both.
+            ServerPlayer player = carrier instanceof ServerPlayer asPlayer ? asPlayer : null;
+            net.minecraft.world.entity.Mob mob =
+                    player == null && carrier instanceof net.minecraft.world.entity.Mob asMob ? asMob : null;
+            if (player == null && mob == null) {
+                run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
+                continue;
+            }
+            if (!carrier.level().dimension().location().toString().equals(run.route.dimension())) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
                 continue;
             }
             while (run.node < run.route.nodes().size()) {
                 var reached = run.route.nodes().get(run.node);
-                double dx = reached.x() - player.getX();
-                double dz = reached.z() - player.getZ();
-                // A node is a place to put the feet, not a column: a body that walked under a balcony has not arrived at
-                // the floor above it, and a body still in the wrong storey has not finished the route.
-                double dy = reached.y() - player.getY();
+                double dx = reached.x() - carrier.getX();
+                double dz = reached.z() - carrier.getZ();
+                // A node is a place to put the feet, not a column: a body that walked under a balcony has not arrived
+                // at the floor above it, and a body still in the wrong storey has not finished the route.
+                double dy = reached.y() - carrier.getY();
                 // A node names the floor level the feet belong on. Half a block of slack takes a slab or a snow layer;
                 // a whole block would let a body stopped under a step count as standing on it.
                 if (Math.sqrt(dx * dx + dz * dz) > run.options.tolerance() || Math.abs(dy) > 0.6D) {
@@ -651,35 +670,49 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
             if (run.node >= run.route.nodes().size()) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.ARRIVED;
-                press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                if (player != null) {
+                    press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                } else {
+                    mob.getMoveControl().setWantedPosition(carrier.getX(), carrier.getY(), carrier.getZ(), 0.0D);
+                }
                 continue;
             }
             long now = server.getTickCount();
-            double walked = Math.sqrt(Math.pow(player.getX() - run.lastX, 2)
-                    + Math.pow(player.getZ() - run.lastZ, 2));
+            double walked = Math.sqrt(Math.pow(carrier.getX() - run.lastX, 2)
+                    + Math.pow(carrier.getZ() - run.lastZ, 2));
             if (!run.started) {
                 run.started = true;
-                run.lastX = player.getX();
-                run.lastY = player.getY();
-                run.lastZ = player.getZ();
+                run.lastX = carrier.getX();
+                run.lastY = carrier.getY();
+                run.lastZ = carrier.getZ();
                 run.lastProgressTick = now;
             } else if (walked > 0.05D) {
-                run.lastX = player.getX();
-                run.lastY = player.getY();
-                run.lastZ = player.getZ();
+                run.lastX = carrier.getX();
+                run.lastY = carrier.getY();
+                run.lastZ = carrier.getZ();
                 run.lastProgressTick = now;
             } else if (now - run.lastProgressTick > ROUTE_STALL_TICKS) {
                 // Nothing moved and no node was reached for three seconds: a wall the plan did not know about, a door
                 // that would not open, a body held in place. Say so and let go, instead of pressing forward forever.
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
-                press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                if (player != null) {
+                    press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                } else {
+                    mob.getMoveControl().setWantedPosition(carrier.getX(), carrier.getY(), carrier.getZ(), 0.0D);
+                }
                 continue;
             }
             var node = run.route.nodes().get(run.node);
             if (node.step() == com.rheinmetal.tianshu.api.entity.RouteStep.OPEN
-                    && player.distanceToSqr(node.x(), node.y(), node.z()) < 6.25D
+                    && carrier.distanceToSqr(node.x(), node.y(), node.z()) < 6.25D
                     && run.opened.add(run.node)) {
                 openDoor(run.actor, node);
+            }
+            if (mob != null) {
+                // The move control walks the body towards the point and turns it; nothing here has to describe a
+                // turn or a jump, and the body keeps doing the work inside the game instead of being teleported.
+                mob.getMoveControl().setWantedPosition(node.x(), node.y(), node.z(), MOB_WALK_SPEED);
+                continue;
             }
             double dx = node.x() - player.getX();
             double dz = node.z() - player.getZ();
@@ -696,7 +729,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                     facing ? 1.0F : 0.0F, 0.0F, turn, jump, false, false));
         }
     }
-
     /**
      * Uses the door a route says to open, the way a player would.
      *
@@ -996,6 +1028,32 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     /** The level a body belongs to, by its saved dimension; the overworld when the record names none. */
+
+    /**
+     * Puts a freshly spawned body on top of whatever occupies its cell.
+     *
+     * <p>A body spawned from a bare coordinate stands in the middle of a block: sunk into the ground on a slab, or
+     * half a block up over a stair, and in both cases the path finder refuses the first move and placement has no
+     * effect because the feet are inside a block. The surface is the top of the collision shape that is really there,
+     * not the top of the block.</p>
+     */
+    private static void standOnTop(ServerLevel level, Entity entity) {
+        net.minecraft.core.BlockPos base = entity.blockPosition();
+        for (int dy = 3; dy >= -1; dy--) {
+            net.minecraft.core.BlockPos cell = base.offset(0, dy, 0);
+            net.minecraft.world.phys.shapes.VoxelShape shape = level.getBlockState(cell).getCollisionShape(level, cell);
+            if (!shape.isEmpty()) {
+                double top = cell.getY() + shape.max(net.minecraft.core.Direction.Axis.Y);
+                // Onto the surface, not "at least on it": a body left hovering above the ground has no path either,
+                // because vanilla path finding starts from the node the body stands in and a floating body is in none.
+                if (Math.abs(entity.getY() - top) > 1.0E-4D) {
+                    entity.moveTo(entity.getX(), top, entity.getZ(), entity.getYRot(), entity.getXRot());
+                }
+                return;
+            }
+        }
+    }
+
     private ServerLevel levelOf(BodyState state) {
         String dimensionId = state.dimensionId();
         if (dimensionId.isBlank()) {

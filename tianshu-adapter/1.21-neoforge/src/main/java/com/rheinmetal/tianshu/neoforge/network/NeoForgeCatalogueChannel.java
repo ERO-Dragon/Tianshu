@@ -18,7 +18,7 @@ import java.util.List;
 public final class NeoForgeCatalogueChannel implements ServerCatalogueChannel {
 
     @Override
-    public boolean ready(ServerPlayer player) {
+    public boolean announced(ServerPlayer player) {
         return PlayerChannels.canReceive(player, ToolCatalogPacket.TYPE);
     }
 

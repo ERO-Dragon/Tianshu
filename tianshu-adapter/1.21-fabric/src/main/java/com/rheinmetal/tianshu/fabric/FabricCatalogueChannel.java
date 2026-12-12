@@ -17,7 +17,7 @@ import java.util.List;
 public final class FabricCatalogueChannel implements ServerCatalogueChannel {
 
     @Override
-    public boolean ready(ServerPlayer player) {
+    public boolean announced(ServerPlayer player) {
         return player.connection != null && ServerPlayNetworking.canSend(player, ToolCatalogPacket.TYPE);
     }
 
