@@ -1456,11 +1456,19 @@ final class ToolExercises {
      */
     private static GamePlayerPose settledPose(GamePlayerPose pose, String playerId) throws Exception {
         ToolCaller operator = ToolCaller.player(playerId, true);
-        JsonObject lifted = call(tool("server.teleport"),
-                args("x", (int) Math.floor(pose.x()), "y", (int) Math.floor(pose.y()) + 2,
-                        "z", (int) Math.floor(pose.z())), operator, ToolSide.SERVER);
-        if (!okOf(lifted)) {
-            throw new IllegalStateException("could not prepare a stable acceptance position: " + detail(lifted));
+        JsonObject lifted;
+        try {
+            lifted = call(tool("server.teleport"),
+                    args("x", (int) Math.floor(pose.x()), "y", (int) Math.floor(pose.y()) + 2,
+                            "z", (int) Math.floor(pose.z())), operator, ToolSide.SERVER);
+        } catch (Exception | AssertionError refused) {
+            lifted = null;
+        }
+        if (lifted == null || !okOf(lifted)) {
+            // Lifting the player is a convenience, not a requirement: `server.teleport` is a cheat-tier tool and a
+            // suite may switch it off. The scene then runs on the pose the client reports, which is what this file
+            // did before the lift existed.
+            return pose;
         }
 
         GamePlayerPose previous = null;
