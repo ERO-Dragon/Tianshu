@@ -43,11 +43,11 @@ final class PresenceHudVisualParametersTest {
     }
 
     @Test
-    void partnerBadgeIsAllowedOnlyDuringInteractionStates() {
-        var allowed = java.util.Arrays.stream(PresenceHudVisualState.values())
-                .filter(PresenceHudVisualState::showsPartner).toList();
-        assertEquals(java.util.List.of(PresenceHudVisualState.IDLE, PresenceHudVisualState.LISTENING,
-                PresenceHudVisualState.THINKING, PresenceHudVisualState.RESPONDING), allowed);
+    void partnerBadgeIsHiddenOnlyWhileLoading() {
+        var hidden = java.util.Arrays.stream(PresenceHudVisualState.values())
+                .filter(state -> !state.showsPartner()).toList();
+        assertEquals(java.util.List.of(PresenceHudVisualState.LOADING), hidden,
+                "a lane that is loading has nothing to mark yet; every other state still belongs to a partner");
     }
 
     @Test

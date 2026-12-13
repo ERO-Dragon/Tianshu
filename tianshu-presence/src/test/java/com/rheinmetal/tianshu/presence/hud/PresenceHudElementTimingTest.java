@@ -70,7 +70,7 @@ final class PresenceHudElementTimingTest {
     }
 
     @Test
-    void blockedStatesHideAnExistingBadgeImmediatelyAndPreserveTheLeaseDeadline() {
+    void onlyLoadingHidesTheBadgeAndTheLeaseDeadlineStillCapsTheRing() {
         AtomicInteger blits = new AtomicInteger();
         AtomicInteger ring = new AtomicInteger();
         HudSurface surface = (HudSurface) Proxy.newProxyInstance(HudSurface.class.getClassLoader(),
@@ -86,11 +86,9 @@ final class PresenceHudElementTimingTest {
         for (var primary : new PresencePrimaryState[]{PresencePrimaryState.IDLE, PresencePrimaryState.LOADING,
                 PresencePrimaryState.LISTENING, PresencePrimaryState.ERROR, PresencePrimaryState.THINKING,
                 PresencePrimaryState.RECONNECTING, PresencePrimaryState.RESPONDING}) {
-            boolean allowed = switch (primary) {
-                case IDLE, LISTENING, THINKING, RESPONDING -> true;
-                default -> false;
-            };
             var display = new PresenceHudDisplay(true, primary, false, "");
+            // The rule lives in one place; this test asserts the renderer obeys it, not what the rule is.
+            boolean allowed = display.visualState().showsPartner();
             for (int step = 0; step < 2; step++, now += 330) {
                 blits.set(0);
                 ring.set(0);
