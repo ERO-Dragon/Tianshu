@@ -91,6 +91,8 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private static final float TURN_DEGREES_PER_TICK = 15.0F;
     /** How long a route may go without reaching a node or moving at all before it is called stuck. */
     private static final int ROUTE_STALL_TICKS = 60;
+    /** How fast a mob body walks a route: one is the type's own pace. */
+    private static final double MOB_WALK_SPEED = 1.0D;
     /** How many nodes a caller-built route may carry, and how far from the body they may reach. */
     private static final int ROUTE_MAX_NODES = 4096;
     private static final double ROUTE_MAX_REACH = 512.0D;
@@ -507,8 +509,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (state == null || !state.loaded()) {
             throw BodyFailure.BODY_REQUIRED.exception();
         }
-        if (state.kind() != BodyKind.HUMAN) {
-            // Planning is data any mover can read, but walking one is something only a body the platform drives can do.
+        if (state.kind() != BodyKind.HUMAN && !(state.entity() instanceof net.minecraft.world.entity.Mob)) {
+            // Planning is data any mover can read; walking one needs a body the platform can push along it. A player
+            // body is pushed with input and a mob body through its move control, so both qualify.
             throw BodyFailure.ROUTE_UNSUPPORTED.exception();
         }
         // A caller may hand us a route of its own. It still has to be a route: a list long enough to pin the body in the
@@ -625,27 +628,33 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             BodyState state = bodies.get(entry.getKey());
             RouteRun run = entry.getValue();
             if (run.status != com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING) {
-                // A finished route stays readable until it is replaced or cleared: "what happened" is part of the
-                // answer, and a status nobody can observe is a status nobody can act on.
                 continue;
             }
-            if (state == null || !(state.entity() instanceof ServerPlayer player) || !player.isAlive()) {
+            Entity carrier = state == null ? null : state.entity();
+            if (carrier == null || !carrier.isAlive()) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
                 continue;
             }
-            if (!player.level().dimension().location().toString().equals(run.route.dimension())) {
+            // Two ways to push a body along a planned route and one set of rules about what the route means: a player
+            // body is steered with input, a mob body through its own move control, which walks towards a point without
+            // planning anything. Node advancing, arrival and "stuck" below are the same for both.
+            net.minecraft.server.level.ServerPlayer player =
+                    carrier instanceof net.minecraft.server.level.ServerPlayer asPlayer ? asPlayer : null;
+            net.minecraft.world.entity.Mob mob =
+                    player == null && carrier instanceof net.minecraft.world.entity.Mob asMob ? asMob : null;
+            if (player == null && mob == null) {
+                run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
+                continue;
+            }
+            if (!carrier.level().dimension().location().toString().equals(run.route.dimension())) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
                 continue;
             }
             while (run.node < run.route.nodes().size()) {
                 var reached = run.route.nodes().get(run.node);
-                double dx = reached.x() - player.getX();
-                double dz = reached.z() - player.getZ();
-                // A node is a place to put the feet, not a column: a body that walked under a balcony has not arrived at
-                // the floor above it, and a body still in the wrong storey has not finished the route.
-                double dy = reached.y() - player.getY();
-                // A node names the floor level the feet belong on. Half a block of slack takes a slab or a snow layer;
-                // a whole block would let a body stopped under a step count as standing on it.
+                double dx = reached.x() - carrier.getX();
+                double dz = reached.z() - carrier.getZ();
+                double dy = reached.y() - carrier.getY();
                 if (Math.sqrt(dx * dx + dz * dz) > run.options.tolerance() || Math.abs(dy) > 0.6D) {
                     break;
                 }
@@ -653,35 +662,45 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
             if (run.node >= run.route.nodes().size()) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.ARRIVED;
-                press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                if (player != null) {
+                    press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                } else {
+                    mob.getMoveControl().setWantedPosition(carrier.getX(), carrier.getY(), carrier.getZ(), 0.0D);
+                }
                 continue;
             }
             long now = server.getTickCount();
-            double walked = Math.sqrt(Math.pow(player.getX() - run.lastX, 2)
-                    + Math.pow(player.getZ() - run.lastZ, 2));
+            double walked = Math.sqrt(Math.pow(carrier.getX() - run.lastX, 2)
+                    + Math.pow(carrier.getZ() - run.lastZ, 2));
             if (!run.started) {
                 run.started = true;
-                run.lastX = player.getX();
-                run.lastY = player.getY();
-                run.lastZ = player.getZ();
+                run.lastX = carrier.getX();
+                run.lastY = carrier.getY();
+                run.lastZ = carrier.getZ();
                 run.lastProgressTick = now;
             } else if (walked > 0.05D) {
-                run.lastX = player.getX();
-                run.lastY = player.getY();
-                run.lastZ = player.getZ();
+                run.lastX = carrier.getX();
+                run.lastY = carrier.getY();
+                run.lastZ = carrier.getZ();
                 run.lastProgressTick = now;
             } else if (now - run.lastProgressTick > ROUTE_STALL_TICKS) {
-                // Nothing moved and no node was reached for three seconds: a wall the plan did not know about, a door
-                // that would not open, a body held in place. Say so and let go, instead of pressing forward forever.
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
-                press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                if (player != null) {
+                    press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+                } else {
+                    mob.getMoveControl().setWantedPosition(carrier.getX(), carrier.getY(), carrier.getZ(), 0.0D);
+                }
                 continue;
             }
             var node = run.route.nodes().get(run.node);
             if (node.step() == com.rheinmetal.tianshu.api.entity.RouteStep.OPEN
-                    && player.distanceToSqr(node.x(), node.y(), node.z()) < 6.25D
+                    && carrier.distanceToSqr(node.x(), node.y(), node.z()) < 6.25D
                     && run.opened.add(run.node)) {
                 openDoor(run.actor, node);
+            }
+            if (mob != null) {
+                mob.getMoveControl().setWantedPosition(node.x(), node.y(), node.z(), MOB_WALK_SPEED);
+                continue;
             }
             double dx = node.x() - player.getX();
             double dz = node.z() - player.getZ();
@@ -689,8 +708,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             float delta = net.minecraft.util.Mth.wrapDegrees(desired - player.getYRot());
             float turn = net.minecraft.util.Mth.clamp(-delta / TURN_DEGREES_PER_TICK, -1.0F, 1.0F);
             boolean facing = Math.abs(delta) < 45.0F;
-            // The plan already knows whether this step is a climb; the geometry check stays as the fallback for a
-            // caller-built route, which carries coordinates and nothing else.
             boolean jump = run.options.jump() && (node.step() == com.rheinmetal.tianshu.api.entity.RouteStep.JUMP
                     || node.step() == com.rheinmetal.tianshu.api.entity.RouteStep.SWIM
                     || node.y() > player.getY() + 0.6D || player.horizontalCollision || player.isInWater());
