@@ -22,6 +22,9 @@ public final class NeoForgeClientEvents {
 
     public NeoForgeClientEvents(ClientEvents events) {
         this.events = java.util.Objects.requireNonNull(events, "events");
+        // The GUI layer is registered while the mod loads, long before this renderer exists; it reads the field when
+        // it draws, so publishing here is what makes the layer draw anything at all.
+        HudLayerBridge.renderer = this.events::onRenderGui;
     }
 
     @SubscribeEvent
