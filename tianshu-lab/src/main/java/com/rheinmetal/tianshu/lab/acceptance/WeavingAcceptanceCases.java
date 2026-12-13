@@ -2067,6 +2067,11 @@ public final class WeavingAcceptanceCases {
         if (found.isEmpty()) {
             return fail(id, "LlmModuleService is not in the service registry");
         }
+        // Loading the module service without a configured lane never reaches RUNNING, so the load/unload/load cycle
+        // this case is about cannot be observed on a bench with no endpoint, model or key.
+        if (!cloudReady(p)) {
+            return skip(id, NOT_READY);
+        }
         LlmModuleService service = found.get();
         LlmRuntimeSnapshot running = service.snapshot();
         boolean loaded = p.awaitModuleState(LlmRuntimeState.RUNNING, 60_000L);

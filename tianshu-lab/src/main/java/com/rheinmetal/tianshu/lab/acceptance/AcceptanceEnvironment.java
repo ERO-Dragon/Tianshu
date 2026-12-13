@@ -27,6 +27,7 @@ import java.util.function.Supplier;
  */
 public final class AcceptanceEnvironment {
 
+    private static final long THREAD_DISPATCH_TIMEOUT_SECONDS = 5L;
     private static volatile Binding binding = new Binding(null, null, null, null);
 
     private AcceptanceEnvironment() {
@@ -67,7 +68,18 @@ public final class AcceptanceEnvironment {
         if (clientScheduler == null) {
             throw new IllegalStateException("client scheduler is unavailable");
         }
-        return clientScheduler.supply(() -> read.apply(context)).join();
+        try {
+            return clientScheduler.supply(() -> read.apply(context))
+                    .get(THREAD_DISPATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while waiting for a game-thread read", interrupted);
+        } catch (java.util.concurrent.ExecutionException failed) {
+            throw new IllegalStateException("game-thread read failed", failed.getCause());
+        } catch (java.util.concurrent.TimeoutException timedOut) {
+            throw new IllegalStateException("game-thread read did not complete within "
+                    + THREAD_DISPATCH_TIMEOUT_SECONDS + " seconds", timedOut);
+        }
     }
 
     /** Starts local tool dispatch on its owning game thread. The bench worker waits for the returned action. */
@@ -75,7 +87,7 @@ public final class AcceptanceEnvironment {
         if (side == ToolSide.SERVER) {
             return readServer(work);
         }
-        return binding.scheduler().supply(work).get(5, TimeUnit.SECONDS);
+        return binding.scheduler().supply(work).get(THREAD_DISPATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
     /** Runs a provider read on the server thread. Call only from the bench worker. */
@@ -84,7 +96,7 @@ public final class AcceptanceEnvironment {
         var task = new FutureTask<T>(read::get);
         Runnable cancel = ticks.onNextTick(task);
         try {
-            return task.get(5, TimeUnit.SECONDS);
+            return task.get(THREAD_DISPATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } finally {
             task.cancel(false);
             cancel.run();

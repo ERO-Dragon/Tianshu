@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -297,15 +298,19 @@ final class ToolExercises {
                 return null;
             }
             String playerId = AcceptanceEnvironment.readGame(ClientGameContextPort::playerId);
-            int feetX = (int) Math.floor(pose.x()) + 1;
-            int feetY = (int) Math.floor(pose.y());
-            int feetZ = (int) Math.floor(pose.z());
+            if (playerId == null || playerId.isBlank()) {
+                return null;
+            }
+            GamePlayerPose standing = settledPose(pose, playerId);
+            int feetX = (int) Math.floor(standing.x()) + 1;
+            int feetY = (int) Math.floor(standing.y());
+            int feetZ = (int) Math.floor(standing.z());
             EntityActor body = fixtures.spawn(spawn, "custom",
-                    new ActorPosition(pose.dimensionId(), feetX + 0.5D, feetY, feetZ + 0.5D));
+                    new ActorPosition(standing.dimensionId(), feetX + 0.5D, feetY, feetZ + 0.5D));
             require(body.capabilities().contains(EntityCapability.INVENTORY),
                     "the custom fixture carrier must declare an inventory");
             EntityActor spare = fixtures.spawn(spawn, "marker",
-                    new ActorPosition(pose.dimensionId(), feetX + 1.5D, feetY, feetZ + 0.5D));
+                    new ActorPosition(standing.dimensionId(), feetX + 1.5D, feetY, feetZ + 0.5D));
             // Read as the module, not as the player: the player-side bucket is a ten-per-second token bucket for a
             // hostile client, and a fixture that hammers it starves the very example it is preparing.
             ToolCaller reader = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.FULL);
@@ -344,7 +349,7 @@ final class ToolExercises {
                     .orElseThrow(() -> new IllegalStateException("no action port on this side"));
             for (Solid target : taken) {
                 var mined = await(AcceptanceEnvironment.readServer(() -> actions.mine(actor,
-                        new BlockTarget(pose.dimensionId(), target.x(), target.y(), target.z()))), "mining " + target);
+                        new BlockTarget(standing.dimensionId(), target.x(), target.y(), target.z()))), "mining " + target);
                 require(mined.outcome() == ActionOutcome.DONE, "fixture mining failed: " + mined);
             }
             settle();
@@ -385,7 +390,7 @@ final class ToolExercises {
                     break;
                 }
             }
-            Stage stage = new Stage(fixtures, body.id(), spare.id(), playerId, pose.dimensionId(), feetX, feetY, feetZ,
+            Stage stage = new Stage(fixtures, body.id(), spare.id(), playerId, standing.dimensionId(), feetX, feetY, feetZ,
                     taken, mine, mineSoft, carried, first == null ? mine.id() : first.id());
             stage.stock();
             return stage;
@@ -1443,6 +1448,46 @@ final class ToolExercises {
     }
 
     /**
+     * Stabilizes the player's position before using it as the fixture origin.
+     *
+     * <p>Every coordinate the scene uses is derived from this pose, so a pose read while the client is still settling
+     * moves the whole scene: a player reported one or two blocks into the ground pushes the holes and the mine below
+     * the world floor, where nothing can be inspected or mined and the failures read as unrelated tools misbehaving.</p>
+     */
+    private static GamePlayerPose settledPose(GamePlayerPose pose, String playerId) throws Exception {
+        ToolCaller operator = ToolCaller.player(playerId, true);
+        JsonObject lifted = call(tool("server.teleport"),
+                args("x", (int) Math.floor(pose.x()), "y", (int) Math.floor(pose.y()) + 2,
+                        "z", (int) Math.floor(pose.z())), operator, ToolSide.SERVER);
+        if (!okOf(lifted)) {
+            throw new IllegalStateException("could not prepare a stable acceptance position: " + detail(lifted));
+        }
+
+        GamePlayerPose previous = null;
+        boolean observedTeleport = false;
+        for (int attempt = 0; attempt < 20; attempt++) {
+            Thread.sleep(150L);
+            GamePlayerPose now = AcceptanceEnvironment.readGame(ClientGameContextPort::capturePlayerPose);
+            if (now == null || !pose.dimensionId().equals(now.dimensionId())) {
+                throw new IllegalStateException("player world changed while preparing the acceptance position");
+            }
+            observedTeleport |= !samePose(pose, now);
+            if (observedTeleport && previous != null && samePose(previous, now)) {
+                return now;
+            }
+            previous = now;
+        }
+        throw new IllegalStateException("player position did not settle after the acceptance teleport");
+    }
+
+    private static boolean samePose(GamePlayerPose first, GamePlayerPose second) {
+        return first.dimensionId().equals(second.dimensionId())
+                && Math.abs(first.x() - second.x()) < 1.0E-3D
+                && Math.abs(first.y() - second.y()) < 1.0E-3D
+                && Math.abs(first.z() - second.z()) < 1.0E-3D;
+    }
+
+    /**
      * The player identity the cheat-grade actions run as, with operator rights and on the authoritative side.
      *
      * <p>Two things force this shape. The action executes for a player, so the caller has to be that player and not a
@@ -1798,6 +1843,13 @@ final class ToolExercises {
             }
             try {
                 JsonObject envelope = exercise.call().apply(stage, caller, exercise.side());
+                if (envelope == null) {
+                    // A tool that answers nothing at all is its own finding: without this branch the null travels into
+                    // detail(...) and surfaces as a bare NullPointerException with no message, which says nothing about
+                    // which tool stayed silent or what it was asked.
+                    failed.add(tool + " -> answered nothing [scene " + stage.describe() + "]");
+                    continue;
+                }
                 if (!okOf(envelope)) {
                     String code = codeOf(envelope);
                     if (exercise.needsOperator()
@@ -1816,7 +1868,10 @@ final class ToolExercises {
                 Thread.currentThread().interrupt();
                 throw interrupted;
             } catch (Exception | AssertionError wrong) {
-                failed.add(tool + " -> " + wrong.getMessage() + " [scene " + stage.describe() + "]");
+                // An exception with a null message is common enough (NullPointerException) that printing getMessage()
+                // alone loses the one fact worth having: what was thrown.
+                failed.add(tool + " -> " + (wrong.getMessage() == null ? wrong.toString() : wrong.getMessage())
+                        + " [scene " + stage.describe() + "]");
             }
         }
         if (!failed.isEmpty()) {
@@ -1858,7 +1913,15 @@ final class ToolExercises {
 
     private static JsonObject call(ToolId tool, JsonObject args, ToolCaller caller, ToolSide side, long timeout)
             throws Exception {
-        var action = AcceptanceEnvironment.onSide(side, () -> TianshuTools.callJson(tool, args, caller, side));
+        CompletableFuture<JsonObject> action;
+        try {
+            action = AcceptanceEnvironment.onSide(side, () -> TianshuTools.callJson(tool, args, caller, side));
+        } catch (java.util.concurrent.TimeoutException dispatchTimeout) {
+            throw new IllegalStateException("could not dispatch " + tool + " to the " + side + " thread", dispatchTimeout);
+        }
+        if (action == null) {
+            throw new IllegalStateException("tool dispatcher returned no future for " + tool);
+        }
         try {
             return action.get(timeout, TimeUnit.SECONDS);
         } catch (java.util.concurrent.TimeoutException hung) {
@@ -2118,9 +2181,12 @@ final class ToolExercises {
     }
 
     private static String detail(JsonObject envelope) {
-        JsonElement message = envelope == null ? null : envelope.get("message");
+        if (envelope == null) {
+            return "<no answer>";
+        }
+        JsonElement message = envelope.get("message");
         if (message == null || !message.isJsonPrimitive()) {
-            message = envelope == null ? null : envelope.get("detail");
+            message = envelope.get("detail");
         }
         return message == null || !message.isJsonPrimitive() ? "" : message.getAsString();
     }

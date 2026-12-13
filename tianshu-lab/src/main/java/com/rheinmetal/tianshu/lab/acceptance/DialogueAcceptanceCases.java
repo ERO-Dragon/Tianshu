@@ -70,15 +70,22 @@ public final class DialogueAcceptanceCases {
             }
             LabDialogueProbe probe = setup.probe();
             long mark = probe.repairMark();
-            if (!probe.inject("把钻石放进箱子")) {
+            String utterance = "把钻石放进箱子";
+            if (!probe.inject(utterance)) {
                 return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
             }
-            IrResultPayload repair = probe.awaitRepair(mark,
-                    payload -> payload.objectMatches().stream().map(IrObjectMatch::registryId).toList()
-                            .equals(List.of("minecraft:diamond", "minecraft:chest")),
-                    IR_TIMEOUT_MILLIS).orElse(null);
+            java.util.Optional<IrResultPayload> first = probe.awaitRepair(mark,
+                    payload -> utterance.equals(payload.rawText()), IR_TIMEOUT_MILLIS);
+            IrResultPayload repair = first
+                    .filter(payload -> payload.objectMatches().stream().map(IrObjectMatch::registryId).toList()
+                            .equals(List.of("minecraft:diamond", "minecraft:chest")))
+                    .orElse(null);
             if (repair == null) {
-                return AcceptanceOutcome.fail(id, title, "expected both diamond and chest in mention order");
+                // What was actually resolved belongs in the failure: "expected both in mention order" alone cannot
+                // tell a resolver that found neither from one that found them in the other order.
+                return AcceptanceOutcome.fail(id, title, "expected both diamond and chest in mention order, saw "
+                        + first.map(payload -> payload.objectMatches().stream().map(IrObjectMatch::registryId)
+                                .toList().toString()).orElse("<no repair>"));
             }
             if (repair.repairedText().contains("minecraft:")) {
                 return AcceptanceOutcome.fail(id, title,
@@ -103,11 +110,13 @@ public final class DialogueAcceptanceCases {
             long mark = probe.repairMark();
             try {
                 useWakeWordOnly(control, DialogueHoldTier.NONE);
-                if (!probe.inject("伽马打开箱子")) {
+                String utterance = "伽马打开箱子";
+                if (!probe.inject(utterance)) {
                     return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
                 }
                 IrResultPayload repair = probe.awaitRepair(mark,
-                        payload -> payload.moduleMatches().stream().anyMatch(DialogueAcceptanceCases::isBenchWake),
+                        payload -> utterance.equals(payload.rawText())
+                                && payload.moduleMatches().stream().anyMatch(DialogueAcceptanceCases::isBenchWake),
                         IR_TIMEOUT_MILLIS).orElse(null);
                 if (repair == null) {
                     return AcceptanceOutcome.fail(id, title,
