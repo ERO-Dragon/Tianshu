@@ -7,7 +7,6 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 
 /**
@@ -49,11 +48,6 @@ public final class NeoForgeClientEvents {
     public void onScreenInit(ScreenEvent.Init.Post event) {
         Screen screen = event.getScreen();
         events.onScreenInit(screen, event::addListener);
-    }
-
-    @SubscribeEvent
-    public void onRenderGui(RenderGuiEvent.Post event) {
-        events.onRenderGui(event.getGuiGraphics());
     }
 
     /**

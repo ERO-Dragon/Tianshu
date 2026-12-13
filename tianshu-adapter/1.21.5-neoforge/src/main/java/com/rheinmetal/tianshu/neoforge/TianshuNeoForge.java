@@ -212,6 +212,18 @@ public final class TianshuNeoForge {
             modEventBus.addListener(clientBootstrap::registerReloadListeners);
             // Shader declarations are recorded while the client starts: 1.21.5 has no shader registration event left.
             clientBootstrap.registerShaders();
+            // The HUD is a layer, hung above the chat layer: a HUD-wide event cannot say where a marker anchored over
+            // the chat box belongs, and this line draws its HUD from a layer rather than a render event.
+            modEventBus.addListener((net.neoforged.neoforge.client.event.RegisterGuiLayersEvent event) ->
+                    event.registerAbove(net.neoforged.neoforge.client.gui.VanillaGuiLayers.CHAT,
+                            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("tianshu", "hud_layers"),
+                            (graphics, tick) -> {
+                                java.util.function.Consumer<net.minecraft.client.gui.GuiGraphics> renderer =
+                                        com.rheinmetal.tianshu.neoforge.event.HudLayerBridge.renderer;
+                                if (renderer != null) {
+                                    renderer.accept(graphics);
+                                }
+                            }));
             modEventBus.addListener(this::clientSetup);
             // A boss bar is the player's own signal that a fight started; the client is where it is visible.
             NeoForgeBossEventWatch.register(NeoForge.EVENT_BUS);
