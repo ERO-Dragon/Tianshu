@@ -122,6 +122,12 @@ public final class ServerToolHandler {
 
     /** Installs the server-side tool sources and registers the tools they back. */
     private static void onLivingDeath(LivingDeathEvent event) {
+        // NeoForge posts this event on both sides: a client receives "entity died" packets and simulates the death
+        // itself. The ledger is a server fact and reads game rules from a server level, so a client-side death is
+        // none of its business — casting here crashed the client the first time a mob died in front of it.
+        if (event.getEntity().level().isClientSide()) {
+            return;
+        }
         BodyRuntime.current().ifPresent(bodies -> {
             boolean keep = ((net.minecraft.server.level.ServerLevel) event.getEntity().level()).getGameRules()
                     .getBoolean(GameRules.RULE_KEEPINVENTORY);
