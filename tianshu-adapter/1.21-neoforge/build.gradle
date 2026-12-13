@@ -26,7 +26,11 @@ def sharedLayerRoot = "../${sharedLayer}"
 // component is exercised in the same debug channel.
 def devRunRequested = gradle.startParameter.taskNames.any { taskName ->
     def name = taskName.tokenize(':').last()
+    // The dual entry points are dev runs too: they are how this line is started by hand, so the debug channel
+    // has to be on for them exactly as it is for the plain runClient/runServer tasks.
     name == 'runClient' || name == 'runServer'
+            || name == 'runfabric' || name == 'runneoforge'
+            || name == 'runserverfabric' || name == 'runserverneoforge'
 }
 def tianshuDebugBuild = providers.gradleProperty('tianshuDebugBuild')
         .map { it.toBoolean() }
