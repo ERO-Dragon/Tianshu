@@ -51,7 +51,10 @@ public final class BlockInteractSource implements BlockInteractPort {
 
     @Override
     public CompletableFuture<BlockInteractResult> interact(String playerId, BlockInteractRequest request) {
-        return CompletableFuture.supplyAsync(() -> interactNow(playerId, request), server);
+        // Pressing a block has to happen on the server thread, and when the call already arrives there, posting the
+        // work back to the same single-threaded executor and waiting for it never completes: the caller is the thread
+        // the answer was queued behind.
+        return onServerThread(() -> interactNow(playerId, request));
     }
 
     @Override
@@ -109,6 +112,18 @@ public final class BlockInteractSource implements BlockInteractPort {
     }
 
     /** Chunk, range and harmlessness in one place, so both actor paths share the same rules. */
+    /** Runs the work on the server thread, inline when the call is already there. */
+    private <T> CompletableFuture<T> onServerThread(java.util.function.Supplier<T> work) {
+        if (server.isSameThread()) {
+            try {
+                return CompletableFuture.completedFuture(work.get());
+            } catch (RuntimeException failed) {
+                return CompletableFuture.failedFuture(failed);
+            }
+        }
+        return CompletableFuture.supplyAsync(work::get, server);
+    }
+
     private static BlockInteractResult check(ServerLevel level, BlockPos pos, Vec3 from, double distanceSquared) {
         if (!level.hasChunkAt(pos)) {
             return new BlockInteractResult("", false, "that chunk is not loaded");
