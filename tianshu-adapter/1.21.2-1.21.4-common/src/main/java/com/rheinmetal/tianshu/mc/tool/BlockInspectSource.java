@@ -61,6 +61,12 @@ public final class BlockInspectSource implements BlockInspectPort {
                     : "the player is not online");
         }
         BlockPos pos = new BlockPos(request.x(), request.y(), request.z());
+        // Below the floor and outside a loaded chunk are different answers to the same question, and the caller acts
+        // on them differently: one is a bad coordinate it should stop asking about, the other is a chunk it can wait
+        // for. Reporting both as "not loaded" made a y below the world read as a streaming problem.
+        if (pos.getY() < holder.level().getMinY() || pos.getY() >= holder.level().getMaxY()) {
+            return BlockInspectResult.failure("that position is outside the world");
+        }
         if (!holder.level().isLoaded(pos)) {
             return BlockInspectResult.failure("that block is in a chunk that is not loaded");
         }
