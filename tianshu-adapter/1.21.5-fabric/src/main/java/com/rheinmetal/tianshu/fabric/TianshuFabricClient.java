@@ -35,6 +35,8 @@ public final class TianshuFabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         bootstrap = new FabricClientBootstrap();
+        // Before the game builds its HUD: that is when the layered registration event fires.
+        FabricClientEvents.registerLayeredHud();
         for (var type : com.rheinmetal.tianshu.mc.body.BodyCarriers.types()) {
             net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(type, FabricBodyWalkerRenderer::new);
         }
