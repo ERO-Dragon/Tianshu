@@ -7,7 +7,6 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 
 /**
@@ -23,6 +22,9 @@ public final class NeoForgeClientEvents {
 
     public NeoForgeClientEvents(ClientEvents events) {
         this.events = java.util.Objects.requireNonNull(events, "events");
+        // The GUI layer is registered while the mod loads, long before this renderer exists; it reads the field when
+        // it draws, so publishing here is what makes the layer draw anything at all.
+        HudLayerBridge.renderer = this.events::onRenderGui;
     }
 
     @SubscribeEvent
@@ -51,10 +53,8 @@ public final class NeoForgeClientEvents {
         events.onScreenInit(screen, event::addListener);
     }
 
-    @SubscribeEvent
-    public void onRenderGui(RenderGuiEvent.Post event) {
-        events.onRenderGui(event.getGuiGraphics());
-    }
+    // The HUD is a GUI layer now (registered in TianshuNeoForge above the chat layer), so it is no longer drawn from
+    // a HUD-wide event: one `GuiLayerManager` posts those, but a layer also states where it belongs in the order.
 
     /**
      * Only a real player line becomes a world event: a system message is the server talking, not a participant,

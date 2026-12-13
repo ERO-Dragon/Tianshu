@@ -182,6 +182,16 @@ public final class TianshuNeoForge {
             modEventBus.addListener(clientBootstrap::registerKeyMappings);
             modEventBus.addListener(clientBootstrap::registerReloadListeners);
             modEventBus.addListener(clientBootstrap::registerShaders);
+            modEventBus.addListener((net.neoforged.neoforge.client.event.RegisterGuiLayersEvent event) ->
+                        event.registerAbove(net.neoforged.neoforge.client.gui.VanillaGuiLayers.CHAT,
+                        net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("tianshu", "hud_layers"),
+                        (graphics, tick) -> {
+                            java.util.function.Consumer<net.minecraft.client.gui.GuiGraphics> r =
+                                    com.rheinmetal.tianshu.neoforge.event.HudLayerBridge.renderer;
+                            if (r != null) {
+                                r.accept(graphics);
+                            }
+                        }));
             modEventBus.addListener(this::clientSetup);
             // A boss bar is the player's own signal that a fight started; the client is where it is visible.
             NeoForgeBossEventWatch.register(NeoForge.EVENT_BUS);
