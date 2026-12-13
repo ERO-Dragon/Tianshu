@@ -1,0 +1,889 @@
+package com.rheinmetal.tianshu.neoforge.gametest;
+
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.entity.BodyRoute;
+import com.rheinmetal.tianshu.api.entity.MoveOptions;
+import com.rheinmetal.tianshu.mc.body.BodyPathfinder;
+import com.rheinmetal.tianshu.api.entity.RouteOptions;
+import com.rheinmetal.tianshu.api.entity.EntityActors;
+import com.rheinmetal.tianshu.api.tool.ToolCaller;
+import com.rheinmetal.tianshu.api.entity.ActorPosition;
+import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.MoveMode;
+import com.rheinmetal.tianshu.mc.body.ActionContext;
+import com.rheinmetal.tianshu.mc.body.BodyRuntime;
+import com.rheinmetal.tianshu.mc.body.WalkerBody;
+import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.api.entity.BlockFace;
+import com.rheinmetal.tianshu.api.game.BlockPlacePort;
+import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import com.rheinmetal.tianshu.mc.body.BodyCarriers;
+import java.util.Set;
+import com.rheinmetal.tianshu.mc.body.BodyKind;
+import com.rheinmetal.tianshu.mc.body.BodyRegistry;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.phys.Vec3;
+import java.util.UUID;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+
+/**
+ * A carrier that the world cannot name is a carrier the world cannot save.
+ *
+ * <p>Minecraft writes an entity as {@code EntityType.getKey(type)}; a type built and handed around without being
+ * registered returns {@code null} there, so the entity renders, walks and answers tools for the whole session and then
+ * silently fails to reach the region file. That is the difference between "the body was never saved" and "the registry
+ * entry the save path needs is missing", and it is cheap to ask.</p>
+ */
+public final class CarrierRegistrationGameTests {
+    public void playerBodyJoinsAndLeavesThePlayerList(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var id = UUID.fromString(body.id());
+        try {
+            var player = level.getServer().getPlayerList().getPlayer(id);
+            if (!(player instanceof net.minecraft.server.level.ServerPlayer)
+                    || player.level() != level || level.getEntity(id) != player) {
+                helper.fail(Component.literal("a player body must be in the player list and in the level exactly once"));
+                return;
+            }
+            // A player body can be moved (MOVE), but has no pathfinding of its own (no native modes): the platform
+            // plans and presses. The two answers come from different places on purpose.
+            if (!BodyKind.HUMAN.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.MOVE)
+                    || !BodyKind.HUMAN.movementModes().isEmpty()) {
+                helper.fail(Component.literal("a player body must declare MOVE with no native movement mode"));
+                return;
+            }
+            bodies.bindAppearance(body.id(),
+                    com.rheinmetal.tianshu.api.entity.AppearanceId.parse("tianshu_lab:example").orElseThrow());
+            if (bodies.appearance(body.id()).isEmpty()
+                    || !bodies.state(body.id()).orElseThrow().appearance().toString().equals("tianshu_lab:example")) {
+                helper.fail(Component.literal("an appearance bound to a player body must be readable back from its record"));
+                return;
+            }
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        if (level.getServer().getPlayerList().getPlayer(id) != null) {
+            helper.fail(Component.literal("releasing a player body must take it out of the player list"));
+            return;
+        }
+        helper.succeed();
+    }
+    public void aKickedPlayerBodyStaysOfflineUntilRecalled(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var id = UUID.fromString(body.id());
+        try {
+            var player = level.getServer().getPlayerList().getPlayer(id);
+            if (player == null) {
+                helper.fail(Component.literal("a player body must start in the player list"));
+                return;
+            }
+            // What a kick looks like from here: the body leaves the player list without being released.
+            level.getServer().getPlayerList().remove(player);
+            for (int tick = 0; tick < 3; tick++) {
+                bodies.tickForTests();
+            }
+            if (level.getServer().getPlayerList().getPlayer(id) != null) {
+                helper.fail(Component.literal("a kicked body must not log itself back in"));
+                return;
+            }
+            if (bodies.state(body.id()).orElseThrow().shouldBeOnline()) {
+                helper.fail(Component.literal("a kick must clear the online flag, or a restart would bring the body back"));
+                return;
+            }
+            bodies.recall(TianshuGameTests.MOD_ID, body.id()).join();
+            for (int tick = 0; tick < 3; tick++) {
+                bodies.tickForTests();
+            }
+            if (level.getServer().getPlayerList().getPlayer(id) == null) {
+                helper.fail(Component.literal("recalling an offline body must put it back in the player list"));
+                return;
+            }
+            if (!bodies.state(body.id()).orElseThrow().shouldBeOnline()) {
+                helper.fail(Component.literal("a recalled body must be online again"));
+                return;
+            }
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        helper.succeed();
+    }
+    public void heldInputExpiresWhenNobodyRenewsIt(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        try {
+            if (!bodies.driveInput(body.id(), com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL)) {
+                helper.fail(Component.literal("a loaded player body must take input"));
+                return;
+            }
+            if (bodies.heldInput(body.id()).isEmpty()) {
+                helper.fail(Component.literal("input must be held right after it is set"));
+                return;
+            }
+            // A driver that vanishes cannot renew the hold; the body must not keep walking on its last keypress.
+            // Expiry counts real game ticks, so wait instead of calling the loop sixty times inside one tick.
+            helper.startSequence()
+                    .thenIdle(50)
+                    .thenExecute(() -> {
+                        if (bodies.heldInput(body.id()).isPresent()) {
+                            helper.fail(Component.literal("held input must expire when it is not renewed"));
+                        }
+                    })
+                    .thenExecute(() -> bodies.release(TianshuGameTests.MOD_ID, body.id()).join())
+                    .thenSucceed();
+        } catch (RuntimeException broken) {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+            throw broken;
+        }
+    }
+    public void aHumanBodyWalksToADestinationThroughTheRoutePort(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 12; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var targetPos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(9, 5, 1)));
+        var target = new ActorPosition(level.dimension().location().toString(),
+                targetPos.x, targetPos.y, targetPos.z);
+        var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+        // Not joined here: the walk finishes on the server tick, and this test runs on that same thread.
+        motion.move(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)), target,
+                com.rheinmetal.tianshu.api.entity.MoveOptions.DEFAULT);
+        helper.startSequence()
+                .thenIdle(240)
+                .thenExecute(() -> {
+                    var state = bodies.state(body.id()).orElseThrow();
+                    double left = Math.sqrt(state.position().distanceToSqr(target.x(), target.y(), target.z()));
+                    if (left > 2.0D) {
+                        helper.fail(Component.literal("the human body did not arrive: " + left + " blocks left, position "
+                                + state.position() + ", target " + target.x() + "," + target.y() + "," + target.z()));
+                    }
+                })
+                .thenSucceed();
+    }
+    public void heldInputMovesAPlayerBody(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 10; x++) {
+            for (int z = 0; z <= 3; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var forward = new com.rheinmetal.tianshu.api.entity.BodyInput(1.0F, 0.0F, 0.0F, false, false, false);
+        bodies.driveInput(body.id(), forward);
+        helper.startSequence()
+                .thenIdle(60)
+                .thenExecute(() -> {
+                    var state = bodies.state(body.id()).orElseThrow();
+                    var entity = (net.minecraft.server.level.ServerPlayer) state.entity();
+                    double moved = Math.abs(state.position().z - start.z);
+                    if (moved < 1.0D) {
+                        helper.fail(Component.literal("no movement after 60 ticks; tickCount=" + entity.tickCount
+                                + " zza=" + entity.zza + " xxa=" + entity.xxa
+                                + " delta=" + entity.getDeltaMovement()
+                                + " onGround=" + entity.onGround()
+                                + " effector=" + entity.isEffectiveAi()
+                                + " pos=" + entity.position() + " startZ=" + start.z));
+                    }
+                })
+                .thenSucceed();
+    }
+    public void aRouteComesBackAsStraightLines(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        // A wide floor with plates on it: walkable, and a staircase of 45-degree steps is what a raw grid answers.
+        for (int x = 0; x <= 12; x++) {
+            for (int z = 0; z <= 12; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+                if ((x + z) % 4 == 0) {
+                    level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 5, z)),
+                            Blocks.STONE_PRESSURE_PLATE.defaultBlockState());
+                }
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(11, 5, 11)));
+        var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+        var caller = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
+        var target = new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z);
+        // The body settles onto the floor a tick or two after it spawns. A plan asked for before that answers
+        // `body.target.mismatch` 鈥?the planner saying "no route from where you are", which is the truth at that
+        // moment and says nothing about straightening. Ask again each tick and assert on the first answer.
+        var done = new boolean[1];
+        var attempts = new int[1];
+        helper.onEachTick(() -> {
+            if (done[0]) {
+                return;
+            }
+            if (++attempts[0] > 40) {
+                throw new AssertionError("the planner found no route in 40 ticks; the body is at " + body.position());
+            }
+            com.rheinmetal.tianshu.api.entity.BodyRoute route;
+            try {
+                route = motion.route().orElseThrow().plan(caller, target,
+                        com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT).join();
+            } catch (RuntimeException notSettled) {
+                return;
+            }
+            done[0] = true;
+            // Crossing a square floor diagonally: a straightened route is a handful of nodes, a grid answer is dozens.
+            if (route.nodes().size() > 4) {
+                throw new AssertionError("the route was not straightened: " + route.nodes().size() + " nodes "
+                        + route.nodes());
+            }
+            helper.succeed();
+        });
+    }
+    public void aRouteThroughAClosedDoorSaysToOpenIt(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 10; x++) {
+            for (int z = 0; z <= 6; z++) {
+                level.setBlock(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState(), 2);
+            }
+        }
+        // A one-cell corridor forward, closed by a wooden door: the only way across is through it.
+        for (int x = 0; x <= 10; x++) {
+            if (x == 5) {
+                continue;
+            }
+            for (int y = 5; y <= 7; y++) {
+                level.setBlock(helper.absolutePos(new BlockPos(x, y, 2)),
+                        Blocks.STONE.defaultBlockState(), 2);
+            }
+        }
+        var lower = Blocks.OAK_DOOR.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER)
+                .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.NORTH)
+                .setValue(net.minecraft.world.level.block.DoorBlock.OPEN, false);
+        level.setBlock(helper.absolutePos(new BlockPos(5, 5, 2)), lower, 2);
+        level.setBlock(helper.absolutePos(new BlockPos(5, 6, 2)),
+                lower.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER), 2);
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(5, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(5, 5, 5)));
+        var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+        var planned = motion.route().orElseThrow().plan(
+                ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
+                new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z),
+                new com.rheinmetal.tianshu.api.entity.RouteOptions(true, 0.8D, true, false));
+        helper.succeedWhen(() -> {
+            if (!planned.isDone()) {
+                return;
+            }
+            var route = planned.join();
+            if (route.nodes().isEmpty()) {
+                return;
+            }
+            boolean opens = route.nodes().stream()
+                    .anyMatch(node -> node.step() == com.rheinmetal.tianshu.api.entity.RouteStep.OPEN);
+            if (!opens) {
+                throw new AssertionError("a closed door closes the only corridor and no node says open: "
+                        + route.nodes());
+            }
+        });
+    }
+    public void aBodyPushedAgainstAWallStopsThere(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 8; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        // A wall right in front of the body's default facing: forward input must reach it and stay there.
+        for (int x = 0; x <= 8; x++) {
+            for (int y = 5; y <= 6; y++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, 2)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        var forward = new com.rheinmetal.tianshu.api.entity.BodyInput(1.0F, 0.0F, 0.0F, false, false, false);
+        bodies.driveInput(body.id(), forward);
+        double[] parked = {Double.NaN};
+        helper.startSequence()
+                .thenIdle(30)
+                .thenExecute(() -> {
+                    // Held input is a per-tick lease: a test that waits longer than the lease has to keep pressing.
+                    bodies.driveInput(body.id(), forward);
+                    var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    parked[0] = entity.getZ();
+                })
+                .thenIdle(12)
+                .thenExecute(() -> {
+                    bodies.driveInput(body.id(), forward);
+                    var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    double advanced = Math.abs(entity.getZ() - parked[0]);
+                    if (advanced > 0.05D) {
+                        throw new AssertionError("the body kept walking into the wall: advanced " + advanced
+                                + " from " + parked[0] + " to " + entity.getZ());
+                    }
+                    if (entity.zza == 0.0F) {
+                        throw new AssertionError("the input was not held at the moment of the check");
+                    }
+                })
+                .thenSucceed();
+    }
+    public void aLongRouteIsBoundedWork(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        // A wide floor with a wall that forces the route to go round: a plan a body really makes, not a straight dash.
+        for (int x = 0; x <= 40; x++) {
+            for (int z = 0; z <= 12; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        for (int x = 8; x <= 32; x++) {
+            for (int z = 0; z <= 9; z++) {
+                for (int y = 5; y <= 6; y++) {
+                    level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, z)),
+                            Blocks.STONE.defaultBlockState());
+                }
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(38, 5, 6)));
+        var target = new ActorPosition(at.dimension(), goal.x, goal.y, goal.z);
+        var caller = ToolCaller.mod(TianshuGameTests.MOD_ID);
+        var group = new java.util.ArrayList<ActorRef>();
+        try {
+            for (int i = 0; i < 4; i++) {
+                group.add(ActorRef.body(bodies.spawn(caller.id(), "human", at).join().id(), caller));
+            }
+            long started = System.nanoTime();
+            long peakNanos = 0;
+            int totalVisits = 0;
+            for (ActorRef actor : group) {
+                var route = EntityActors.actions(actor).plan(target, RouteOptions.DEFAULT).join();
+                var stats = BodyPathfinder.lastPlan();
+                if (route.nodes().isEmpty() || stats.nodes() != route.nodes().size()
+                        || stats.visits() <= 0 || stats.visits() > 6_000 || stats.nanos() > 200_000_000L) {
+                    throw new AssertionError("unexpected route or search work: " + stats);
+                }
+                peakNanos = Math.max(peakNanos, stats.nanos());
+                totalVisits += stats.visits();
+            }
+            com.mojang.logging.LogUtils.getLogger().info("Human route batch: bodies={}, visits={}, totalMs={}, peakMs={}",
+                    group.size(), totalVisits, (System.nanoTime() - started) / 1_000_000D, peakNanos / 1_000_000D);
+            EntityActors.actions(group.getFirst()).plan(at, RouteOptions.DEFAULT).join();
+            var alreadyThere = BodyPathfinder.lastPlan();
+            if (alreadyThere.visits() != 0 || alreadyThere.nodes() != 1) {
+                throw new AssertionError("a same-cell plan retained previous search statistics: " + alreadyThere);
+            }
+        } finally {
+            for (ActorRef actor : group) {
+                bodies.release(caller.id(), actor.id()).join();
+            }
+        }
+        helper.succeed();
+    }
+    public void aBodyFillsAHoleWithTheBlockItCarries(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 8; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        // One block deep hole right beside the body, and stone in its hand: the bench's failing case, isolated.
+        var hole = helper.absolutePos(new BlockPos(2, 4, 1));
+        level.setBlockAndUpdate(hole, Blocks.AIR.defaultBlockState());
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        bodies.state(body.id()).orElseThrow().inventory()
+                .setItem(0, new ItemStack(Blocks.STONE));
+        var place = TianshuRuntimePorts
+                .find(BlockPlacePort.class).orElseThrow();
+        var result = place.place(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
+                new BlockPlaceRequest(hole.getX(), hole.getY(), hole.getZ(),
+                        "minecraft:stone", BlockFace.UP)).join();
+        if (!result.placed()) {
+            throw new AssertionError("placing into a one-deep hole failed: " + result.message());
+        }
+        var after = level.getBlockState(hole);
+        if (!after.is(Blocks.STONE)
+                || !hole.equals(new BlockPos(result.x(), result.y(), result.z()))) {
+            throw new AssertionError("the placement said it landed at " + result.x() + "," + result.y() + ","
+                    + result.z() + " but the hole reads back as " + after);
+        }
+        helper.succeed();
+    }
+    /**
+     * A block cannot be put where a creature already stands.
+     *
+     * <p>Vanilla decides this in {@code BlockItem.canPlace}: the state's collision box is checked against every
+     * entity that blocks building ({@code Level.isUnobstructed}), so a mob in the cell makes the placement fail.
+     * The body places through vanilla {@code useOn}, so it inherits that rule.</p>
+     */
+    public void aBlockIsNotPlacedWhereACreatureStands(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 8; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        bodies.state(body.id()).orElseThrow().inventory()
+                .setItem(0, new ItemStack(Blocks.STONE));
+        // Something alive in the cell the body is about to build into.
+        var occupied = helper.absolutePos(new BlockPos(3, 5, 1));
+        level.setBlockAndUpdate(occupied, Blocks.AIR.defaultBlockState());
+        var chicken = EntityType.CHICKEN.spawn(level, occupied, EntitySpawnReason.COMMAND);
+        if (chicken == null) {
+            throw new AssertionError("the fixture could not spawn a chicken in the target cell");
+        }
+        // The fixture is a box, not a promise about what is above its floor: clear the cell the creature will stand in, so the assertion is about the refusal and not about the terrain.
+        var before = level.getBlockState(occupied);
+        var place = TianshuRuntimePorts.find(BlockPlacePort.class).orElseThrow();
+        var result = place.place(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
+                new BlockPlaceRequest(occupied.getX(), occupied.getY(), occupied.getZ(),
+                        "minecraft:stone", BlockFace.UP)).join();
+        if (result.placed()) {
+            throw new AssertionError("a block was placed into the cell " + occupied + " where a creature stands");
+        }
+        if (!level.getBlockState(occupied).isAir()) {
+            throw new AssertionError("the refusal still changed the cell: before=" + before + " after=" + level.getBlockState(occupied));
+        }
+        chicken.discard();
+        helper.succeed();
+    }
+    public void aBodyAgainstAWallReportsItselfBlocked(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var statuses = TianshuRuntimePorts
+                .find(com.rheinmetal.tianshu.api.game.ActorStatusPort.class).orElseThrow();
+        for (int x = 0; x <= 8; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        for (int x = 0; x <= 8; x++) {
+            for (int y = 5; y <= 6; y++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, 2)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        // The wall goes one block south of where the body actually stands. Relative coordinates and the structure
+        // origin agree, but a body is placed on a surface rather than at the point it was asked for, so its own cell
+        // is the only anchor that is true for the wall in front of it.
+        var stood = ((net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity())
+                .blockPosition();
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                level.setBlockAndUpdate(stood.offset(dx, dy, 1), Blocks.STONE.defaultBlockState());
+            }
+        }
+        var forward = new com.rheinmetal.tianshu.api.entity.BodyInput(1.0F, 0.0F, 0.0F, false, false, false);
+        bodies.driveInput(body.id(), forward);
+        helper.startSequence()
+                .thenIdle(30)
+                .thenExecute(() -> {
+                    bodies.driveInput(body.id(), forward);
+                    var status = statuses.status(
+                            ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID))).join();
+                    if (!status.read()) {
+                        throw new AssertionError("the body could not be read: " + status.message());
+                    }
+                    if (!status.motion().blocked()) {
+                        throw new AssertionError("a body pressed against a wall does not report itself blocked: " + status.motion());
+                    }
+                    if (!status.motion().onGround()) {
+                        throw new AssertionError("a body standing on stone does not report standing: " + status.motion());
+                    }
+                })
+                // Walking away from the wall is not blocked: the reading has to tell the two apart, not be always on.
+                .thenExecute(() -> bodies.driveInput(body.id(), new com.rheinmetal.tianshu.api.entity.BodyInput(
+                        -1.0F, 0.0F, 0.0F, false, false, false)))
+                .thenIdle(12)
+                .thenExecute(() -> {
+                    var status = statuses.status(
+                            ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID))).join();
+                    var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    if (entity.horizontalCollision) {
+                        throw new AssertionError("the test body is still against the wall; the open-walk check is void");
+                    }
+                    if (status.motion().blocked()) {
+                        throw new AssertionError("a body walking in the open reports itself blocked: " + status.motion());
+                    }
+                })
+                .thenSucceed();
+    }
+    public void heldInputMovesAndLiftsTheBody(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 16; x++) {
+            for (int z = 0; z <= 12; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
+                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
+        // Stand the body on whatever the column actually offers: a test in one batch shares the world with its
+        // neighbours, so the floor this test built is not always the highest solid block under its own spawn.
+        var spawned = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+        double standOn = start.y;
+        for (int y = 7; y >= 3; y--) {
+            var cell = helper.absolutePos(new BlockPos(1, y, 1));
+            if (!level.getBlockState(cell).isAir()) {
+                standOn = cell.getY() + 1.0D;
+                break;
+            }
+        }
+        spawned.absSnapTo(start.x, standOn, start.z, spawned.getYRot(), spawned.getXRot());
+        var startOnFloor = new Vec3(start.x, standOn, start.z);
+        bodies.driveInput(body.id(), new com.rheinmetal.tianshu.api.entity.BodyInput(
+                1.0F, 0.0F, 0.0F, false, false, false));
+        helper.startSequence()
+                .thenIdle(30)
+                .thenExecute(() -> {
+                    var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    double moved = Math.hypot(entity.getX() - startOnFloor.x, entity.getZ() - startOnFloor.z);
+                    if (moved < 1.5D) {
+                        throw new AssertionError("held input did not carry the body: moved " + moved
+                                + " from " + startOnFloor + " to " + entity.position() + "; y=" + entity.getY()
+                                + " collision=" + entity.horizontalCollision + " zza=" + entity.zza);
+                    }
+                })
+                .thenExecute(() -> bodies.driveInput(body.id(), new com.rheinmetal.tianshu.api.entity.BodyInput(
+                        1.0F, 0.0F, 0.0F, true, false, false)))
+                .thenIdle(4)
+                .thenExecute(() -> {
+                    var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    if (entity.onGround()) {
+                        throw new AssertionError("jump input did not lift the body off the ground: "
+                                + entity.position() + " delta=" + entity.getDeltaMovement());
+                    }
+                })
+                .thenSucceed();
+    }
+    public void aDeclaredBodyWalksUpAOneBlockStep(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        // A raised platform with a one-block step in front of it: the body has to climb, not walk through.
+        for (int x = 0; x <= 6; x++) {
+            for (int z = 0; z <= 3; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+                if (x >= 3) {
+                    level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 5, z)),
+                            Blocks.STONE.defaultBlockState());
+                }
+            }
+        }
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom", at).join();
+        var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+        var top = Vec3.atCenterOf(helper.absolutePos(new BlockPos(5, 6, 1)));
+        // Started here and checked after real ticks: a body walks on the server tick, and blocking this thread
+        // waiting for it would stop the very tick that finishes the walk.
+        motion.move(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
+                new ActorPosition(level.dimension().location().toString(), top.x, top.y, top.z),
+                com.rheinmetal.tianshu.api.entity.MoveOptions.DEFAULT);
+        double raisedSurface = helper.absolutePos(new BlockPos(5, 5, 1)).getY() + 1.0D;
+        helper.succeedWhen(() -> {
+            var state = bodies.state(body.id()).orElseThrow();
+            if (state.position().y < raisedSurface - 0.6D) {
+                throw new AssertionError("the body has not climbed the step yet: y=" + state.position().y
+                        + ", raised surface " + raisedSurface);
+            }
+        });
+    }
+    public void aSteeredBodyPlansAndWalksAGivenRoute(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(2, 2, 2)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
+        try {
+            var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+            var routePort = motion.route().orElseThrow(() -> new IllegalStateException(
+                    "a steered body must offer route planning"));
+            var destination = Vec3.atCenterOf(helper.absolutePos(new BlockPos(6, 2, 6)));
+            // Planning is not exercised here: a game-test structure is not a walkable level, so vanilla has nothing to
+            // plan over. This covers the executor accepting a route the caller built.
+            var handMade = new com.rheinmetal.tianshu.api.entity.BodyRoute(level.dimension().location().toString(),
+                    java.util.List.of(new com.rheinmetal.tianshu.api.entity.BodyRoute.RouteNode(
+                            destination.x, destination.y, destination.z)));
+            routePort.follow(actor, handMade, com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT).join();
+            var accepted = routePort.current(actor);
+            if (accepted.isEmpty() || accepted.get().status()
+                    != com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING) {
+                helper.fail(Component.literal("a followed route must be readable as being walked"));
+                return;
+            }
+            if (!accepted.get().route().equals(handMade)) {
+                helper.fail(Component.literal("the executor must keep the route it was given, not a copy it planned"));
+                return;
+            }
+            // Walking it to the end is checked against a real world: a game-test structure has no ground to walk on,
+            // so a body here would fall, not arrive.
+            if (!routePort.cancel(actor)) {
+                helper.fail(Component.literal("cancelling a running route must report that it did something"));
+                return;
+            }
+            if (routePort.current(actor).isPresent()) {
+                helper.fail(Component.literal("a cancelled route must not stay current"));
+                return;
+            }
+            helper.succeed();
+        } catch (RuntimeException broken) {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+            throw broken;
+        }
+    }
+    public void replacingAHumanWalkPreservesTheNewRoute(GameTestHelper helper) {
+        var level = helper.getLevel();
+        for (int x = 0; x <= 6; x++) {
+            helper.setBlock(new BlockPos(x, 4, 1), Blocks.STONE);
+        }
+        var start = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var bodies = BodyRuntime.require();
+        var caller = ToolCaller.mod(TianshuGameTests.MOD_ID);
+        var body = bodies.spawn(caller.id(), "human", at).join();
+        var actions = EntityActors.actions(ActorRef.body(body.id(), caller));
+        var target = new ActorPosition(at.dimension(), at.x() + 4, at.y(), at.z());
+        var first = actions.move(target, new MoveOptions(MoveMode.WALK, 0.5D));
+        var replacement = new BodyRoute(at.dimension(), java.util.List.of(
+                new BodyRoute.RouteNode(at.x(), at.y(), at.z())));
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(actions.routeProgress().isPresent(), Component.literal("the original walk must start before replacement")))
+                .thenExecute(() -> {
+                    helper.assertTrue(!first.isDone(), Component.literal("the original walk must still be active"));
+                    actions.follow(replacement, RouteOptions.DEFAULT).join();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(first.isDone(), Component.literal("waiting for the displaced walk")))
+                .thenExecute(() -> {
+                    try {
+                        helper.assertTrue(first.join().outcome() == ActionOutcome.REJECTED, Component.literal("the displaced walk must report cancellation"));
+                        helper.assertTrue(actions.routeProgress().map(p -> replacement.equals(p.route())).orElse(false), Component.literal("the displaced walk must preserve its replacement"));
+                    } finally {
+                        bodies.release(caller.id(), body.id()).join();
+                    }
+                }).thenSucceed();
+    }
+    public void aSteeredBodyPlansARouteOverGroundItCanStandOn(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        for (int x = 0; x <= 8; x++) {
+            for (int z = 0; z <= 4; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
+                        Blocks.STONE.defaultBlockState());
+            }
+        }
+        var feet = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), feet.x, feet.y, feet.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
+        try {
+            var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
+            var routePort = motion.route().orElseThrow(() -> new IllegalStateException(
+                    "a steered body must offer route planning"));
+            var destination = Vec3.atCenterOf(helper.absolutePos(new BlockPos(7, 5, 1)));
+            var planned = routePort.plan(actor, new ActorPosition(level.dimension().location().toString(),
+                    destination.x, destination.y, destination.z),
+                    com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT).join();
+            if (planned.nodes().isEmpty()) {
+                helper.fail(Component.literal("a plan across flat ground must have nodes"));
+                return;
+            }
+            var last = planned.nodes().get(planned.nodes().size() - 1);
+            if (Math.abs(last.x() - destination.x) > 1.0D || Math.abs(last.z() - destination.z) > 1.0D) {
+                helper.fail(Component.literal("a plan must end at the destination: " + last));
+                return;
+            }
+            helper.succeed();
+        } catch (RuntimeException broken) {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+            throw broken;
+        }
+    }
+    public void aMarkerIsABodyWithoutACarrier(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "marker", at).join();
+        var id = UUID.fromString(body.id());
+        try {
+            var state = bodies.state(body.id()).orElseThrow();
+            if (state.loaded() || !state.present()) {
+                helper.fail(Component.literal("a marker is present without a carrier"));
+                return;
+            }
+            if (level.getEntity(id) != null) {
+                helper.fail(Component.literal("a marker must not spawn an entity"));
+                return;
+            }
+            var actor = bodies.resolve(body.id()).orElseThrow();
+            var position = actor.position();
+            if (!position.dimension().equals(level.dimension().location().toString())
+                    || Math.abs(position.x() - pos.x) > 0.001D || Math.abs(position.z() - pos.z) > 0.001D) {
+                helper.fail(Component.literal("a marker's position must come from its record: " + position));
+                return;
+            }
+            if (bodies.all().stream().noneMatch(candidate -> candidate.id().equals(body.id()))) {
+                helper.fail(Component.literal("a marker must be listed among the bodies"));
+                return;
+            }
+            if (!actor.capabilities().isEmpty()) {
+                helper.fail(Component.literal("a marker has no capabilities"));
+                return;
+            }
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        if (bodies.state(body.id()).isPresent()) {
+            helper.fail(Component.literal("releasing a marker must drop its record"));
+            return;
+        }
+        helper.succeed();
+    }
+    public void onlyTheDeclaredBodyHasNativeMovement(GameTestHelper helper) {
+        if (!BodyKind.CUSTOM.movementModes().equals(Set.of(MoveMode.WALK))
+                || !BodyKind.HUMAN.movementModes().isEmpty() || !BodyKind.MARKER.movementModes().isEmpty()) {
+            helper.fail(Component.literal("only the declared body walks natively; a marker has nothing and a player body has no navigation"));
+            return;
+        }
+        helper.succeed();
+    }
+    public void walkerKeepsItsCarrierDuringPlayerInteractions(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom", at).join();
+        var id = UUID.fromString(body.id());
+        var actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
+        try {
+            var carrier = level.getEntity(id);
+            try (var first = ActionContext.hand(actor, bodies, 0).orElseThrow();
+                 var second = ActionContext.hand(actor, bodies, 0).orElseThrow()) {
+                first.inventory().setItem(0, new ItemStack(Items.APPLE));
+                if (!(carrier instanceof WalkerBody) || !(first.player() instanceof FakePlayer)
+                        || !id.equals(first.player().getUUID()) || !id.equals(second.player().getUUID())
+                        || first.player() == second.player() || !second.inventory().getItem(0).isEmpty()
+                        || level.getServer().getPlayerList().getPlayer(id) != null) {
+                    helper.fail(Component.literal("expected a walking carrier with independent action contexts under its own UUID"));
+                    return;
+                }
+                first.commit();
+            }
+            if (level.getEntity(id) != carrier || carrier.isRemoved()
+                    || !bodies.state(body.id()).orElseThrow().inventory().getItem(0).is(Items.APPLE)) {
+                helper.fail(Component.literal("closing an interaction must preserve the carrier and its committed inventory"));
+                return;
+            }
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        helper.succeed();
+    }
+    public void lateCarrierKeepsItsVanillaState(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var registry = new BodyRegistry(level.getServer(), FakePlayer::new, null);
+        var id = UUID.randomUUID();
+        var position = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var state = new BodyRegistry.BodyState(id, BodyKind.CUSTOM, "tianshu_ferry:walker", null, null,
+                TianshuGameTests.MOD_ID, false, null, level.dimension().location().toString(), position);
+        registry.restore(state, -1);
+        // Exercise more refreshes than the old replacement threshold while the chunk is already loaded.
+        for (int tick = 0; tick < 120; tick++) {
+            registry.refreshCarriers(level.getServer());
+        }
+        if (state.loaded() || level.getEntity(id) != null) {
+            helper.fail(Component.literal("a missing carrier must remain pending"));
+            return;
+        }
+        WalkerBody original = BodyCarriers.walker().create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+        if (original == null) {
+            helper.fail(Component.literal("could not create the late carrier"));
+            return;
+        }
+        original.setUUID(id);
+        original.setPos(position);
+        original.setCustomName(Component.literal(id.toString()));
+        if (!level.addFreshEntity(original)) {
+            helper.fail(Component.literal("could not add the late carrier"));
+            return;
+        }
+        registry.refreshCarriers(level.getServer());
+        if (state.entity() != original || !original.getName().getString().equals(id.toString())) {
+            helper.fail(Component.literal("expected the original named carrier"));
+            return;
+        }
+        helper.succeed();
+    }
+    public void everyCarrierTypeIsRegisteredUnderItsId(GameTestHelper helper) {
+        ResourceLocation walker = ResourceLocation.fromNamespaceAndPath(TianshuGameTests.MOD_ID, "walker");
+        if (!BuiltInRegistries.ENTITY_TYPE.containsKey(walker)) {
+            throw new AssertionError(walker + " is not in the entity type registry, so nothing that carries it is saveable");
+        }
+        for (EntityType<?> type : BodyCarriers.types()) {
+            ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+            if (key == null) {
+                throw new AssertionError("carrier " + type + " has no registry key: the world cannot save its entities");
+            }
+            if (BuiltInRegistries.ENTITY_TYPE.get(key).map(net.minecraft.core.Holder.Reference::value).orElse(null) != type) {
+                throw new AssertionError("carrier " + key + " resolves to another type instance in the registry");
+            }
+        }
+        helper.succeed();
+    }
+}

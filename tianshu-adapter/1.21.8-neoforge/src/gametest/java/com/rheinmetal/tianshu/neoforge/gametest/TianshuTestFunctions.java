@@ -1,0 +1,118 @@
+package com.rheinmetal.tianshu.neoforge.gametest;
+
+import java.util.function.Consumer;
+
+import com.mojang.serialization.MapCodec;
+import com.rheinmetal.tianshu.mc.tool.RecipeOutputsGameTests;
+import net.minecraft.core.Holder;
+import net.minecraft.gametest.framework.FunctionGameTestInstance;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestInstance;
+import net.minecraft.gametest.framework.TestData;
+import net.minecraft.gametest.framework.TestEnvironmentDefinition;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.Rotation;
+import net.neoforged.neoforge.event.RegisterGameTestsEvent;
+
+/**
+ * The game-side tests, registered the way 1.21.5 asks for them.
+ *
+ * <p>1.21.5 removed the annotation API: there is no {@code @GameTest} to scan for and no holder to name a
+ * namespace. A test is now a registry entry, and NeoForge offers one window to add them —
+ * {@link RegisterGameTestsEvent}. The body travels with the entry instead of living in the test-function
+ * registry: these instances are registered in code and never loaded from data, so there is nothing for a
+ * function key to resolve.</p>
+ *
+ * <p>This class lives in the {@code gametest} source set, which is only on the classpath of a gametest run, so
+ * the mod constructor reaches it reflectively: a missing class simply means no tests, never a crash.</p>
+ */
+public final class TianshuTestFunctions {
+    static final String MOD_ID = "tianshu_ferry";
+    /** The flat stone platform every test stands on: {@code data/tianshu_ferry/structure/plaza.nbt}. */
+    private static final ResourceLocation PLAZA = ResourceLocation.fromNamespaceAndPath(MOD_ID, "plaza");
+
+    private static final TianshuGameTests BASE = new TianshuGameTests();
+    private static final RecipeOutputsGameTests RECIPE = new RecipeOutputsGameTests();
+    private static final CarrierRegistrationGameTests CARRIER = new CarrierRegistrationGameTests();
+    private static final ExternalBodyGameTests EXTERNAL = new ExternalBodyGameTests();
+    private static final PlayerSupportGameTests PLAYER = new PlayerSupportGameTests();
+
+    public static void register(RegisterGameTestsEvent event) {
+        // A bench environment that changes nothing: the tests set up what they need themselves, and a stray
+        // weather or time rule would only make a failure harder to read.
+        Holder<TestEnvironmentDefinition> bench =
+                event.registerEnvironment(ResourceLocation.fromNamespaceAndPath(MOD_ID, "bench"),
+                        new TestEnvironmentDefinition.AllOf());
+        add(event, bench, "the_server_session_is_up_and_tools_are_registered", 200, BASE::theServerSessionIsUpAndToolsAreRegistered);
+        add(event, bench, "resolves_tag_based_recipe_results", 100, RECIPE::resolvesTagBasedRecipeResults);
+        add(event, bench, "a_human_body_walks_to_a_destination_through_the_route_port", 600, CARRIER::aHumanBodyWalksToADestinationThroughTheRoutePort);
+        add(event, bench, "held_input_moves_a_player_body", 600, CARRIER::heldInputMovesAPlayerBody);
+        add(event, bench, "a_route_comes_back_as_straight_lines", 400, CARRIER::aRouteComesBackAsStraightLines);
+        add(event, bench, "a_route_through_a_closed_door_says_to_open_it", 400, CARRIER::aRouteThroughAClosedDoorSaysToOpenIt);
+        add(event, bench, "a_body_pushed_against_a_wall_stops_there", 400, CARRIER::aBodyPushedAgainstAWallStopsThere);
+        add(event, bench, "a_long_route_is_bounded_work", 400, CARRIER::aLongRouteIsBoundedWork);
+        add(event, bench, "a_body_fills_a_hole_with_the_block_it_carries", 400, CARRIER::aBodyFillsAHoleWithTheBlockItCarries);
+        add(event, bench, "a_block_is_not_placed_where_a_creature_stands", 200, CARRIER::aBlockIsNotPlacedWhereACreatureStands);
+        add(event, bench, "a_body_against_a_wall_reports_itself_blocked", 400, CARRIER::aBodyAgainstAWallReportsItselfBlocked);
+        add(event, bench, "held_input_moves_and_lifts_the_body", 400, CARRIER::heldInputMovesAndLiftsTheBody);
+        add(event, bench, "a_declared_body_walks_up_a_one_block_step", 400, CARRIER::aDeclaredBodyWalksUpAOneBlockStep);
+        add(event, bench, "a_steered_body_plans_and_walks_a_given_route", 400, CARRIER::aSteeredBodyPlansAndWalksAGivenRoute);
+        add(event, bench, "replacing_a_human_walk_preserves_the_new_route", 80, CARRIER::replacingAHumanWalkPreservesTheNewRoute);
+        add(event, bench, "a_steered_body_plans_a_route_over_ground_it_can_stand_on", 200, CARRIER::aSteeredBodyPlansARouteOverGroundItCanStandOn);
+        add(event, bench, "status_follows_the_providers_live_entity", 200, EXTERNAL::statusFollowsTheProvidersLiveEntity);
+        add(event, bench, "placing_a_block_puts_it_in_the_world", 200, PLAYER::placingABlockPutsItInTheWorld);
+        add(event, bench, "transferring_from_a_container_moves_the_stack", 200, PLAYER::transferringFromAContainerMovesTheStack);
+        add(event, bench, "crafting_at_a_table_consumes_the_ingredients", 200, PLAYER::craftingAtATableConsumesTheIngredients);
+        add(event, bench, "a_furnace_burns_fuel_into_output", 600, PLAYER::aFurnaceBurnsFuelIntoOutput);
+        add(event, bench, "interacting_with_a_block_toggles_it", 200, PLAYER::interactingWithABlockTogglesIt);
+        add(event, bench, "walker_reaches_both_ends_of_a_flat_path", 200, PLAYER::walkerReachesBothEndsOfAFlatPath);
+        add(event, bench, "a_body_uses_the_item_in_its_hand", 300, PLAYER::aBodyUsesTheItemInItsHand);
+        add(event, bench, "inspecting_a_block_reads_what_it_holds_without_opening_it", 200, PLAYER::inspectingABlockReadsWhatItHoldsWithoutOpeningIt);
+        add(event, bench, "reading_an_actors_own_state_reports_live_health", 200, PLAYER::readingAnActorsOwnStateReportsLiveHealth);
+        add(event, bench, "reading_the_world_around_an_actor_reports_its_position_and_time", 200, PLAYER::readingTheWorldAroundAnActorReportsItsPositionAndTime);
+        add(event, bench, "locating_reports_what_it_searched_and_what_it_found", 300, PLAYER::locatingReportsWhatItSearchedAndWhatItFound);
+        add(event, bench, "listing_what_the_body_could_craft_matches_its_inventory", 200, PLAYER::listingWhatTheBodyCouldCraftMatchesItsInventory);
+        add(event, bench, "reading_an_entity_and_a_stack_reports_what_decisions_need", 200, PLAYER::readingAnEntityAndAStackReportsWhatDecisionsNeed);
+        add(event, bench, "a_command_runs_only_after_an_operator_approves_that_exact_line", 200, PLAYER::aCommandRunsOnlyAfterAnOperatorApprovesThatExactLine);
+    }
+
+    private static void add(RegisterGameTestsEvent event, Holder<TestEnvironmentDefinition> environment,
+                            String name, int maxTicks, Consumer<GameTestHelper> body) {
+        TestData<Holder<TestEnvironmentDefinition>> data =
+                new TestData<>(environment, PLAZA, maxTicks, 0, true, Rotation.NONE);
+        event.registerTest(ResourceLocation.fromNamespaceAndPath(MOD_ID, name), new Body(data, body));
+    }
+
+    /** An instance whose body is a method reference, so no test-function registry entry is involved. */
+    private static final class Body extends GameTestInstance {
+        private final Consumer<GameTestHelper> body;
+
+        Body(TestData<Holder<TestEnvironmentDefinition>> data, Consumer<GameTestHelper> body) {
+            super(data);
+            this.body = body;
+        }
+
+        @Override
+        public void run(GameTestHelper helper) {
+            body.accept(helper);
+        }
+
+        /**
+         * The shape a function-shaped test would serialise to. Nothing serialises this one — it is registered
+         * in code — but the base class asks, and answering with the closest honest shape keeps the compiler
+         * and any future data export from inventing a new type.
+         */
+        @Override
+        public MapCodec<? extends GameTestInstance> codec() {
+            return FunctionGameTestInstance.CODEC;
+        }
+
+        @Override
+        protected net.minecraft.network.chat.MutableComponent typeDescription() {
+            return net.minecraft.network.chat.Component.translatable("test.type.tianshu_ferry.bench");
+        }
+    }
+
+    private TianshuTestFunctions() {
+    }
+}
