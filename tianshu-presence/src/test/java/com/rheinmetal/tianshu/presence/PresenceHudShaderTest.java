@@ -119,6 +119,36 @@ final class PresenceHudShaderTest {
         }
     }
 
+    /**
+     * The packaged jar must carry a block-shaped copy of every program, because 1.21.6 removed individual uniforms.
+     *
+     * <p>The copy is generated at build time from the program's own declarations, so nothing in the sources shows
+     * whether it came out right — the packaged files are the only place where a wrong order or a leftover loose
+     * uniform would be visible. Order matters as much as presence: the platform packs the values in the order the
+     * declaration lists them.</p>
+     */
+    @Test
+    void thePackagedProgramsAlsoShipTheirUniformBlockForm() throws Exception {
+        Path packaged = Path.of("build/resources/main/assets/tianshu_presence/shaders/core");
+        if (!Files.isDirectory(packaged)) {
+            return;
+        }
+        try (var paths = Files.walk(packaged)) {
+            var programs = paths.filter(path -> path.toString().endsWith("_block.fsh")).toList();
+            assertFalse(programs.isEmpty(), "the block-shaped copies are there: " + packaged);
+            for (Path program : programs) {
+                String source = Files.readString(program, StandardCharsets.UTF_8);
+                assertTrue(source.contains("layout(std140) uniform HudUniforms {"),
+                        program.getFileName() + " must receive its values as one block");
+                assertFalse(source.lines().anyMatch(line -> LOOSE_UNIFORM.matcher(line).matches()),
+                        program.getFileName() + " still declares an individual uniform, which 1.21.6 cannot bind");
+            }
+        }
+    }
+
+    private static final Pattern LOOSE_UNIFORM =
+            Pattern.compile("\\s*uniform\\s+(float|int|vec2|vec3|vec4|mat4)\\s+[A-Za-z_][A-Za-z0-9_]*\\s*;\\s*");
+
     /** The asset path of a namespaced id: the namespace is presence's own, so only the path takes part. */
     private static String pathOf(String id) {
         return id.substring(id.indexOf(':') + 1);

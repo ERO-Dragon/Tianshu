@@ -64,6 +64,71 @@ processResources {
                     : line
         }
     }
+    // -------------------------------------------------------------- the block-shaped copy for 1.21.6 and later
+    // A program written for 1.21.5 and earlier receives its values as individual uniforms. 1.21.6 removed them: a
+    // pipeline declares a uniform buffer and the pass binds one block, so a program that still asks for loose
+    // uniforms compiles but draws nothing — every value reads as zero.
+    //
+    // The copy is generated here rather than typed twice: the only difference is how the declared uniforms are
+    // introduced, and a hand-maintained second copy of five fragment shaders is how the two versions drift apart.
+    // The declaration itself comes from the program's own source, so the block and the values the platform packs
+    // cannot disagree about order or type.
+    doLast {
+        def utf8 = 'UTF-8'
+        def shaderRoot = new File(destinationDir, 'assets/tianshu_presence/shaders')
+        def uniformLine = ~/^\s*uniform\s+(float|int|vec2|vec3|vec4|mat4)\s+([A-Za-z_][A-Za-z0-9_]*)\s*;\s*$/
+        def widths = ['float': 1, 'int': 1, 'vec2': 2, 'vec3': 3, 'vec4': 4]
+        ['', 'core'].each { layout ->
+            def dir = layout.isEmpty() ? shaderRoot : new File(shaderRoot, layout)
+            if (!dir.isDirectory()) {
+                return
+            }
+            dir.listFiles({ it.name.endsWith('.json') } as java.io.FileFilter).each { declaration ->
+                def base = declaration.name.substring(0, declaration.name.length() - '.json'.length())
+                def fragment = new File(dir, base + '.fsh')
+                if (!fragment.isFile() || new File(dir, base + '_block.json').isFile() && base.endsWith('_block')) {
+                    return
+                }
+                def declared = []
+                def body = []
+                fragment.readLines(utf8).each { line ->
+                    def match = uniformLine.matcher(line)
+                    if (match.matches()) {
+                        declared << [type: match.group(1), name: match.group(2)]
+                    } else {
+                        body << line
+                    }
+                }
+                if (declared.isEmpty()) {
+                    return
+                }
+                def block = new StringBuilder('layout(std140) uniform HudUniforms {')
+                declared.each { block << "\n    $it.type $it.name;".toString() }
+                block << '\n};'
+                // The version directive has to stay first; the block replaces the run of declarations that followed
+                // it, and everything else keeps its place.
+                def rewritten = [body[0], block.toString()] + body.drop(1)
+                new File(dir, base + '_block.fsh').setText(rewritten.join('\n') + '\n', utf8)
+
+                def original = new groovy.json.JsonSlurper().parse(declaration, utf8)
+                def uniforms = declared.collect { member ->
+                    [
+                            name : member.name,
+                            type : member.type,
+                            count: (widths[member.type] ?: 16) as int,
+                            values: ([1.0] * ((widths[member.type] ?: 16) as int))
+                    ]
+                }
+                def copy = new LinkedHashMap(original)
+                copy.vertex = original.vertex + '_block'
+                copy.fragment = original.fragment + '_block'
+                copy.remove('uniforms')
+                copy.uniforms = uniforms
+                new File(dir, base + '_block.json').setText(
+                        groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(copy)) + '\n', utf8)
+            }
+        }
+    }
     // The manifest is generated from gradle.properties; without these the task stays up to date and the old
     // range keeps shipping after the property changes.
     inputs.property('tianshuModVersion', tianshuModVersion)
