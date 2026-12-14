@@ -24,13 +24,6 @@ public final class NeoForgeCatalogueChannel implements ServerCatalogueChannel {
 
     @Override
     public void send(ServerPlayer player, List<ToolCatalogEntry> tools) {
-        if (player.level().getServer() == null) {
-            return;
-        }
-        player.level().getServer().execute(() -> {
-            if (ready(player)) {
-                PacketDistributor.sendToPlayer(player, new ToolCatalogPacket(tools));
-            }
-        });
+        PacketDistributor.sendToPlayer(player, new ToolCatalogPacket(tools));
     }
 }

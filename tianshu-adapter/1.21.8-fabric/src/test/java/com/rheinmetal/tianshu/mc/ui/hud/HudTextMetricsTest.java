@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.mc.ui.hud;
 
 import com.rheinmetal.tianshu.api.client.host.hud.ScalableTextSurface;
+import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSink;
 import net.minecraft.client.StringSplitter;
 import net.minecraft.client.gui.Font;
 import org.junit.jupiter.api.Test;
@@ -9,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class HudTextMetricsTest {
-    private final HudSurfaceRenderer renderer = new HudSurfaceRenderer();
+    private final HudSurfaceRenderer renderer = new HudSurfaceRenderer(DiagnosticSink.NOOP);
     private float advance = 3.5F;
     private final Font font = new Font(id -> null, false) {
         private final StringSplitter metrics = new StringSplitter((codePoint, style) -> advance);

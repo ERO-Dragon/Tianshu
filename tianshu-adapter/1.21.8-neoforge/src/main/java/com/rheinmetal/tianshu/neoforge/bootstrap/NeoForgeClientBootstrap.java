@@ -35,7 +35,7 @@ import com.rheinmetal.tianshu.mc.host.ClientLanguageSnapshot;
 import com.rheinmetal.tianshu.mc.host.NativeFilePicker;
 import com.rheinmetal.tianshu.mc.host.LocalPresentation;
 import com.rheinmetal.tianshu.mc.host.MainThreadScheduler;
-
+import com.rheinmetal.tianshu.mc.bootstrap.ClientSession;
 import com.rheinmetal.tianshu.mc.host.GameTextProvider;
 import com.rheinmetal.tianshu.mc.host.UiHost;
 import com.rheinmetal.tianshu.mc.host.GameEnvironment;
@@ -61,12 +61,14 @@ import com.rheinmetal.tianshu.mc.event.ClientLifecycleAdapter;
 import com.rheinmetal.tianshu.mc.event.EventRegistration;
 import com.rheinmetal.tianshu.mc.event.WorldEventHooks;
 import com.rheinmetal.tianshu.neoforge.integration.TianshuIntegrationRegisterEvent;
-import com.rheinmetal.tianshu.mc.ui.hud.HudAnchorEditorScreen;
 import com.rheinmetal.tianshu.mc.ui.hud.HudShaderPrograms;
+import com.rheinmetal.tianshu.mc.host.AppearanceDrawHook;
+import com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket;
 import com.rheinmetal.tianshu.mc.ui.hud.HudLayerHost;
 import com.rheinmetal.tianshu.mc.ui.settings.SettingsLayerScreen;
 import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsModule;
 import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsScreen;
+import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.neoforged.neoforge.client.ClientHooks;
@@ -85,26 +87,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import com.rheinmetal.tianshu.mc.bootstrap.ClientSession;
-import com.rheinmetal.tianshu.mc.event.ClientLifecycleAdapter;
-import com.rheinmetal.tianshu.mc.event.EventRegistration;
-import com.rheinmetal.tianshu.mc.event.NamedObjectReloadListener;
-import com.rheinmetal.tianshu.mc.event.WorldEventHooks;
-import com.rheinmetal.tianshu.mc.host.ClientLanguagePolicy;
-import com.rheinmetal.tianshu.mc.host.ClientLanguageSnapshot;
-import com.rheinmetal.tianshu.mc.host.GameEnvironment;
-import com.rheinmetal.tianshu.mc.host.GameTextProvider;
-import com.rheinmetal.tianshu.mc.host.LiveGameContext;
-import com.rheinmetal.tianshu.mc.host.LocalPresentation;
-import com.rheinmetal.tianshu.mc.host.MainThreadScheduler;
-import com.rheinmetal.tianshu.mc.host.RegistryDictionaryProvider;
-import com.rheinmetal.tianshu.mc.host.UiHost;
-import com.rheinmetal.tianshu.mc.host.WorldIdentityCapture;
-import com.rheinmetal.tianshu.mc.ui.hud.HudAnchorEditorScreen;
-import com.rheinmetal.tianshu.mc.ui.hud.HudLayerHost;
-import com.rheinmetal.tianshu.mc.ui.settings.SettingsLayerScreen;
-import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsModule;
-import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsScreen;
 
 public final class NeoForgeClientBootstrap {
     private final ClientLanguageSnapshot languageSnapshot = new ClientLanguageSnapshot();
@@ -164,17 +146,15 @@ public final class NeoForgeClientBootstrap {
             );
             ClientSession.Ownership diagnosticsOwnership = startingSession.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
-        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
-        com.rheinmetal.tianshu.mc.ui.hud.HudSurfaceRenderer.bindDiagnostics(diagnosticRouter);
-        com.rheinmetal.tianshu.mc.host.ManagedBodies.bind(entity ->
-                (entity instanceof net.minecraft.world.entity.player.Player player
-                        && com.rheinmetal.tianshu.mc.body.PlayerBodies.isAgentName(
-                                player.getGameProfile().getName()))
-                        || com.rheinmetal.tianshu.mc.body.BodyCarriers.types().contains(entity.getType()));
-        // Asking is one packet per body the client cannot draw yet; the answer arrives on the appearance channel.
-        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindRequester(entityId ->
-                net.neoforged.neoforge.client.network.ClientPacketDistributor.sendToServer(
-                        new com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket(entityId)));
+            AppearanceDrawHook.bind(diagnosticRouter, entityId -> {
+                var connection = Minecraft.getInstance().getConnection();
+                if (connection == null || !connection.hasChannel(AppearanceRequestPacket.TYPE)) {
+                    return false;
+                }
+                ClientPacketDistributor.sendToServer(new AppearanceRequestPacket(entityId));
+                return true;
+            });
+            startingSession.own(AppearanceDrawHook::clear);
             environment.bindLogs(diagnosticRouter);
             // A subscriber that throws is contained by the bus; report it where every other failure goes,
             // so "a key stopped working" has a line in the diagnostics log instead of a silent disappearance.
@@ -190,7 +170,8 @@ public final class NeoForgeClientBootstrap {
             refreshNamedObjectSnapshot();
             GameTextProvider clientTexts = new GameTextProvider();
             // The HUD host is the platform half: it renders whatever layers are registered and knows none of them.
-            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter, HudAnchorEditorScreen.EDITOR);
+            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter);
+            startingSession.own(hudHost::close);
             this.hudHost = hudHost;
             // The game context port. A feature reads it; the platform only captures.
             var gameContextPort = new LiveGameContext(languageSnapshot, diagnosticRouter);
@@ -377,19 +358,8 @@ public final class NeoForgeClientBootstrap {
         }
     }
 
-    /**
-     * Creates the HUD programs features declared.
-     *
-     * <p>The platform owns the {@code ShaderInstance} lifecycle and the failure fallback; the features own the files,
-     * their uniforms, their binding and their look. Nothing here names a feature: an absent one declares nothing, its
-     * program simply has no shader, and that layer draws nothing.</p>
-     */
+    /** Validates feature declarations at startup. HudShaderPrograms compiles them on the first draw. */
     public void registerShaders() {
-        // 1.21.5 removed ShaderProgram and the registration callback with it: drawing goes through a declared
-        // RenderPipeline, which carries blend, depth and uniform state and belongs to the platform. A feature still
-        // declares its program by id, so the id is kept — the surface reports one declared layer it cannot draw
-        // instead of the layer disappearing silently. Building pipelines from those declarations is the follow-up
-        // tracked in the version matrix.
         for (java.util.Map.Entry<HudProgramId, String> declaration : HudShaderCatalog.declarations().entrySet()) {
             ResourceLocation shaderLocation = ResourceLocation.tryParse(declaration.getValue());
             if (shaderLocation == null) {

@@ -138,6 +138,7 @@ neoForge {
     runs {
         client {
             client()
+            systemProperty 'tianshu.lab.minecraft.version', mcVersion
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
             // Optional headless verification: jump straight into a world so the module lifecycle
             // actually runs. Pass -PquickPlayWorld=<save name>; absent by default.

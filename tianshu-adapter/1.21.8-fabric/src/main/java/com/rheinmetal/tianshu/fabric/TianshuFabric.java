@@ -119,7 +119,7 @@ public final class TianshuFabric implements ModInitializer {
         }
         // The optional server component: present on every distribution, listens only to server events, and sends
         // only to a client that registered the channel.
-        var facts = new FabricGameFactCollector();
+        var facts = FabricGameFactCollector.INSTANCE;
         facts.register();
         // The action channel's server half: off by default, one switch per action, operator-only, idempotent.
         FabricServerActionConfig.load(net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir());

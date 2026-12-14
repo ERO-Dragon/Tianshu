@@ -56,13 +56,13 @@ public final class AgentActionSource implements EntityActionPort {
 
     @Override
     public CompletableFuture<ActionResult> attack(ActorRef actor, EntityTarget target) {
-        return CompletableFuture.supplyAsync(() -> attackNow(actor, target), server);
+        return bodies.supplyOnServer(() -> attackNow(actor, target));
     }
 
     /** Starts a progressive mine; completes when the block breaks, changes, goes out of reach or times out. */
     private void startMine(ActorRef actor, BlockTarget target, TickAction<ActionResult> result) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
+        if (body == null || !body.loaded()) {
             result.complete(ActionResult.rejected("the agent body is not present"));
             return;
         }
@@ -98,9 +98,11 @@ public final class AgentActionSource implements EntityActionPort {
             result.complete(ActionResult.rejected("the agent body is not present"));
             return;
         }
+        Entity carrier = body.entity();
+        ServerLevel level = body.level();
         result.onClose(() -> {
             try (context) {
-                body.level().destroyBlockProgress(body.entity().getId(), pos, -1);
+                level.destroyBlockProgress(carrier.getId(), pos, -1);
             }
         });
         Player player = context.player();
@@ -118,8 +120,8 @@ public final class AgentActionSource implements EntityActionPort {
                     finish(ActionOutcome.REJECTED, "the call was cancelled");
                     return;
                 }
-                if (body.entity().isRemoved()) {
-                    finish(ActionOutcome.REJECTED, "the body disappeared");
+                if (body.entity() != carrier || carrier.isRemoved() || carrier.level() != level) {
+                    result.complete(ActionResult.rejected("the body disappeared"));
                     return;
                 }
                 BlockState current = body.level().getBlockState(pos);

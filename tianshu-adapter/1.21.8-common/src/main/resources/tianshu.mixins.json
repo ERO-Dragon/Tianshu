@@ -6,8 +6,8 @@
   "mixins": ["FoodConsumptionMixin"],
   "client": [
     "ClientPacketListenerMixin",
-    "EntityRendererMixin",
-    "EntityRenderStateMixin"
+    "LivingEntityRendererMixin",
+    "LivingEntityRenderStateMixin"
   ],
   "injectors": {
     "defaultRequire": 1

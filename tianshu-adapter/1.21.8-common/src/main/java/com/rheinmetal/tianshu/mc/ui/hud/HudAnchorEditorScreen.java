@@ -32,30 +32,33 @@ public final class HudAnchorEditorScreen extends Screen {
     private static final int PANEL_HEADER = 20;
     private static final int ROW_HEIGHT = 24;
 
-    public static final HudLayoutEditor EDITOR = new HudLayoutEditor() {
-        @Override
-        public void openLayout(List<Element> elements) {
-            Minecraft client = Minecraft.getInstance();
-            client.setScreen(new HudAnchorEditorScreen(client.screen, elements));
-        }
+    static HudLayoutEditor editor(HudSurfaceRenderer surface) {
+        return new HudLayoutEditor() {
+            @Override
+            public void openLayout(List<Element> elements) {
+                Minecraft client = Minecraft.getInstance();
+                client.setScreen(new HudAnchorEditorScreen(client.screen, elements, surface));
+            }
 
-        @Override
-        public void open(HudAnchorView view) {
-            openLayout(List.of(new Anchor(view)));
-        }
-    };
+            @Override
+            public void open(HudAnchorView view) {
+                openLayout(List.of(new Anchor(view)));
+            }
+        };
+    }
 
     private final Screen parent;
     private final List<Element> elements;
-    private final HudSurfaceRenderer surface = new HudSurfaceRenderer();
+    private final HudSurfaceRenderer surface;
     private Element selected;
     private HudDrag drag;
     private int adjustingIndex = -1;
     private Element adjustingElement;
 
-    private HudAnchorEditorScreen(Screen parent, List<Element> elements) {
+    private HudAnchorEditorScreen(Screen parent, List<Element> elements, HudSurfaceRenderer surface) {
         super(Component.translatable("tianshu.gui.hud.anchor_editor.title"));
         this.parent = parent;
+        this.surface = surface;
         this.elements = List.copyOf(elements);
     }
 

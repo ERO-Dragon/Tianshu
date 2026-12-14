@@ -4,6 +4,7 @@ import com.rheinmetal.tianshu.api.entity.AppearanceId;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -15,6 +16,19 @@ class AppearanceRenderersTest {
     @AfterEach
     void cleanUp() {
         AppearanceRenderers.unregisterAll("example_radar");
+        ClientAppearances.clear();
+    }
+
+    @Test
+    void onlyASentRequestSuppressesSubsequentFrames() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        for (int frame = 0; frame < 4; frame++) {
+            ClientAppearances.requestIfNeeded(17, ignored -> attempts.incrementAndGet() == 2);
+        }
+        assertEquals(2, attempts.get());
+        ClientAppearances.forget(17);
+        ClientAppearances.requestIfNeeded(17, ignored -> attempts.incrementAndGet() == 3);
+        assertEquals(3, attempts.get());
     }
 
     @Test

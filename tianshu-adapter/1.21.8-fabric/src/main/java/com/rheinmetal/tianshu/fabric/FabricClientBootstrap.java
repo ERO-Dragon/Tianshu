@@ -49,7 +49,8 @@ import com.rheinmetal.tianshu.mc.host.NativeFilePicker;
 import com.rheinmetal.tianshu.mc.host.UiHost;
 import com.rheinmetal.tianshu.mc.event.HostKeys;
 import com.rheinmetal.tianshu.mc.host.WorldIdentityCapture;
-import com.rheinmetal.tianshu.mc.ui.hud.HudAnchorEditorScreen;
+import com.rheinmetal.tianshu.mc.host.AppearanceDrawHook;
+import com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket;
 import com.rheinmetal.tianshu.mc.ui.hud.HudLayerHost;
 import com.rheinmetal.tianshu.mc.ui.hud.HudShaderPrograms;
 import com.rheinmetal.tianshu.mc.ui.settings.SettingsLayerScreen;
@@ -57,6 +58,7 @@ import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsModule;
 import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsScreen;
 import com.rheinmetal.tianshu.model.NativeModelLoadQueue;
 
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -130,16 +132,15 @@ public final class FabricClientBootstrap {
             );
             session.own(diagnosticRouter::close);
             environment.bindDiagnostics(diagnosticRouter);
-        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindDiagnostics(diagnosticRouter);
-        com.rheinmetal.tianshu.mc.ui.hud.HudSurfaceRenderer.bindDiagnostics(diagnosticRouter);
-        com.rheinmetal.tianshu.mc.host.ManagedBodies.bind(entity ->
-                (entity instanceof net.minecraft.world.entity.player.Player player
-                        && com.rheinmetal.tianshu.mc.body.PlayerBodies.isAgentName(
-                                player.getGameProfile().getName()))
-                        || com.rheinmetal.tianshu.mc.body.BodyCarriers.types().contains(entity.getType()));
-        com.rheinmetal.tianshu.mc.host.AppearanceDrawHook.bindRequester(entityId ->
-                net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-                        new com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket(entityId)));
+            AppearanceDrawHook.bind(diagnosticRouter, entityId -> {
+                if (Minecraft.getInstance().getConnection() == null
+                        || !ClientPlayNetworking.canSend(AppearanceRequestPacket.TYPE)) {
+                    return false;
+                }
+                ClientPlayNetworking.send(new AppearanceRequestPacket(entityId));
+                return true;
+            });
+            session.own(AppearanceDrawHook::clear);
             environment.bindLogs(diagnosticRouter);
             ClientDiagnosticRouter failureReporter = diagnosticRouter;
             SignalFailures.setHandler((bus, channel, failure) ->
@@ -151,7 +152,8 @@ public final class FabricClientBootstrap {
             createNamedObjectDictionary();
             refreshNamedObjectSnapshot();
             GameTextProvider clientTexts = new GameTextProvider();
-            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter, HudAnchorEditorScreen.EDITOR);
+            HudLayerHost hudHost = new HudLayerHost(diagnosticRouter);
+            session.own(hudHost::close);
             this.hudHost = hudHost;
             LiveGameContext gameContextPort = new LiveGameContext(languageSnapshot, diagnosticRouter);
             TianshuRuntimePorts.register(com.rheinmetal.tianshu.client.host.game.ClientGameContextPort.class,

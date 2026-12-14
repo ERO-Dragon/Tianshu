@@ -23,13 +23,6 @@ public final class FabricCatalogueChannel implements ServerCatalogueChannel {
 
     @Override
     public void send(ServerPlayer player, List<ToolCatalogEntry> tools) {
-        if (player.level().getServer() == null) {
-            return;
-        }
-        player.level().getServer().execute(() -> {
-            if (ready(player)) {
-                ServerPlayNetworking.send(player, new ToolCatalogPacket(tools));
-            }
-        });
+        ServerPlayNetworking.send(player, new ToolCatalogPacket(tools));
     }
 }

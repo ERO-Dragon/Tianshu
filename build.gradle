@@ -14,15 +14,14 @@ tasks.withType(JavaCompile).configureEach {
 // ---------------------------------------------------------------- boundary gates
 // These rules span modules, so they live at the root instead of inside one of them.
 //
-// Payload/dependency rule (full text: entry repo doc/architecture/妯″潡鏋舵瀯.md 搂5):
+// Module dependency rules from the architecture manual, section 5:
 //   1. a payload class belongs to the module that produces it (protocol base payloads: tianshu-api);
 //   2. a REQUIRED partner -> hard dependency, plain import, no guard;
 //   3. an OPTIONAL partner -> compileOnly, and the partner's classes may only be touched from a `bridge`
 //      package loaded behind InstalledMods.isLoaded(...);
-//   4. the kernel (core/client/adapter) referencing a payload at all is the only reason it belongs in api 鈥?
-//      never move a feature payload into api just to avoid writing a guard.
+//   4. only payloads referenced by the kernel (core/client/adapter) belong in api.
 
-// A gate that discovers its own inputs can discover none of them 鈥?a moved directory, a renamed suffix 鈥?and then pass
+// A moved directory or renamed suffix can leave a gate with no inputs and let it pass
 // by inspecting nothing. Three gates in this file did exactly that for a while (see the note on verifyFeatureIsolation),
 // so every gate that iterates a discovered set asserts the set is not empty before it starts.
 def requireNonEmpty = { list, what ->
@@ -39,8 +38,7 @@ def neutralModules = featureModules + ['tianshu-api', 'tianshu-core', 'tianshu-c
 // The modules live in their own worktrees: the kernel modules under `../Tianshu-ferry/<module>` and each feature
 // module in a worktree of its own (`../Tianshu-echo` and siblings, whose root *is* the module); an older layout
 // kept them under `core/`. The gates below were written against `core/<module>/...`, which no longer exists here,
-// so their inputs came back empty and they passed by inspecting nothing 鈥?three architecture invariants reported
-// green while unchecked. Resolve through the included project, with `core/` kept as the fallback for the old layout.
+// so those checks had no inputs. Resolve through the included project, with `core/` as the legacy fallback.
 def moduleDir = { String module ->
     def legacy = file("core/${module}")
     if (legacy.isDirectory()) {
@@ -76,26 +74,49 @@ if (ambiguousDevRun != null) {
             + " task of that name. Use ${perLoader}, or a module path such as ':tianshu-presence:${ambiguousDevRun}'.")
 }
 
-// A feature module owns no loader; its development run delegates to the current adapter branch. The adapter
-// decides the loader, and the existing -PfeatureMods task-path detection then installs only that feature and
-// its hard dependencies.
-def availableAdapters = file('tianshu-adapter').listFiles()?.findAll {
-    it.isDirectory() && new File(it, 'adapter.properties').isFile()
-} ?: []
-def requestedAdapter = findProperty('adapter')?.toString()
-def requestedLoader = (findProperty('loader') ?: 'neoforge').toString()
-def selectedAdapter = requestedAdapter ?: {
-    def matching = availableAdapters.findAll { it.name.endsWith("-${requestedLoader}") }
-    def fallback = availableAdapters.findAll { it.name.endsWith('-fabric') }
-    return (matching ?: fallback)?.sort { it.name }?.first()?.name
-}()
-if (selectedAdapter == null || !availableAdapters.any { it.name == selectedAdapter }) {
-    throw new GradleException("no adapter selected; pass -Padapter=<adapter directory> or -Ploader=fabric|neoforge")
+// settings.gradle defines the shipped adapters. Other versions may still be present in the working directory.
+def adapterProjects = project(':tianshu-adapter').childProjects.values().toList()
+def adapterDirs = adapterProjects*.projectDir
+def adapterNames = adapterProjects*.name
+requireNonEmpty(adapterNames, 'adapter projects in settings.gradle')
+def supportedLoaders = ['fabric', 'neoforge']
+def adapterOption = providers.gradleProperty('adapter').orNull
+def requestedLoader = providers.gradleProperty('loader').orNull
+// A fully qualified run path selects the same line as -Padapter, including for Lab's two entry shells.
+def runAdapters = gradle.startParameter.taskNames.findResults { task ->
+    def path = task =~ /^:?tianshu-adapter:([^:]+):run(Client|Server)$/
+    path.matches() ? path.group(1) : null
 }
-
+if (adapterOption != null) {
+    runAdapters.add(adapterOption)
+}
+def requestedAdapters = runAdapters.unique()
+if (requestedAdapters.size() > 1) {
+    throw new GradleException("Conflicting development adapters: ${requestedAdapters}")
+}
+def eligibleAdapters = adapterNames.findAll { name ->
+    (requestedAdapters.isEmpty() || requestedAdapters.contains(name)) &&
+            (requestedLoader == null || name.endsWith("-${requestedLoader}"))
+}
+if (eligibleAdapters.isEmpty()) {
+    throw new GradleException("No adapter matches ${requestedAdapters} and loader ${requestedLoader}. Included: ${adapterNames}")
+}
+// Resolve ambiguity only when the task graph actually needs a development target.
+def defaultLoader = eligibleAdapters.any { it.endsWith('-neoforge') } ? 'neoforge' : 'fabric'
+def adapterForLoader = { String loader ->
+    def candidates = eligibleAdapters.findAll { it.endsWith("-${loader}") }
+    if (candidates.isEmpty()) {
+        throw new GradleException("The ${loader} run conflicts with the selected adapters: ${eligibleAdapters}")
+    }
+    if (candidates.size() != 1) {
+        throw new GradleException("Expected one ${loader} adapter. Select one with -Padapter=<name> from ${candidates}")
+    }
+    return candidates.first()
+}
+ext.devAdapterNames = eligibleAdapters
 
 // One jar per Minecraft line, and the oldest line the product ships for (1.20.1) runs Java 17: the platform-neutral
-// modules therefore emit 17-compatible bytecode. That is the common denominator 鈥?a 21/25 JVM runs 17 bytecode
+// modules therefore emit 17-compatible bytecode. A 21/25 JVM runs 17 bytecode
 // unchanged, while a 17 adapter could not read classes compiled for 21. The adapters are deliberately not covered:
 // each compiles its own Minecraft artifacts, which are compiled for the level of their line.
 //
@@ -118,10 +139,10 @@ subprojects {
 }
 
 // A pair of feature modules is in exactly one of three states, and the difference is a product statement:
-//   required 鈥?the consumer is not functional without it: a hard dependency, classes always visible,
+//   required: the consumer is not functional without it, a hard dependency, classes always visible,
 //              no optionality code at all.
-//   optional 鈥?"integrate when present": compileOnly plus a runtime presence guard.
-//   none     鈥?no relation at all: no Gradle dependency, no manifest entry, no gate permission. This is
+//   optional: integrate when present, using compileOnly plus a runtime presence guard.
+//   none: no Gradle dependency, no manifest entry, no gate permission. This is
 //              the default; an edge exists only because it is listed below.
 //   dubhe -> weaving (required), intake/echo (optional)
 //   intake, weaving, echo are leaves
@@ -401,15 +422,10 @@ tasks.register('verifyFeatureOptionalDependencies') {
     }
 }
 
-// Snapshot of the real project graph, taken after every subproject has been evaluated. It is captured here,
-// not read inside the task, because a task action may not reach into other projects under the configuration
-// cache 鈥?and the project graph is exactly what this gate is about.
-def adapterProjects = project(':tianshu-adapter').subprojects as List
-
 // ---------------------------------------------------------------- adapter dependency policy
 // Forge's accessory libraries request log4j through a dynamic range (`2.11.+`). A dynamic selector makes Gradle list
 // the metadata of every declared repository before it can choose, and a host that throws aborts the whole resolution
-// instead of letting the next repository answer 鈥?so an adapter that is otherwise fine fails to configure. Rewriting
+// instead of letting the next repository answer. Rewriting
 // the *selector* to the concrete build that range would have selected keeps resolution static without deciding what
 // the runtime gets: conflict resolution still upgrades log4j to whatever the loader's logging backend needs. Pinning
 // the resolved version instead (resolutionStrategy.force) downgraded the runtime classpath to 2.11.2 next to a 2.19.0
@@ -429,12 +445,19 @@ adapterProjects.each { adapterProject ->
     }
 }
 
-// The shared adapter layer is not a Gradle project: one source tree is compiled into every loader adapter,
-// so it is scanned by path wherever a rule says "kernel code".
-// Version dimension: one shared tree per Minecraft target, named `common-<target>`, and each adapter names the
-// tree it compiles in its adapter.properties. The glob picks up a new tree; nothing here is edited per version.
+// The configuration cache requires resolving project paths before the verification tasks run.
+def commonTrees = adapterDirs.collect { dir ->
+    def manifest = new File(dir, 'adapter.properties')
+    def props = new Properties()
+    manifest.withInputStream { props.load(it) }
+    def sharedLayer = props.getProperty('shared_layer')?.trim()
+    if (!sharedLayer) {
+        throw new GradleException("Missing shared_layer in ${manifest}")
+    }
+    new File(dir.parentFile, sharedLayer)
+}.unique()
 def commonAdapterSources = fileTree('tianshu-adapter') {
-    include '*-common/src/main/java/**/*.java'
+    commonTrees.each { tree -> include "${tree.name}/src/main/java/**/*.java" }
 }
 def hostProjectDependencyViolations = []
 gradle.projectsEvaluated {
@@ -455,10 +478,6 @@ gradle.projectsEvaluated {
 tasks.register('verifyClientMediaWiring') {
     group = 'verification'
     description = 'Every adapter wires the shared audio manager and HUD host.'
-    def adapterDirs = file('tianshu-adapter').listFiles()?.findAll {
-        it.isDirectory() && (it.name.endsWith('-neoforge') || it.name.endsWith('-fabric'))
-                && new File(it, 'adapter.properties').isFile()
-    } ?: []
     inputs.files(adapterDirs.collectMany { dir ->
         def base = dir.name.endsWith('-neoforge')
                 ? new File(dir, 'src/main/java/com/rheinmetal/tianshu/neoforge/bootstrap/NeoForgeClientBootstrap.java')
@@ -494,10 +513,6 @@ tasks.register('verifyClientMediaWiring') {
 tasks.register('verifyServerToolRegistration') {
     group = 'verification'
     description = 'Every adapter registers the shared server tools and their version-specific sources.'
-    def adapterDirs = file('tianshu-adapter').listFiles()?.findAll {
-        it.isDirectory() && (it.name.endsWith('-neoforge') || it.name.endsWith('-fabric'))
-                && new File(it, 'adapter.properties').isFile()
-    } ?: []
     def sessions = commonAdapterSources.matching { include '**/ServerToolSession.java' }.files
     inputs.files(sessions)
     inputs.files(adapterDirs.collectMany { dir ->
@@ -542,14 +557,13 @@ tasks.register('verifyHostHasNoFeatureDependency') {
     group = 'verification'
     description = 'The kernel modules must never reference or depend on a feature module.'
     def plainHostModules = hostModules.findAll { it != 'tianshu-adapter' }
-    def adapterProjectDirs = adapterProjects.collect { it.projectDir }
     def hostBuildFiles = plainHostModules.collect { new File(moduleDir(it), 'build.gradle') } +
-            adapterProjectDirs.collect { new File(it, 'build.gradle') }
+            adapterDirs.collect { new File(it, 'build.gradle') }
     // Flat file lists: `inputs.dir(...)` reports the directory to the loop, so a scan over it sees no file at all.
     def hostSourceFiles = plainHostModules.collectMany {
         fileTree(new File(moduleDir(it), 'src/main/java')) { include '**/*.java' }.files
     }
-    def adapterSourceFiles = adapterProjectDirs.collectMany {
+    def adapterSourceFiles = adapterDirs.collectMany {
         fileTree(new File(it, 'src/main/java')) { include '**/*.java' }.files
     }
     inputs.files(hostSourceFiles)
@@ -566,7 +580,7 @@ tasks.register('verifyHostHasNoFeatureDependency') {
             }
         }
         def violations = new ArrayList<String>(hostProjectDependencyViolations)
-        (hostSourceFiles + adapterSourceFiles).each { source ->
+        (hostSourceFiles + commonAdapterSources.files + adapterSourceFiles).each { source ->
             // The package root anywhere in the file, not only at the start of an import line: an inline
             // fully-qualified reference and an `import static` were both invisible to the line-anchored pattern.
             def referenced = source.getText('UTF-8') =~
@@ -714,9 +728,6 @@ tasks.register('verifyUniversalModuleJars') {
 tasks.register('verifyAdapterProperties') {
     group = 'verification'
     description = 'Every adapter.properties must pin the version its directory claims and name an existing shared layer.'
-    def adapterDirs = (file('tianshu-adapter').listFiles() ?: [] as File[])
-            .findAll { it.isDirectory() && new File(it, 'adapter.properties').isFile() }
-            .sort { it.name }
     inputs.files(adapterDirs.collect { new File(it, 'adapter.properties') })
     doLast {
         if (adapterDirs.isEmpty()) {
@@ -779,11 +790,9 @@ tasks.register('verifyAdapterProperties') {
             if (sharedLayer && !new File(dir.parentFile, "${sharedLayer}/src/main/java").isDirectory()) {
                 violations << "${manifest}: shared_layer '${sharedLayer}' has no src/main/java".toString()
             }
-            // The shipped manifest must say exactly what the jar serves 鈥?never a broader line by accident. A jar
+            // The shipped manifest must state the tested version range exactly. A jar
             // covers a range only when the adapter declares one: Fabric's `~<version>` looks like "approximately this
-            // version" but means ">=version, next minor", so a 1.20.1 jar would load on 1.20.6; the 1.21.1/1.21.3
-            // experiment recorded in the entry repo doc/architecture/澶氬姞杞藉櫒涓庡鐗堟湰.md 搂5.0.1 is why that is fatal. The 26.1 line
-            // is the one place a range is real (26.1 / 26.1.1 / 26.1.2 share a jar), and it states it explicitly.
+            // version" but means ">=version, next minor", so a 1.20.1 jar would load on 1.20.6.
             if (dir.name.endsWith('-fabric')) {
                 def templateFile = new File(dir, 'src/main/resources/fabric.mod.json')
                 if (!templateFile.isFile()) {
@@ -825,75 +834,32 @@ tasks.register('verifyAdapterProperties') {
 }
 
 // ---------------------------------------------------------------- shipped matrix
-// The product ships one jar per Minecraft release: Fabric from 1.20 up, NeoForge from 1.20.1 up (NeoForge did not
-// exist for 1.20). "Every version" is therefore a set of per-version jars, never one jar claiming a line 鈥?the
-// per-jar claim is checked above. This gate keeps the set itself honest: the floor, no duplicate pins, and no
-// patch-level hole inside a minor line (shipping 1.21.6 while 1.21.5 is missing is the mistake it catches).
-// Cross-minor jumps are releases, not holes; the 26.x line is the exception where the minor number is the release.
+// A branch can skip patch releases. Check the included versions for duplicate pins and missing loader counterparts.
 tasks.register('verifyAdapterMatrixCoverage') {
     group = 'verification'
-    description = 'Each loader must ship a complete, duplicate-free chain of pinned Minecraft versions from its floor.'
-    def adapterDirs = (file('tianshu-adapter').listFiles() ?: [] as File[])
-            .findAll { it.isDirectory() && new File(it, 'adapter.properties').isFile() }
+    description = 'Every selected Minecraft version must have one Fabric and one NeoForge adapter.'
     inputs.files(adapterDirs.collect { new File(it, 'adapter.properties') })
     doLast {
-        if (adapterDirs.isEmpty()) {
-            throw new GradleException("No tianshu-adapter/*/adapter.properties found; this gate would pass vacuously")
+        def pins = adapterDirs.collect { dir ->
+            def props = new Properties()
+            new File(dir, 'adapter.properties').withInputStream { props.load(it) }
+            [loader: dir.name.tokenize('-').last(), version: props.getProperty('minecraft_version')?.trim(), dir: dir.name]
         }
-        // 1.20 has no NeoForge (the loader starts at 1.20.1); both floors are product decisions, written down once.
-        def floors = [fabric: '1.20', neoforge: '1.20.1']
-        def parts = { String version -> version.tokenize('.').collect { it.toInteger() } }
-        def compare = { String left, String right ->
-            def a = parts(left)
-            def b = parts(right)
-            for (int index = 0; index < Math.max(a.size(), b.size()); index++) {
-                int x = index < a.size() ? a[index] : 0
-                int y = index < b.size() ? b[index] : 0
-                if (x != y) return Integer.compare(x, y)
-            }
-            return 0
-        }
-        def lineOf = { String version -> def p = parts(version); "${p[0]}.${p[1]}" }
         def violations = []
-        floors.each { loader, floor ->
-            def pins = adapterDirs.findAll { it.name.endsWith("-${loader}") }.collect { dir ->
-                def props = new Properties()
-                new File(dir, 'adapter.properties').withInputStream { props.load(it) }
-                [dir: dir.name, version: props.getProperty('minecraft_version')?.trim()]
-            }.findAll { it.version }
-            if (pins.isEmpty()) {
-                // A version branch may legitimately ship one loader (1.20 has Fabric only).
+        pins.groupBy { it.version }.each { version, entries ->
+            if (!version) {
+                violations << "Missing minecraft_version in ${entries*.dir}"
                 return
             }
-            pins.groupBy { it.version }.findAll { it.value.size() > 1 }.each { version, entries ->
-                violations << "${loader} ${version} is pinned by more than one adapter: ${entries*.dir}".toString()
-            }
-            def sorted = pins.sort { a, b -> compare(a.version, b.version) }*.version.unique()
-            // A version branch intentionally carries one line, not the full floor-to-latest matrix. Enforce the
-            // floor only on the full-assembly branch, where the floor adapter is actually present.
-            def carriesFloor = pins.any { it.version == floor }
-            if (carriesFloor && sorted.first() != floor) {
-                violations << "${loader} matrix starts at ${sorted.first()}, expected the ${floor} floor".toString()
-            }
-            for (int index = 1; index < sorted.size(); index++) {
-                def previous = sorted[index - 1]
-                def current = sorted[index]
-                def p = parts(previous)
-                def c = parts(current)
-                if (lineOf(previous) == lineOf(current)) {
-                    int previousPatch = p.size() > 2 ? p[2] : 0
-                    int currentPatch = c.size() > 2 ? c[2] : 0
-                    if (currentPatch != previousPatch + 1) {
-                        violations << "${loader} ${previous} -> ${current} skips a patch release".toString()
-                    }
-                } else if (p[0] >= 26 && p[0] == c[0] && c[1] != p[1] + 1) {
-                    // 26.x numbers the release in the minor slot, so 26.2 -> 26.4 is the same kind of hole.
-                    violations << "${loader} ${previous} -> ${current} skips a release in the 26.x line".toString()
+            supportedLoaders.each { loader ->
+                def matches = entries.findAll { it.loader == loader }
+                if (matches.size() != 1) {
+                    violations << "Expected one ${loader} adapter for ${version}, found ${matches*.dir}"
                 }
             }
         }
         if (!violations.isEmpty()) {
-            throw new GradleException("The shipped Minecraft matrix is not the declared one:\n" + violations.join('\n'))
+            throw new GradleException("Invalid adapter matrix:\n" + violations.join('\n'))
         }
     }
 }
@@ -906,7 +872,7 @@ tasks.register('verifyProtocolVersionSingleSource') {
     group = 'verification'
     description = 'Adapters must reference ProtocolWireVersion.VERSION instead of writing the wire version themselves.'
     // A flat file list: `inputs.dir(...)` reports the directory itself to the loop below, so the `.java` filter skipped
-    // every adapter source 鈥?which are exactly the files this gate exists to check.
+    // every adapter source, which is exactly what this gate checks.
     def versionSourceFiles = commonAdapterSources + adapterProjects.collectMany { adapterProject ->
         fileTree(new File(adapterProject.projectDir, 'src/main/java')) { include '**/*.java' }.files
     }
@@ -931,16 +897,12 @@ tasks.register('verifyProtocolVersionSingleSource') {
 // ---------------------------------------------------------------- settings row coverage
 // A settings row is data: the kernel's SettingsTemplateModel declares the closed set of option entries, and each
 // Minecraft line draws that set with its own widgets, so one variant means one kernel edit plus one renderer edit
-// per shared tree. A tree that misses the variant compiles 鈥?its switch is only exhaustive over what its own copy
-// names 鈥?and the row silently does not appear on those versions. The expected set is read from the kernel's own
+// per shared tree. A missing variant can compile and silently hide a row. Read the expected set from the kernel's
 // `permits` clause, so the gate follows the model instead of repeating its list.
 tasks.register('verifySettingsRenderersCoverOptionEntries') {
     group = 'verification'
     description = 'Every shared settings renderer must draw every option-entry variant the kernel model declares.'
     def modelFile = file('../Tianshu-ferry/tianshu-api/src/main/java/com/rheinmetal/tianshu/client/settings/model/SettingsTemplateModel.java')
-    def commonTrees = (file('tianshu-adapter').listFiles() ?: [] as File[])
-            .findAll { it.isDirectory() && it.name.endsWith('-common') }
-            .sort { it.name }
     def rendererOf = { File tree ->
         new File(tree, 'src/main/java/com/rheinmetal/tianshu/mc/ui/settings/VanillaModuleSettingsRenderer.java')
     }
@@ -1019,14 +981,6 @@ allprojects {
 // but Gradle resolves a bare task name against every project, so it also matched each adapter project's own
 // `runClient` and started one client per loader — two windows fighting over the same run directory. Naming the
 // loader keeps one invocation to one client.
-def adapterForLoader = { String loader ->
-    def candidates = availableAdapters.findAll { it.name.endsWith("-${loader}") }.sort { it.name }
-    if (candidates.isEmpty()) {
-        throw new GradleException("no ${loader} adapter in this branch: expected tianshu-adapter/*-${loader}")
-    }
-    return candidates.first().name
-}
-
 tasks.register('runneoforge') {
     group = 'tianshu'
     description = 'Starts one NeoForge development client with every feature module installed.'
@@ -1066,7 +1020,7 @@ subprojects {
                 group = 'tianshu'
                 // `project.name`, not `name`: inside a task registration `name` is the task's own name.
                 description = "Runs the development client with ${project.name} and the modules it requires."
-                dependsOn ":tianshu-adapter:${selectedAdapter}:runClient"
+                dependsOn { ":tianshu-adapter:${adapterForLoader(defaultLoader)}:runClient" }
             }
         }
     }
@@ -1096,7 +1050,7 @@ def releaseToShelf = tasks.register('releaseToShelf', Copy) {
 // An adapter's shippable jar is not always its `jar` task: Loom builds the dev variant there and the remapped one under
 // `remapJar`, and shipping the dev jar would publish intermediary names that no client can load. The task names exist
 // only once the adapter is evaluated, so the lookup waits for that.
-subprojects.findAll { it.path.startsWith(':tianshu-adapter:') }.each { adapter ->
+adapterProjects.each { adapter ->
     adapter.afterEvaluate {
         def shippable = adapter.tasks.findByName('remapJar') ?: adapter.tasks.getByName('jar')
         releaseToShelf.configure { from(adapter.tasks.named(shippable.name).flatMap { it.archiveFile }) }

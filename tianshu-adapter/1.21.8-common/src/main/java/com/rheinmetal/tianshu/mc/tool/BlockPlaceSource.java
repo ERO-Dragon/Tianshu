@@ -24,7 +24,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The 1.21.1 placement: finds the item in the actor's inventory and runs vanilla {@link BlockItem#useOn}, so
+ * Finds the item in the actor's inventory and runs vanilla {@link BlockItem#useOn}, so
  * orientation, waterlogging, block entities and item consumption are the game's own.
  *
  * <p>A body borrows an {@link ActionContext}: the facade carries the body's position, rotation and inventory, and
@@ -47,7 +47,7 @@ public final class BlockPlaceSource implements BlockPlacePort {
 
     @Override
     public CompletableFuture<BlockPlaceResult> place(ActorRef actor, BlockPlaceRequest request) {
-        return CompletableFuture.supplyAsync(() -> placeNow(actor, request), server);
+        return bodies.supplyOnServer(() -> placeNow(actor, request));
     }
 
     private BlockPlaceResult placeNow(ActorRef actor, BlockPlaceRequest request) {
@@ -65,7 +65,7 @@ public final class BlockPlaceSource implements BlockPlacePort {
         if (!holder.level().hasChunkAt(pos)) {
             return failure("that chunk is not loaded");
         }
-        if (distanceSquared(holder.position(), pos) > REACH_SQUARED) {
+        if (pos.distToCenterSqr(holder.position()) > REACH_SQUARED) {
             return failure("the block is out of reach");
         }
         int slot = findSlot(inventory, request.itemId());
@@ -147,13 +147,6 @@ public final class BlockPlaceSource implements BlockPlacePort {
             }
         }
         return -1;
-    }
-
-    private static double distanceSquared(Vec3 from, BlockPos pos) {
-        double dx = from.x - (pos.getX() + 0.5);
-        double dy = from.y - (pos.getY() + 0.5);
-        double dz = from.z - (pos.getZ() + 0.5);
-        return dx * dx + dy * dy + dz * dz;
     }
 
     private static BlockPlaceResult failure(String message) {

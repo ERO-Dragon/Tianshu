@@ -2,13 +2,15 @@ package com.rheinmetal.tianshu.neoforge.server;
 
 import com.rheinmetal.tianshu.mc.event.PlayerFoodConsumption;
 import com.rheinmetal.tianshu.mc.network.GameFact;
-import com.rheinmetal.tianshu.mc.network.GameFactBatch;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
+import com.rheinmetal.tianshu.mc.network.GameFactDelivery;
 import com.rheinmetal.tianshu.neoforge.network.PlayerChannels;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -25,14 +27,15 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerXpEvent;
 import net.neoforged.neoforge.event.entity.player.TradeWithVillagerEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * The optional server component: it turns authoritative server events into facts for the acting player.
@@ -50,20 +53,25 @@ import java.util.Objects;
  */
 public final class GameFactCollector {
 
-    /**
-     * Facts produced during the current server tick, per receiving player.
-     *
-     * <p>Flushing happens once at the end of the tick, so a burst costs one packet instead of one per fact. The
-     * list order is the production order; the receiver replays it as-is. All access is on the server thread.</p>
-     */
-    private final Map<ServerPlayer, List<GameFact>> pendingByPlayer = new LinkedHashMap<>();
-    private final Map<ServerPlayer, Boolean> sleepingOld = new java.util.HashMap<>();
-    private final Map<ServerLevel, String> weatherOld = new java.util.HashMap<>();
+    private final GameFactDelivery delivery = new GameFactDelivery(
+            player -> PlayerChannels.canReceive(player, GameFactBatchPacket.TYPE), PacketDistributor::sendToPlayer);
+    private final Map<UUID, Boolean> sleepingOld = new HashMap<>();
+    private final Map<ResourceKey<Level>, String> weatherOld = new HashMap<>();
 
     /** Subscribing is the whole registration; {@link #send} is the only network path. */
     public void register(IEventBus gameBus) {
         PlayerFoodConsumption.bind((player, values) -> send(player, WorldEventTypes.EVENT_EAT_FOOD, values));
         gameBus.addListener(this::onServerTick);
+        gameBus.addListener((ServerStoppedEvent event) -> {
+            delivery.clear();
+            sleepingOld.clear();
+            weatherOld.clear();
+        });
+        gameBus.addListener((LevelEvent.Unload event) -> {
+            if (event.getLevel() instanceof ServerLevel level) {
+                weatherOld.remove(level.dimension());
+            }
+        });
         gameBus.addListener(this::onLivingDeath);
         gameBus.addListener(this::onItemCrafted);
         gameBus.addListener(this::onItemFished);
@@ -90,14 +98,9 @@ public final class GameFactCollector {
         values.put(WorldEventTypes.VALUE_AMOUNT, Integer.toString(Math.round(event.getNewDamage())));
         // Falling has its own line: the amount alone reads the same as any other hit, and "I fell" is the fact the
         // player actually wants commented on.
-        send(player, isFall(event.getSource())
+        send(player, event.getSource().is(DamageTypes.FALL)
                 ? WorldEventTypes.EVENT_FALL_DAMAGE
                 : WorldEventTypes.EVENT_DAMAGE_TAKEN, values);
-    }
-
-    /** Whether the damage came from falling; the message id is the stable way to ask without a registry lookup. */
-    private static boolean isFall(net.minecraft.world.damagesource.DamageSource source) {
-        return source != null && "fall".equals(source.getMsgId());
     }
 
     public void onItemPickup(ItemEntityPickupEvent.Post event) {
@@ -179,10 +182,10 @@ public final class GameFactCollector {
             return;
         }
         // The connection is already going away; buffered facts cannot be delivered and must not leak.
-        pendingByPlayer.remove(leaving);
+        delivery.disconnect(leaving.getUUID());
         // The per-player transition memories belong to that player alone; keeping them would carry a stale
         // "sleep state" into the next session of the same account.
-        sleepingOld.remove(leaving);
+        sleepingOld.remove(leaving.getUUID());
         String name = leaving.getGameProfile().getName();
         for (ServerPlayer other : leaving.getServer().getPlayerList().getPlayers()) {
             if (other != leaving) {
@@ -296,12 +299,7 @@ public final class GameFactCollector {
     }
 
     void enqueue(ServerPlayer player, GameFact fact) {
-        if (!PlayerChannels.canReceive(player, GameFactBatchPacket.TYPE)) {
-            return;
-        }
-        pendingByPlayer
-                .computeIfAbsent(player, ignored -> new ArrayList<>())
-                .add(fact);
+        delivery.enqueue(player, fact);
     }
 
     /** End of the server tick: every buffered fact goes out in order, split into bounded packets. */
@@ -312,13 +310,13 @@ public final class GameFactCollector {
         for (ServerLevel level : event.getServer().getAllLevels()) {
             sampleWeather(level);
         }
-        flush();
+        delivery.flush(event.getServer());
     }
 
     /** Sleeping on and off, per player: `sleep` is the moment they lay down. */
     private void sampleSleeping(ServerPlayer player) {
         boolean sleeping = player.isSleeping();
-        Boolean was = sleepingOld.put(player, sleeping);
+        Boolean was = sleepingOld.put(player.getUUID(), sleeping);
         if (was == null || was == sleeping) {
             return;
         }
@@ -330,7 +328,7 @@ public final class GameFactCollector {
     /** Weather is world state: the transition is what the line reports, and the token names the new state. */
     private void sampleWeather(ServerLevel level) {
         String state = level.isThundering() ? "thunder" : level.isRaining() ? "rain" : "clear";
-        String before = weatherOld.put(level, state);
+        String before = weatherOld.put(level.dimension(), state);
         if (before == null || before.equals(state)) {
             return;
         }
@@ -346,27 +344,9 @@ public final class GameFactCollector {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
+        sleepingOld.remove(player.getUUID());
         send(player, WorldEventTypes.EVENT_RESPAWN,
                 Map.of(WorldEventTypes.VALUE_DIMENSION, dimensionId(player.level())));
-    }
-
-    /**
-     * Sends everything buffered so far and clears the buffer; the batch size cap is the only reason a tick's facts
-     * become more than one packet.
-     */
-    public void flush() {
-        if (pendingByPlayer.isEmpty()) {
-            return;
-        }
-        pendingByPlayer.forEach((player, facts) -> {
-            if (player.connection == null || !player.connection.hasChannel(GameFactBatchPacket.TYPE)) {
-                return;
-            }
-            new GameFactBatch(facts)
-                    .split(GameFactBatch.MAX_FACTS)
-                    .forEach(batch -> PacketDistributor.sendToPlayer(player, new GameFactBatchPacket(batch)));
-        });
-        pendingByPlayer.clear();
     }
 
     private static Map<String, String> itemValues(ItemStack stack) {

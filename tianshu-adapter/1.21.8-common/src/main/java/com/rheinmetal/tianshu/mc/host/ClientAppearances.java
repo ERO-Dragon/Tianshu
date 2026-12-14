@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntPredicate;
 
 /**
  * What the client last heard about each body's appearance.
@@ -22,16 +23,14 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ClientAppearances {
 
     private static final Map<Integer, AppearanceId> byEntity = new ConcurrentHashMap<>();
-    private static final Set<Integer> asked = ConcurrentHashMap.newKeySet();
-    private static final Set<Integer> answered = ConcurrentHashMap.newKeySet();
+    private static final Set<Integer> requestedOrKnown = ConcurrentHashMap.newKeySet();
 
     private ClientAppearances() {
     }
 
     /** Applies one packet: a set replaces, an empty id clears. */
     public static void accept(AppearancePacket packet) {
-        answered.add(packet.entityId());
-        asked.remove(packet.entityId());
+        requestedOrKnown.add(packet.entityId());
         if (packet.clears()) {
             byEntity.remove(packet.entityId());
             return;
@@ -46,31 +45,22 @@ public final class ClientAppearances {
         return Optional.ofNullable(byEntity.get(entityId));
     }
 
-    /**
-     * Whether to ask the server about this entity now.
-     *
-     * <p>True at most once per entity id, and never after an answer arrived: a body that is drawn every frame must
-     * produce one request, not one per frame, and an entity that legitimately has no appearance must not be asked
-     * about again.</p>
-     */
-    public static boolean shouldAsk(int entityId) {
-        if (answered.contains(entityId)) {
-            return false;
+    /** Called on the client thread. A channel still being negotiated can become available on a later frame. */
+    static void requestIfNeeded(int entityId, IntPredicate send) {
+        if (!requestedOrKnown.contains(entityId) && send.test(entityId)) {
+            requestedOrKnown.add(entityId);
         }
-        return asked.add(entityId);
     }
 
     /** Forgets one entity; called when it unloads. */
     public static void forget(int entityId) {
         byEntity.remove(entityId);
-        answered.remove(entityId);
-        asked.remove(entityId);
+        requestedOrKnown.remove(entityId);
     }
 
     /** Forgets everything; called when the connection goes away. */
     public static void clear() {
         byEntity.clear();
-        answered.clear();
-        asked.clear();
+        requestedOrKnown.clear();
     }
 }

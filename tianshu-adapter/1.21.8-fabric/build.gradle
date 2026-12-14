@@ -184,9 +184,7 @@ tasks.register('clearDevMods', Delete) {
 tasks.register('clearDevModsServer', Delete) {
     delete fileTree(layout.projectDirectory.dir('run-server/mods')) { include '*.jar' }
 }
-['runClient', 'runServer'].each { name ->
-    tasks.named(name) { dependsOn 'clearDevMods', 'prepareDevMods' }
-}
+tasks.named('runClient') { dependsOn 'clearDevMods', 'prepareDevMods' }
 tasks.named('prepareDevMods') { mustRunAfter 'clearDevMods' }
 tasks.named('runServer') { dependsOn 'clearDevModsServer', 'prepareDevModsServer' }
 tasks.named('prepareDevModsServer') { mustRunAfter 'clearDevModsServer' }
@@ -200,6 +198,7 @@ loom {
         }
         client {
             programArgs '--username', 'Dev'
+            property 'tianshu.lab.minecraft.version', mcVersion
             def quickPlayWorld = providers.gradleProperty('quickPlayWorld').getOrNull()
             if (quickPlayWorld != null && !quickPlayWorld.isBlank()) {
                 programArgs '--quickPlaySingleplayer', quickPlayWorld

@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.fabric;
 
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -23,29 +25,27 @@ final class ServerFactCoverageTest {
     private static final Path COLLECTOR =
             Path.of("src/main/java/com/rheinmetal/tianshu/fabric/FabricGameFactCollector.java");
 
-    /** Produced through a native Fabric server event. */
+    /** Published by this adapter through server events, samples or vanilla hooks. */
     private static final Set<String> PRODUCED = Set.of(
+            "EVENT_DAMAGE_TAKEN",
+            "EVENT_FALL_DAMAGE",
             "EVENT_PLAYER_DEATH",
             "EVENT_MOB_KILLED",
             "EVENT_BLOCK_BROKEN",
+            "EVENT_MOUNT",
+            "EVENT_DISMOUNT",
+            "EVENT_SLEEP",
+            "EVENT_RESPAWN",
+            "EVENT_WEATHER_CHANGE",
+            "EVENT_EAT_FOOD",
+            "EVENT_RARE_ITEM",
             "EVENT_FRIEND_JOIN",
             "EVENT_FRIEND_LEAVE",
             "EVENT_EXP_LEVEL",
             "EVENT_ITEM_PICKUP",
             "EVENT_BLOCK_PLACED");
 
-    /**
-     * Would need a mixin or a poll; absent here, and their consumers simply receive nothing on this loader.
-     *
-     * <p>The two damage facts are on this list for the 1.21 line only: {@code ServerLivingEntityEvents.AFTER_DAMAGE}
-     * arrived in a later Fabric API, and 0.102.0+1.21 is the last release for that Minecraft version. The 1.21.1
-     * adapter has a handler for both, but it does not deliver {@code fall_damage} either — that was observed in game
-     * and is recorded in {@code doc/功能/游戏内事件.md} §9.1 — so "produced" in this table only ever means "the code
-     * subscribes and publishes", never "a player has seen it".</p>
-     */
     private static final Set<String> ABSENT = Set.of(
-            "EVENT_DAMAGE_TAKEN",
-            "EVENT_FALL_DAMAGE",
             "EVENT_ITEM_CRAFTED",
             "EVENT_FISHING_CATCH",
             "EVENT_TAMED",
@@ -72,7 +72,24 @@ final class ServerFactCoverageTest {
                 unexpected.add(kind);
             }
         }
-        assertFalse(!unexpected.isEmpty(),
+        assertTrue(unexpected.isEmpty(),
                 "declared as absent but now published; move it to PRODUCED: " + unexpected);
+    }
+
+    @Test
+    void damageAndPlacementAreWiredToServerOutcomes() throws Exception {
+        String source = Files.readString(COLLECTOR, StandardCharsets.UTF_8);
+        assertTrue(source.contains("ServerLivingEntityEvents.AFTER_DAMAGE.register("));
+        assertFalse(source.contains("UseBlockCallback"), "a right click does not establish a placement");
+
+        Path config = Path.of("src/main/resources/tianshu-fabric.mixins.json");
+        var mixins = JsonParser.parseString(Files.readString(config, StandardCharsets.UTF_8))
+                .getAsJsonObject().getAsJsonArray("mixins");
+        assertTrue(mixins.contains(new JsonPrimitive("BlockPlacementMixin")));
+        String hook = Files.readString(COLLECTOR.resolveSibling("mixin/BlockPlacementMixin.java"), StandardCharsets.UTF_8);
+        assertTrue(hook.contains("CriteriaTriggers.PLACED_BLOCK"));
+        assertTrue(hook.contains("instanceof BlockItem"), "waterlogging an existing block is not a new placement");
+        assertTrue(hook.contains(".onBlockPlaced("));
+        assertFalse(hook.contains("MAIN_HAND"), "both hands use the same placement criterion");
     }
 }

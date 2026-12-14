@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.neoforge.gametest;
 import java.util.function.Consumer;
 
 import com.mojang.serialization.MapCodec;
+import com.rheinmetal.tianshu.mc.body.BodyPersistenceGameTests;
 import com.rheinmetal.tianshu.mc.tool.RecipeOutputsGameTests;
 import net.minecraft.core.Holder;
 import net.minecraft.gametest.framework.FunctionGameTestInstance;
@@ -45,12 +46,17 @@ public final class TianshuTestFunctions {
                         new TestEnvironmentDefinition.AllOf());
         add(event, bench, "the_server_session_is_up_and_tools_are_registered", 200, BASE::theServerSessionIsUpAndToolsAreRegistered);
         add(event, bench, "resolves_tag_based_recipe_results", 100, RECIPE::resolvesTagBasedRecipeResults);
+        add(event, bench, "player_body_joins_and_leaves_the_player_list", 100, CARRIER::playerBodyJoinsAndLeavesThePlayerList);
+        add(event, bench, "a_kicked_player_body_stays_offline_until_recalled", 100, CARRIER::aKickedPlayerBodyStaysOfflineUntilRecalled);
+        add(event, bench, "human_online_state_survives_reload", 100, BodyPersistenceGameTests::humanOnlineStateSurvivesReload);
+        add(event, bench, "a_dead_human_leaves_the_player_list", 100, CARRIER::aDeadHumanLeavesThePlayerList);
         add(event, bench, "a_human_body_walks_to_a_destination_through_the_route_port", 600, CARRIER::aHumanBodyWalksToADestinationThroughTheRoutePort);
         add(event, bench, "held_input_moves_a_player_body", 600, CARRIER::heldInputMovesAPlayerBody);
         add(event, bench, "a_route_comes_back_as_straight_lines", 400, CARRIER::aRouteComesBackAsStraightLines);
         add(event, bench, "a_route_through_a_closed_door_says_to_open_it", 400, CARRIER::aRouteThroughAClosedDoorSaysToOpenIt);
         add(event, bench, "a_body_pushed_against_a_wall_stops_there", 400, CARRIER::aBodyPushedAgainstAWallStopsThere);
         add(event, bench, "a_long_route_is_bounded_work", 400, CARRIER::aLongRouteIsBoundedWork);
+        add(event, bench, "a_body_toggles_a_lever_on_the_server_thread", 100, CARRIER::aBodyTogglesALeverOnTheServerThread);
         add(event, bench, "a_body_fills_a_hole_with_the_block_it_carries", 400, CARRIER::aBodyFillsAHoleWithTheBlockItCarries);
         add(event, bench, "a_block_is_not_placed_where_a_creature_stands", 200, CARRIER::aBlockIsNotPlacedWhereACreatureStands);
         add(event, bench, "a_body_against_a_wall_reports_itself_blocked", 400, CARRIER::aBodyAgainstAWallReportsItselfBlocked);

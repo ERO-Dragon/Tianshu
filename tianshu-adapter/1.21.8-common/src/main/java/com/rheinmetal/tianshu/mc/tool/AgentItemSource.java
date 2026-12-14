@@ -48,7 +48,7 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<EquipResult> equip(ActorRef actor, EquipRequest request) {
-        return CompletableFuture.supplyAsync(() -> equipNow(actor, request), server);
+        return bodies.supplyOnServer(() -> equipNow(actor, request));
     }
 
     private EquipResult equipNow(ActorRef actor, EquipRequest request) {
@@ -71,11 +71,9 @@ public final class AgentItemSource implements EntityItemPort {
                 throw new ToolException(ToolError.UNAVAILABLE, "the agent body is not present");
             }
             if (slot < 0) {
-                bodies.applyEquipment(state);
                 return new EquipResult(EntitySlot.MAIN_HAND, -1, "", 0);
             }
             ItemStack stack = inventory.getItem(slot);
-            bodies.applyEquipment(state);
             return new EquipResult(EntitySlot.MAIN_HAND, slot, itemId(stack), stack.getCount());
         }
         if (slot < 0) {
@@ -91,7 +89,6 @@ public final class AgentItemSource implements EntityItemPort {
             }
             Inventories.add(inventory, current, MAIN_SLOTS);
             bodies.setEquipment(actor.id(), target, ItemStack.EMPTY);
-            bodies.applyEquipment(state);
             return new EquipResult(target, -1, "", 0);
         }
         ItemStack from = inventory.getItem(slot);
@@ -102,7 +99,6 @@ public final class AgentItemSource implements EntityItemPort {
         bodies.setEquipment(actor.id(), target, from);
         inventory.setItem(slot, previous.isEmpty() ? ItemStack.EMPTY : previous.copy());
         inventory.setChanged();
-        bodies.applyEquipment(state);
         return new EquipResult(target, slot, itemId(from), from.getCount());
     }
 
@@ -113,7 +109,7 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<DropResult> drop(ActorRef actor, int slot, int count) {
-        return CompletableFuture.supplyAsync(() -> dropNow(actor, slot, count), server);
+        return bodies.supplyOnServer(() -> dropNow(actor, slot, count));
     }
 
     private DropResult dropNow(ActorRef actor, int slot, int count) {
@@ -140,7 +136,7 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<DropResult> handTo(ActorRef actor, int slot, int count, String target) {
-        return CompletableFuture.supplyAsync(() -> handToNow(actor, slot, count, target), server);
+        return bodies.supplyOnServer(() -> handToNow(actor, slot, count, target));
     }
 
     private DropResult handToNow(ActorRef actor, int slot, int count, String target) {
@@ -197,7 +193,7 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<PickupResult> pickup(ActorRef actor, int radius) {
-        return CompletableFuture.supplyAsync(() -> pickupNow(actor, radius), server);
+        return bodies.supplyOnServer(() -> pickupNow(actor, radius));
     }
 
     private PickupResult pickupNow(ActorRef actor, int radius) {

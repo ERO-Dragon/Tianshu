@@ -28,7 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The 1.21.1 block interaction: performs the same {@code use} the player would, on the server thread.
+ * Performs the same block interaction a player would, on the server thread.
  *
  * <p>Only harmless blocks are accepted. The switch is the kind of block, not a coordinate or a whitelist of
  * positions, so a door at any position is a door and a furnace is never a door. Range and chunk-load checks keep a
@@ -51,10 +51,7 @@ public final class BlockInteractSource implements BlockInteractPort {
 
     @Override
     public CompletableFuture<BlockInteractResult> interact(String playerId, BlockInteractRequest request) {
-        // Pressing a block has to happen on the server thread, and when the call already arrives there, posting the
-        // work back to the same single-threaded executor and waiting for it never completes: the caller is the thread
-        // the answer was queued behind.
-        return onServerThread(() -> interactNow(playerId, request));
+        return bodies.supplyOnServer(() -> interactNow(playerId, request));
     }
 
     @Override
@@ -62,7 +59,7 @@ public final class BlockInteractSource implements BlockInteractPort {
         if (actor.kind() == ActorRef.Kind.PLAYER) {
             return interact(actor.id(), request);
         }
-        return CompletableFuture.supplyAsync(() -> interactAsBody(actor, request), server);
+        return bodies.supplyOnServer(() -> interactAsBody(actor, request));
     }
 
     private BlockInteractResult interactNow(String playerId, BlockInteractRequest request) {
@@ -72,8 +69,7 @@ public final class BlockInteractSource implements BlockInteractPort {
         }
         ServerLevel level = player.level();
         BlockPos pos = new BlockPos(request.x(), request.y(), request.z());
-        BlockInteractResult refused = check(level, pos, player.position(), player.distanceToSqr(
-                pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
+        BlockInteractResult refused = check(level, pos, player.position());
         if (refused != null) {
             return refused;
         }
@@ -85,13 +81,12 @@ public final class BlockInteractSource implements BlockInteractPort {
 
     private BlockInteractResult interactAsBody(ActorRef actor, BlockInteractRequest request) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
+        if (body == null || !body.loaded()) {
             return new BlockInteractResult("", false, "the agent body is not present");
         }
         ServerLevel level = body.level();
         BlockPos pos = new BlockPos(request.x(), request.y(), request.z());
-        BlockInteractResult refused = check(level, pos, body.position(),
-                body.position().distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
+        BlockInteractResult refused = check(level, pos, body.position());
         if (refused != null) {
             return refused;
         }
@@ -112,23 +107,11 @@ public final class BlockInteractSource implements BlockInteractPort {
     }
 
     /** Chunk, range and harmlessness in one place, so both actor paths share the same rules. */
-    /** Runs the work on the server thread, inline when the call is already there. */
-    private <T> CompletableFuture<T> onServerThread(java.util.function.Supplier<T> work) {
-        if (server.isSameThread()) {
-            try {
-                return CompletableFuture.completedFuture(work.get());
-            } catch (RuntimeException failed) {
-                return CompletableFuture.failedFuture(failed);
-            }
-        }
-        return CompletableFuture.supplyAsync(work::get, server);
-    }
-
-    private static BlockInteractResult check(ServerLevel level, BlockPos pos, Vec3 from, double distanceSquared) {
+    private static BlockInteractResult check(ServerLevel level, BlockPos pos, Vec3 from) {
         if (!level.hasChunkAt(pos)) {
             return new BlockInteractResult("", false, "that chunk is not loaded");
         }
-        if (distanceSquared > MAX_DISTANCE_SQUARED) {
+        if (pos.distToCenterSqr(from) > MAX_DISTANCE_SQUARED) {
             return new BlockInteractResult("", false, "the block is out of reach");
         }
         Block block = level.getBlockState(pos).getBlock();

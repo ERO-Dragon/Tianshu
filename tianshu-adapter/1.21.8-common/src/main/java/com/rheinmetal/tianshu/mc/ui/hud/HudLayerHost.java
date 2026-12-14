@@ -1,17 +1,18 @@
 package com.rheinmetal.tianshu.mc.ui.hud;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.rheinmetal.tianshu.api.LogSink;
 import com.rheinmetal.tianshu.api.client.host.hud.HudAnchorEditor;
 import com.rheinmetal.tianshu.api.client.host.hud.HudFrameContext;
 import com.rheinmetal.tianshu.api.client.host.hud.HudHost;
 import com.rheinmetal.tianshu.api.client.host.hud.HudLayer;
+import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticRouter;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -24,20 +25,22 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>The layer list is re-sorted only when it changes, not every frame: the render loop must not allocate to ask
  * "what is registered".</p>
  */
-public final class HudLayerHost implements HudHost {
+public final class HudLayerHost implements HudHost, AutoCloseable {
     /** Consecutive failing frames after which a layer is dropped instead of retried forever. */
     private static final int MAX_CONSECUTIVE_FAILURES = 3;
 
     private final LogSink logSink;
     private final HudAnchorEditor anchorEditor;
-    private final HudSurfaceRenderer surface = new HudSurfaceRenderer();
+    private final HudSurfaceRenderer surface;
     private final Map<String, HudLayer> layers = new ConcurrentHashMap<>();
     private final Map<String, Integer> consecutiveFailures = new ConcurrentHashMap<>();
-    private final long renderClockOriginNanos = System.nanoTime();    private volatile List<HudLayer> orderedLayers = List.of();
+    private final long renderClockOriginNanos = System.nanoTime();
+    private volatile List<HudLayer> orderedLayers = List.of();
 
-    public HudLayerHost(LogSink logSink, HudAnchorEditor anchorEditor) {
-        this.logSink = logSink == null ? LogSink.NOOP : logSink;
-        this.anchorEditor = Objects.requireNonNull(anchorEditor, "anchorEditor");
+    public HudLayerHost(ClientDiagnosticRouter diagnostics) {
+        logSink = diagnostics;
+        surface = new HudSurfaceRenderer(diagnostics);
+        anchorEditor = HudAnchorEditorScreen.editor(surface);
     }
 
     @Override
@@ -101,7 +104,16 @@ public final class HudLayerHost implements HudHost {
 
     /** A resource or language reload invalidates measured text and resolved textures. */
     public void onResourcesReloaded() {
+        HudShaderPrograms.invalidate();
         surface.resetCaches();
+    }
+
+    @Override
+    public void close() {
+        // Only the normal client shutdown path has a live GL context. JVM fallback runs on a hook thread.
+        if (RenderSystem.isOnRenderThread()) {
+            surface.resetCaches();
+        }
     }
 
     /** The world ended: every layer drops its animation state before the next world's first frame. */

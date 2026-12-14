@@ -6,18 +6,27 @@ import com.rheinmetal.tianshu.api.entity.MoveOptions;
 import com.rheinmetal.tianshu.mc.body.BodyPathfinder;
 import com.rheinmetal.tianshu.api.entity.RouteOptions;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
+import com.rheinmetal.tianshu.api.entity.EntitySlot;
+import com.rheinmetal.tianshu.api.entity.EquipRequest;
+import com.rheinmetal.tianshu.api.game.BlockInteractResult;
+import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
+import com.rheinmetal.tianshu.api.tool.ToolSide;
+import com.rheinmetal.tianshu.client.tool.BodyInteractTool;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.MoveMode;
 import com.rheinmetal.tianshu.mc.body.ActionContext;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
+import com.rheinmetal.tianshu.mc.tool.ServerCatalogueChannel;
 import com.rheinmetal.tianshu.mc.body.WalkerBody;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.BlockFace;
 import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import com.rheinmetal.tianshu.mc.body.BodyCarriers;
@@ -58,6 +67,14 @@ public final class CarrierRegistrationGameTests {
                 helper.fail(Component.literal("a player body must be in the player list and in the level exactly once"));
                 return;
             }
+            if (player.position().distanceToSqr(pos) > 1.0E-6D || !player.hasClientLoaded()) {
+                helper.fail(Component.literal("the human must be ready at its requested position after login"));
+                return;
+            }
+            if (ServerCatalogueChannel.hasClient(player)) {
+                helper.fail(Component.literal("a human body must never receive the client tool catalogue"));
+                return;
+            }
             // A player body can be moved (MOVE), but has no pathfinding of its own (no native modes): the platform
             // plans and presses. The two answers come from different places on purpose.
             if (!BodyKind.HUMAN.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.MOVE)
@@ -94,29 +111,40 @@ public final class CarrierRegistrationGameTests {
                 helper.fail(Component.literal("a player body must start in the player list"));
                 return;
             }
-            // What a kick looks like from here: the body leaves the player list without being released.
-            level.getServer().getPlayerList().remove(player);
-            for (int tick = 0; tick < 3; tick++) {
-                bodies.tickForTests();
+            var actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
+            var items = bodies.actions(body.id()).flatMap(actions -> actions.items()).orElseThrow();
+            var inventory = player.getInventory();
+            int selected = inventory.getSelectedSlot();
+            inventory.setItem(selected, new ItemStack(Items.APPLE, 3));
+            inventory.setItem(20, new ItemStack(Items.IRON_PICKAXE));
+            inventory.setItem(21, new ItemStack(Items.SHIELD));
+            items.equip(actor, new EquipRequest(20, EntitySlot.MAIN_HAND)).join();
+            items.equip(actor, new EquipRequest(21, EntitySlot.OFF_HAND)).join();
+            if (inventory.getItem(selected).getCount() != 3 || !player.getOffhandItem().is(Items.SHIELD)) {
+                helper.fail(Component.literal("equipping another slot must preserve the selected hotbar stack"));
+                return;
             }
+            player.connection.disconnect(Component.empty());
             if (level.getServer().getPlayerList().getPlayer(id) != null) {
                 helper.fail(Component.literal("a kicked body must not log itself back in"));
                 return;
             }
-            if (bodies.state(body.id()).orElseThrow().shouldBeOnline()) {
+            var state = bodies.state(body.id()).orElseThrow();
+            if (state.shouldBeOnline() || state.inventory() != null || state.loaded()) {
                 helper.fail(Component.literal("a kick must clear the online flag, or a restart would bring the body back"));
                 return;
             }
             bodies.recall(TianshuGameTests.MOD_ID, body.id()).join();
-            for (int tick = 0; tick < 3; tick++) {
-                bodies.tickForTests();
-            }
-            if (level.getServer().getPlayerList().getPlayer(id) == null) {
+            var recalled = level.getServer().getPlayerList().getPlayer(id);
+            if (recalled == null || recalled == player || state.inventory() != recalled.getInventory()) {
                 helper.fail(Component.literal("recalling an offline body must put it back in the player list"));
                 return;
             }
-            if (!bodies.state(body.id()).orElseThrow().shouldBeOnline()) {
-                helper.fail(Component.literal("a recalled body must be online again"));
+            if (!state.shouldBeOnline() || bodies.activeSlot(body.id()) != 20
+                    || !state.inventory().getItem(20).is(Items.IRON_PICKAXE)
+                    || state.inventory().getItem(selected).getCount() != 3
+                    || !recalled.getOffhandItem().is(Items.SHIELD)) {
+                helper.fail(Component.literal("a recalled body must retain its inventory, equipment and active slot"));
                 return;
             }
         } finally {
@@ -124,6 +152,31 @@ public final class CarrierRegistrationGameTests {
         }
         helper.succeed();
     }
+    public void aDeadHumanLeavesThePlayerList(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        String id = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join().id();
+        var players = level.getServer().getPlayerList();
+        UUID uuid = UUID.fromString(id);
+        var player = players.getPlayer(uuid);
+        try {
+            player.kill(level);
+            helper.runAfterDelay(2, () -> {
+                if (players.getPlayer(uuid) != null || bodies.state(id).isPresent()) {
+                    bodies.despawn(id);
+                    helper.fail(Component.literal("a dead human must leave the player list and registry"));
+                    return;
+                }
+                helper.succeed();
+            });
+        } catch (RuntimeException failure) {
+            bodies.despawn(id);
+            throw failure;
+        }
+    }
+
     public void heldInputExpiresWhenNobodyRenewsIt(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -419,6 +472,35 @@ public final class CarrierRegistrationGameTests {
         }
         helper.succeed();
     }
+    public void aBodyTogglesALeverOnTheServerThread(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var lever = new BlockPos(1, 1, 1);
+        helper.setBlock(lever, Blocks.LEVER.defaultBlockState()
+                .setValue(LeverBlock.FACE, AttachFace.FLOOR)
+                .setValue(LeverBlock.POWERED, false));
+        BlockPos target = helper.absolutePos(lever);
+        Vec3 start = Vec3.atBottomCenterOf(helper.absolutePos(lever.east()));
+        var position = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom", position).join();
+        try {
+            var caller = ToolCaller.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
+            var tool = TianshuTools.handle(BodyInteractTool.ID, BodyInteractTool.Args.class, BlockInteractResult.class);
+            var args = new BodyInteractTool.Args(body.id(), target.getX(), target.getY(), target.getZ());
+            // A server-thread caller must not wait on work queued back to the same thread.
+            var result = tool.call(args, caller, ToolSide.SERVER).getNow(null);
+            if (result == null) {
+                throw new AssertionError("entity.interact did not complete on the calling server thread");
+            }
+            if (!result.interacted() || !helper.getBlockState(lever).getValue(LeverBlock.POWERED)) {
+                throw new AssertionError("entity.interact failed to toggle the lever: " + result);
+            }
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        helper.succeed();
+    }
+
     public void aBodyFillsAHoleWithTheBlockItCarries(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -430,6 +512,8 @@ public final class CarrierRegistrationGameTests {
         }
         // One block deep hole right beside the body, and stone in its hand: the bench's failing case, isolated.
         var hole = helper.absolutePos(new BlockPos(2, 4, 1));
+        BlockPos support = hole.below();
+        level.setBlockAndUpdate(support, Blocks.DIRT.defaultBlockState());
         level.setBlockAndUpdate(hole, Blocks.AIR.defaultBlockState());
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom",
@@ -439,13 +523,13 @@ public final class CarrierRegistrationGameTests {
         var place = TianshuRuntimePorts
                 .find(BlockPlacePort.class).orElseThrow();
         var result = place.place(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
-                new BlockPlaceRequest(hole.getX(), hole.getY(), hole.getZ(),
+                new BlockPlaceRequest(support.getX(), support.getY(), support.getZ(),
                         "minecraft:stone", BlockFace.UP)).join();
         if (!result.placed()) {
             throw new AssertionError("placing into a one-deep hole failed: " + result.message());
         }
         var after = level.getBlockState(hole);
-        if (!after.is(Blocks.STONE)
+        if (!after.is(Blocks.STONE) || !level.getBlockState(support).is(Blocks.DIRT)
                 || !hole.equals(new BlockPos(result.x(), result.y(), result.z()))) {
             throw new AssertionError("the placement said it landed at " + result.x() + "," + result.y() + ","
                     + result.z() + " but the hole reads back as " + after);

@@ -80,7 +80,7 @@ public final class ServerToolSession {
      * reports them after JOIN) reaches here twice, and the second call finds the player already catalogued.</p>
      */
     public void onPlayerJoin(ServerPlayer player) {
-        if (player == null || catalogue == null || catalogued.contains(player.getUUID())) {
+        if (catalogue == null || !ServerCatalogueChannel.hasClient(player) || catalogued.contains(player.getUUID())) {
             return;
         }
         awaitingCatalogue.add(player.getUUID());
@@ -136,14 +136,23 @@ public final class ServerToolSession {
         if (catalogue == null) {
             return;
         }
-        if (!catalogue.ready(player)) {
+        if (!catalogue.ready(player) || server.getPlayerList().getPlayer(player.getUUID()) != player) {
             return;
         }
         UUID id = player.getUUID();
-        String playerId = id.toString();
+        MinecraftServer owner = server;
+        var connection = player.connection;
         boolean operator = player.hasPermissions(OPERATOR_PERMISSION_LEVEL);
-        // Registering publishes the current catalogue immediately, which is the delivery this method is named for.
-        ToolCatalogPushRegistry.register(playerId, operator, (ignored, tools) -> catalogue.send(player, tools));
+        // Refreshes run off-thread. A respawn keeps the connection but replaces the player, a reconnect replaces both.
+        ToolCatalogPushRegistry.register(id.toString(), operator, (ignored, tools) -> owner.execute(() -> {
+            if (server != owner || !connection.isAcceptingMessages()) {
+                return;
+            }
+            ServerPlayer current = owner.getPlayerList().getPlayer(id);
+            if (current != null && current.connection == connection && catalogue.ready(current)) {
+                catalogue.send(current, tools);
+            }
+        }));
         awaitingCatalogue.remove(id);
         catalogued.add(id);
     }

@@ -80,7 +80,7 @@ public final class AgentMotionSource implements EntityMotionPort {
     @Override
     public CompletableFuture<MoveResult> move(ActorRef actor, ActorPosition target, MoveOptions options) {
         if (options.mode() != MoveMode.WALK) {
-            return CompletableFuture.supplyAsync(() -> moveNow(actor, target, options), server);
+            return bodies.supplyOnServer(() -> moveNow(actor, target, options));
         }
         return TickAction.start(server, "walk", result -> {
             if (nativeWalker(actor) != null) {
@@ -93,12 +93,12 @@ public final class AgentMotionSource implements EntityMotionPort {
 
     @Override
     public CompletableFuture<ActionResult> look(ActorRef actor, ActorPosition target) {
-        return CompletableFuture.supplyAsync(() -> lookNow(actor, target), server);
+        return bodies.supplyOnServer(() -> lookNow(actor, target));
     }
 
     private MoveResult moveNow(ActorRef actor, ActorPosition target, MoveOptions options) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
+        if (body == null || !body.loaded()) {
             return new MoveResult(ActionOutcome.REJECTED, current(actor), "the agent body is not present");
         }
         ActorPosition here = positionOf(body);
@@ -340,7 +340,7 @@ public final class AgentMotionSource implements EntityMotionPort {
 
     private ActionResult lookNow(ActorRef actor, ActorPosition target) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
+        if (body == null || !body.loaded()) {
             return ActionResult.rejected("the agent body is not present");
         }
         if (!positionOf(body).dimension().equals(target.dimension())) {

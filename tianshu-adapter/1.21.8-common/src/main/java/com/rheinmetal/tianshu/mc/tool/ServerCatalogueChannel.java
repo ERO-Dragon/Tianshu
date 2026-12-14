@@ -1,7 +1,8 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.tool.ToolCatalogEntry;
-import net.minecraft.server.MinecraftServer;
+import com.rheinmetal.tianshu.mc.body.PlayerBodies;
+import io.netty.channel.local.LocalAddress;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.List;
@@ -24,23 +25,16 @@ public interface ServerCatalogueChannel {
      */
     boolean announced(ServerPlayer player);
 
-    /**
-     * Whether this player can be sent a catalogue right now.
-     *
-     * <p>The channel handshake only exists between two processes. An integrated server hosts the client in the same
-     * process, so nothing performs that handshake with it and the announcement never arrives — while the peer is, in
-     * fact, this mod's client and takes the packet fine. Treating it as reachable is not an exception to the rule, it
-     * is the rule stated for the one topology that has no handshake: without it a single-player session never gets a
-     * catalogue, and every server-side tool answers {@code UNSUPPORTED_SIDE} until the world is left.</p>
-     */
-    default boolean ready(ServerPlayer player) {
-        if (announced(player)) {
-            return true;
-        }
-        MinecraftServer server = player.level().getServer();
-        return server != null && !server.isDedicatedServer();
+    /** Human bodies enter the player list but can never negotiate a channel. */
+    static boolean hasClient(ServerPlayer player) {
+        return player != null && player.connection != null && !PlayerBodies.isBody(player);
     }
 
-    /** Sends one catalogue. Implementations move the work to the server thread themselves. */
+    /** Only the in-process client can skip negotiation. LAN guests still use a network connection. */
+    default boolean ready(ServerPlayer player) {
+        return hasClient(player) && (player.connection.getRemoteAddress() instanceof LocalAddress || announced(player));
+    }
+
+    /** The session resolves the current player and checks readiness on the server thread before sending. */
     void send(ServerPlayer player, List<ToolCatalogEntry> tools);
 }

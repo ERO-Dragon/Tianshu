@@ -5,23 +5,13 @@ import com.rheinmetal.tianshu.client.host.settings.ClientPackSettingsPort;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.flag.FeatureFlagSet;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/**
- * The client's own preferences: volume channels and resource packs.
- *
- * <p>Everything here reads or writes {@link Minecraft#options}, which belongs to the person at the keyboard. Nothing in
- * this class talks to a server, asks for permission or touches the world.</p>
- *
- * <p>Both domains answer "nothing" rather than throwing when the client is absent: a module may ask before a client
- * exists, and a preference is not a game loop.</p>
- */
+/** Client preferences backed by vanilla sound options and the active resource pack repository. */
 public final class ClientSettings implements ClientAudioSettingsPort, ClientPackSettingsPort {
 
     @Override
@@ -69,11 +59,13 @@ public final class ClientSettings implements ClientAudioSettingsPort, ClientPack
         if (minecraft == null || minecraft.options == null) {
             return List.of();
         }
-        Set<String> selected = new LinkedHashSet<>(minecraft.options.resourcePacks);
+        var repository = minecraft.getResourcePackRepository();
+        Set<String> selected = Set.copyOf(repository.getSelectedIds());
         List<Pack> packs = new ArrayList<>();
-        for (var pack : minecraft.getResourcePackRepository().getAvailablePacks()) {
-            packs.add(new Pack(pack.getId(), pack.getTitle().getString(), selected.contains(pack.getId()),
-                    pack.isRequired()));
+        // NeoForge excludes hidden child packs from the IDs exposed to the pack selection screen.
+        for (String id : repository.getAvailableIds()) {
+            var pack = repository.getPack(id);
+            packs.add(new Pack(id, pack.getTitle().getString(), selected.contains(id), pack.isRequired()));
         }
         return packs;
     }
@@ -81,33 +73,23 @@ public final class ClientSettings implements ClientAudioSettingsPort, ClientPack
     @Override
     public boolean setEnabled(String packId, boolean enabled) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.options == null || packId == null) {
+        if (minecraft == null || minecraft.options == null || packId == null || packId.isBlank()) {
             return false;
         }
         String wanted = packId.trim();
         var repository = minecraft.getResourcePackRepository();
-        boolean known = false;
-        boolean required = false;
-        for (var pack : repository.getAvailablePacks()) {
-            if (pack.getId().equals(wanted)) {
-                known = true;
-                required = pack.isRequired();
-                break;
-            }
-        }
-        if (!known || (required && !enabled)) {
+        var pack = repository.getPack(wanted);
+        if (pack == null || !repository.getAvailableIds().contains(wanted) || (pack.isRequired() && !enabled)) {
             return false;
         }
-        List<String> selected = new ArrayList<>(minecraft.options.resourcePacks);
-        selected.remove(wanted);
-        if (enabled) {
-            selected.add(wanted);
+        if (repository.getSelectedIds().contains(wanted) == enabled) {
+            return true;
         }
-        minecraft.options.resourcePacks = selected;
-        minecraft.options.save();
-        // The screen and the option list have to agree again: a pack that is "enabled" but not loaded is a lie.
-        minecraft.reloadResourcePacks();
-        return true;
+        boolean changed = enabled ? repository.addPack(wanted) : repository.removePack(wanted);
+        if (changed) {
+            minecraft.options.updateResourcePacks(repository);
+        }
+        return changed;
     }
 
     private static int percent(double fraction) {
@@ -116,10 +98,5 @@ public final class ClientSettings implements ClientAudioSettingsPort, ClientPack
 
     private static String label(String sourceName) {
         return Component.translatable("soundCategory." + sourceName).getString();
-    }
-
-    /** Not used at runtime; kept so a future feature-flag check has one obvious place. */
-    private static FeatureFlagSet featureFlags(Minecraft minecraft) {
-        return minecraft.level == null ? FeatureFlagSet.of() : minecraft.level.enabledFeatures();
     }
 }

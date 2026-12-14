@@ -11,7 +11,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.entity.Entity;
 
 import java.util.Map;
-import java.util.Optional;
+import java.util.function.IntPredicate;
 
 /**
  * The one place a carrier decides whether somebody else draws it.
@@ -29,21 +29,20 @@ public final class AppearanceDrawHook {
     public static final String CODE_RENDERER_FAILED = "APPEARANCE_RENDERER_FAILED";
 
     private static volatile DiagnosticSink diagnostics = DiagnosticSink.NOOP;
-    private static volatile java.util.function.IntConsumer requester = entityId -> {
-    };
+    private static volatile IntPredicate requester = entityId -> false;
 
     private AppearanceDrawHook() {
     }
 
-    /** Bound at client start: sends one appearance request for an entity the client cannot draw yet. */
-    public static void bindRequester(java.util.function.IntConsumer send) {
-        requester = send == null ? entityId -> {
-        } : send;
+    public static void bind(DiagnosticSink sink, IntPredicate send) {
+        diagnostics = sink;
+        requester = send;
     }
 
-    /** Bound at client start, next to the environment's own sink, so a report carries this without a host logger. */
-    public static void bindDiagnostics(DiagnosticSink sink) {
-        diagnostics = sink == null ? DiagnosticSink.NOOP : sink;
+    public static void clear() {
+        requester = entityId -> false;
+        diagnostics = DiagnosticSink.NOOP;
+        ClientAppearances.clear();
     }
 
     /**
@@ -55,20 +54,25 @@ public final class AppearanceDrawHook {
                                   MultiBufferSource buffers, int packedLight) {
         AppearanceId appearance = ClientAppearances.of(entity.getId()).orElse(null);
         if (appearance == null) {
-            // Nothing cached: ask once, and draw the default look until the answer arrives. A body first seen after
-            // the broadcast is caught here, on any loader and whatever its tracking events.
-            if (ManagedBodies.isBody(entity) && ClientAppearances.shouldAsk(entity.getId())) {
-                requester.accept(entity.getId());
-            }
+            ClientAppearances.requestIfNeeded(entity.getId(), requester);
             return false;
         }
-        Optional<AppearanceRenderers.Renderer> renderer = AppearanceRenderers.find(appearance);
-        if (renderer.isEmpty()) {
+        return draw(entity, appearance, partialTick, poseStack, buffers, packedLight);
+    }
+
+    static boolean draw(Entity entity, AppearanceId appearance, float partialTick, PoseStack poseStack,
+                        MultiBufferSource buffers, int packedLight) {
+        AppearanceRenderers.Renderer renderer = AppearanceRenderers.find(appearance).orElse(null);
+        if (renderer == null) {
             return false;
         }
+        // A provider may leave an unbalanced stack or decline the draw after transforming the model.
+        PoseStack local = new PoseStack();
+        local.mulPose(poseStack.last().pose());
+        local.last().normal().set(poseStack.last().normal());
         try {
-            return renderer.get().render(new AppearanceRenderers.Frame(
-                    entity, appearance, partialTick, poseStack, buffers, packedLight));
+            return renderer.render(new AppearanceRenderers.Frame(
+                    entity, appearance, partialTick, local, buffers, packedLight));
         } catch (RuntimeException broken) {
             AppearanceRenderers.unregister(appearance);
             diagnostics.publish(DiagnosticEvent.now(ModIdentity.MOD_ID, CODE_RENDERER_FAILED,
