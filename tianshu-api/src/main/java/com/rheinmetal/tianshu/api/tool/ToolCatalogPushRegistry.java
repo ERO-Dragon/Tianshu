@@ -11,6 +11,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Optional push side of the server catalogue. A subscriber is a per-player adapter channel; when the capability
@@ -27,10 +28,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ToolCatalogPushRegistry {
 
-    private record Subscriber(boolean operator, ToolCatalogPush push) {
+    /** Select a catalogue using the player's permission at delivery time on the server thread. */
+    @FunctionalInterface
+    public interface Catalogue {
+        List<ToolCatalogEntry> forPlayer(boolean operator);
     }
 
-    private static final Map<String, Subscriber> SUBSCRIBERS = new ConcurrentHashMap<>();
+    private static final Map<String, Consumer<Catalogue>> SUBSCRIBERS = new ConcurrentHashMap<>();
     private static final CapabilityChange.Listener LISTENER = change -> {
         var row = change.descriptor();
         if (row.side() == ToolSide.SERVER && (row.kind().isTool() || CapabilityKind.WORKFLOW.equals(row.kind()))) {
@@ -53,13 +57,18 @@ public final class ToolCatalogPushRegistry {
     }
 
     public static void register(String playerId, boolean operator, ToolCatalogPush push) {
+        if (push != null) {
+            register(playerId, catalogue -> push.push(playerId, catalogue.forPlayer(operator)));
+        }
+    }
+
+    /** The first delivery runs on the caller's thread. Changes may arrive on the registry's worker. */
+    public static void register(String playerId, Consumer<Catalogue> push) {
         if (playerId == null || playerId.isBlank() || push == null) {
             return;
         }
-        Subscriber subscriber = new Subscriber(operator, push);
-        SUBSCRIBERS.put(playerId, subscriber);
-        // The player is waiting for their first catalogue, so this one is answered on the calling thread.
-        publish(playerId, subscriber);
+        SUBSCRIBERS.put(playerId, push);
+        deliver(push, ToolCatalogPushRegistry::visibleEntries);
     }
 
     public static void unregister(String playerId) {
@@ -117,9 +126,9 @@ public final class ToolCatalogPushRegistry {
         // rather than once per player.
         List<ToolCatalogEntry> ordinary = visibleEntries(false);
         List<ToolCatalogEntry> privileged = visibleEntries(true);
-        for (Map.Entry<String, Subscriber> entry : SUBSCRIBERS.entrySet()) {
-            Subscriber subscriber = entry.getValue();
-            deliver(entry.getKey(), subscriber, subscriber.operator() ? privileged : ordinary);
+        Catalogue catalogue = operator -> operator ? privileged : ordinary;
+        for (var push : SUBSCRIBERS.values()) {
+            deliver(push, catalogue);
         }
     }
 
@@ -127,13 +136,9 @@ public final class ToolCatalogPushRegistry {
         return CapabilityCatalog.serverTools(ToolCaller.player("", operator));
     }
 
-    private static void publish(String playerId, Subscriber subscriber) {
-        deliver(playerId, subscriber, visibleEntries(subscriber.operator()));
-    }
-
-    private static void deliver(String playerId, Subscriber subscriber, List<ToolCatalogEntry> tools) {
+    private static void deliver(Consumer<Catalogue> push, Catalogue catalogue) {
         try {
-            subscriber.push().push(playerId, tools);
+            push.accept(catalogue);
         } catch (RuntimeException ignored) {
             // A broken adapter channel must not break the registry or another player's push.
         }

@@ -135,6 +135,8 @@ class ConnectionToolChannelTest {
 
         CompletableFuture<Void> refresh = ConnectionToolChannel.refreshCatalog();
         assertEquals(ReservedToolCalls.CATALOG, lastToolId.get());
+        assertEquals(ToolCaller.Kind.PLAYER, lastCaller.get().kind());
+        assertFalse(lastCaller.get().operator());
         ConnectionToolChannel.complete(lastRequestId.get(),
                 JsonParser.parseString("{\"tools\":[{\"id\":\"test:declared\",\"enabled\":true}]}"));
 

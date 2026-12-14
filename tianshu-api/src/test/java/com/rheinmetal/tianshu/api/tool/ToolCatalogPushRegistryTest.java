@@ -57,20 +57,22 @@ class ToolCatalogPushRegistryTest {
     }
 
     @Test
-    void aCatalogueChangeReachesTheSubscriberWithoutTheCallerPushing() throws Exception {
+    void aChangePushCanSelectThePlayersPermissionAtDeliveryTime() throws Exception {
         TianshuTools.register(new PushTool(READ, ToolPermission.EVERYONE));
-        List<List<ToolCatalogEntry>> seen = new CopyOnWriteArrayList<>();
-        ToolCatalogPushRegistry.register("p1", false, (player, tools) -> seen.add(tools));
-        seen.clear();
+        var update = new CompletableFuture<ToolCatalogPushRegistry.Catalogue>();
+        ToolCatalogPushRegistry.register("p1", catalogue -> {
+            if (ids(catalogue.forPlayer(true)).contains(OPERATOR.toString())) {
+                update.complete(catalogue);
+            }
+        });
 
-        // A change-driven publish runs on the registry's own thread, so the caller must not have to do anything.
-        TianshuTools.register(new PushTool(OPERATOR, ToolPermission.EVERYONE));
+        TianshuTools.register(new PushTool(OPERATOR, ToolPermission.OPERATOR));
 
-        for (int attempt = 0; attempt < 200 && seen.isEmpty(); attempt++) {
-            Thread.sleep(5L);
-        }
-        assertTrue(seen.stream().anyMatch(entries -> ids(entries).contains(OPERATOR.toString())),
-                "the change should have been pushed: " + seen);
+        // Permissions can change while the update waits for the game thread.
+        var queued = update.get(5, TimeUnit.SECONDS);
+        assertTrue(ids(queued.forPlayer(true)).contains(OPERATOR.toString()));
+        assertTrue(ids(queued.forPlayer(false)).contains(READ.toString()));
+        assertFalse(ids(queued.forPlayer(false)).contains(OPERATOR.toString()));
     }
 
     @Test

@@ -91,7 +91,8 @@ public final class ConnectionToolChannel implements ServerToolChannel {
      */
     public static CompletableFuture<Void> refreshCatalog() {
         JsonObject args = new JsonObject();
-        return INSTANCE.call(ReservedToolCalls.CATALOG, args, ToolCaller.mod("tianshu"), 5_000L)
+        // Match the connection-wide login catalogue. The server supplies the player identity and permission.
+        return INSTANCE.call(ReservedToolCalls.CATALOG, args, ToolCaller.player("", false), 5_000L)
                 .thenAccept(value -> {
                     if (value == null || !value.isJsonObject()) {
                         return;
