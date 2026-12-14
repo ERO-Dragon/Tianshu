@@ -302,7 +302,8 @@ final class ToolExercises {
                 return null;
             }
             GamePlayerPose standing = settledPose(pose, playerId);
-            int feetX = (int) Math.floor(standing.x()) + 1;
+            int playerX = (int) Math.floor(standing.x());
+            int feetX = playerX + 1;
             int feetY = (int) Math.floor(standing.y());
             int feetZ = (int) Math.floor(standing.z());
             EntityActor body = fixtures.spawn(spawn, "custom",
@@ -330,7 +331,7 @@ final class ToolExercises {
                 // A hole is shallow: a body with bare hands takes seconds over anything hard, and a fixture that
                 // mines three layers down spends the case's whole budget digging.
                 if (by < feetY && by >= feetY - 2 && SELF_DROPPING.containsKey(id)
-                        && (bx != feetX || bz != feetZ) && (bx != feetX - 1 || bz != feetZ)) {
+                        && !solid.supportsEitherActor(feetX, playerX, feetZ)) {
                     String below = bodyBlockAt(body.id(), bx, by - 1, bz, reader);
                     if (!below.isEmpty() && !"minecraft:air".equals(below)
                             && supported.stream().noneMatch(other -> stacked(solid, other))) {
@@ -355,14 +356,12 @@ final class ToolExercises {
             settle();
             EntityItemPort items = TianshuRuntimePorts.find(EntityItemPort.class).orElseThrow();
             await(AcceptanceEnvironment.readServer(() -> items.pickup(actor, 6)), "collecting the fixture drops");
-            // What is left standing, read after the digging: entity.mine gets a block that is still there, and never
-            // the one the body is standing on, because a body that breaks its own footing spends the rest of the mine
-            // falling.
+            // Keep both actors on stable ground for the remaining exercises.
             Solid mine = null;
             boolean mineSoft = false;
             for (Solid candidate : solidNeighbours(body.id(), reader, feetX, feetY, feetZ)) {
                 if (taken.contains(candidate) || under(candidate, first) || under(candidate, second)
-                        || (candidate.x() == feetX && candidate.z() == feetZ)) {
+                        || candidate.supportsEitherActor(feetX, playerX, feetZ)) {
                     continue;
                 }
                 // Soil first: a bare hand over stone makes progress a fraction of a block per second, and a case that
@@ -395,29 +394,6 @@ final class ToolExercises {
             stage.stock();
             return stage;
         }
-
-        /**
-         * The first thing the body is holding, or {@code null} when its hands are empty.
-         *
-         * <p>Read, not predicted: a bare hand leaves stone on the ground, and a fixture that assumes the hole dropped
-         * an item ends up testing its own assumption. An empty answer is not a failure — the item examples say what
-         * they need and skip with that reason.</p>
-         */
-        private static String cargoOf(String bodyId, ToolCaller reader) throws Exception {
-            JsonObject view = bodyInventory(bodyId, reader);
-            for (JsonElement entry : view.getAsJsonArray("slots")) {
-                if (!entry.isJsonObject()) {
-                    continue;
-                }
-                JsonObject slot = entry.getAsJsonObject();
-                JsonElement count = slot.get("count");
-                if (count != null && count.getAsInt() > 0 && slot.has("itemId")) {
-                    return slot.get("itemId").getAsString();
-                }
-            }
-            return null;
-        }
-
 
         private static JsonObject bodyInventory(String id, ToolCaller reader) throws Exception {
             JsonObject envelope = call(tool("entity.inventory"), args("body", id), reader, ToolSide.SERVER);
@@ -470,8 +446,11 @@ final class ToolExercises {
      * actions are on, and every example that needs it says so in its skip reason when they are not.</p>
      *
      */
-    record Kit(int furnaceX, int furnaceY, int furnaceZ, int chestX, int chestY, int chestZ,
-               int tableX, int tableY, int tableZ) {
+    record Kit(int furnaceX, int furnaceY, int furnaceZ, int chestX, int chestY, int chestZ) {
+        // Reserve ingredients for both actors independently of the container example.
+        static final int PLANKS_PER_CRAFT = 2;
+        static final int PLANKS_TO_STORE = 4;
+        static final int PLANKS = 2 * PLANKS_PER_CRAFT + PLANKS_TO_STORE;
     }
 
     /**
@@ -854,7 +833,7 @@ final class ToolExercises {
     }
     private static Kit buildKit(Stage stage) throws Exception {
         ToolCaller server = operatorCaller(stage);
-        Object[][] stock = {{"minecraft:oak_planks", 8}, {"minecraft:coal", 8}, {"minecraft:raw_iron", 4}};
+        Object[][] stock = {{"minecraft:oak_planks", Kit.PLANKS}, {"minecraft:coal", 2}, {"minecraft:raw_iron", 1}};
         for (Object[] entry : stock) {
             JsonObject given = callWhileLimited(tool("server.give"), args("item", entry[0], "count", entry[1]),
                     server, ToolSide.SERVER);
@@ -884,8 +863,7 @@ final class ToolExercises {
         place(stage, server, furnaceAt, "minecraft:furnace");
         place(stage, server, chestAt, "minecraft:chest");
         place(stage, server, tableAt, "minecraft:crafting_table");
-        return new Kit(furnaceAt.x(), furnaceAt.y(), furnaceAt.z(), chestAt.x(), chestAt.y(), chestAt.z(),
-                tableAt.x(), tableAt.y(), tableAt.z());
+        return new Kit(furnaceAt.x(), furnaceAt.y(), furnaceAt.z(), chestAt.x(), chestAt.y(), chestAt.z());
     }
 
     /** One position the kit occupies, so a mistake in the order of six numbers cannot pass as a coordinate. */
@@ -953,65 +931,34 @@ final class ToolExercises {
         }
         throw new NotApplicable("the body's inventory is full");
     }
-    /**
-     * The player-side call, made as the player.
-     *
-     * <p>A player-side tool refuses an agent caller: "a agent drives a body, so it uses the entity-side tool". The bench
-     * is not that agent here, it is the player whose inventory it is filling, so the call carries the player's identity
-     * and runs on the side the player's own tools run on.</p>
-     */
-    private static JsonObject playerCall(ToolId tool, JsonObject args, ToolCaller ignored, ToolSide side)
-            throws Exception {
-        return callWhileLimited(tool, args, ToolCaller.player(localPlayer(), true), ToolSide.CLIENT);
+    /** The fixture owns a fresh chest. Slot zero is for handovers, slot one for storage. */
+    private static JsonObject deposit(Stage stage, Kit kit, String item, int count, int chestSlot) throws Exception {
+        ToolCaller player = ToolCaller.player(stage.playerId(), true);
+        int from = playerSlotOf(item, count, player);
+        return callWhileLimited(tool("container.transfer"), args("x", kit.chestX(), "y", kit.chestY(),
+                "z", kit.chestZ(), "containerSlot", chestSlot, "playerSlot", from, "count", count,
+                "toPlayer", false), player, ToolSide.CLIENT);
     }
 
-    /**
-     * Puts {@code count} of {@code itemId} from the player's inventory into the bench chest.
-     *
-     * <p>The container slot named here is where the stack is meant to land, and a slot that already holds something
-     * cannot take it, so the fixture offers the first few slots in turn and stops at the one that accepted: the chest's
-     * occupancy is the world's business, not something the bench can assume.</p>
-     */
-    private static JsonObject fillChest(Stage stage, Kit kit, String itemId, int count, ToolCaller reader)
-            throws Exception {
-        int from = playerSlotOf(itemId, reader);
-        JsonObject last = null;
-        for (int slot = 0; slot < 9; slot++) {
-            last = playerCall(tool("container.transfer"), args("x", kit.chestX(), "y", kit.chestY(),
-                    "z", kit.chestZ(), "containerSlot", slot, "playerSlot", from, "count", count, "toPlayer", false),
-                    null, null);
-            JsonObject result = last.has("result") && last.get("result").isJsonObject()
-                    ? last.getAsJsonObject("result") : new JsonObject();
-            if (okOf(last) && (!result.has("moved") || result.get("moved").getAsInt() > 0)) {
-                return last;
-            }
-        }
-        throw new AssertionError("the chest would not take any " + itemId + ": " + shortEnvelope(last));
+    private static void checkTransfer(JsonObject receipt, String item, int count) {
+        require(okOf(receipt), "transfer failed: " + shortEnvelope(receipt));
+        JsonObject moved = result(receipt);
+        require(item.equals(moved.get("itemId").getAsString()) && moved.get("moved").getAsInt() == count,
+                "expected " + count + " of " + item + ", got " + moved);
     }
 
-    /**
-     * Moves items out of the chest into the body until it holds {@code itemId}.
-     *
-     * <p>The chest already carries what earlier examples left in it, so which slot holds what is not something the
-     * fixture can know up front: it takes from the container's slots in order and stops at the first one that delivers
-     * what the caller asked for.</p>
-     */
-    private static void takeFromChest(Stage stage, Kit kit, String itemId, int needed, ToolCaller reader)
+    private static JsonObject supplyBody(Stage stage, Kit kit, ToolCaller caller, String item, int count)
             throws Exception {
-        for (int slot = 0; slot < 9 && bodyCount(stage, itemId) < needed; slot++) {
-            int missing = needed - bodyCount(stage, itemId);
-            call(tool("entity.transfer"), args("body", stage.bodyId(), "x", kit.chestX(), "y", kit.chestY(),
-                    "z", kit.chestZ(), "containerSlot", slot, "playerSlot", freeBodySlot(stage, reader),
-                    "count", Math.min(missing, 8), "toPlayer", true), reader, ToolSide.SERVER);
-        }
-        if (bodyCount(stage, itemId) < needed) {
-            throw new AssertionError("the chest never handed the body " + needed + " of " + itemId);
-        }
-    }
-
-    /** How many of {@code itemId} the body is carrying, from the authoritative inventory. */
-    private static int bodyCount(Stage stage, String itemId) throws Exception {
-        return bodyCount(stage.bodyId(), itemId);
+        int before = bodyCount(stage.bodyId(), item);
+        int slot = freeBodySlot(stage, caller);
+        checkTransfer(deposit(stage, kit, item, count, 0), item, count);
+        JsonObject received = call(tool("entity.transfer"), args("body", stage.bodyId(),
+                "x", kit.chestX(), "y", kit.chestY(), "z", kit.chestZ(), "containerSlot", 0,
+                "playerSlot", slot, "count", count, "toPlayer", true), caller, ToolSide.SERVER);
+        checkTransfer(received, item, count);
+        require(bodyCount(stage.bodyId(), item) == before + count,
+                "the body did not receive " + count + " of " + item);
+        return received;
     }
 
     private static int bodyCount(String body, String itemId) throws Exception {
@@ -1038,13 +985,6 @@ final class ToolExercises {
         return total;
     }
 
-    private static String localPlayer() throws Exception {
-        String id = AcceptanceEnvironment.readGame(ClientGameContextPort::playerId);
-        if (id == null || id.isBlank()) {
-            throw new NotApplicable("no world is loaded, so there is no player to act as");
-        }
-        return id;
-    }
     /** Whether the body's authoritative inventory holds {@code itemId} in any slot. */
     private static boolean bodyHolds(Stage stage, String itemId) throws Exception {
         JsonObject envelope = call(tool("entity.inventory"), args("body", stage.bodyId()),
@@ -1074,28 +1014,17 @@ final class ToolExercises {
         }
         throw new NotApplicable("the body carries no " + itemId);
     }
-    /** The player's first slot holding {@code itemId}, asked of the authoritative inventory. */
-    private static int playerSlotOf(String itemId, ToolCaller reader) throws Exception {
-        JsonObject envelope = call(tool("inventory.inspect"), new JsonObject(), reader, ToolSide.CLIENT);
-        if (!okOf(envelope)) {
-            throw new IllegalStateException("the player's inventory could not be read: " + codeOf(envelope));
-        }
-        JsonObject view = result(envelope);
-        if (view.has("slots") && view.get("slots").isJsonArray()) {
-            for (JsonElement entry : view.getAsJsonArray("slots")) {
-                if (!entry.isJsonObject()) {
-                    continue;
-                }
-                JsonObject slot = entry.getAsJsonObject();
-                JsonElement count = slot.get("count");
-                JsonElement id = slot.get("itemId");
-                if (count != null && count.getAsInt() > 0 && id != null && itemId.equals(id.getAsString())
-                        && slot.has("slot")) {
-                    return slot.get("slot").getAsInt();
-                }
+    private static int playerSlotOf(String itemId, int needed, ToolCaller player) throws Exception {
+        JsonObject envelope = call(tool("inventory.inspect"), new JsonObject(), player, ToolSide.CLIENT);
+        require(okOf(envelope), "inventory read failed: " + shortEnvelope(envelope));
+        for (JsonElement entry : result(envelope).getAsJsonArray("slots")) {
+            JsonObject slot = entry.getAsJsonObject();
+            if (slot.has("itemId") && itemId.equals(slot.get("itemId").getAsString())
+                    && slot.get("count").getAsInt() >= needed) {
+                return slot.get("slot").getAsInt();
             }
         }
-        throw new NotApplicable("the player carries no " + itemId);
+        throw new AssertionError("the stocked inventory has no stack of " + needed + " " + itemId);
     }
 
     private static void playerReads(Map<ToolId, Exercise> examples) {
@@ -1239,10 +1168,7 @@ final class ToolExercises {
         examples.put(tool("entity.craft"), onServer("crafts one recipe from the body's own ingredients", false,
                 (stage, caller, side) -> {
                     Kit kit = stage.kitOrSkip();
-                    // The body needs ingredients of its own: put planks in the chest as the player, then take them out
-                    // as the body, which is the pair of tools a mod would use for the same job.
-                    fillChest(stage, kit, "minecraft:oak_planks", 8, caller);
-                    takeFromChest(stage, kit, "minecraft:oak_planks", 4, caller);
+                    supplyBody(stage, kit, caller, "minecraft:oak_planks", Kit.PLANKS_PER_CRAFT);
                     JsonObject crafted = call(tool("entity.craft"), args("body", stage.bodyId(),
                             "recipeId", "minecraft:stick"), caller, side);
                     return crafted;
@@ -1256,9 +1182,7 @@ final class ToolExercises {
         examples.put(tool("entity.machine"), onServer("works a furnace with the body's inventory", false,
                 (stage, caller, side) -> {
                     Kit kit = stage.kitOrSkip();
-                    // The body needs fuel of its own: coal goes player to chest, chest to body, body to furnace.
-                    fillChest(stage, kit, "minecraft:coal", 4, caller);
-                    takeFromChest(stage, kit, "minecraft:coal", 1, caller);
+                    supplyBody(stage, kit, caller, "minecraft:coal", 1);
                     int fuel = bodySlotOf(stage, "minecraft:coal", caller);
                     JsonObject worked = call(tool("entity.machine"), args("body", stage.bodyId(),
                             "x", kit.furnaceX(), "y", kit.furnaceY(), "z", kit.furnaceZ(),
@@ -1272,43 +1196,17 @@ final class ToolExercises {
                 }));
 
         examples.put(tool("entity.transfer"), onServer("moves items between a container and the body", false,
-                (stage, caller, side) -> {
-                    Kit kit = stage.kitOrSkip();
-                    // Into the chest first, so the body has something to take: the pair is one operation seen from two
-                    // sides, and the body side is only meaningful on a container that already holds something.
-                    int from = playerSlotOf("minecraft:oak_planks", caller);
-                    playerCall(tool("container.transfer"), args("x", kit.chestX(), "y", kit.chestY(), "z", kit.chestZ(),
-                            "containerSlot", 0, "playerSlot", from, "count", 2, "toPlayer", false), caller, side);
-                    JsonObject moved = call(tool("entity.transfer"), args("body", stage.bodyId(),
-                            "x", kit.chestX(), "y", kit.chestY(), "z", kit.chestZ(), "containerSlot", 0,
-                            "playerSlot", 0, "count", 1, "toPlayer", true), caller, side);
-                    return moved;
-                },
-                (stage, envelope) -> {
-                    String carried = Stage.cargoOf(stage.bodyId(),
-                            ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.FULL));
-                    require(carried != null, "the body still carries nothing after taking from the chest");
-                }));
+                (stage, caller, side) -> supplyBody(stage, stage.kitOrSkip(), caller, "minecraft:raw_iron", 1),
+                (stage, envelope) -> require(bodyHolds(stage, "minecraft:raw_iron"), "missing transferred iron")));
 
         examples.put(tool("container.transfer"), onClient("moves items between a container and the player", false,
-                (stage, caller, side) -> {
-                    Kit kit = stage.kitOrSkip();
-                    int from = playerSlotOf("minecraft:oak_planks", caller);
-                    JsonObject moved = call(tool("container.transfer"),
-                            args("x", kit.chestX(), "y", kit.chestY(), "z", kit.chestZ(), "containerSlot", 0,
-                                    "playerSlot", from, "count", 4, "toPlayer", false), caller, side);
-                    return moved;
-                },
-                (stage, envelope) -> {
-                    JsonObject moved = result(envelope);
-                    require(moved.has("moved") || moved.has("count") || moved.has("containerSlot"),
-                            "the transfer answered without saying what moved: " + moved);
-                }));
+                (stage, caller, side) -> deposit(stage, stage.kitOrSkip(), "minecraft:oak_planks", Kit.PLANKS_TO_STORE, 1),
+                (stage, envelope) -> checkTransfer(envelope, "minecraft:oak_planks", Kit.PLANKS_TO_STORE)));
 
         examples.put(tool("block.machine"), onClient("works a furnace as the player", false,
                 (stage, caller, side) -> {
                     Kit kit = stage.kitOrSkip();
-                    int fuel = playerSlotOf("minecraft:coal", caller);
+                    int fuel = playerSlotOf("minecraft:coal", 1, ToolCaller.player(stage.playerId(), true));
                     JsonObject worked = call(tool("block.machine"), args("x", kit.furnaceX(), "y", kit.furnaceY(),
                             "z", kit.furnaceZ(), "operation", "insert_fuel", "playerSlot", fuel), caller, side);
                     return worked;
@@ -2070,6 +1968,9 @@ final class ToolExercises {
 
     /** One block that is there, with the id that was read for it. */
     record Solid(int x, int y, int z, String id) {
+        boolean supportsEitherActor(int bodyX, int playerX, int sharedZ) {
+            return z == sharedZ && (x == bodyX || x == playerX);
+        }
     }
 
     /**
