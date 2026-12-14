@@ -43,7 +43,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
-import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 public final class TianshuSettingsScreen extends Screen implements SettingsRenderHost {
@@ -270,13 +269,9 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
         context.showStatus(message, 3000);
     }
 
+    @Override
     public void addSettingsWidget(AbstractWidget widget) {
         addRenderableWidget(widget);
-    }
-
-    void addActionButton(Button button, BooleanSupplier enabled) {
-        trackActionState(() -> button.active = enabled.getAsBoolean());
-        addSettingsWidget(button);
     }
 
     @Override

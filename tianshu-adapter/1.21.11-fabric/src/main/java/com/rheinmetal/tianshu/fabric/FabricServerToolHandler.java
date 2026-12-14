@@ -37,7 +37,7 @@ import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.mc.tool.ToolRequestCaller;
 import com.rheinmetal.tianshu.api.server.ServerActionExecutionPort;
-import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
+import com.rheinmetal.tianshu.mc.ServerActionExecution;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCatalogPacket;
@@ -77,8 +77,6 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.level.ServerPlayer;
 
-import java.util.List;
-
 /**
  * The server half of the tool channel: announces which server-side tools exist and answers calls.
  *
@@ -86,8 +84,6 @@ import java.util.List;
  * requesting player's identity and operator state.</p>
  */
 public final class FabricServerToolHandler {
-
-    private static final int OPERATOR_PERMISSION_LEVEL = 2;
 
     /** What the current server start installed, so the stop can take exactly that back. */
     private static final ServerToolSession SESSION = new ServerToolSession();
@@ -111,7 +107,7 @@ public final class FabricServerToolHandler {
             // One probe for the whole session: the block side of inspect and transfer must resolve the same store.
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe = new FabricBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(server, actionPlayers, blockProbe,
-                    new com.rheinmetal.tianshu.fabric.FabricPayloadSender());
+                    new com.rheinmetal.tianshu.fabric.FabricPayloadSender(), player -> {});
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(server));
@@ -121,7 +117,8 @@ public final class FabricServerToolHandler {
             registrations.port(ServerAutonomyCeiling.class, FabricServerActionConfig::autonomyCeiling);
             registrations.port(ServerBodyAutonomyCeiling.class, FabricServerActionConfig::permitsTier);
             // The cheat-grade tools are server tools: the server owns their implementation and executes them here.
-            registrations.port(ServerActionExecutionPort.class, new FabricActionExecution(server));
+            registrations.port(ServerActionExecutionPort.class,
+                    new ServerActionExecution(server, FabricServerActionConfig::enabled));
             // A tool's advertised state follows its own action switch, or the client keeps offering a dead tool.
             com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(FabricServerActionConfig::enabled);
             registrations.port(LootQueryPort.class, new LootQuerySource(server));
@@ -137,7 +134,7 @@ public final class FabricServerToolHandler {
             registrations.port(ItemInspectPort.class, new ItemInspectSource(server));
             registrations.port(BlockInspectPort.class,
                     new BlockInspectSource(server, blockProbe));
-            registrations.port(ActorStatusPort.class, new ActorStatusSource(server));
+            registrations.port(ActorStatusPort.class, new ActorStatusSource(server, bodies));
             registrations.port(WorldInfoPort.class, new WorldInfoSource(server));
             registrations.port(RecipeAvailabilityPort.class, new CraftAvailableSource(server));
             registrations.port(EntityMotionPort.class, new MotionRouter());
@@ -157,15 +154,20 @@ public final class FabricServerToolHandler {
         }));
         ServerPlayNetworking.registerGlobalReceiver(ToolCallRequestPacket.TYPE, (packet, context) ->
                 context.server().execute(() -> respond(context.player(), packet)));
-        // Fabric also permits peers to announce play channels after JOIN.
+        // Fabric fires JOIN before the player is in PlayerList. Resolve the live player after login completes.
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                ServerTicks.INSTANCE.onNextTick(() -> SESSION.syncCatalogue(handler.getPlayer())));
         S2CPlayChannelEvents.REGISTER.register((handler, sender, server, channels) -> {
             if (channels.contains(ToolCatalogPacket.TYPE.id())) {
-                onPlayerLogin(handler.getPlayer());
+                SESSION.syncCatalogue(handler.getPlayer());
             }
         });
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> onPlayerLogin(handler.getPlayer()));
-
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> onPlayerLogout(handler.getPlayer()));
+        S2CPlayChannelEvents.UNREGISTER.register((handler, sender, server, channels) -> {
+            if (channels.contains(ToolCatalogPacket.TYPE.id())) {
+                SESSION.syncCatalogue(handler.getPlayer());
+            }
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> SESSION.onPlayerLogout(handler.getPlayer()));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             // An approval belongs to the session that asked for it; the next one must not start pre-approved.
             com.rheinmetal.tianshu.api.game.CommandApprovals.shared().clear();
@@ -187,39 +189,11 @@ public final class FabricServerToolHandler {
         });
     }
 
-
-    /** Sends an appearance payload to one player, if that player's client can take it. */
-    private static void sendToPlayer(ServerPlayer player,
-                                     net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
-        var server = player.level().getServer();
-        if (server == null) {
-            return;
-        }
-        server.execute(() -> {
-            if (net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player, payload.type())) {
-                net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload);
-            }
-        });
-    }
-
-    private static void onPlayerLogin(ServerPlayer player) {
-        // The peer may announce its channels after JOIN; the session keeps asking and sends the catalogue once the
-        // channel is usable, so joining early no longer means never getting one.
-        SESSION.onPlayerJoin(player);
-        // A player arriving after the bodies were bound was not there for the broadcast: tell them what is on show.
-        // No appearance push here: a client asks for the look of a body it cannot draw yet, so a joining player
-        // receives only the bodies it actually sees.
-    }
-
-    private static void onPlayerLogout(ServerPlayer player) {
-        SESSION.onPlayerLogout(player);
-    }
-
     private static void respond(ServerPlayer player, ToolCallRequestPacket packet) {
         if (player == null) {
             return;
         }
-        ToolCaller caller = ToolRequestCaller.of(packet, player, OPERATOR_PERMISSION_LEVEL);
+        ToolCaller caller = ToolRequestCaller.of(packet, player);
         ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
                 .whenComplete((reply, failure) -> {
                     if (reply != null) {

@@ -20,8 +20,6 @@ import java.util.UUID;
 /** Turns an {@link ActorRef} into the state a tool needs, without either path guessing about the other. */
 public final class ToolActors {
 
-    private static final int OPERATOR_PERMISSION_LEVEL = 2;
-
     private ToolActors() {
     }
 

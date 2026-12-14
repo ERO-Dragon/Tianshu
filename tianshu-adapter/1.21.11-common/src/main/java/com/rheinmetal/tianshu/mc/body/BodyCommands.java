@@ -15,11 +15,11 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
-import net.minecraft.server.permissions.Permissions;
 
 /**
  * {@code /tianshu body spawn|despawn|list}: the operator switch for agent bodies.
@@ -28,8 +28,6 @@ import net.minecraft.server.permissions.Permissions;
  * permission-gated and prints the body id, so a later tool call can name exactly the body it means.</p>
  */
 public final class BodyCommands {
-
-    private static final int OPERATOR_PERMISSION_LEVEL = 2;
 
     private BodyCommands() {
     }

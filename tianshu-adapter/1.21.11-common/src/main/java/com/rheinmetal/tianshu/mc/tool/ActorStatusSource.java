@@ -4,6 +4,7 @@ import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.game.ActorStatus;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
+import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -15,21 +16,23 @@ import java.util.concurrent.CompletableFuture;
 public final class ActorStatusSource implements ActorStatusPort {
 
     private final MinecraftServer server;
+    private final BodyRegistry bodies;
 
-    public ActorStatusSource(MinecraftServer server) {
+    public ActorStatusSource(MinecraftServer server, BodyRegistry bodies) {
         this.server = server;
+        this.bodies = bodies;
     }
 
     @Override
     public CompletableFuture<ActorStatus> status(ActorRef actor) {
-        return CompletableFuture.supplyAsync(() -> {
+        return bodies.supplyOnServer(() -> {
             if (actor.kind() == ActorRef.Kind.BODY) {
                 return EntityActors.actions(actor).status();
             }
             return CompletableFuture.completedFuture(ToolActors.resolve(server, actor)
                     .map(holder -> snapshot(actor, holder.living()))
                     .orElseGet(() -> ActorStatus.failure("the player is not online")));
-        }, server).thenCompose(result -> result);
+        }).thenCompose(result -> result);
     }
 
     /** Read a live carrier on the server thread. The owning provider decides which entity to expose. */

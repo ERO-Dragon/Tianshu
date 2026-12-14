@@ -32,6 +32,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Marker;
@@ -47,6 +49,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * The server-side agent bodies of this adapter. The registry owns the carriers and their inventories; the platform
@@ -99,6 +102,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private static final double ROUTE_MAX_REACH = 512.0D;
     private final MinecraftServer server;
     private final ActionPlayerFactory actionPlayers;
+    private final Consumer<ServerPlayer> playerLoading;
     private final PlayerPayloadSender payloads;
     private final EntityActions actions;
     private final BodyPersistence persistence = new BodyPersistence();
@@ -109,7 +113,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
-        this(server, actionPlayers, probe, PlayerPayloadSender.NONE);
+        this(server, actionPlayers, probe, PlayerPayloadSender.NONE, player -> {});
     }
 
     /** The server this registry belongs to; a carrier-less body resolves its level through this. */
@@ -119,11 +123,16 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
-                        PlayerPayloadSender payloads) {
+                        PlayerPayloadSender payloads, Consumer<ServerPlayer> playerLoading) {
         this.server = server;
         this.actionPlayers = actionPlayers;
+        this.playerLoading = playerLoading;
         this.actions = new CarrierActions(server, this, probe);
         this.payloads = payloads == null ? PlayerPayloadSender.NONE : payloads;
+    }
+
+    void onPlayerLoading(ServerPlayer player) {
+        playerLoading.accept(player);
     }
 
     /** The body's active main slot, or -1 when nothing is equipped. */
@@ -329,11 +338,12 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             bodies.put(marker.id(), marker);
             return view(marker);
         }
-        Vec3 feet = standOnTop(level, at);
+        EntityType<?> type = kind == BodyKind.HUMAN ? EntityType.PLAYER : carrier.type();
+        Vec3 feet = spawnPosition(level, at, type.getDimensions());
         Entity entity;
         Container inventory = null;
         if (kind == BodyKind.HUMAN) {
-            entity = PlayerBodies.join(this, UUID.randomUUID(), level, feet, yaw, pitch);
+            entity = PlayerBodies.spawn(this, level, feet, yaw, pitch);
         } else {
             WalkerBody walker = carrier.type().create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
             if (walker == null) {
@@ -1008,30 +1018,24 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
     }
 
-    /**
-     * Puts a body's feet on the surface of the column it was spawned in.
-     *
-     * <p>A caller names the block it wants the body to stand in, and a block's centre sits half a block below its
-     * top: spawned at that centre the body starts embedded, and a body inside a block cannot walk — every tick
-     * reports a horizontal collision and the input goes nowhere. Finding the highest surface in the column (a body
-     * is never far from the floor it was asked for) keeps the caller's coordinates and gives the body something to
-     * stand on.</p>
-     */
-    private static Vec3 standOnTop(ServerLevel level, Vec3 at) {
-        BlockPos base = BlockPos.containing(at);
-        for (int dy = 3; dy >= -1; dy--) {
-            BlockPos cell = base.offset(0, dy, 0);
-            net.minecraft.world.phys.shapes.VoxelShape shape = level.getBlockState(cell).getCollisionShape(level, cell);
-            if (!shape.isEmpty()) {
-                // The surface is the top of what is actually there, not the top of the block: a slab is half a block
-                // and a stair is whatever its shape is. Using the block's own top lifts a body half a block into the
-                // air over both, and the fall that follows lands it back on the very shape it was already standing on.
-                double top = cell.getY() + shape.max(net.minecraft.core.Direction.Axis.Y);
-                return at.y < top ? new Vec3(at.x, top, at.z) : at;
+    /** Only a surface intersecting the requested feet can raise the body. A ceiling needs clearance. */
+    private static Vec3 spawnPosition(ServerLevel level, Vec3 at, EntityDimensions dimensions) {
+        var bounds = dimensions.makeBoundingBox(at);
+        double floor = at.y;
+        for (var shape : level.getBlockCollisions(null, bounds)) {
+            for (var box : shape.toAabbs()) {
+                if (box.minY <= at.y && box.intersects(bounds)) {
+                    floor = Math.max(floor, box.maxY);
+                }
             }
         }
-        return at;
+        Vec3 feet = new Vec3(at.x, floor, at.z);
+        if (level.getBlockCollisions(null, dimensions.makeBoundingBox(feet)).iterator().hasNext()) {
+            throw BodyFailure.SPAWN_FAILED.exception();
+        }
+        return feet;
     }
+
     private ServerLevel levelOf(BodyState state) {
         String dimensionId = state.dimensionId();
         if (dimensionId.isBlank()) {
@@ -1107,7 +1111,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (level == null) {
             throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
         }
-        ServerPlayer player = PlayerBodies.join(this, state.id(), level, state.position(), 0, 0);
+        ServerPlayer player = PlayerBodies.restore(this, state.id(), level, state.position());
         state.attach(player);
         state.setShouldBeOnline(true);
     }

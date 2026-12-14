@@ -1,33 +1,32 @@
-package com.rheinmetal.tianshu.neoforge.server;
+package com.rheinmetal.tianshu.mc;
 
 import com.rheinmetal.tianshu.api.server.ServerActionExecutionPort;
-import com.rheinmetal.tianshu.mc.ServerActions;
-import com.rheinmetal.tianshu.neoforge.config.ServerActionConfig;
 import com.rheinmetal.tianshu.api.server.ServerActionResult;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
 
 import java.util.Map;
 import java.util.UUID;
-import net.minecraft.server.permissions.Permissions;
+import java.util.function.Predicate;
 
-/**
- * Carries out a whitelisted action for the calling player, on the server.
- */
-public final class NeoForgeActionExecution implements ServerActionExecutionPort {
+/** Both loaders apply the same live player permission and supply their own action switches. */
+public final class ServerActionExecution implements ServerActionExecutionPort {
 
     private final MinecraftServer server;
+    private final Predicate<String> enabled;
     private final ServerActions actions = new ServerActions();
 
-    public NeoForgeActionExecution(MinecraftServer server) {
+    public ServerActionExecution(MinecraftServer server, Predicate<String> enabled) {
         this.server = server;
+        this.enabled = enabled;
     }
 
     @Override
     public ServerActionResult execute(String actorId, String action, Map<String, String> params) {
         ServerPlayer player;
         try {
-            player = server.getPlayerList().getPlayer(UUID.fromString(actorId));
+            player = actorId == null ? null : server.getPlayerList().getPlayer(UUID.fromString(actorId));
         } catch (IllegalArgumentException notAUuid) {
             player = null;
         }
@@ -35,8 +34,7 @@ public final class NeoForgeActionExecution implements ServerActionExecutionPort 
             return ServerActionResult.of(ServerActionResult.Status.FAILED,
                     "the caller is not a player on this server");
         }
-        var setting = ServerActionConfig.switchFor(action);
-        if (setting == null || !setting.get()) {
+        if (action == null || !enabled.test(action)) {
             return ServerActionResult.of(ServerActionResult.Status.DISABLED, "action is disabled on this server");
         }
         if (!player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) {

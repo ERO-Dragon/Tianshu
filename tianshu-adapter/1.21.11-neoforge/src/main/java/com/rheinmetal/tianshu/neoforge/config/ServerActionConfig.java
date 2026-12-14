@@ -87,9 +87,9 @@ public final class ServerActionConfig {
         SPEC = builder.build();
     }
 
-    /** The switch that governs a whitelisted action, or {@code null} when the action is not one of them. */
-    public static ModConfigSpec.BooleanValue switchFor(String action) {
-        return switch (action) {
+    /** Used both when advertising a tool and when executing it. */
+    public static boolean enabled(String action) {
+        var setting = switch (action) {
             case "give_item" -> GIVE_ITEM;
             case "teleport" -> TELEPORT;
             case "set_time" -> SET_TIME;
@@ -106,6 +106,7 @@ public final class ServerActionConfig {
             case "gamerule" -> GAMERULE;
             default -> null;
         };
+        return setting != null && setting.get();
     }
 
     /** Whether a body action of this tier is allowed right now; read live so a reload takes effect. */

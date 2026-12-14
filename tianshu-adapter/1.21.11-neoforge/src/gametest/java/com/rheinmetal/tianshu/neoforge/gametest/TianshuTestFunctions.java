@@ -46,12 +46,21 @@ public final class TianshuTestFunctions {
                         new TestEnvironmentDefinition.AllOf());
         add(event, bench, "the_server_session_is_up_and_tools_are_registered", 200, BASE::theServerSessionIsUpAndToolsAreRegistered);
         add(event, bench, "resolves_tag_based_recipe_results", 100, RECIPE::resolvesTagBasedRecipeResults);
+        add(event, bench, "every_carrier_type_is_registered_under_its_id", 100, CARRIER::everyCarrierTypeIsRegisteredUnderItsId);
+        add(event, bench, "a_marker_is_a_body_without_a_carrier", 100, CARRIER::aMarkerIsABodyWithoutACarrier);
+        add(event, bench, "only_the_declared_body_has_native_movement", 100, CARRIER::onlyTheDeclaredBodyHasNativeMovement);
+        add(event, bench, "walker_keeps_its_carrier_during_player_interactions", 100, CARRIER::walkerKeepsItsCarrierDuringPlayerInteractions);
+        add(event, bench, "late_carrier_keeps_its_vanilla_state", 100, CARRIER::lateCarrierKeepsItsVanillaState);
         add(event, bench, "player_body_joins_and_leaves_the_player_list", 100, CARRIER::playerBodyJoinsAndLeavesThePlayerList);
+        add(event, bench, "cancelled_player_body_join_leaves_no_login", 100, CARRIER::cancelledPlayerBodyJoinLeavesNoLogin);
+        add(event, bench, "a_human_acknowledges_dimension_changes", 100, CARRIER::aHumanAcknowledgesDimensionChanges);
         add(event, bench, "a_kicked_player_body_stays_offline_until_recalled", 100, CARRIER::aKickedPlayerBodyStaysOfflineUntilRecalled);
         add(event, bench, "human_online_state_survives_reload", 100, BodyPersistenceGameTests::humanOnlineStateSurvivesReload);
+        add(event, bench, "failed_recall_can_retry_from_saved_data", 100, BodyPersistenceGameTests::failedRecallCanRetryFromSavedData);
         add(event, bench, "a_dead_human_leaves_the_player_list", 100, CARRIER::aDeadHumanLeavesThePlayerList);
         add(event, bench, "a_human_body_walks_to_a_destination_through_the_route_port", 600, CARRIER::aHumanBodyWalksToADestinationThroughTheRoutePort);
         add(event, bench, "held_input_moves_a_player_body", 600, CARRIER::heldInputMovesAPlayerBody);
+        add(event, bench, "held_input_expires_when_nobody_renews_it", 100, CARRIER::heldInputExpiresWhenNobodyRenewsIt);
         add(event, bench, "a_route_comes_back_as_straight_lines", 400, CARRIER::aRouteComesBackAsStraightLines);
         add(event, bench, "a_route_through_a_closed_door_says_to_open_it", 400, CARRIER::aRouteThroughAClosedDoorSaysToOpenIt);
         add(event, bench, "a_body_pushed_against_a_wall_stops_there", 400, CARRIER::aBodyPushedAgainstAWallStopsThere);
@@ -80,6 +89,7 @@ public final class TianshuTestFunctions {
         add(event, bench, "listing_what_the_body_could_craft_matches_its_inventory", 200, PLAYER::listingWhatTheBodyCouldCraftMatchesItsInventory);
         add(event, bench, "reading_an_entity_and_a_stack_reports_what_decisions_need", 200, PLAYER::readingAnEntityAndAStackReportsWhatDecisionsNeed);
         add(event, bench, "a_command_runs_only_after_an_operator_approves_that_exact_line", 200, PLAYER::aCommandRunsOnlyAfterAnOperatorApprovesThatExactLine);
+        add(event, bench, "tool_requests_respect_combined_permissions", 100, BASE::toolRequestsRespectCombinedPermissions);
     }
 
     private static void add(RegisterGameTestsEvent event, Holder<TestEnvironmentDefinition> environment,

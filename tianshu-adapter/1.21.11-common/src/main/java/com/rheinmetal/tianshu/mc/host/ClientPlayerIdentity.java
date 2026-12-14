@@ -3,9 +3,9 @@ package com.rheinmetal.tianshu.mc.host;
 import com.rheinmetal.tianshu.api.assembly.LocalPlayerIdentity;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.server.permissions.Permissions;
 
 import java.util.Optional;
-import net.minecraft.server.permissions.Permissions;
 
 /**
  * The local player, read from the client at call time.
@@ -14,8 +14,6 @@ import net.minecraft.server.permissions.Permissions;
  * never loads this class.</p>
  */
 public final class ClientPlayerIdentity implements LocalPlayerIdentity {
-
-    private static final int OPERATOR_LEVEL = 2;
 
     @Override
     public Optional<String> playerId() {

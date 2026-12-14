@@ -1,8 +1,17 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
+import com.mojang.authlib.GameProfile;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolId;
+import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
+import com.rheinmetal.tianshu.mc.tool.ToolRequestCaller;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.server.permissions.Permissions;
+import net.neoforged.neoforge.common.util.FakePlayer;
+
+import java.util.UUID;
 
 /**
  * Game-side tests: the only place a real server world is available.
@@ -46,5 +55,21 @@ public final class TianshuGameTests {
                 throw new AssertionError(SERVER_TOOL + " is missing: the server action tools were not registered");
             }
         });
+    }
+
+    public void toolRequestsRespectCombinedPermissions(GameTestHelper helper) {
+        var player = new FakePlayer(helper.getLevel(), new GameProfile(UUID.randomUUID(), "catalogue_test")) {
+            @Override
+            public PermissionSet permissions() {
+                return PermissionSet.NO_PERMISSIONS.union(Permissions.COMMANDS_GAMEMASTER::equals);
+            }
+        };
+        var direct = new ToolCallRequestPacket("direct", SERVER_TOOL.toString(), "{}", "");
+        var proxy = new ToolCallRequestPacket("proxy", SERVER_TOOL.toString(), "{}", MOD_ID);
+        helper.assertTrue(ToolRequestCaller.of(direct, player).operator(),
+                Component.literal("a named permission granted through a union must apply to direct calls"));
+        helper.assertTrue(!ToolRequestCaller.of(proxy, player).operator(),
+                Component.literal("a proxy must not inherit the player's permissions"));
+        helper.succeed();
     }
 }

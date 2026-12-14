@@ -56,7 +56,7 @@ public final class CarrierActions implements EntityActions {
 
     public CarrierActions(MinecraftServer server, BodyRegistry bodies,
                           com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
-        this.status = actor -> server.submit(() -> bodies.state(actor.id())
+        this.status = actor -> bodies.supplyOnServer(() -> bodies.state(actor.id())
                 .map(BodyRegistry.BodyState::entity)
                 .filter(LivingEntity.class::isInstance)
                 .map(entity -> ActorStatusSource.snapshot(actor, (LivingEntity) entity))

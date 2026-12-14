@@ -5,15 +5,51 @@ import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.util.FakePlayer;
 
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Exercise the save format with isolated registries, leaving the running world's body file alone. */
 public final class BodyPersistenceGameTests {
+    public static void failedRecallCanRetryFromSavedData(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        var failedLogin = new AtomicReference<ServerPlayer>();
+        var registry = new BodyRegistry(server, FakePlayer::new, null, PlayerPayloadSender.NONE, player -> {
+            if (player.getInventory().getItem(0).is(Items.APPLE) && failedLogin.compareAndSet(null, player)) {
+                player.getInventory().clearContent();
+                throw new IllegalStateException("simulated failure while loading player data");
+            }
+        });
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().identifier().toString(), pos.x, pos.y, pos.z);
+        String id = registry.spawn(ModIdentity.MOD_ID, "human", at).join().id();
+        UUID uuid = UUID.fromString(id);
+        try {
+            registry.give(id, new ItemStack(Items.APPLE, 3));
+            server.getPlayerList().getPlayer(uuid).connection.disconnect(Component.empty());
+            var first = registry.recall(ModIdentity.MOD_ID, id);
+            var failed = failedLogin.get();
+            helper.assertTrue(first.isCompletedExceptionally() && failed != null
+                            && server.getPlayerList().getPlayer(uuid) == null && !registry.state(id).orElseThrow().loaded(),
+                    Component.literal("a failed recall must leave the body offline"));
+            registry.recall(ModIdentity.MOD_ID, id).join();
+            var restored = server.getPlayerList().getPlayer(uuid);
+            helper.assertTrue(restored.getStats() != failed.getStats()
+                            && restored.getAdvancements() != failed.getAdvancements()
+                            && restored.getInventory().getItem(0).getCount() == 3,
+                    Component.literal("a retry must recover the saved items with fresh player caches"));
+        } finally {
+            registry.despawn(id);
+        }
+        helper.succeed();
+    }
+
     public static void humanOnlineStateSurvivesReload(GameTestHelper helper) {
         var level = helper.getLevel();
         var server = level.getServer();

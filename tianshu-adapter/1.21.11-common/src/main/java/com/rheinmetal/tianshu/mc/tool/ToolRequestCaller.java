@@ -4,9 +4,7 @@ import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.permissions.LevelBasedPermissionSet;
-import net.minecraft.server.permissions.PermissionLevel;
-import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.server.permissions.Permissions;
 
 /**
  * Who a tool request from a client is, as far as the server is concerned.
@@ -29,27 +27,13 @@ public final class ToolRequestCaller {
     }
 
     /** The caller of this request: the player on the connection, or the module asking for it. */
-    public static ToolCaller of(ToolCallRequestPacket packet, ServerPlayer player, int operatorPermissionLevel) {
+    public static ToolCaller of(ToolCallRequestPacket packet, ServerPlayer player) {
         String module = packet.callerModule();
         String playerId = player.getUUID().toString();
         if (module == null || module.isBlank()) {
-            return ToolCaller.player(playerId, operator(player, operatorPermissionLevel));
+            return ToolCaller.player(playerId, player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER));
         }
         // Not the player's operator state: an agent does not become an operator by speaking in an operator's session.
         return ToolCaller.agentFor(module, playerId, false, PROXY_AUTONOMY);
-    }
-
-    /**
-     * Whether the player reaches {@code level}.
-     *
-     * <p>1.21.11 replaced the numeric {@code hasPermissions(int)} question with a named permission set, which answers
-     * "does this caller hold that right" but not "how high is this caller". The configured level is a number, so it
-     * is compared against the level the server already assigned this player; a set that is not level-based (a union)
-     * cannot be read that way and answers false.</p>
-     */
-    private static boolean operator(ServerPlayer player, int level) {
-        PermissionSet permissions = player.permissions();
-        return permissions instanceof LevelBasedPermissionSet based
-                && based.level().isEqualOrHigherThan(PermissionLevel.byId(level));
     }
 }

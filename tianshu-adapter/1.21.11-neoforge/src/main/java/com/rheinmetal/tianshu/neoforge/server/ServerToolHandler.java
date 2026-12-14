@@ -35,7 +35,7 @@ import com.rheinmetal.tianshu.neoforge.config.ServerActionConfig;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
-import com.rheinmetal.tianshu.mc.network.ToolCatalogPacket;
+import com.rheinmetal.tianshu.mc.ServerActionExecution;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
@@ -83,8 +83,6 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-import java.util.List;
-
 /**
  * The server half of the tool channel: announces which server-side tools exist and answers calls.
  *
@@ -93,8 +91,6 @@ import java.util.List;
  * the player has.</p>
  */
 public final class ServerToolHandler {
-
-    private static final int OPERATOR_PERMISSION_LEVEL = 2;
 
     /** What the current server start installed, so the stop can take exactly that back. */
     private static final ServerToolSession SESSION = new ServerToolSession();
@@ -145,7 +141,9 @@ public final class ServerToolHandler {
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe =
                     new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe,
-                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender());
+                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender(),
+                    player -> net.neoforged.neoforge.event.EventHooks.firePlayerLoadingEvent(
+                            player, player.level().getServer().getPlayerList(), player.getStringUUID()));
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
@@ -154,15 +152,14 @@ public final class ServerToolHandler {
             registrations.port(ServerBodyAutonomyCeiling.class, ServerActionConfig::permitsTier);
             // The cheat-grade tools are server tools: the server owns their implementation and executes them here.
             registrations.port(ServerActionExecutionPort.class,
-                    new NeoForgeActionExecution(event.getServer()));
+                    new ServerActionExecution(event.getServer(), ServerActionConfig::enabled));
             // What this server will actually allow, and from which file: the one line that settles "I edited it and
             // nothing changed".
             com.mojang.logging.LogUtils.getLogger().info("tianshu server config: file={} {}",
                     net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve("tianshu_ferry-server.toml"),
                     ServerActionConfig.describe());
             // Only after registration: the advertised state belongs to a tool that exists in this registry.
-            com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(
-                    action -> { var value = ServerActionConfig.switchFor(action); return value != null && value.get(); });
+            com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(ServerActionConfig::enabled);
             ServerTicks.INSTANCE.onNextTick(() -> bodies.persistence().load(event.getServer(), bodies));
             registrations.port(LootQueryPort.class, new LootQuerySource(event.getServer()));
             registrations.port(RecipeQueryPort.class, new ServerRecipeQuerySource(event.getServer()));
@@ -178,7 +175,7 @@ public final class ServerToolHandler {
             registrations.port(ItemInspectPort.class, new ItemInspectSource(event.getServer()));
             registrations.port(BlockInspectPort.class,
                     new BlockInspectSource(event.getServer(), blockProbe));
-            registrations.port(ActorStatusPort.class, new ActorStatusSource(event.getServer()));
+            registrations.port(ActorStatusPort.class, new ActorStatusSource(event.getServer(), bodies));
             registrations.port(WorldInfoPort.class, new WorldInfoSource(event.getServer()));
             registrations.port(RecipeAvailabilityPort.class, new CraftAvailableSource(event.getServer()));
             registrations.port(EntityMotionPort.class, new MotionRouter());
@@ -233,10 +230,7 @@ public final class ServerToolHandler {
             if (event.getConfig().getSpec() != ServerActionConfig.SPEC) {
                 return;
             }
-            com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(action -> {
-                var value = ServerActionConfig.switchFor(action);
-                return value != null && value.get();
-            });
+            com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(ServerActionConfig::enabled);
             TianshuTools.setEnabled(com.rheinmetal.tianshu.client.tool.CommandRunTool.ID,
                     ServerActionConfig.COMMAND_RUN.get());
             ToolCatalogPushRegistry.refresh();
@@ -260,34 +254,10 @@ public final class ServerToolHandler {
                 com.rheinmetal.tianshu.api.game.CommandApprovals.shared());
     }
 
-    /**
-     * Sends an appearance payload to one player, if that player's client can take it.
-     *
-     * <p>NeoForge refuses a payload on a connection that never negotiated the channel — a vanilla client, or one of
-     * our own players whose handshake has not finished. Asking first keeps that a "this client keeps the default
-     * look" instead of an exception thrown inside the server tick.</p>
-     */
-    private static void sendToPlayer(ServerPlayer player,
-                                     net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
-        var server = player.level().getServer();
-        if (server == null) {
-            return;
-        }
-        server.execute(() -> {
-            if (com.rheinmetal.tianshu.neoforge.network.PlayerChannels.canReceive(player, payload.type())) {
-                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, payload);
-            }
-        });
-    }
-
     private static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            // The client may still be announcing its channels; the session keeps asking and sends the catalogue the
-            // moment the channel is usable, instead of dropping the player for joining "too early".
-            SESSION.onPlayerJoin(player);
-            // A player arriving after the bodies were bound was not there for the broadcast: tell them what is on show.
-            // No appearance push here: a client asks for the look of a body it cannot draw yet, so a joining player
-        // receives only the bodies it actually sees.
+            // NeoForge negotiates the play channels during configuration, before adding the player.
+            SESSION.syncCatalogue(player);
         }
     }
 
@@ -297,7 +267,7 @@ public final class ServerToolHandler {
         }
     }
 
-/** Called on the network thread for one request; the work is moved to the server thread. */
+    /** Called on the network thread for one request; the work is moved to the server thread. */
     public static void handle(ToolCallRequestPacket packet, IPayloadContext context) {
         if (!(context.player() instanceof ServerPlayer player)) {
             return;
@@ -308,7 +278,7 @@ public final class ServerToolHandler {
         if (player == null) {
             return;
         }
-        ToolCaller caller = ToolRequestCaller.of(packet, player, OPERATOR_PERMISSION_LEVEL);
+        ToolCaller caller = ToolRequestCaller.of(packet, player);
         ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
                 .whenComplete((reply, failure) -> {
                     if (reply != null) {

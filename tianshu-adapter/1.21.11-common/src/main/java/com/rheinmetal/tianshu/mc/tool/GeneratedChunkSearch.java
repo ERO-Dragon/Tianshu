@@ -3,7 +3,6 @@ package com.rheinmetal.tianshu.mc.tool;
 import com.rheinmetal.tianshu.mc.storage.Tags;
 
 import com.mojang.serialization.Codec;
-import net.minecraft.nbt.NbtUtils;
 import net.minecraft.util.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -15,6 +14,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
@@ -82,19 +82,16 @@ final class GeneratedChunkSearch {
         if (chunk != null) {
             return CompletableFuture.completedFuture(match(live.test(chunk)));
         }
+        var storage = source.chunkMap;
         var dimension = level.dimension();
-        var overworld = level.getServer().overworld();
         var generator = source.getGenerator().getTypeNameForDataFixer();
-        return source.chunkMap.read(pos).thenApplyAsync(optional -> {
+        return storage.read(pos).thenApplyAsync(optional -> {
             if (optional.isEmpty()) {
                 return LocateGridSearch.Match.ABSENT;
             }
-            // 1.21.11 moved the datafixer entry point onto the storage itself: the dimension, the data storage and
-            // the generator the old call passed in are that storage's own state now, so only the tag and the version
-            // it was written with are left to say. A tag without a version is treated as the oldest there is, which
-            // is what the fixer chain expects of a chunk it has never seen.
-            CompoundTag raw = optional.get();
-            CompoundTag tag = source.chunkMap.upgradeChunkTag(raw, NbtUtils.getDataVersion(raw, 0));
+            // Match ChunkMap's disk reader. Height and biome fixes depend on both context keys.
+            CompoundTag tag = storage.upgradeChunkTag(optional.get(), -1,
+                    ChunkMap.getChunkDataFixContextTag(dimension, generator));
             if (ChunkStatus.byName(Tags.string(tag, "Status")) != ChunkStatus.FULL) {
                 return LocateGridSearch.Match.ABSENT;
             }

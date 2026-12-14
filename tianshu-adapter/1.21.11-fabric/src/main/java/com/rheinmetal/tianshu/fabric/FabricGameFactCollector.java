@@ -6,10 +6,11 @@ import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
 import com.rheinmetal.tianshu.mc.network.GameFactDelivery;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 
+import net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.entity.event.v1.effect.ServerMobEffectEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
@@ -23,6 +24,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -81,6 +83,14 @@ public final class FabricGameFactCollector {
         ServerWorldEvents.UNLOAD.register((server, level) -> weather.remove(level.dimension()));
         ServerLivingEntityEvents.AFTER_DAMAGE.register(this::onDamage);
         ServerLivingEntityEvents.AFTER_DEATH.register(this::onDeath);
+        ServerMobEffectEvents.AFTER_ADD.register((effect, entity, context) ->
+                sendEffect(entity, WorldEventTypes.EVENT_EFFECT_GAINED, effect));
+        ServerMobEffectEvents.AFTER_REMOVE.register((effect, entity, context) -> {
+            // This callback also covers milk and /effect clear. Only a spent timer counts as expiry.
+            if (effect.endsWithin(0)) {
+                sendEffect(entity, WorldEventTypes.EVENT_EFFECT_EXPIRED, effect);
+            }
+        });
         PlayerBlockBreakEvents.AFTER.register(this::onBlockBroken);
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 notifyOthers(server, handler.getPlayer(), WorldEventTypes.EVENT_FRIEND_JOIN));
@@ -153,6 +163,13 @@ public final class FabricGameFactCollector {
             values.put(WorldEventTypes.VALUE_ENTITY_NAME, dying.getType().getDescription().getString());
             values.put(WorldEventTypes.VALUE_COUNT, "1");
             send(killer, WorldEventTypes.EVENT_MOB_KILLED, values);
+        }
+    }
+
+    private void sendEffect(LivingEntity entity, String factId, MobEffectInstance effect) {
+        if (entity instanceof ServerPlayer player) {
+            send(player, factId, Map.of(WorldEventTypes.VALUE_EFFECT_NAME,
+                    effect.getEffect().value().getDisplayName().getString()));
         }
     }
 

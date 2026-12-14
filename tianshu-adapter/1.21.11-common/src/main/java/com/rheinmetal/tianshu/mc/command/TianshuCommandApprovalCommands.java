@@ -17,8 +17,6 @@ import net.minecraft.server.permissions.Permissions;
  */
 public final class TianshuCommandApprovalCommands {
 
-    private static final int OPERATOR_PERMISSION_LEVEL = 2;
-
     private TianshuCommandApprovalCommands() {
     }
 

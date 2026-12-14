@@ -3,7 +3,6 @@ package com.rheinmetal.tianshu.mc.ui.hud;
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.AddressMode;
 import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.textures.TextureFormat;
@@ -17,7 +16,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.OptionalDouble;
 import java.util.OptionalInt;
 
 /**
@@ -85,6 +83,8 @@ final class HudDrawSlots implements AutoCloseable {
 
         Slot(int index) {
             location = Identifier.fromNamespaceAndPath(ModIdentity.MOD_ID, "hud_program/" + index);
+            // The render system owns the sampler across resizes. Linear filtering keeps scaled icons smooth.
+            sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
         }
 
         int width() {
@@ -114,11 +114,6 @@ final class HudDrawSlots implements AutoCloseable {
                 texture = device.createTexture(location.toString(),
                         GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT,
                         TextureFormat.RGBA8, width, height, 1, 1);
-                // 1.21.11 samples through a sampler object instead of two flags on the texture: clamp on both axes,
-                // and linear filtering because the GUI scales this square down while an icon animates, where nearest
-                // sampling turns the edge into visible steps.
-                sampler = device.createSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE,
-                        FilterMode.LINEAR, FilterMode.LINEAR, 1, OptionalDouble.empty());
                 textureView = device.createTextureView(texture);
                 if (!registered) {
                     Minecraft.getInstance().getTextureManager().register(location, this);

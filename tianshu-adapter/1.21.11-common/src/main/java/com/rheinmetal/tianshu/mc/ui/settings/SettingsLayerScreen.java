@@ -2,30 +2,16 @@ package com.rheinmetal.tianshu.mc.ui.settings;
 
 import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.Renderable;
-import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-
 
 import java.util.Objects;
 
 /**
- * The window that shows one {@link SettingsLayerModel} over the settings page.
- *
- * <p>It is pushed onto NeoForge's GUI layer stack, which keeps the page below alive: that page is never
- * removed, keeps its widgets and its unsaved state, and is drawn by the stack itself. This screen
- * therefore draws only what belongs on top of it —a dim layer and the panel —and never the page again.
- * That is not a style choice: the stack renders the page first and this screen second, so drawing the
- * page here would paint its text above the panel.
- *
- * <p>Leaving is one path: {@link #onClose()} runs the layer's close hook, pops this layer off the stack
- * and asks the page underneath to rebuild, so a confirmed change becomes visible immediately. {@code Esc},
- * a closing button and the window being replaced all end here, and the close hook runs exactly once.
+ * A modal panel over the settings page. NeoForge draws the page through its layer stack.
+ * Fabric replaces the current screen, so the panel draws its parent as the background.
  */
 public final class SettingsLayerScreen extends Screen {
     /** The page is on screen below; this only darkens it so the panel reads as the active surface. */
@@ -71,41 +57,20 @@ public final class SettingsLayerScreen extends Screen {
         }
     }
 
-    /**
-     * Exactly one of the two screens may blur, and which one depends on who draws the page below.
-     *
-     * <p>1.21.10 records at most one blur per frame and throws "Can only blur once per frame" instead of blending
-     * twice. That exception comes out of the render loop with no recovery: it takes the client down.</p>
-     *
-     * <p>Under a GUI layer stack the page below is rendered as a screen of its own, background included, so it
-     * carries the blur and this screen must stay out of it. Where the page is drawn by this screen instead, the call
-     * is a plain {@code render} that paints no background at all — so here this screen is the only one that can blur,
-     * and it must.</p>
-     */
+    /** The parent owns the panorama, blur and page decorations. Its controls stay outside pointer focus. */
     @Override
-    protected void renderBlurredBackground(GuiGraphics graphics) {
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         if (drawParent) {
-            super.renderBlurredBackground(graphics);
+            parent.renderWithTooltipAndSubtitles(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE, partialTick);
         }
     }
 
     @Override
-    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {        renderer.refresh(layer);
-        if (drawParent) {
-            // No layer stack here: the page this screen replaced is not drawn by anyone else. 1.21.6 collects GUI
-            // drawing into ordered render states instead of writing into the frame as it goes, so drawing the page
-            // first and the panel after it is what puts the panel on top —there is no depth buffer to lean on.
-            parent.render(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE, partialTick);
-        }
-        // With a layer stack, the page below is already drawn at a lower depth; drawing it again here would
-        // put its text above this panel, so this screen starts with the dim and the panel.
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        renderer.refresh(layer);
         graphics.fill(0, 0, width, height, DIM_COLOR);
         renderer.render(graphics, font, layer, mouseX, mouseY);
-        for (GuiEventListener child : children()) {
-            if (child instanceof Renderable renderable) {
-                renderable.render(graphics, mouseX, mouseY, partialTick);
-            }
-        }
+        super.render(graphics, mouseX, mouseY, partialTick);
     }
 
     @Override
@@ -135,18 +100,12 @@ public final class SettingsLayerScreen extends Screen {
 
     @Override
     public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double dragX, double dragY) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-        return renderer.scrollbarDrag.drag(mouseY, button) || super.mouseDragged(event, dragX, dragY);
+        return renderer.scrollbarDrag.drag(event.y(), event.button()) || super.mouseDragged(event, dragX, dragY);
     }
 
     @Override
     public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-        return renderer.scrollbarDrag.release(button) || super.mouseReleased(event);
+        return renderer.scrollbarDrag.release(event.button()) || super.mouseReleased(event);
     }
 
     @Override

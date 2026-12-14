@@ -35,6 +35,8 @@ final class ServerFactCoverageTest {
             "EVENT_MOUNT",
             "EVENT_DISMOUNT",
             "EVENT_SLEEP",
+            "EVENT_EFFECT_GAINED",
+            "EVENT_EFFECT_EXPIRED",
             "EVENT_RESPAWN",
             "EVENT_WEATHER_CHANGE",
             "EVENT_EAT_FOOD",
@@ -49,8 +51,6 @@ final class ServerFactCoverageTest {
             "EVENT_ITEM_CRAFTED",
             "EVENT_FISHING_CATCH",
             "EVENT_TAMED",
-            "EVENT_EFFECT_GAINED",
-            "EVENT_EFFECT_EXPIRED",
             "EVENT_TRADE",
             "EVENT_BOSS_ENGAGE");
 
@@ -77,9 +77,11 @@ final class ServerFactCoverageTest {
     }
 
     @Test
-    void damageAndPlacementAreWiredToServerOutcomes() throws Exception {
+    void factsAreWiredToServerOutcomes() throws Exception {
         String source = Files.readString(COLLECTOR, StandardCharsets.UTF_8);
         assertTrue(source.contains("ServerLivingEntityEvents.AFTER_DAMAGE.register("));
+        assertTrue(source.contains("ServerMobEffectEvents.AFTER_ADD.register("));
+        assertTrue(source.contains("ServerMobEffectEvents.AFTER_REMOVE.register("));
         assertFalse(source.contains("UseBlockCallback"), "a right click does not establish a placement");
 
         Path config = Path.of("src/main/resources/tianshu-fabric.mixins.json");
