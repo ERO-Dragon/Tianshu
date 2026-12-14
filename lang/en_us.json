@@ -16,6 +16,7 @@
   "tianshu.body.target.mismatch": "The target NPC differs from the acting NPC.",
   "key.categories.tianshu": "Tianshu AI",
   "key.category.tianshu.keys": "Tianshu AI",
+  "entity.tianshu_ferry.walker": "Walker",
   "key.tianshu.activate": "Toggle Voice (Press to Talk)",
   "key.tianshu.text_input": "Text Dialogue (Open Input Bar)",
   "tianshu.gui.text_input.title": "Talk to the assistant",
