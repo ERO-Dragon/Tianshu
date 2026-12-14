@@ -49,5 +49,5 @@ project(':tianshu-lab').projectDir = file('../Tianshu-lab/tianshu-lab')
 
 // Only the adapters shipped by this branch participate in development runs, verification and packaging.
 // Each loader compiles its shared_layer directly.
-include 'tianshu-adapter:1.21.8-fabric'
-include 'tianshu-adapter:1.21.8-neoforge'
+include 'tianshu-adapter:1.21.10-fabric'
+include 'tianshu-adapter:1.21.10-neoforge'
