@@ -245,17 +245,33 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
         if (unavailablePrograms.contains(declaration)) {
             return;
         }
-        int width = Math.max(1, Math.round(right - left));
-        int height = Math.max(1, Math.round(bottom - top));
-        int pixelsWide = Math.max(1, (int) Math.round(width * guiScale));
-        int pixelsHigh = Math.max(1, (int) Math.round(height * guiScale));
+        // The square is allocated in whole GUI pixels and then scaled by the display scale, so its aspect matches the
+        // blit rect exactly; drawing it at round(width * guiScale) leaves the two disagreeing whenever that product
+        // is not a multiple of the scale and the image arrives very slightly stretched.
+        int squareWidth = Math.max(1, Math.round(right - left));
+        int squareHeight = Math.max(1, Math.round(bottom - top));
+        int scale = Math.max(1, (int) Math.round(guiScale));
+        int pixelsWide = squareWidth * scale;
+        int pixelsHigh = squareHeight * scale;
         try {
             HudShaderPrograms.Program built = HudShaderPrograms.program(program.id(), declaration);
             built.uniforms().reset(frame == null ? 0.0F : frame.renderMillis() / 1000.0F);
             program.bind(built.uniforms(), params);
-            ResourceLocation texture = shaderDraws.draw(built, pixelsWide, pixelsHigh);
-            graphics.blit(built.composite(), texture, Math.round(left), Math.round(top), 0.0F, 0.0F,
-                    width, height, pixelsWide, pixelsHigh, pixelsWide, pixelsHigh);
+            HudDrawSlots.Drawn drawn = shaderDraws.draw(built, pixelsWide, pixelsHigh);
+            // blit only accepts whole pixels, so it draws the square at one GUI pixel per source pixel and the pose
+            // carries the shrink: rounding the rect every frame is what makes a shrinking icon step.
+            int baseWidth = Math.max(1, Math.round(drawn.width() / (float) scale));
+            int baseHeight = Math.max(1, Math.round(drawn.height() / (float) scale));
+            graphics.pose().pushMatrix();
+            try {
+                graphics.pose().translate(left, top);
+                graphics.pose().scale((right - left) / baseWidth, (bottom - top) / baseHeight);
+                graphics.blit(built.composite(), drawn.texture(), 0, 0, 0.0F, 0.0F,
+                        baseWidth, baseHeight,
+                        drawn.width(), drawn.height(), drawn.width(), drawn.height());
+            } finally {
+                graphics.pose().popMatrix();
+            }
         } catch (RuntimeException failure) {
             if (unavailablePrograms.add(declaration)) {
                 reportUnavailable(program, failure);

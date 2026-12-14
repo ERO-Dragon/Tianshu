@@ -40,14 +40,17 @@ final class HudDrawSlots implements AutoCloseable {
         return slots.get(used++);
     }
 
-    ResourceLocation draw(HudShaderPrograms.Program program, int width, int height) {
+    /** One finished square: where it lives on the texture manager, and the pixel size that image actually has. */
+    record Drawn(ResourceLocation texture, int width, int height) {}
+
+    Drawn draw(HudShaderPrograms.Program program, int width, int height) {
         if (quad == null) {
             quad = uploadQuad();
         }
         Slot slot = next();
         slot.resize(width, height);
         slot.render(program, quad);
-        return slot.location;
+        return new Drawn(slot.location, slot.width(), slot.height());
     }
 
     private static GpuBuffer uploadQuad() {
@@ -81,8 +84,25 @@ final class HudDrawSlots implements AutoCloseable {
             location = ResourceLocation.fromNamespaceAndPath(ModIdentity.MOD_ID, "hud_program/" + index);
         }
 
+        int width() {
+            return texture.getWidth(0);
+        }
+
+        int height() {
+            return texture.getHeight(0);
+        }
+
         private void resize(int width, int height) {
-            if (textureView != null && texture.getWidth(0) == width && texture.getHeight(0) == height) {
+            // An animating icon asks for a slightly smaller square every frame. Rebuilding for each of those frames
+            // cost one texture per frame and snapped the picture back onto whole pixels, so the square is only
+            // reallocated when it has to be: when the next draw is bigger than it, or when it has shrunk to less
+            // than half. The second rule is what keeps a square that was once large from being kept forever.
+            int currentWidth = textureView == null ? 0 : texture.getWidth(0);
+            int currentHeight = textureView == null ? 0 : texture.getHeight(0);
+            boolean grows = width > currentWidth || height > currentHeight;
+            boolean halves = currentWidth > 0 && currentHeight > 0
+                    && width * 2 <= currentWidth && height * 2 <= currentHeight;
+            if (!grows && !halves) {
                 return;
             }
             super.close();
@@ -92,7 +112,9 @@ final class HudDrawSlots implements AutoCloseable {
                         GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT,
                         TextureFormat.RGBA8, width, height, 1, 1);
                 setClamp(true);
-                setFilter(false, false);
+                // Linear: the GUI scales this square down while an icon animates, and nearest sampling turns that
+                // into visible steps along the edge.
+                setFilter(true, false);
                 textureView = device.createTextureView(texture);
                 if (!registered) {
                     Minecraft.getInstance().getTextureManager().register(location, this);
