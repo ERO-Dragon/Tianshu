@@ -31,9 +31,9 @@ public final class LabFabricClient implements ClientModInitializer {
             serverHasBench = false;
             // Sent whether or not the server advertises the payload: a bench server takes it, and a server without
             // the bench has no idea what it is.
-            ClientConfigurationNetworking.send(new LabFabricMod.Hello());
+            ClientConfigurationNetworking.send(new LabFabricHello());
         });
-        ClientConfigurationNetworking.registerGlobalReceiver(LabFabricMod.Hello.TYPE, (payload, context) ->
+        ClientConfigurationNetworking.registerGlobalReceiver(LabFabricHello.TYPE, (payload, context) ->
                 serverHasBench = true);
         ClientConfigurationConnectionEvents.READY.register((handler, client) -> {
             if (serverHasBench) {

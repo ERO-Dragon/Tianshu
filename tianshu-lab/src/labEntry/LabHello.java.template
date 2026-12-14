@@ -1,0 +1,16 @@
+package com.rheinmetal.tianshu.lab;
+
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.${identifier};
+
+record ${payload}() implements CustomPacketPayload {
+    static final Type<${payload}> TYPE = new Type<>(${identifier}.fromNamespaceAndPath(LabModuleRegistration.MOD_ID, "hello"));
+    static final StreamCodec<FriendlyByteBuf, ${payload}> CODEC = StreamCodec.unit(new ${payload}());
+
+    @Override
+    public Type<${payload}> type() {
+        return TYPE;
+    }
+}

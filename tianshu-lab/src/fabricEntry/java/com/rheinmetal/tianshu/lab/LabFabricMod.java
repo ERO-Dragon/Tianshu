@@ -4,10 +4,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
-import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 /**
  * The bench's configuration-phase handshake on Fabric.
@@ -21,28 +18,6 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * so a one-sided install fails the channel comparison during configuration.</p>
  */
 public final class LabFabricMod implements ModInitializer {
-
-    record Hello() implements CustomPacketPayload {
-        // The id keeps the mod's own namespace: NeoForge refuses a payload registered outside it, so the type has to be
-        // the real one, and its name moved between lines. LabChannelIds resolves it instead of spelling it.
-        static final Type<Hello> TYPE = channelType();
-        static final StreamCodec<FriendlyByteBuf, Hello> CODEC = StreamCodec.unit(new Hello());
-
-        @Override
-        public Type<Hello> type() {
-            return TYPE;
-        }
-
-        @SuppressWarnings("unchecked")
-        private static Type<Hello> channelType() {
-            try {
-                return (Type<Hello>) Type.class.getConstructor(LabChannelIds.idType())
-                        .newInstance(LabChannelIds.id(LabModuleRegistration.MOD_ID, "hello"));
-            } catch (ReflectiveOperationException moved) {
-                throw new IllegalStateException("payload id type moved on this line", moved);
-            }
-        }
-    }
 
     static Component requiredPeer() {
         // The receiver may not carry the bench at all, so there is no translation to look up on that side: the key is
@@ -61,18 +36,18 @@ public final class LabFabricMod implements ModInitializer {
     @Override
     public void onInitialize() {
         com.rheinmetal.tianshu.lab.tool.LabTools.register();
-        PayloadTypeRegistry.configurationS2C().register(Hello.TYPE, Hello.CODEC);
-        PayloadTypeRegistry.configurationC2S().register(Hello.TYPE, Hello.CODEC);
+        PayloadTypeRegistry.configurationS2C().register(LabFabricHello.TYPE, LabFabricHello.CODEC);
+        PayloadTypeRegistry.configurationC2S().register(LabFabricHello.TYPE, LabFabricHello.CODEC);
         // A bench server takes the client's hello and needs nothing else from it; the packet carries identity only.
-        ServerConfigurationNetworking.registerGlobalReceiver(Hello.TYPE, (payload, context) -> {});
+        ServerConfigurationNetworking.registerGlobalReceiver(LabFabricHello.TYPE, (payload, context) -> {});
         ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
             // The peer's answer to "can you take this payload" is the whole check: it is asked after the client has
             // sent its own payload registrations, so a client carrying the bench always passes.
-            if (!ServerConfigurationNetworking.canSend(handler, Hello.TYPE)) {
+            if (!ServerConfigurationNetworking.canSend(handler, LabFabricHello.TYPE)) {
                 handler.disconnect(requiredClient());
                 return;
             }
-            ServerConfigurationNetworking.send(handler, new Hello());
+            ServerConfigurationNetworking.send(handler, new LabFabricHello());
         });
     }
 }

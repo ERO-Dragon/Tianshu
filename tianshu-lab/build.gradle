@@ -97,6 +97,36 @@ jar {
 //
 // Both entry shells must come from the same included Minecraft line. Old checkouts can leave other trees on disk.
 def adapters = project(':tianshu-adapter').childProjects
+
+// Each loader compiles the same hello against its own mappings. The two classes coexist in the Lab jar,
+// with only the Fabric class remapped to intermediary. Minecraft renamed ResourceLocation in 1.21.11.
+def helloTemplate = file('src/labEntry/LabHello.java.template')
+adapters.each { name, adapter ->
+    def loader = name.tokenize('-').last()
+    def payload = [fabric: 'LabFabricHello', neoforge: 'LabNeoForgeHello'][loader]
+    if (payload == null) return
+
+    def properties = new Properties()
+    adapter.file('adapter.properties').withInputStream { properties.load(it) }
+    def version = Runtime.Version.parse(properties.getProperty('minecraft_version'))
+    def identifier = version >= Runtime.Version.parse('1.21.11') ? 'Identifier' : 'ResourceLocation'
+    def generateHello = adapter.tasks.register('generateLabHello', Sync) {
+        inputs.properties(payload: payload, identifier: identifier)
+        from(helloTemplate) {
+            into 'com/rheinmetal/tianshu/lab'
+            expand(payload: payload, identifier: identifier)
+            rename('LabHello.java.template', "${payload}.java")
+        }
+        into adapter.layout.buildDirectory.dir('generated/sources/labEntry/java')
+    }
+    // The adapter sets its labEntry source roots after evaluationDependsOn(':tianshu-lab').
+    adapter.afterEvaluate {
+        adapter.sourceSets.named('labEntry') {
+            java.srcDir(generateHello)
+        }
+    }
+}
+
 // Older adapter branches do not publish their development selection to Lab.
 def candidates = rootProject.ext.has('devAdapterNames') ? rootProject.ext.devAdapterNames : adapters.keySet().findAll { name ->
     def adapter = providers.gradleProperty('adapter').orNull
