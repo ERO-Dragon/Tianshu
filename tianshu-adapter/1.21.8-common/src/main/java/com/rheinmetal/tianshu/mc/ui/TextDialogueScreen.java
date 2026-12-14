@@ -3,7 +3,6 @@ package com.rheinmetal.tianshu.mc.ui;
 import com.rheinmetal.tianshu.api.assembly.InputSignals;
 import com.rheinmetal.tianshu.client.api.text.UiText;
 import com.rheinmetal.tianshu.mc.ui.settings.UiTexts;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -48,11 +47,8 @@ public final class TextDialogueScreen extends Screen {
         setInitialFocus(field);
     }
 
-    @Override
-    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        renderBackground(graphics, mouseX, mouseY, partialTick);
-        super.render(graphics, mouseX, mouseY, partialTick);
-    }
+    // No render override: Screen.render already paints the background, and this version blurs the frame at most
+    // once. Calling renderBackground here as well throws "Can only blur once per frame" and takes the client down.
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
