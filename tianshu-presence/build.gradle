@@ -83,16 +83,17 @@ processResources {
             if (!dir.isDirectory()) {
                 return
             }
-            dir.listFiles({ it.name.endsWith('.json') } as java.io.FileFilter).each { declaration ->
+            dir.listFiles({ it.name.endsWith('.json') && !it.name.endsWith('_block.json') } as java.io.FileFilter)
+                    .each { declaration ->
                 def base = declaration.name.substring(0, declaration.name.length() - '.json'.length())
                 def fragment = new File(dir, base + '.fsh')
-                if (!fragment.isFile() || new File(dir, base + '_block.json').isFile() && base.endsWith('_block')) {
+                if (!fragment.isFile()) {
                     return
                 }
                 def declared = []
                 def body = []
                 fragment.readLines(utf8).each { line ->
-                    def match = uniformLine.matcher(line)
+                    def match = uniformLine.matcher(line.split('//', 2)[0])
                     if (match.matches()) {
                         declared << [type: match.group(1), name: match.group(2)]
                     } else {

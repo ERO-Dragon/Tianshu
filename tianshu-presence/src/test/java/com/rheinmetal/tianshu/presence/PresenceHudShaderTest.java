@@ -129,25 +129,33 @@ final class PresenceHudShaderTest {
      */
     @Test
     void thePackagedProgramsAlsoShipTheirUniformBlockForm() throws Exception {
-        Path packaged = Path.of("build/resources/main/assets/tianshu_presence/shaders/core");
-        if (!Files.isDirectory(packaged)) {
-            return;
-        }
-        try (var paths = Files.walk(packaged)) {
-            var programs = paths.filter(path -> path.toString().endsWith("_block.fsh")).toList();
-            assertFalse(programs.isEmpty(), "the block-shaped copies are there: " + packaged);
+        Path packaged = Path.of("build/resources/main/assets/tianshu_presence/shaders");
+        try (var paths = Files.walk(SHADER_ROOT)) {
+            var programs = paths.filter(path -> path.toString().endsWith(".fsh")).toList();
+            assertFalse(programs.isEmpty());
             for (Path program : programs) {
-                String source = Files.readString(program, StandardCharsets.UTF_8);
-                assertTrue(source.contains("layout(std140) uniform HudUniforms {"),
-                        program.getFileName() + " must receive its values as one block");
-                assertFalse(source.lines().anyMatch(line -> LOOSE_UNIFORM.matcher(line).matches()),
-                        program.getFileName() + " still declares an individual uniform, which 1.21.6 cannot bind");
+                Path plain = packaged.resolve(SHADER_ROOT.relativize(program));
+                String base = plain.getFileName().toString().replace(".fsh", "_block");
+                String fragment = Files.readString(plain.resolveSibling(base + ".fsh"));
+                String config = Files.readString(plain.resolveSibling(base + ".json"));
+                var expected = LOOSE_UNIFORM.matcher(Files.readString(plain)).results()
+                        .map(match -> match.group(1)).toList();
+                assertFalse(expected.isEmpty(), plain.toString());
+                assertFalse(LOOSE_UNIFORM.matcher(fragment).find(), base + " still declares loose uniforms");
+                Matcher block = BLOCK.matcher(fragment);
+                assertTrue(block.find(), base + " needs a std140 block");
+                assertEquals(expected, MEMBER.matcher(block.group(1)).results()
+                        .map(match -> match.group(1)).toList(), base + " GLSL members");
+                assertEquals(expected, UNIFORM_NAME.matcher(config).results()
+                        .map(match -> match.group(1)).toList(), base + " JSON members");
             }
         }
     }
 
-    private static final Pattern LOOSE_UNIFORM =
-            Pattern.compile("\\s*uniform\\s+(float|int|vec2|vec3|vec4|mat4)\\s+[A-Za-z_][A-Za-z0-9_]*\\s*;\\s*");
+    private static final Pattern LOOSE_UNIFORM = Pattern.compile("(?m)^\\s*uniform\\s+\\w+\\s+(\\w+)\\s*;");
+    private static final Pattern BLOCK = Pattern.compile("(?s)layout\\(std140\\) uniform HudUniforms\\s*\\{(.*?)\\}");
+    private static final Pattern MEMBER = Pattern.compile("\\w+\\s+(\\w+)\\s*;");
+    private static final Pattern UNIFORM_NAME = Pattern.compile("\"name\"\\s*:\\s*\"(\\w+)\"");
 
     /** The asset path of a namespaced id: the namespace is presence's own, so only the path takes part. */
     private static String pathOf(String id) {
