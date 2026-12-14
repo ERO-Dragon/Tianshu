@@ -23,9 +23,11 @@ public final class LabNeoForgeMod {
     public LabNeoForgeMod(IEventBus modBus) {
         // Required, not optional: a peer without the bench fails the channel comparison during configuration, which is
         // how NeoForge expresses "this module has to be on both sides".
+        // Both handlers are spelled out: the single-handler overload fills only the serverbound slot and leaves the
+        // clientbound one null, and this loader rejects a clientbound payload that no handler answers.
         modBus.addListener((RegisterPayloadHandlersEvent event) ->
                 event.registrar("1").configurationBidirectional(Hello.TYPE,
-                        StreamCodec.unit(new Hello()), (payload, context) -> {}));
+                        StreamCodec.unit(new Hello()), (payload, context) -> { }, (payload, context) -> { }));
         // The bench's capabilities exist in every process that loads the bench, including a dedicated server: the
         // tools run on the authoritative side, and a client only ever asks for them over the tool channel.
         com.rheinmetal.tianshu.lab.tool.LabTools.register();
