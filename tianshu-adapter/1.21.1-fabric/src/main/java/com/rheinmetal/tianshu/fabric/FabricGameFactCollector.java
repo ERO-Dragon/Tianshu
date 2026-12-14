@@ -72,7 +72,6 @@ public final class FabricGameFactCollector {
     private final Map<ServerPlayer, net.minecraft.world.entity.Entity> lastVehicles = new LinkedHashMap<>();
 
     /** Previous sleeping state per player. */
-    private final Map<ServerPlayer, Boolean> sleepingOld = new LinkedHashMap<>();
 
     /** Weather is world state; the transition is the fact, and the token names the new state. */
     private final Map<net.minecraft.server.level.ServerLevel, String> weatherOld = new LinkedHashMap<>();
@@ -93,9 +92,15 @@ public final class FabricGameFactCollector {
             if (++inventoryTick % 4 == 0) {
                 publishPickups(server);
             }
-            publishSleeping(server);
             publishWeather(server);
             flush();
+        });
+        // Fabric reports the exact moment an entity starts sleeping, so the fact no longer comes from comparing
+        // isSleeping() once a tick for every player.
+        net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents.START_SLEEPING.register((entity, bedPos) -> {
+            if (entity instanceof net.minecraft.server.level.ServerPlayer player) {
+                send(player, WorldEventTypes.EVENT_SLEEP, Map.of());
+            }
         });
         ServerLivingEntityEvents.AFTER_DAMAGE.register(this::onDamage);
         ServerLivingEntityEvents.AFTER_DEATH.register(this::onDeath);
@@ -105,17 +110,6 @@ public final class FabricGameFactCollector {
         net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) ->
                 send(newPlayer, WorldEventTypes.EVENT_RESPAWN,
                         Map.of(WorldEventTypes.VALUE_DIMENSION, dimensionId(newPlayer.level()))));
-    }
-
-    /** Publishes the transition into sleep. */
-    private void publishSleeping(MinecraftServer server) {
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            boolean sleeping = player.isSleeping();
-            Boolean wasSleeping = sleepingOld.put(player, sleeping);
-            if (wasSleeping != null && !wasSleeping && sleeping) {
-                send(player, WorldEventTypes.EVENT_SLEEP, Map.of());
-            }
-        }
     }
 
     /** Weather changes once per world, not per player; each player in that world gets the line. */
@@ -195,7 +189,6 @@ public final class FabricGameFactCollector {
         pendingByPlayer.remove(leaving);
         // The per-player transition memories belong to that player alone; keeping them would carry a stale
         // "was sleeping / was eating / held this stack" into the next session of the same account.
-        sleepingOld.remove(leaving);
         lastVehicles.remove(leaving);
         lastInventory.remove(leaving);
         pendingPlacements.remove(leaving);
