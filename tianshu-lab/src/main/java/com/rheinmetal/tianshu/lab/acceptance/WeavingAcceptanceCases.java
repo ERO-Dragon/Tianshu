@@ -279,9 +279,24 @@ public final class WeavingAcceptanceCases {
             if (cloudReady(p)) {
                 return true;
             }
+            // Only a lane that is still coming up is worth waiting for. One that is disabled, stopped, failed or not
+            // registered at all never becomes ready, and sitting out the full timeout for each of those rows turned
+            // one pass into twelve minutes of sleeping on a machine that has no endpoint configured.
+            if (!starting(p)) {
+                return false;
+            }
             Thread.sleep(500L);
         }
         return cloudReady(p);
+    }
+
+    /** Whether the lane is on its way up, read from the already-cached snapshot rather than another round trip. */
+    private static boolean starting(LabWeavingProbe p) {
+        try {
+            return p.moduleSnapshot().state() == LlmRuntimeState.STARTING;
+        } catch (Exception unavailable) {
+            return false;
+        }
     }
 
     private static boolean embeddingAvailable(LabWeavingProbe p) {
@@ -304,6 +319,11 @@ public final class WeavingAcceptanceCases {
         while (System.currentTimeMillis() < deadline) {
             if (embeddingAvailable(p)) {
                 return true;
+            }
+            // Same rule as the cloud lane: a vector lane that has not started loading will not appear while this
+            // waits either, so only a lane that is still coming up is worth the clock.
+            if (!starting(p)) {
+                return false;
             }
             Thread.sleep(1_000L);
         }
