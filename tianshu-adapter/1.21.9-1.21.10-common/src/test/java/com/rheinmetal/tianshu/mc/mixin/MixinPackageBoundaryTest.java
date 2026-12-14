@@ -47,6 +47,18 @@ final class MixinPackageBoundaryTest {
                 "the config must not declare a class the package does not contain");
     }
 
+    @Test
+    void playerLoginCacheContractLivesOutsideTheMixinPackage() throws Exception {
+        Path hostContract = SharedSources.layer(
+                "src/main/java/com/rheinmetal/tianshu/mc/host/PlayerLoginCache.java");
+        Path playerListMixin = MIXIN_DIR.resolve("PlayerListMixin.java");
+
+        assertTrue(Files.exists(hostContract), "the login-cache contract must be loadable outside the mixin package");
+        assertTrue(Files.readString(playerListMixin, StandardCharsets.UTF_8)
+                .contains("implements PlayerLoginCache"));
+        assertTrue(Files.readString(CONFIG, StandardCharsets.UTF_8).contains("\"PlayerListMixin\""));
+    }
+
     private static int countDeclared(String config) {
         Set<String> declared = new LinkedHashSet<>();
         for (String entry : config.split("\"")) {

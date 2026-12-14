@@ -38,7 +38,10 @@ public final class BodyPersistenceGameTests {
             if (player == null || state.entity() != player || state.inventory() != player.getInventory()
                     || !player.getInventory().getItem(0).is(Items.APPLE)
                     || player.getInventory().getItem(0).getCount() != 3 || afterRestart.activeSlot(id) != 0) {
-                helper.fail(Component.literal("restoring an online human must retain the selected item"));
+                helper.fail(Component.literal("restoring an online human must retain the selected item"
+                        + " (player=" + player + ", slot0="
+                        + (player == null ? "unavailable" : player.getInventory().getItem(0))
+                        + ", active=" + afterRestart.activeSlot(id) + ")"));
                 return;
             }
             player.connection.disconnect(Component.empty());

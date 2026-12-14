@@ -40,17 +40,44 @@ public interface ItemStore {
         }
 
         @Override
-        public int insert(int slot, ItemStack stack) {
-            return 0;
-        }
+        public Mutation beginMutation() {
+            return new Mutation() {
+                @Override
+                public ItemStack stackIn(int slot) {
+                    return ItemStack.EMPTY;
+                }
 
-        @Override
-        public int extract(int slot, int amount) {
-            return 0;
-        }
+                @Override
+                public int slotLimit(int slot, ItemStack stack) {
+                    return 0;
+                }
 
-        @Override
-        public void changed() {
+                @Override
+                public int insert(int slot, ItemStack stack) {
+                    return 0;
+                }
+
+                @Override
+                public int extract(int slot, int amount) {
+                    return 0;
+                }
+
+                @Override
+                public void prepareCommit() {
+                }
+
+                @Override
+                public void commit() {
+                }
+
+                @Override
+                public void complete() {
+                }
+
+                @Override
+                public void close() {
+                }
+            };
         }
     };
 
@@ -65,15 +92,39 @@ public interface ItemStore {
     /** The most of this stack that fits in the slot as it is now. */
     int slotLimit(int slot, ItemStack stack);
 
+    /** Opens a rollback-capable mutation for a multi-store transfer. */
+    Mutation beginMutation();
+
     /**
-     * Puts as much of {@code stack} into the slot as fits, leaving the caller's stack untouched, and reports how much
-     * went in. Zero means nothing fit.
+     * One participant in a transfer spanning two stores.
+     *
+     * <p>The coordinator first prepares every participant, then commits each native transaction, and only then
+     * completes them. Current transfers pair the player's vanilla inventory with one resolved block store, so at most
+     * one participant has an independently committed native transaction. Supporting multiple native participants
+     * requires a shared transaction strategy before expanding this contract. Closing before commit restores local
+     * mutations or aborts the native transaction.</p>
      */
-    int insert(int slot, ItemStack stack);
+    interface Mutation extends AutoCloseable {
+        ItemStack stackIn(int slot);
 
-    /** Removes up to {@code amount} from the slot and reports how much went. */
-    int extract(int slot, int amount);
+        int slotLimit(int slot, ItemStack stack);
 
-    /** Tells the store its contents changed, where the store needs telling. */
-    void changed();
+        /** Puts as much of {@code stack} into the slot as fits and reports the actual amount. */
+        int insert(int slot, ItemStack stack);
+
+        /** Removes up to {@code amount} from the slot and reports the actual amount. */
+        int extract(int slot, int amount);
+
+        /** Performs fallible preparation and notifications before any native transaction is committed. */
+        void prepareCommit();
+
+        /** Commits a store-native transaction, if it has one. */
+        void commit();
+
+        /** Seals this mutation after every participant has committed. Must not perform fallible work. */
+        void complete();
+
+        @Override
+        void close();
+    }
 }

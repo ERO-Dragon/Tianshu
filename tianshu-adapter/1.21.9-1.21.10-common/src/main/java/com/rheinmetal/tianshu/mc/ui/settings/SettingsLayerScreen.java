@@ -90,7 +90,8 @@ public final class SettingsLayerScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {        renderer.refresh(layer);
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        renderer.refresh(layer);
         if (drawParent) {
             // No layer stack here: the page this screen replaced is not drawn by anyone else. 1.21.6 collects GUI
             // drawing into ordered render states instead of writing into the frame as it goes, so drawing the page
@@ -135,7 +136,6 @@ public final class SettingsLayerScreen extends Screen {
 
     @Override
     public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double dragX, double dragY) {
-        double mouseX = event.x();
         double mouseY = event.y();
         int button = event.button();
         return renderer.scrollbarDrag.drag(mouseY, button) || super.mouseDragged(event, dragX, dragY);
@@ -143,8 +143,6 @@ public final class SettingsLayerScreen extends Screen {
 
     @Override
     public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {
-        double mouseX = event.x();
-        double mouseY = event.y();
         int button = event.button();
         return renderer.scrollbarDrag.release(button) || super.mouseReleased(event);
     }

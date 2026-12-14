@@ -4,6 +4,7 @@ import java.util.function.Consumer;
 
 import com.mojang.serialization.MapCodec;
 import com.rheinmetal.tianshu.mc.body.BodyPersistenceGameTests;
+import com.rheinmetal.tianshu.mc.tool.ItemStoreTransferGameTests;
 import com.rheinmetal.tianshu.mc.tool.RecipeOutputsGameTests;
 import net.minecraft.core.Holder;
 import net.minecraft.gametest.framework.FunctionGameTestInstance;
@@ -34,6 +35,7 @@ public final class TianshuTestFunctions {
 
     private static final TianshuGameTests BASE = new TianshuGameTests();
     private static final RecipeOutputsGameTests RECIPE = new RecipeOutputsGameTests();
+    private static final ItemStoreTransferGameTests ITEM_STORE = new ItemStoreTransferGameTests();
     private static final CarrierRegistrationGameTests CARRIER = new CarrierRegistrationGameTests();
     private static final ExternalBodyGameTests EXTERNAL = new ExternalBodyGameTests();
     private static final PlayerSupportGameTests PLAYER = new PlayerSupportGameTests();
@@ -68,6 +70,12 @@ public final class TianshuTestFunctions {
         add(event, bench, "status_follows_the_providers_live_entity", 200, EXTERNAL::statusFollowsTheProvidersLiveEntity);
         add(event, bench, "placing_a_block_puts_it_in_the_world", 200, PLAYER::placingABlockPutsItInTheWorld);
         add(event, bench, "transferring_from_a_container_moves_the_stack", 200, PLAYER::transferringFromAContainerMovesTheStack);
+        add(event, bench, "a_partial_container_transfer_preserves_the_remainder", 200,
+                PLAYER::partialContainerTransferPreservesTheRemainder);
+        add(event, bench, "a_partial_transfer_to_a_container_preserves_the_remainder", 200,
+                PLAYER::partialTransferToAContainerPreservesTheRemainder);
+        add(event, bench, "a_failed_container_transfer_restores_both_stores", 100,
+                ITEM_STORE::restoresBothStoresWhenTargetWriteThrows);
         add(event, bench, "crafting_at_a_table_consumes_the_ingredients", 200, PLAYER::craftingAtATableConsumesTheIngredients);
         add(event, bench, "a_furnace_burns_fuel_into_output", 600, PLAYER::aFurnaceBurnsFuelIntoOutput);
         add(event, bench, "interacting_with_a_block_toggles_it", 200, PLAYER::interactingWithABlockTogglesIt);

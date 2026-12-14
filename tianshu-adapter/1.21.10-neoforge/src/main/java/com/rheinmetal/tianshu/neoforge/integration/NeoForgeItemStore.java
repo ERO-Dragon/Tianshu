@@ -14,9 +14,8 @@ import net.neoforged.neoforge.transfer.transaction.Transaction;
  * because index {@code n} here is slot {@code n} of the machine, and the insert and extract calls are delegated rather
  * than reimplemented, so a machine that refuses an item for its own reasons keeps refusing it.</p>
  *
- * <p>Insert and extract are transactional on that API, so each call opens and commits its own root transaction. A
- * caller that wants several slots to move as one unit has to build that transaction itself; the tools move one slot at
- * a time, so a separate transaction per slot is exactly their granularity.</p>
+ * <p>A transfer mutation owns one root transaction. Extraction and insertion can therefore be validated together,
+ * and a refused or failed transfer closes the root without committing either operation.</p>
  */
 public final class NeoForgeItemStore implements ItemStore {
 
@@ -59,37 +58,66 @@ public final class NeoForgeItemStore implements ItemStore {
     }
 
     @Override
-    public int insert(int slot, ItemStack stack) {
-        if (slot < 0 || slot >= size() || stack.isEmpty()) {
-            return 0;
-        }
-        ItemResource resource = ItemResource.of(stack);
-        try (Transaction transaction = Transaction.openRoot()) {
-            // The handler decides what it takes; the returned count says how much went in.
-            int inserted = handler.insert(slot, resource, stack.getCount(), transaction);
-            transaction.commit();
-            return inserted;
-        }
-    }
+    public Mutation beginMutation() {
+        Transaction transaction = Transaction.openRoot();
+        return new Mutation() {
+            private boolean committed;
+            private boolean closed;
 
-    @Override
-    public int extract(int slot, int amount) {
-        if (slot < 0 || slot >= size() || amount <= 0) {
-            return 0;
-        }
-        ItemResource resource = handler.getResource(slot);
-        if (resource == null || resource.isEmpty()) {
-            return 0;
-        }
-        try (Transaction transaction = Transaction.openRoot()) {
-            int extracted = handler.extract(slot, resource, amount, transaction);
-            transaction.commit();
-            return extracted;
-        }
-    }
+            @Override
+            public ItemStack stackIn(int slot) {
+                return NeoForgeItemStore.this.stackIn(slot);
+            }
 
-    @Override
-    public void changed() {
-        // The handler notifies its own block entity on insert and extract; there is nothing to tell it here.
+            @Override
+            public int slotLimit(int slot, ItemStack stack) {
+                return NeoForgeItemStore.this.slotLimit(slot, stack);
+            }
+
+            @Override
+            public int insert(int slot, ItemStack stack) {
+                if (slot < 0 || slot >= size() || stack.isEmpty()) {
+                    return 0;
+                }
+                ItemResource resource = ItemResource.of(stack);
+                return handler.insert(slot, resource, stack.getCount(), transaction);
+            }
+
+            @Override
+            public int extract(int slot, int amount) {
+                if (slot < 0 || slot >= size() || amount <= 0) {
+                    return 0;
+                }
+                ItemResource resource = handler.getResource(slot);
+                if (resource == null || resource.isEmpty()) {
+                    return 0;
+                }
+                return handler.extract(slot, resource, amount, transaction);
+            }
+
+            @Override
+            public void prepareCommit() {
+            }
+
+            @Override
+            public void commit() {
+                if (!committed) {
+                    transaction.commit();
+                    committed = true;
+                }
+            }
+
+            @Override
+            public void complete() {
+            }
+
+            @Override
+            public void close() {
+                if (!closed) {
+                    closed = true;
+                    transaction.close();
+                }
+            }
+        };
     }
 }

@@ -111,7 +111,8 @@ public final class FabricServerToolHandler {
             // One probe for the whole session: the block side of inspect and transfer must resolve the same store.
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe = new FabricBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(server, actionPlayers, blockProbe,
-                    new com.rheinmetal.tianshu.fabric.FabricPayloadSender());
+                    new com.rheinmetal.tianshu.fabric.FabricPayloadSender(),
+                    com.rheinmetal.tianshu.mc.host.PlayerBodyLogin.NONE);
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(server));

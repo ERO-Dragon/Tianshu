@@ -13,7 +13,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The 1.21.1 container transfer: one block-side slot and one actor slot, as the requesting actor.
+ * Transfers items between one block-side slot and one actor slot, as the requesting actor.
  *
  * <p>Both sides are {@link ItemStore}s. That is what makes a vanilla chest and a modded machine's item handler the same
  * operation: before the store existed, the block side was read through {@code Container} only, so a machine exposing
@@ -22,7 +22,8 @@ import java.util.concurrent.CompletableFuture;
  * <p>Slot numbers are the ones {@code container.inspect} reports, because both sides resolve the block through
  * {@link ItemStores}: two resolutions that disagreed would let a caller move items into a slot it was never shown.</p>
  *
- * <p>The amount moved is what actually fit, and a slot holding a different item is refused rather than overwritten.</p>
+ * <p>The operation checks both stores' accepted counts before committing. A slot holding a different item is refused
+ * rather than overwritten.</p>
  */
 public final class ContainerTransferSource implements ContainerTransferPort {
 
@@ -75,49 +76,29 @@ public final class ContainerTransferSource implements ContainerTransferPort {
             return failure("that slot does not exist");
         }
         ItemStore actorStore = new ContainerStore(inventory);
-        return request.toPlayer()
-                ? blockToActor(actorStore, block, request)
-                : actorToBlock(actorStore, block, request);
+        ItemStore source = request.toPlayer() ? block : actorStore;
+        int sourceSlot = request.toPlayer() ? request.containerSlot() : request.playerSlot();
+        ItemStore target = request.toPlayer() ? actorStore : block;
+        int targetSlot = request.toPlayer() ? request.playerSlot() : request.containerSlot();
+        ItemStoreTransfer.Outcome outcome = ItemStoreTransfer.move(
+                source, sourceSlot, target, targetSlot, request.count());
+        if (outcome.succeeded()) {
+            return success(outcome.stack(), outcome.moved());
+        }
+        return failure(failureMessage(outcome.refusal(), request.toPlayer()));
     }
 
-    private static ContainerTransferResult blockToActor(ItemStore actor, ItemStore block,
-                                                        ContainerTransferRequest request) {
-        ItemStack source = block.stackIn(request.containerSlot());
-        if (source.isEmpty()) {
-            return failure("the container slot is empty");
-        }
-        ItemStack moving = source.copy();
-        moving.setCount(Math.min(request.count(), source.getCount()));
-        int moved = actor.insert(request.playerSlot(), moving);
-        if (moved <= 0) {
-            return failure("the actor slot cannot accept that item");
-        }
-        block.extract(request.containerSlot(), moved);
-        block.changed();
-        actor.changed();
-        return success(moving, moved);
-    }
-
-    private static ContainerTransferResult actorToBlock(ItemStore actor, ItemStore block,
-                                                        ContainerTransferRequest request) {
-        ItemStack source = actor.stackIn(request.playerSlot());
-        if (source.isEmpty()) {
-            return failure("the actor slot is empty");
-        }
-        ItemStack target = block.stackIn(request.containerSlot());
-        if (!target.isEmpty() && !ItemStack.isSameItemSameComponents(target, source)) {
-            return failure("the container slot holds a different item");
-        }
-        ItemStack moving = source.copy();
-        moving.setCount(Math.min(request.count(), source.getCount()));
-        int moved = block.insert(request.containerSlot(), moving);
-        if (moved <= 0) {
-            return failure("the container slot is full");
-        }
-        actor.extract(request.playerSlot(), moved);
-        actor.changed();
-        block.changed();
-        return success(moving, moved);
+    private static String failureMessage(ItemStoreTransfer.Refusal refusal, boolean toPlayer) {
+        return switch (refusal) {
+            case EMPTY_SOURCE -> toPlayer ? "the container slot is empty" : "the actor slot is empty";
+            case DIFFERENT_ITEM -> toPlayer
+                    ? "the actor slot cannot accept that item"
+                    : "the container slot holds a different item";
+            case TARGET_REJECTED -> toPlayer
+                    ? "the actor slot cannot accept that item"
+                    : "the container slot is full";
+            case STORE_REJECTED -> "a storage operation refused the transfer";
+        };
     }
 
     private static double distanceSquared(Vec3 from, BlockPos pos) {

@@ -145,7 +145,8 @@ public final class ServerToolHandler {
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe =
                     new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe,
-                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender());
+                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender(),
+                    new com.rheinmetal.tianshu.neoforge.integration.NeoForgePlayerBodyLogin());
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));

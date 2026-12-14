@@ -3,6 +3,9 @@ package com.rheinmetal.tianshu.mc.tool;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * A vanilla {@link Container} seen as an {@link ItemStore}.
  *
@@ -48,8 +51,7 @@ public final class ContainerStore implements ItemStore {
         return Math.max(0, limit - existing.getCount());
     }
 
-    @Override
-    public int insert(int slot, ItemStack stack) {
+    private int insert(int slot, ItemStack stack) {
         int moved = Math.min(stack.getCount(), slotLimit(slot, stack));
         if (moved <= 0) {
             return 0;
@@ -60,30 +62,126 @@ public final class ContainerStore implements ItemStore {
             placed.setCount(moved);
             container.setItem(slot, placed);
         } else {
-            existing.grow(moved);
-            container.setItem(slot, existing);
+            ItemStack updated = existing.copy();
+            updated.grow(moved);
+            container.setItem(slot, updated);
         }
         return moved;
     }
 
-    @Override
-    public int extract(int slot, int amount) {
+    private int extract(int slot, int amount) {
         ItemStack existing = stackIn(slot);
         if (existing.isEmpty() || amount <= 0) {
             return 0;
         }
         int moved = Math.min(amount, existing.getCount());
-        existing.shrink(moved);
-        if (existing.isEmpty()) {
+        ItemStack remaining = existing.copy();
+        remaining.shrink(moved);
+        if (remaining.isEmpty()) {
             container.setItem(slot, ItemStack.EMPTY);
         } else {
-            container.setItem(slot, existing);
+            container.setItem(slot, remaining);
         }
         return moved;
     }
 
     @Override
-    public void changed() {
-        container.setChanged();
+    public Mutation beginMutation() {
+        return new ContainerMutation();
+    }
+
+    private final class ContainerMutation implements Mutation {
+        private final Map<Integer, ItemStack> before = new LinkedHashMap<>();
+        private boolean complete;
+        private boolean closed;
+
+        @Override
+        public ItemStack stackIn(int slot) {
+            return ContainerStore.this.stackIn(slot);
+        }
+
+        @Override
+        public int slotLimit(int slot, ItemStack stack) {
+            return ContainerStore.this.slotLimit(slot, stack);
+        }
+
+        @Override
+        public int insert(int slot, ItemStack stack) {
+            remember(slot);
+            return ContainerStore.this.insert(slot, stack);
+        }
+
+        @Override
+        public int extract(int slot, int amount) {
+            remember(slot);
+            return ContainerStore.this.extract(slot, amount);
+        }
+
+        @Override
+        public void prepareCommit() {
+            if (!before.isEmpty()) {
+                container.setChanged();
+            }
+        }
+
+        @Override
+        public void commit() {
+        }
+
+        @Override
+        public void complete() {
+            complete = true;
+        }
+
+        @Override
+        public void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (complete || before.isEmpty()) {
+                return;
+            }
+
+            Throwable rollbackFailure = null;
+            for (var entry : before.entrySet()) {
+                try {
+                    container.setItem(entry.getKey(), entry.getValue().copy());
+                } catch (RuntimeException | Error failure) {
+                    rollbackFailure = combine(rollbackFailure, failure);
+                }
+            }
+            try {
+                container.setChanged();
+            } catch (RuntimeException | Error failure) {
+                rollbackFailure = combine(rollbackFailure, failure);
+            }
+            rethrow(rollbackFailure);
+        }
+
+        private void remember(int slot) {
+            if (slot >= 0 && slot < size()) {
+                before.computeIfAbsent(slot, index -> stackIn(index).copy());
+            }
+        }
+    }
+
+    private static Throwable combine(Throwable previous, Throwable next) {
+        if (previous == null) {
+            return next;
+        }
+        if (previous != next) {
+            previous.addSuppressed(next);
+        }
+        return previous;
+    }
+
+    private static void rethrow(Throwable failure) {
+        if (failure instanceof RuntimeException runtimeFailure) {
+            throw runtimeFailure;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
     }
 }

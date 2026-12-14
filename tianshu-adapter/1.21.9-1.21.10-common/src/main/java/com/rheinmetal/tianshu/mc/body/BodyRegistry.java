@@ -25,6 +25,7 @@ import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.mc.host.ServerTicks;
+import com.rheinmetal.tianshu.mc.host.PlayerBodyLogin;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -99,6 +100,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private final MinecraftServer server;
     private final ActionPlayerFactory actionPlayers;
     private final PlayerPayloadSender payloads;
+    private final PlayerBodyLogin playerBodyLogin;
     private final EntityActions actions;
     private final BodyPersistence persistence = new BodyPersistence();
 
@@ -108,7 +110,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
-        this(server, actionPlayers, probe, PlayerPayloadSender.NONE);
+        this(server, actionPlayers, probe, PlayerPayloadSender.NONE, PlayerBodyLogin.NONE);
     }
 
     /** The server this registry belongs to; a carrier-less body resolves its level through this. */
@@ -119,10 +121,21 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
                         PlayerPayloadSender payloads) {
+        this(server, actionPlayers, probe, payloads, PlayerBodyLogin.NONE);
+    }
+
+    public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
+                        com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
+                        PlayerPayloadSender payloads, PlayerBodyLogin playerBodyLogin) {
         this.server = server;
         this.actionPlayers = actionPlayers;
         this.actions = new CarrierActions(server, this, probe);
         this.payloads = payloads == null ? PlayerPayloadSender.NONE : payloads;
+        this.playerBodyLogin = playerBodyLogin == null ? PlayerBodyLogin.NONE : playerBodyLogin;
+    }
+
+    PlayerBodyLogin playerBodyLogin() {
+        return playerBodyLogin;
     }
 
     /** The body's active main slot, or -1 when nothing is equipped. */
@@ -328,7 +341,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             bodies.put(marker.id(), marker);
             return view(marker);
         }
-        Vec3 feet = standOnTop(level, at);
+        Vec3 feet = kind == BodyKind.HUMAN ? at : standOnTop(level, at);
         Entity entity;
         Container inventory = null;
         if (kind == BodyKind.HUMAN) {
@@ -1016,7 +1029,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * is never far from the floor it was asked for) keeps the caller's coordinates and gives the body something to
      * stand on.</p>
      */
-    private static Vec3 standOnTop(ServerLevel level, Vec3 at) {
+    static Vec3 standOnTop(ServerLevel level, Vec3 at) {
         BlockPos base = BlockPos.containing(at);
         for (int dy = 3; dy >= -1; dy--) {
             BlockPos cell = base.offset(0, dy, 0);

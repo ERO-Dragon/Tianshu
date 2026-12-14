@@ -1,9 +1,14 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import com.mojang.authlib.GameProfile;
+import com.mojang.logging.LogUtils;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
+import com.rheinmetal.tianshu.mc.host.PlayerBodyLogin;
+import com.rheinmetal.tianshu.mc.host.PlayerLoginCache;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
@@ -13,12 +18,18 @@ import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.thread.ReentrantBlockableEventLoop;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.Set;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -37,6 +48,7 @@ import java.util.concurrent.CompletionException;
 public final class PlayerBodies {
 
     private static final String NAME_PREFIX = "t_";
+    private static final int LOGIN_CHUNK_RADIUS = 0;
     private static final java.util.regex.Pattern AGENT_NAME =
             java.util.regex.Pattern.compile(NAME_PREFIX + "[0-9a-f]{12}");
 
@@ -87,35 +99,97 @@ public final class PlayerBodies {
         if (players.getPlayer(id) != null || players.getPlayerByName(profile.name()) != null) {
             throw BodyFailure.SPAWN_FAILED.exception("profile already in use: " + profile.name());
         }
-        var player = new BodyPlayer(bodies, level, profile);
+        SpawnPoint spawn = resolveSpawn(server, players, profile, level, at, yaw, pitch);
+        prepareSpawnChunks(server, spawn);
+        if (!spawn.restoredPosition()) {
+            spawn = new SpawnPoint(spawn.level(), BodyRegistry.standOnTop(spawn.level(), spawn.position()),
+                    spawn.yaw(), spawn.pitch(), false, spawn.playerData());
+        }
         var connection = new SilentConnection();
+        BodyPlayer player = null;
         try {
-            placePlayer(server, connection, player);
-            if (players.getPlayer(id) != player || player.isRemoved()) {
-                throw BodyFailure.SPAWN_FAILED.exception();
-            }
-            // 1.21.8 places first logins at world spawn. Apply the requested position only after login,
-            // leaving a returning player's saved dimension, position and rotation to playerdata.
-            if (!player.restored) {
-                if (!player.teleportTo(level, at.x, at.y, at.z, Set.of(), yaw, pitch, true)) {
+            BodyPlayer joining = new BodyPlayer(bodies, spawn.level(), profile);
+            player = joining;
+            try (ProblemReporter.ScopedCollector problems =
+                         new ProblemReporter.ScopedCollector(joining.problemPath(), LogUtils.getLogger())) {
+                Optional<ValueInput> playerData = spawn.playerData().map(data ->
+                        TagValueInput.create(problems, server.registryAccess(), data));
+                playerData.ifPresent(joining::load);
+                bodies.playerBodyLogin().afterPlayerDataLoaded(joining, players, playerData);
+                joining.snapTo(spawn.position(), spawn.yaw(), spawn.pitch());
+                placePlayer(server, connection, joining);
+                if (players.getPlayer(id) != joining || joining.isRemoved()) {
                     throw BodyFailure.SPAWN_FAILED.exception();
                 }
-                player.hasChangedDimension();
+                bodies.playerBodyLogin().afterPlayerPlaced(joining, playerData);
+                joining.setClientLoaded(true);
+                return joining;
             }
-            player.setClientLoaded(true);
-            return player;
         } catch (RuntimeException | Error failure) {
             try {
-                if (players.getPlayer(id) == player) {
+                if (player != null && players.getPlayer(id) == player) {
                     release(player);
                 } else {
-                    connection.carrier.finishAndReleaseAll();
+                    ((PlayerLoginCache) players).tianshu$discardPendingLogin(id);
                 }
             } catch (RuntimeException | Error cleanup) {
-                failure.addSuppressed(cleanup);
+                if (failure != cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            } finally {
+                try {
+                    connection.carrier.finishAndReleaseAll();
+                } catch (RuntimeException | Error cleanup) {
+                    if (failure != cleanup) {
+                        failure.addSuppressed(cleanup);
+                    }
+                }
             }
             throw failure;
         }
+    }
+
+    private static SpawnPoint resolveSpawn(MinecraftServer server, net.minecraft.server.players.PlayerList players,
+                                           GameProfile profile, ServerLevel requestedLevel, Vec3 requestedPosition,
+                                           float requestedYaw, float requestedPitch) {
+        Optional<CompoundTag> playerData = players.loadPlayerData(new NameAndId(profile));
+        if (playerData.isEmpty()) {
+            return new SpawnPoint(requestedLevel, requestedPosition, requestedYaw, requestedPitch, false, playerData);
+        }
+
+        ServerPlayer.SavedPosition saved = readSavedPosition(server, playerData.get());
+        if (saved.dimension().isEmpty() || saved.position().isEmpty()) {
+            return new SpawnPoint(requestedLevel, requestedPosition, requestedYaw, requestedPitch, false, playerData);
+        }
+        ServerLevel savedLevel = server.getLevel(saved.dimension().get());
+        if (savedLevel == null) {
+            return new SpawnPoint(requestedLevel, requestedPosition, requestedYaw, requestedPitch, false, playerData);
+        }
+        Vec2 rotation = saved.rotation().orElse(new Vec2(requestedYaw, requestedPitch));
+        return new SpawnPoint(savedLevel, saved.position().get(), rotation.x, rotation.y, true, playerData);
+    }
+
+    private static ServerPlayer.SavedPosition readSavedPosition(MinecraftServer server, CompoundTag playerData) {
+        try (ProblemReporter.ScopedCollector problems =
+                     new ProblemReporter.ScopedCollector(LogUtils.getLogger())) {
+            ValueInput input = TagValueInput.create(problems, server.registryAccess(), playerData);
+            return input.read(ServerPlayer.SavedPosition.MAP_CODEC).orElse(ServerPlayer.SavedPosition.EMPTY);
+        }
+    }
+
+    private static void prepareSpawnChunks(MinecraftServer server, SpawnPoint spawn) {
+        ChunkPos center = new ChunkPos(BlockPos.containing(spawn.position()));
+        // A body has no client to receive the surrounding login view. Its own chunk must be ready before placement,
+        // while the player list can bring any further tracking chunks in through the normal server tick flow.
+        var loaded = spawn.level().getChunkSource().addTicketAndLoadWithRadius(
+                TicketType.PLAYER_SPAWN, center, LOGIN_CHUNK_RADIUS);
+        server.managedBlock(loaded::isDone);
+        loaded.join();
+        spawn.level().waitForEntities(center, LOGIN_CHUNK_RADIUS);
+    }
+
+    private record SpawnPoint(ServerLevel level, Vec3 position, float yaw, float pitch, boolean restoredPosition,
+                              Optional<CompoundTag> playerData) {
     }
 
     /**
@@ -147,17 +221,10 @@ public final class PlayerBodies {
     /** Track the actual playerdata read and the end of this specific login. */
     private static final class BodyPlayer extends ServerPlayer {
         private final BodyRegistry bodies;
-        private boolean restored;
 
         BodyPlayer(BodyRegistry bodies, ServerLevel level, GameProfile profile) {
             super(bodies.server(), level, profile, ClientInformation.createDefault());
             this.bodies = bodies;
-        }
-
-        @Override
-        protected void readAdditionalSaveData(ValueInput input) {
-            super.readAdditionalSaveData(input);
-            restored = true;
         }
 
         @Override

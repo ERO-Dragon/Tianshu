@@ -8,7 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -22,18 +21,21 @@ class ContainerTransferSourceBoundaryTest {
     @Test
     void transferMovesByTheRequestedSlotThroughTheResolvedStore() throws Exception {
         String transfer = read(SOURCES + "ContainerTransferSource.java");
-        String toActor = methodBody(transfer, "private static ContainerTransferResult blockToActor");
-        String toBlock = methodBody(transfer, "private static ContainerTransferResult actorToBlock");
-
-        // The requested slot is the slot used, on both sides and in both directions.
-        assertTrue(toActor.contains("actor.insert(request.playerSlot(), moving)"));
-        assertTrue(toBlock.contains("block.insert(request.containerSlot(), moving)"));
-        // And the move is never a bulk inventory add: that ignored the slot the caller asked for.
-        assertFalse(toActor.contains("Inventories.add"));
-        assertFalse(toBlock.contains("Inventories.add"));
+        assertTrue(transfer.contains("ItemStoreTransfer.move("));
+        assertTrue(transfer.contains("request.toPlayer() ? request.containerSlot() : request.playerSlot()"));
+        assertTrue(transfer.contains("request.toPlayer() ? request.playerSlot() : request.containerSlot()"));
         // The block side is resolved through the shared resolution, which is what makes its slot numbers the ones
         // container.inspect reports — two different resolutions would let a caller fill a slot it never saw.
         assertTrue(transfer.contains("ItemStores.of(holder.level(), pos, probe)"));
+    }
+
+    @Test
+    void shortOperationsAreRejectedBeforeAnyParticipantCommits() throws Exception {
+        String operation = read(SOURCES + "ItemStoreTransfer.java");
+        assertTrue(operation.contains("source.extract(sourceSlot, amount) != amount"));
+        assertTrue(operation.contains("target.insert(targetSlot, moving) != amount"));
+        assertTrue(operation.indexOf("source.prepareCommit()") < operation.indexOf("source.commit()"));
+        assertTrue(operation.indexOf("target.prepareCommit()") < operation.indexOf("target.commit()"));
     }
 
     @Test
@@ -55,19 +57,5 @@ class ContainerTransferSourceBoundaryTest {
 
     private static String read(String relative) throws Exception {
         return Files.readString(Path.of(relative), StandardCharsets.UTF_8);
-    }
-
-    private static String methodBody(String source, String signature) {
-        int start = source.indexOf(signature);
-        int opening = source.indexOf('{', start);
-        int depth = 0;
-        for (int index = opening; index < source.length(); index++) {
-            char value = source.charAt(index);
-            if (value == '{') depth++;
-            if (value == '}' && --depth == 0) {
-                return source.substring(opening + 1, index);
-            }
-        }
-        throw new AssertionError("Missing method: " + signature);
     }
 }

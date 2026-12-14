@@ -67,6 +67,10 @@ public final class CarrierRegistrationGameTests {
                 helper.fail(Component.literal("a player body must be in the player list and in the level exactly once"));
                 return;
             }
+            if (level.getServer().services().nameToIdCache().get(id).isPresent()) {
+                helper.fail(Component.literal("a synthetic human must not be retained in the username profile cache"));
+                return;
+            }
             if (player.position().distanceToSqr(pos) > 1.0E-6D || !player.hasClientLoaded()) {
                 helper.fail(Component.literal("the human must be ready at its requested position after login"));
                 return;
@@ -144,7 +148,10 @@ public final class CarrierRegistrationGameTests {
                     || !state.inventory().getItem(20).is(Items.IRON_PICKAXE)
                     || state.inventory().getItem(selected).getCount() != 3
                     || !recalled.getOffhandItem().is(Items.SHIELD)) {
-                helper.fail(Component.literal("a recalled body must retain its inventory, equipment and active slot"));
+                helper.fail(Component.literal("a recalled body must retain its inventory, equipment and active slot"
+                        + " (active=" + bodies.activeSlot(body.id()) + ", selected=" + recalled.getInventory().getSelectedSlot()
+                        + ", hotbar=" + state.inventory().getItem(selected) + ", slot20="
+                        + state.inventory().getItem(20) + ", offhand=" + recalled.getOffhandItem() + ")"));
                 return;
             }
         } finally {
