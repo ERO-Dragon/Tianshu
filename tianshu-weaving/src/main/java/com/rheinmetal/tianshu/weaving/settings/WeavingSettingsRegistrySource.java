@@ -1148,6 +1148,11 @@ public final class WeavingSettingsRegistrySource implements TianshuSettingsRegis
          * Missing, it says the lane still chats and names the thing that does not work — a module that
          * depends on retrieval (Dubhe) simply has nothing to detect and cannot run, and that must be
          * visible here instead of surfacing as "the other module is broken".</p>
+         *
+         * <p>Both texts are deliberately terse. A status row is one clipped line in a narrow column
+         * (the renderer scissors at the row width, it does not wrap), so a sentence longer than about
+         * fifteen full-width characters loses its tail with no ellipsis. The section title already
+         * says "optional", which is why neither text repeats it.</p>
          */
         private UiText embeddingHintStatus() {
             return embeddingReady() ? llm("status.embedding_gpu_hint") : llm("status.embedding_optional_note");
