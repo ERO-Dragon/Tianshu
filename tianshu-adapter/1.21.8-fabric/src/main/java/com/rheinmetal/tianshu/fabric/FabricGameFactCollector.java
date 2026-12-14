@@ -9,6 +9,7 @@ import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
@@ -50,14 +51,12 @@ public final class FabricGameFactCollector {
 
     private static final class PlayerSample {
         int level;
-        boolean sleeping;
         UUID vehicleId;
         String vehicleName;
         Map<String, Integer> inventory;
 
         PlayerSample(ServerPlayer player) {
             level = player.experienceLevel;
-            sleeping = player.isSleeping();
         }
     }
 
@@ -67,6 +66,13 @@ public final class FabricGameFactCollector {
     void register() {
         PlayerFoodConsumption.bind((player, values) -> send(player, WorldEventTypes.EVENT_EAT_FOOD, values));
         ServerTickEvents.END_SERVER_TICK.register(this::onTick);
+        // Fabric has a precise "this entity just started sleeping" callback, so the fact no longer comes from
+        // comparing isSleeping() once a tick.
+        EntitySleepEvents.START_SLEEPING.register((entity, bedPos) -> {
+            if (entity instanceof ServerPlayer player) {
+                send(player, WorldEventTypes.EVENT_SLEEP, Map.of());
+            }
+        });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             delivery.clear();
             samples.clear();
@@ -103,11 +109,6 @@ public final class FabricGameFactCollector {
             if (sampleInventory) {
                 publishPickups(player, sample);
             }
-            boolean sleeping = player.isSleeping();
-            if (!sample.sleeping && sleeping) {
-                send(player, WorldEventTypes.EVENT_SLEEP, Map.of());
-            }
-            sample.sleeping = sleeping;
         }
         publishWeather(server);
         delivery.flush(server);
