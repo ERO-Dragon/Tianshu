@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.lab;
 
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.loading.FMLEnvironment;
@@ -12,11 +11,23 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 @Mod(LabModuleRegistration.MOD_ID)
 public final class LabNeoForgeMod {
     private record Hello() implements CustomPacketPayload {
-        static final Type<Hello> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(LabModuleRegistration.MOD_ID, "hello"));
+        // The id keeps the mod's own namespace: NeoForge refuses a payload registered outside it, so the type has to be
+        // the real one, and its name moved between lines. LabChannelIds resolves it instead of spelling it.
+        static final Type<Hello> TYPE = channelType();
 
         @Override
         public Type<Hello> type() {
             return TYPE;
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Type<Hello> channelType() {
+            try {
+                return (Type<Hello>) Type.class.getConstructor(LabChannelIds.idType())
+                        .newInstance(LabChannelIds.id(LabModuleRegistration.MOD_ID, "hello"));
+            } catch (ReflectiveOperationException moved) {
+                throw new IllegalStateException("payload id type moved on this line", moved);
+            }
         }
     }
 
