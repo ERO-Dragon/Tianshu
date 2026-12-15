@@ -14,6 +14,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -34,8 +35,6 @@ import java.util.concurrent.CompletableFuture;
 public final class BlockPlaceSource implements BlockPlacePort {
 
     private static final double REACH_SQUARED = 20.25;
-    private static final int MAIN_SLOTS = 36;
-    private static final int HOTBAR_SLOTS = 9;
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;
@@ -82,13 +81,13 @@ public final class BlockPlaceSource implements BlockPlacePort {
                     ? "the agent body is not present"
                     : "the player is not online");
         }
-        try {
+        try (context) {
             // A block is placed with what the hand holds, and a hand only ever holds a hotbar slot. A stack that
             // arrived in the main inventory - a pickup lands wherever the inventory finds room - is moved into the
             // body's own hotbar and selected, which is exactly what a player does before placing; otherwise vanilla
             // reads an empty main hand and reports that the placement did nothing.
-            int held = intoHand(context, slot);
-            ItemStack working = context.inventory().getItem(held);
+            selectItem(context.inventory(), slot);
+            ItemStack working = context.player().getMainHandItem();
             if (!(working.getItem() instanceof BlockItem blockItem)) {
                 return failure("that item cannot be placed");
             }
@@ -113,30 +112,23 @@ public final class BlockPlaceSource implements BlockPlacePort {
             Identifier id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
             return new BlockPlaceResult(id == null ? "" : id.toString(),
                     placed.getX(), placed.getY(), placed.getZ(), true, "placed");
-        } finally {
-            context.close();
         }
     }
 
-    /** The slot the stack has to be in for vanilla to see it in the main hand: a hotbar slot, selected. */
-    private static int intoHand(ActionContext context, int slot) {
-        Container inventory = context.inventory();
+    private static void selectItem(Inventory inventory, int slot) {
         int hotbar = slot;
-        if (slot >= HOTBAR_SLOTS) {
+        if (!Inventory.isHotbarSlot(slot)) {
             hotbar = 0;
             ItemStack displaced = inventory.getItem(hotbar);
             ItemStack moved = inventory.getItem(slot);
             inventory.setItem(hotbar, moved);
             inventory.setItem(slot, displaced);
         }
-        if (context.player().getInventory() == inventory) {
-            context.player().getInventory().setSelectedSlot(hotbar);
-        }
-        return hotbar;
+        inventory.setSelectedSlot(hotbar);
     }
 
     private static int findSlot(Container inventory, String itemId) {
-        for (int slot = 0; slot < MAIN_SLOTS; slot++) {
+        for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
             ItemStack stack = inventory.getItem(slot);
             if (stack.isEmpty()) {
                 continue;

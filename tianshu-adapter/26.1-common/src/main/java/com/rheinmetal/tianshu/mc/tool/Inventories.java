@@ -4,7 +4,7 @@ import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 
 /** Inventory operations shared by the tools that move items in and out of the 36-slot main store. */
-final class Inventories {
+public final class Inventories {
 
     private Inventories() {
     }
@@ -39,7 +39,7 @@ final class Inventories {
      * Merges into existing stacks first, then fills empty slots, and returns how many items fit. The source stack is
      * never mutated; the caller decides what to do with the remainder.
      */
-    static int add(Container inventory, ItemStack stack, int size) {
+    public static int add(Container inventory, ItemStack stack, int size) {
         int remaining = stack.getCount();
         for (int slot = 0; slot < size && remaining > 0; slot++) {
             ItemStack existing = inventory.getItem(slot);

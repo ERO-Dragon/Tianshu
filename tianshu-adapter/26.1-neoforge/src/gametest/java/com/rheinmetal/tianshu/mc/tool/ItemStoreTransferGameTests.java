@@ -1,0 +1,91 @@
+package com.rheinmetal.tianshu.mc.tool;
+
+import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
+import com.rheinmetal.tianshu.neoforge.integration.NeoForgeItemStore;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.neoforged.neoforge.transfer.item.ItemResource;
+import net.neoforged.neoforge.transfer.item.ItemStacksResourceHandler;
+import net.neoforged.neoforge.transfer.transaction.TransactionContext;
+
+/** Exercises the same slot addressing and settlement used by the server port, with real item components. */
+public final class ItemStoreTransferGameTests {
+    private static final ContainerTransferRequest TAKE = new ContainerTransferRequest(0, 0, 0, 1, 2, 5, true);
+    private static final ContainerTransferRequest PUT = new ContainerTransferRequest(0, 0, 0, 1, 2, 5, false);
+
+    public static void partialTransfersPreserveBothSlots(GameTestHelper helper) {
+        SimpleContainer actor = new SimpleContainer(3);
+        SimpleContainer chest = new SimpleContainer(2);
+        ItemStore store = new ContainerStore(chest);
+        actor.setItem(2, new ItemStack(Items.DIAMOND, 63));
+        chest.setItem(1, new ItemStack(Items.DIAMOND, 5));
+
+        helper.assertValueEqual(ContainerTransferSource.move(actor, store, TAKE).moved(), 1, "partial take");
+        helper.assertValueEqual(actor.getItem(2).getCount(), 64, "actor after taking");
+        helper.assertValueEqual(chest.getItem(1).getCount(), 4, "chest after taking");
+
+        actor.setItem(2, new ItemStack(Items.DIAMOND, 5));
+        chest.setItem(1, new ItemStack(Items.DIAMOND, 63));
+        helper.assertValueEqual(ContainerTransferSource.move(actor, store, PUT).moved(), 1, "partial deposit");
+        helper.assertValueEqual(actor.getItem(2).getCount(), 4, "actor after depositing");
+        helper.assertValueEqual(chest.getItem(1).getCount(), 64, "chest after depositing");
+        helper.succeed();
+    }
+
+    public static void failedContainerWritesRestoreBothSlots(GameTestHelper helper) {
+        SimpleContainer actor = new SimpleContainer(3);
+        actor.setItem(2, new ItemStack(Items.DIAMOND, 5));
+        IllegalStateException failure = new IllegalStateException("test write failed");
+        SimpleContainer chest = new SimpleContainer(2) {
+            @Override
+            public void setChanged() {
+                if (getItem(1).getCount() > 2) {
+                    throw failure;
+                }
+                super.setChanged();
+            }
+        };
+        chest.setItem(1, new ItemStack(Items.DIAMOND, 2));
+        try {
+            ContainerTransferSource.move(actor, new ContainerStore(chest), PUT);
+            helper.fail(Component.literal("the target write should have failed"));
+            return;
+        } catch (IllegalStateException expected) {
+            helper.assertTrue(expected == failure, "original write failure");
+        }
+        helper.assertValueEqual(actor.getItem(2).getCount(), 5, "source restored");
+        helper.assertValueEqual(chest.getItem(1).getCount(), 2, "target restored");
+        helper.succeed();
+    }
+
+    public static void machineTransfersCommitOnlyMatchingAmounts(GameTestHelper helper) {
+        SimpleContainer actor = new SimpleContainer(3);
+        actor.setItem(2, new ItemStack(Items.DIAMOND, 63));
+        ItemStacksResourceHandler machine = new ItemStacksResourceHandler(2) {
+            @Override
+            public int extract(int index, ItemResource resource, int amount, TransactionContext transaction) {
+                // This machine dispenses pairs. It refuses the final debit if only one item fits.
+                return amount < 2 ? 0 : super.extract(index, resource, 2, transaction);
+            }
+        };
+        ItemStore store = new NeoForgeItemStore(machine);
+        machine.set(1, ItemResource.of(Items.DIAMOND), 5);
+        helper.assertValueEqual(ContainerTransferSource.move(actor, store, TAKE).moved(), 0, "refused debit");
+        helper.assertValueEqual(actor.getItem(2).getCount(), 63, "no credit after refusal");
+        helper.assertValueEqual(machine.getAmountAsInt(1), 5, "machine restored");
+
+        actor.setItem(2, new ItemStack(Items.DIAMOND, 60));
+        helper.assertValueEqual(ContainerTransferSource.move(actor, store, TAKE).moved(), 2, "limited extraction");
+        helper.assertValueEqual(actor.getItem(2).getCount(), 62, "only extracted items credited");
+        helper.assertValueEqual(machine.getAmountAsInt(1), 3, "machine debited");
+
+        machine.set(1, ItemResource.of(Items.DIAMOND), 63);
+        helper.assertValueEqual(ContainerTransferSource.move(actor, store, PUT).moved(), 1, "limited insertion");
+        helper.assertValueEqual(actor.getItem(2).getCount(), 61, "only accepted items debited");
+        helper.assertValueEqual(machine.getAmountAsInt(1), 64, "machine credited");
+        helper.succeed();
+    }
+}

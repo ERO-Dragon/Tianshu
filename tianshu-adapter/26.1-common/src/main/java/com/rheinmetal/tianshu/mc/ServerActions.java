@@ -1,13 +1,13 @@
 package com.rheinmetal.tianshu.mc;
 
 import com.rheinmetal.tianshu.api.server.ServerActionResult;
-import com.rheinmetal.tianshu.mc.compat.WeatherControl;
-import com.rheinmetal.tianshu.mc.compat.WorldClockTime;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.clock.ClockTimeMarkers;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
@@ -76,22 +76,41 @@ public final class ServerActions {
     }
 
     private static ServerActionResult setTime(ServerPlayer player, Map<String, String> params) {
-        Long ticks = parseTime(params.getOrDefault("time", ""));
-        if (ticks == null) {
+        String time = params.getOrDefault("time", "").trim();
+        var marker = switch (time) {
+            case "day" -> ClockTimeMarkers.DAY;
+            case "noon" -> ClockTimeMarkers.NOON;
+            case "night" -> ClockTimeMarkers.NIGHT;
+            case "midnight" -> ClockTimeMarkers.MIDNIGHT;
+            default -> null;
+        };
+        Integer ticks = time.startsWith("ticks:")
+                ? parseCount(time.substring("ticks:".length()), 0, SharedConstants.TICKS_PER_GAME_DAY)
+                : null;
+        if (marker == null && ticks == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "time must be day/noon/night/midnight/ticks:<n>");
         }
         ServerLevel level = player.level();
-        WorldClockTime.setTotalTicks(level, ticks);
-        return ServerActionResult.ok("time set to " + ticks);
+        var clock = level.dimensionType().defaultClock().orElse(null);
+        if (clock == null) {
+            return ServerActionResult.of(ServerActionResult.Status.UNAVAILABLE, "commands.time.no_default_clock");
+        }
+        var clocks = level.clockManager();
+        if (ticks != null) {
+            clocks.setTotalTicks(clock, ticks);
+        } else if (!clocks.moveToTimeMarker(clock, marker)) {
+            return ServerActionResult.of(ServerActionResult.Status.UNAVAILABLE, "commands.time.no_time_marker_found");
+        }
+        return ServerActionResult.ok("time set to " + clocks.getTotalTicks(clock));
     }
 
     private static ServerActionResult setWeather(ServerPlayer player, Map<String, String> params) {
         String weather = params.getOrDefault("weather", "");
-        ServerLevel level = player.level();
+        var server = player.level().getServer();
         switch (weather) {
-            case "clear" -> WeatherControl.set(level, 12_000, 0, false, false);
-            case "rain" -> WeatherControl.set(level, 0, 12_000, true, false);
-            case "thunder" -> WeatherControl.set(level, 0, 12_000, true, true);
+            case "clear" -> server.setWeatherParameters(12_000, 0, false, false);
+            case "rain" -> server.setWeatherParameters(0, 12_000, true, false);
+            case "thunder" -> server.setWeatherParameters(0, 12_000, true, true);
             default -> {
                 return ServerActionResult.of(ServerActionResult.Status.INVALID, "weather must be clear/rain/thunder");
             }
@@ -325,23 +344,4 @@ public final class ServerActions {
         }
     }
 
-    private static Long parseTime(String raw) {
-        return switch (raw.trim()) {
-            case "day" -> 1_000L;
-            case "noon" -> 6_000L;
-            case "night" -> 13_000L;
-            case "midnight" -> 18_000L;
-            default -> {
-                if (raw.startsWith("ticks:")) {
-                    try {
-                        long ticks = Long.parseLong(raw.substring("ticks:".length()).trim());
-                        yield ticks >= 0L && ticks <= 24_000L ? ticks : null;
-                    } catch (NumberFormatException invalid) {
-                        yield null;
-                    }
-                }
-                yield null;
-            }
-        };
-    }
 }

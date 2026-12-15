@@ -13,7 +13,6 @@ import com.rheinmetal.tianshu.api.game.WorldEventPublisher;
 import com.rheinmetal.tianshu.api.game.WorldFactsSource;
 import com.rheinmetal.tianshu.client.audio.AudioManager;
 import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticChatCatalogue;
-import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticMessageSink;
 import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticPolicy;
 import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticRouter;
 import com.rheinmetal.tianshu.client.runtime.ClientRuntimeServices;
@@ -61,7 +60,6 @@ import com.rheinmetal.tianshu.model.NativeModelLoadQueue;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.chat.Component;
 
 import java.nio.file.Path;
 import java.util.HashSet;
@@ -116,19 +114,13 @@ public final class FabricClientBootstrap {
         }
         try {
             GameEnvironment environment = new GameEnvironment(gameDirectory);
-            ClientDiagnosticMessageSink chatSink = message -> Minecraft.getInstance().execute(() -> {
-                if (Minecraft.getInstance().player != null && message != null) {
-                    // 26.x split the old two-argument call: a chat line has no action-bar flag any more.
-                    Minecraft.getInstance().player.sendSystemMessage(
-                            Component.translatable(message.translationKey(), message.arguments().toArray()));
-                }
-            });
+            LocalPresentation presentation = new LocalPresentation();
             ClientDiagnosticChatCatalogue chatCatalogue = new ClientDiagnosticChatCatalogue();
             diagnosticRouter = new ClientDiagnosticRouter(
                     gameDirectory,
                     new ClientDiagnosticPolicy(this::diagnosticModuleIds),
                     config::isDebugEnabled,
-                    chatSink,
+                    presentation,
                     chatCatalogue
             );
             session.own(diagnosticRouter::close);
@@ -203,7 +195,7 @@ public final class FabricClientBootstrap {
                     gameContextPort,
                     config::isDebugEnabled,
                     chatCatalogue,
-                    new LocalPresentation()
+                    presentation
             );
             coreManager = new TianshuCoreManager(environment, audioManager, clientPorts,
                     context -> new ClientTianshuModuleAssembler(

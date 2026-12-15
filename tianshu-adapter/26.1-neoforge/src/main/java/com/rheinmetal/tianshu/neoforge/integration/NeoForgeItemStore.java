@@ -1,10 +1,14 @@
 package com.rheinmetal.tianshu.neoforge.integration;
 
+import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
 import com.rheinmetal.tianshu.mc.tool.ItemStore;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.transfer.RangedResourceHandler;
 import net.neoforged.neoforge.transfer.ResourceHandler;
+import net.neoforged.neoforge.transfer.ResourceHandlerUtil;
 import net.neoforged.neoforge.transfer.item.ItemResource;
-import net.neoforged.neoforge.transfer.transaction.Transaction;
+import net.neoforged.neoforge.transfer.item.VanillaContainerWrapper;
 
 /**
  * A NeoForge {@link ResourceHandler} seen as an {@link ItemStore}.
@@ -13,10 +17,6 @@ import net.neoforged.neoforge.transfer.transaction.Transaction;
  * as a {@link ItemResource} plus an amount, instead of handing out {@code ItemStack}s. The mapping is still faithful,
  * because index {@code n} here is slot {@code n} of the machine, and the insert and extract calls are delegated rather
  * than reimplemented, so a machine that refuses an item for its own reasons keeps refusing it.</p>
- *
- * <p>Insert and extract are transactional on that API, so each call opens and commits its own root transaction. A
- * caller that wants several slots to move as one unit has to build that transaction itself; the tools move one slot at
- * a time, so a separate transaction per slot is exactly their granularity.</p>
  */
 public final class NeoForgeItemStore implements ItemStore {
 
@@ -42,54 +42,14 @@ public final class NeoForgeItemStore implements ItemStore {
     }
 
     @Override
-    public boolean canPlace(int slot, ItemStack stack) {
-        return slot >= 0 && slot < size() && !stack.isEmpty() && handler.isValid(slot, ItemResource.of(stack));
-    }
+    public int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered) {
+        var block = RangedResourceHandler.ofSingleIndex(handler, request.containerSlot());
+        var actor = RangedResourceHandler.ofSingleIndex(VanillaContainerWrapper.of(inventory), request.playerSlot());
+        var source = request.toPlayer() ? block : actor;
+        var target = request.toPlayer() ? actor : block;
 
-    @Override
-    public int slotLimit(int slot, ItemStack stack) {
-        if (!canPlace(slot, stack)) {
-            return 0;
-        }
-        ItemResource wanted = ItemResource.of(stack);
-        // The capacity is reported per resource, so an existing amount only subtracts when it is the same resource.
-        int stored = wanted.equals(handler.getResource(slot)) ? handler.getAmountAsInt(slot) : 0;
-        int capacity = handler.getCapacityAsInt(slot, wanted);
-        return Math.max(0, Math.min(capacity, stack.getMaxStackSize()) - stored);
-    }
-
-    @Override
-    public int insert(int slot, ItemStack stack) {
-        if (slot < 0 || slot >= size() || stack.isEmpty()) {
-            return 0;
-        }
-        ItemResource resource = ItemResource.of(stack);
-        try (Transaction transaction = Transaction.openRoot()) {
-            // The handler decides what it takes; the returned count says how much went in.
-            int inserted = handler.insert(slot, resource, stack.getCount(), transaction);
-            transaction.commit();
-            return inserted;
-        }
-    }
-
-    @Override
-    public int extract(int slot, int amount) {
-        if (slot < 0 || slot >= size() || amount <= 0) {
-            return 0;
-        }
-        ItemResource resource = handler.getResource(slot);
-        if (resource == null || resource.isEmpty()) {
-            return 0;
-        }
-        try (Transaction transaction = Transaction.openRoot()) {
-            int extracted = handler.extract(slot, resource, amount, transaction);
-            transaction.commit();
-            return extracted;
-        }
-    }
-
-    @Override
-    public void changed() {
-        // The handler notifies its own block entity on insert and extract; there is nothing to tell it here.
+        // A null parent lets NeoForge own one root transaction across both slots. Its move routine
+        // simulates extraction and aborts if the final debit differs from the accepted amount.
+        return ResourceHandlerUtil.move(source, target, ItemResource.of(offered)::equals, offered.getCount(), null);
     }
 }

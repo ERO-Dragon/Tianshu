@@ -2,7 +2,7 @@ package com.rheinmetal.tianshu.mc.host;
 
 import java.util.UUID;
 
-/** Releases data allocated by the ServerPlayer constructor if login fails before registration. */
+/** Releases stats and listeners for synthetic players that never went through a full login and logout. */
 public interface PlayerLoginCache {
-    void tianshu$discardPendingLogin(UUID id);
+    void tianshu$discardUnregisteredPlayer(UUID id);
 }

@@ -4,6 +4,7 @@ import java.util.function.Consumer;
 
 import com.mojang.serialization.MapCodec;
 import com.rheinmetal.tianshu.mc.body.BodyPersistenceGameTests;
+import com.rheinmetal.tianshu.mc.tool.ItemStoreTransferGameTests;
 import com.rheinmetal.tianshu.mc.tool.RecipeOutputsGameTests;
 import net.minecraft.core.Holder;
 import net.minecraft.gametest.framework.FunctionGameTestInstance;
@@ -46,6 +47,12 @@ public final class TianshuTestFunctions {
                         new TestEnvironmentDefinition.AllOf());
         add(event, bench, "the_server_session_is_up_and_tools_are_registered", 200, BASE::theServerSessionIsUpAndToolsAreRegistered);
         add(event, bench, "resolves_tag_based_recipe_results", 100, RECIPE::resolvesTagBasedRecipeResults);
+        add(event, bench, "block_facts_require_successful_removal", 100, GameFactTests::blockFactsRequireSuccessfulRemoval);
+        add(event, bench, "damage_facts_report_health_loss", 100, GameFactTests::damageFactsReportHealthLoss);
+        add(event, bench, "entity_use_preserves_returned_items", 100, BodyInteractionGameTests::entityUsePreservesReturnedItems);
+        add(event, bench, "item_use_replaces_the_held_stack", 100, BodyInteractionGameTests::itemUseReplacesTheHeldStack);
+        add(event, bench, "entity_actions_respect_dimensions", 100, BodyInteractionGameTests::entityActionsRespectDimensions);
+        add(event, bench, "body_players_release_their_caches", 100, BodyInteractionGameTests::bodyPlayersReleaseTheirCaches);
         add(event, bench, "every_carrier_type_is_registered_under_its_id", 100, CARRIER::everyCarrierTypeIsRegisteredUnderItsId);
         add(event, bench, "a_marker_is_a_body_without_a_carrier", 100, CARRIER::aMarkerIsABodyWithoutACarrier);
         add(event, bench, "only_the_declared_body_has_native_movement", 100, CARRIER::onlyTheDeclaredBodyHasNativeMovement);
@@ -77,6 +84,10 @@ public final class TianshuTestFunctions {
         add(event, bench, "status_follows_the_providers_live_entity", 200, EXTERNAL::statusFollowsTheProvidersLiveEntity);
         add(event, bench, "placing_a_block_puts_it_in_the_world", 200, PLAYER::placingABlockPutsItInTheWorld);
         add(event, bench, "transferring_from_a_container_moves_the_stack", 200, PLAYER::transferringFromAContainerMovesTheStack);
+        add(event, bench, "partial_transfers_preserve_both_slots", 100, ItemStoreTransferGameTests::partialTransfersPreserveBothSlots);
+        add(event, bench, "failed_container_writes_restore_both_slots", 100, ItemStoreTransferGameTests::failedContainerWritesRestoreBothSlots);
+        add(event, bench, "machine_transfers_commit_only_matching_amounts", 100, ItemStoreTransferGameTests::machineTransfersCommitOnlyMatchingAmounts);
+        add(event, bench, "time_follows_the_dimension_clock", 100, PLAYER::timeFollowsTheDimensionClock);
         add(event, bench, "crafting_at_a_table_consumes_the_ingredients", 200, PLAYER::craftingAtATableConsumesTheIngredients);
         add(event, bench, "a_furnace_burns_fuel_into_output", 600, PLAYER::aFurnaceBurnsFuelIntoOutput);
         add(event, bench, "interacting_with_a_block_toggles_it", 200, PLAYER::interactingWithABlockTogglesIt);

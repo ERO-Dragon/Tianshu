@@ -56,7 +56,7 @@ public final class CraftAvailableSource implements RecipeAvailabilityPort {
             if (required.isEmpty() || CraftSource.assignIngredients(holder.inventory(), required) == null) {
                 continue;
             }
-            ItemStack output = RecipeOutputs.assembled(recipe, required, server.registryAccess());
+            ItemStack output = RecipeOutputs.assembled(recipe, required);
             if (output.isEmpty()) {
                 continue;
             }

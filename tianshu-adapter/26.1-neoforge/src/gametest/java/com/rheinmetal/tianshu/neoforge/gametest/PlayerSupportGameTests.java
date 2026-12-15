@@ -1,6 +1,5 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
-import com.rheinmetal.tianshu.mc.compat.WorldClockTime;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
@@ -49,6 +48,9 @@ import com.rheinmetal.tianshu.api.game.RecipeAvailabilityPort;
 import com.rheinmetal.tianshu.api.game.WorldInfo;
 import com.rheinmetal.tianshu.api.game.WorldInfoPort;
 import com.rheinmetal.tianshu.api.game.WorldLocatePort;
+import com.rheinmetal.tianshu.api.server.ServerActionResult;
+import com.rheinmetal.tianshu.mc.ServerActions;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestAssertException;
@@ -61,14 +63,16 @@ import net.minecraft.world.entity.projectile.throwableitemprojectile.Snowball;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
-
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -763,6 +767,42 @@ public final class PlayerSupportGameTests {
         // thread), so the assertions above ran against real answers and the test can end.
         helper.succeed();
     }
+
+    public void timeFollowsTheDimensionClock(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var overworld = server.overworld();
+        var end = server.getLevel(Level.END);
+        var nether = server.getLevel(Level.NETHER);
+        var actions = new ServerActions();
+        var overworldClock = overworld.dimensionType().defaultClock().orElseThrow();
+        var endClock = end.dimensionType().defaultClock().orElseThrow();
+        long overworldTime = overworld.getDefaultClockTime();
+        long endTime = end.getDefaultClockTime();
+        try {
+            var endPlayer = FakePlayerFactory.getMinecraft(end);
+            var set = actions.execute(endPlayer, "set_time", Map.of("time", "ticks:1234"));
+            helper.assertTrue(set.status() == ServerActionResult.Status.OK && end.getDefaultClockTime() == 1234,
+                    Component.literal("numeric time must update the End clock"));
+            var missingMarker = actions.execute(endPlayer, "set_time", Map.of("time", "noon"));
+            helper.assertTrue(missingMarker.status() == ServerActionResult.Status.UNAVAILABLE
+                            && end.getDefaultClockTime() == 1234,
+                    Component.literal("the End has no overworld noon marker"));
+            var missingClock = actions.execute(FakePlayerFactory.getMinecraft(nether), "set_time", Map.of("time", "ticks:456"));
+            helper.assertTrue(missingClock.status() == ServerActionResult.Status.UNAVAILABLE
+                            && nether.getDefaultClockTime() == 0 && overworld.getDefaultClockTime() == overworldTime,
+                    Component.literal("a dimension without a clock must not fall back to the overworld"));
+            var noon = actions.execute(FakePlayerFactory.getMinecraft(overworld), "set_time", Map.of("time", "noon"));
+            helper.assertTrue(noon.status() == ServerActionResult.Status.OK
+                            && overworld.getDefaultClockTime() % SharedConstants.TICKS_PER_GAME_DAY == 6000
+                            && end.getDefaultClockTime() == 1234,
+                    Component.literal("noon must move only the overworld clock"));
+        } finally {
+            server.clockManager().setTotalTicks(endClock, endTime);
+            server.clockManager().setTotalTicks(overworldClock, overworldTime);
+        }
+        helper.succeed();
+    }
+
     public void aCommandRunsOnlyAfterAnOperatorApprovesThatExactLine(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         // The source is built with the level an operator would configure; the packaged default is 0 (a plain player),
@@ -795,7 +835,7 @@ public final class PlayerSupportGameTests {
             helper.fail(Component.literal("an approved command did not run: " + ran.status() + " " + ran.message()));
             return;
         }
-        long dayTime = WorldClockTime.totalTicks(level) % WorldClockTime.TICKS_PER_DAY;
+        long dayTime = level.getDefaultClockTime() % SharedConstants.TICKS_PER_GAME_DAY;
         if (dayTime != 1000L) {
             helper.fail(Component.literal("the command ran but the world did not change: dayTime=" + dayTime));
             return;

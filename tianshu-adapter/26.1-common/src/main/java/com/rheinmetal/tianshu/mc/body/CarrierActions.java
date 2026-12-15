@@ -73,7 +73,7 @@ public final class CarrierActions implements EntityActions {
         this.transfer = new ContainerTransferSource(server, probe);
         this.machine = new BlockMachineSource(server);
         this.itemUse = new AgentItemUseSource(server, bodies);
-        this.entityUse = new AgentEntityUseSource(server, bodies);
+        this.entityUse = new AgentEntityUseSource(bodies);
     }
 
     @Override

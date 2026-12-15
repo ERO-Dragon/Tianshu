@@ -1,7 +1,6 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import net.minecraft.core.Holder;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -31,7 +30,7 @@ final class RecipeOutputs {
      * <p>Where the ingredients sit does not change what a crafting recipe produces, so one representative item each is
      * enough; the caller already holds the placement information it used to check that the ingredients are affordable.</p>
      */
-    static ItemStack assembled(CraftingRecipe recipe, List<Ingredient> required, HolderLookup.Provider registries) {
+    static ItemStack assembled(CraftingRecipe recipe, List<Ingredient> required) {
         List<ItemStack> stacks = new ArrayList<>(9);
         for (Ingredient ingredient : required) {
             List<Holder<Item>> items = ingredient.items().toList();
@@ -40,8 +39,6 @@ final class RecipeOutputs {
         while (stacks.size() < 9) {
             stacks.add(ItemStack.EMPTY);
         }
-        // 26.x assembles from the input alone: the recipe no longer takes a registry provider, because nothing in a
-        // crafting recipe reads a registry at that point.
         return recipe.assemble(CraftingInput.of(3, 3, stacks.subList(0, 9)));
     }
 

@@ -4,7 +4,6 @@ import com.rheinmetal.tianshu.mc.event.PlayerFoodConsumption;
 import com.rheinmetal.tianshu.mc.network.GameFact;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
 import com.rheinmetal.tianshu.mc.network.GameFactDelivery;
-import com.rheinmetal.tianshu.neoforge.event.NeoForgeLineCompat;
 import com.rheinmetal.tianshu.neoforge.network.PlayerChannels;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -53,11 +52,16 @@ import java.util.UUID;
  * chat) are not duplicated here.</p>
  */
 public final class GameFactCollector {
+    /** The loader event bus and the block removal hook share one per-tick queue. */
+    public static final GameFactCollector INSTANCE = new GameFactCollector();
 
     private final GameFactDelivery delivery = new GameFactDelivery(
             player -> PlayerChannels.canReceive(player, GameFactBatchPacket.TYPE), PacketDistributor::sendToPlayer);
     private final Map<UUID, Boolean> sleepingOld = new HashMap<>();
     private final Map<ResourceKey<Level>, String> weatherOld = new HashMap<>();
+
+    private GameFactCollector() {
+    }
 
     /** Subscribing is the whole registration; {@link #send} is the only network path. */
     public void register(IEventBus gameBus) {
@@ -77,13 +81,6 @@ public final class GameFactCollector {
         gameBus.addListener(this::onItemCrafted);
         gameBus.addListener(this::onItemFished);
         gameBus.addListener(this::onTamed);
-        // Registered through the line bridge rather than by method reference: the break event was renamed inside
-        // the 26.1 line, and a listener whose parameter type no longer exists fails to resolve.
-        NeoForgeLineCompat.registerBlockBreak(gameBus, (player, state) -> {
-            if (player instanceof ServerPlayer broken) {
-                send(broken, WorldEventTypes.EVENT_BLOCK_BROKEN, blockValues(state));
-            }
-        });
         gameBus.addListener(this::onBlockPlace);
         gameBus.addListener(this::onMount);
         gameBus.addListener(this::onEffectAdded);
@@ -91,23 +88,19 @@ public final class GameFactCollector {
         gameBus.addListener(this::onXpLevelChange);
         gameBus.addListener(this::onPlayerJoin);
         gameBus.addListener(this::onPlayerLeave);
-        gameBus.addListener(this::onLivingDamage);
+        HealthDamage.register(gameBus, this::onLivingDamage);
         gameBus.addListener(this::onItemPickup);
         gameBus.addListener(this::onTrade);
         gameBus.addListener(this::onRespawn);
     }
 
-    public void onLivingDamage(LivingDamageEvent.Post event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || NeoForgeLineCompat.damageTaken(event) <= 0.0F) {
-            return;
-        }
-        Map<String, String> values = new HashMap<>();
-        values.put(WorldEventTypes.VALUE_AMOUNT, Integer.toString(Math.round(NeoForgeLineCompat.damageTaken(event))));
+    private void onLivingDamage(ServerPlayer player, LivingDamageEvent.Post event, float amount) {
         // Falling has its own line: the amount alone reads the same as any other hit, and "I fell" is the fact the
         // player actually wants commented on.
-        send(player, event.getSource().is(DamageTypes.FALL)
+        String type = event.getSource().is(DamageTypes.FALL)
                 ? WorldEventTypes.EVENT_FALL_DAMAGE
-                : WorldEventTypes.EVENT_DAMAGE_TAKEN, values);
+                : WorldEventTypes.EVENT_DAMAGE_TAKEN;
+        send(player, type, Map.of(WorldEventTypes.VALUE_AMOUNT, Integer.toString(Math.round(amount))));
     }
 
     public void onItemPickup(ItemEntityPickupEvent.Post event) {
@@ -266,6 +259,10 @@ public final class GameFactCollector {
         values.put(WorldEventTypes.VALUE_ENTITY_NAME,
                 event.getEntity().getType().getDescription().getString());
         send(player, WorldEventTypes.EVENT_TAMED, values);
+    }
+
+    public void onBlockBroken(ServerPlayer player, BlockState removed) {
+        send(player, WorldEventTypes.EVENT_BLOCK_BROKEN, blockValues(removed));
     }
 
     public void onBlockPlace(BlockEvent.EntityPlaceEvent event) {

@@ -1,10 +1,8 @@
 package com.rheinmetal.tianshu.mc.tool;
 
-import com.rheinmetal.tianshu.mc.storage.Tags;
-
 import com.mojang.serialization.Codec;
-import com.mojang.serialization.Dynamic;
-import net.minecraft.util.Util;
+import com.rheinmetal.tianshu.mc.storage.Tags;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
@@ -13,11 +11,12 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
-import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.util.Util;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
@@ -84,21 +83,15 @@ final class GeneratedChunkSearch {
             return CompletableFuture.completedFuture(match(live.test(chunk)));
         }
         var storage = source.chunkMap;
+        var dimension = level.dimension();
+        var generator = source.getGenerator().getTypeNameForDataFixer();
         return storage.read(pos).thenApplyAsync(optional -> {
             if (optional.isEmpty()) {
                 return LocateGridSearch.Match.ABSENT;
             }
-            // 26.x made ChunkMap's own upgrader private, so the tag is fixed to the running version here. The version
-            // the file was written at is its own `DataVersion`; the context the old call passed described the
-            // dimension and generator, which the current chunks fixes no longer consult at this step.
-            CompoundTag tag = optional.get();
-            int dataVersion = tag.getIntOr("DataVersion", 0);
-            if (dataVersion > 0) {
-                tag = (CompoundTag) DataFixTypes.CHUNK.updateToCurrentVersion(
-                        level.getServer().getFixerUpper(),
-                        new Dynamic<>(NbtOps.INSTANCE, tag),
-                        dataVersion).getValue();
-            }
+            CompoundTag tag = storage.upgradeChunkTag(optional.get(), -1,
+                    ChunkMap.getChunkDataFixContextTag(dimension, generator),
+                    SharedConstants.getCurrentVersion().dataVersion().version());
             if (ChunkStatus.byName(Tags.string(tag, "Status")) != ChunkStatus.FULL) {
                 return LocateGridSearch.Match.ABSENT;
             }

@@ -167,7 +167,7 @@ public final class AgentActionSource implements EntityActionPort {
 
     private ActionResult attackNow(ActorRef actor, EntityTarget target) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
+        if (body == null || !body.loaded()) {
             return ActionResult.rejected("the agent body is not present");
         }
         if (!(body.entity() instanceof LivingEntity attacker)) {
@@ -180,16 +180,16 @@ public final class AgentActionSource implements EntityActionPort {
         if (id.equals(body.entity().getUUID())) {
             return ActionResult.rejected("a body cannot attack itself");
         }
-        Entity victim = find(id);
+        ServerLevel level = body.level();
+        Entity victim = level.getEntity(id);
         if (victim == null || victim.isRemoved()) {
             return ActionResult.rejected("the target entity is not present");
         }
-        if (distanceSquared(body.position(), victim.position()) > REACH_SQUARED) {
+        if (body.position().distanceToSqr(victim.position()) > REACH_SQUARED) {
             return ActionResult.rejected("the target is out of reach");
         }
-        // 1.21.2 moved the server-side answer to hurtServer: hurt itself no longer reports whether it landed.
-        boolean struck = victim.hurtServer((net.minecraft.server.level.ServerLevel) victim.level(),
-                victim.level().damageSources().mobAttack(attacker), attackDamageOf(activeItem(body)));
+        boolean struck = victim.hurtServer(level, level.damageSources().mobAttack(attacker),
+                attackDamageOf(activeItem(body)));
         if (struck) {
             wearActive(body);
         }
@@ -232,16 +232,6 @@ public final class AgentActionSource implements EntityActionPort {
         }
     }
 
-    private Entity find(UUID id) {
-        for (ServerLevel level : server.getAllLevels()) {
-            Entity found = level.getEntity(id);
-            if (found != null) {
-                return found;
-            }
-        }
-        return null;
-    }
-
     private static UUID uuid(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -258,9 +248,5 @@ public final class AgentActionSource implements EntityActionPort {
         double dy = from.y - (pos.getY() + 0.5);
         double dz = from.z - (pos.getZ() + 0.5);
         return dx * dx + dy * dy + dz * dz;
-    }
-
-    private static double distanceSquared(Vec3 from, Vec3 to) {
-        return from.distanceToSqr(to);
     }
 }

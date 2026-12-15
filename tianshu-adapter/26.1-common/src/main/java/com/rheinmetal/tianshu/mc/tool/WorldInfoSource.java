@@ -3,10 +3,8 @@ package com.rheinmetal.tianshu.mc.tool;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.game.WorldInfo;
 import com.rheinmetal.tianshu.api.game.WorldInfoPort;
-import com.rheinmetal.tianshu.mc.compat.WeatherControl;
-import com.rheinmetal.tianshu.mc.compat.WorldClockTime;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -14,11 +12,7 @@ import net.minecraft.server.level.ServerLevel;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The 1.21.1 world read: dimension, biome, time, weather, difficulty, light around the actor.
- *
- * <p>Biome and light are read at the actor's own position — the block it stands on — because that is the position the
- * caller is asking about when it asks "is it safe here". Time and weather come from the server: they are world facts,
- * not per-player ones.</p>
+ * Reads the actor's current dimension and its default clock, with biome and light sampled at the actor's feet.
  */
 public final class WorldInfoSource implements WorldInfoPort {
 
@@ -51,17 +45,27 @@ public final class WorldInfoSource implements WorldInfoPort {
         Identifier biome = level.getBiome(pos).unwrapKey()
                 .map(key -> key.identifier())
                 .orElse(null);
+        long ticks = level.getDefaultClockTime();
         return new WorldInfo(
                 dimension == null ? "" : dimension.toString(),
                 dimensionType == null ? "" : dimensionType.toString(),
                 biome == null ? "" : biome.toString(),
-                WorldClockTime.totalTicks(level),
-                (int) (WorldClockTime.totalTicks(level) / WorldClockTime.TICKS_PER_DAY),
+                ticks,
+                (int) (ticks / SharedConstants.TICKS_PER_GAME_DAY),
                 level.isBrightOutside(),
-                WeatherControl.weather(level),
+                weatherOf(level),
                 server.getWorldData().getDifficulty().getSerializedName(),
                 level.getMaxLocalRawBrightness(pos),
                 server.getPlayerCount(),
                 "read");
+    }
+
+    private static String weatherOf(ServerLevel level) {
+        // Read the stored weather immediately, even during the visual transition.
+        var weather = level.getWeatherData();
+        if (weather.isThundering()) {
+            return "thunder";
+        }
+        return weather.isRaining() ? "rain" : "clear";
     }
 }

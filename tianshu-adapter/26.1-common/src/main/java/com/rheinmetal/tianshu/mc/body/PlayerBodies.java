@@ -162,7 +162,7 @@ public final class PlayerBodies {
             return;
         }
         try {
-            ((PlayerLoginCache) players).tianshu$discardPendingLogin(id);
+            ((PlayerLoginCache) players).tianshu$discardUnregisteredPlayer(id);
         } finally {
             connection.carrier.finishAndReleaseAll();
         }

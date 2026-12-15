@@ -59,15 +59,6 @@ public final class TianshuNeoForge {
     private final NeoForgeClientBootstrap clientBootstrap;
 
     /**
-     * The optional server component, present on every distribution.
-     *
-     * <p>A dedicated server always has it; a client has it because single player runs an integrated server in the
-     * same process, and the same packet path has to feed those facts. Listeners only act on {@code ServerPlayer}, so
-     * on a client connected to a remote server they simply never fire.</p>
-     */
-    private final GameFactCollector serverCollector;
-
-    /**
      * Reads every installed mod's {@code META-INF/tianshu/body_types.json} into the platform's declaration list.
      *
      * <p>This is the registration window's only chance: entity types cannot be added afterwards, and a module is not
@@ -190,7 +181,7 @@ public final class TianshuNeoForge {
             }
         });
 
-        serverCollector = new GameFactCollector();
+        GameFactCollector serverCollector = GameFactCollector.INSTANCE;
         serverCollector.register(NeoForge.EVENT_BUS);
         com.rheinmetal.tianshu.neoforge.server.ServerToolHandler.register(NeoForge.EVENT_BUS, modEventBus, serverCollector);
         if (FMLEnvironment.getDist() == Dist.CLIENT) {

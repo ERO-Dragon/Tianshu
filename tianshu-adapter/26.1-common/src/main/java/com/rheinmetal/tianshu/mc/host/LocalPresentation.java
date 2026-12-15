@@ -1,6 +1,8 @@
 package com.rheinmetal.tianshu.mc.host;
 
 import com.rheinmetal.tianshu.client.api.text.UiText;
+import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticMessage;
+import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticMessageSink;
 import com.rheinmetal.tianshu.client.host.ClientPresentationPort;
 import com.rheinmetal.tianshu.mc.ui.settings.UiTexts;
 import net.minecraft.client.Minecraft;
@@ -13,23 +15,33 @@ import net.minecraft.sounds.SoundEvent;
 /**
  * The client's local presentation primitives, implemented on vanilla overlays.
  *
- * <p>Everything here is local: a chat line is {@code displayClientMessage}, a toast is a vanilla
- * {@link SystemToast}, a title is the vanilla title overlay. Nothing is sent to the server, so no other player
- * sees or hears these effects.</p>
- *
- * <p>Each call is a hand-off to an overlay that already exists; there is no per-frame work and no allocation
- * beyond the component itself. Callers that need continuous drawing use a HUD layer instead.</p>
+ * <p>Diagnostic messages may arrive on a worker thread. All other calls come from the client thread.</p>
  */
-public final class LocalPresentation implements ClientPresentationPort {
+public final class LocalPresentation implements ClientPresentationPort, ClientDiagnosticMessageSink {
+
+    @Override
+    public void publish(ClientDiagnosticMessage message) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (message != null && minecraft != null) {
+            minecraft.execute(() -> chat(UiText.key(message.translationKey(), message.arguments().toArray())));
+        }
+    }
 
     @Override
     public void chat(UiText text) {
-        message(text, false);
+        Minecraft minecraft = Minecraft.getInstance();
+        if (text != null && minecraft != null && minecraft.player != null) {
+            // The flag indicates server origin. Local feedback must stay out of the server chat log.
+            minecraft.getChatListener().handleSystemMessage(UiTexts.toComponent(text), false);
+        }
     }
 
     @Override
     public void actionBar(UiText text) {
-        message(text, true);
+        Minecraft minecraft = Minecraft.getInstance();
+        if (text != null && minecraft != null && minecraft.player != null) {
+            minecraft.player.sendOverlayMessage(UiTexts.toComponent(text));
+        }
     }
 
     @Override
@@ -75,22 +87,5 @@ public final class LocalPresentation implements ClientPresentationPort {
         }
         SoundEvent event = SoundEvent.createVariableRangeEvent(key);
         minecraft.getSoundManager().play(SimpleSoundInstance.forUI(event, Math.max(0.0F, volume), pitch));
-    }
-
-    private void message(UiText text, boolean actionBar) {
-        if (text == null) {
-            return;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.player == null) {
-            return;
-        }
-        // 26.x split the one call into two: a chat line and the action bar are separate messages now, not one message
-        // with a flag.
-        if (actionBar) {
-            minecraft.player.sendOverlayMessage(UiTexts.toComponent(text));
-        } else {
-            minecraft.player.sendSystemMessage(UiTexts.toComponent(text));
-        }
     }
 }

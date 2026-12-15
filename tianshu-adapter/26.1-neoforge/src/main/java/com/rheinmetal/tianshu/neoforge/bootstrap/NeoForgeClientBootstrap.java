@@ -9,7 +9,6 @@ import com.rheinmetal.tianshu.client.audio.AudioManager;
 import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticChatCatalogue;
 import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticPolicy;
 import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticRouter;
-import com.rheinmetal.tianshu.client.diagnostics.ClientDiagnosticMessageSink;
 import com.rheinmetal.tianshu.api.client.host.hud.HudProgramId;
 import com.rheinmetal.tianshu.api.client.host.hud.HudShaderCatalog;
 import com.rheinmetal.tianshu.client.api.text.UiText;
@@ -126,21 +125,13 @@ public final class NeoForgeClientBootstrap {
         ClientSession startingSession = new ClientSession();
         try {
             GameEnvironment environment = new GameEnvironment(gameDirectory);
-            ClientDiagnosticMessageSink chatSink = message -> Minecraft.getInstance().execute(() -> {
-                if (Minecraft.getInstance().player != null && message != null) {
-                    // 26.x split the old two-argument call: a chat line has no action-bar flag any more.
-                    Minecraft.getInstance().player.sendSystemMessage(
-                            net.minecraft.network.chat.Component.translatable(
-                                    message.translationKey(), message.arguments().toArray())
-                    );
-                }
-            });
+            LocalPresentation presentation = new LocalPresentation();
             ClientDiagnosticChatCatalogue chatCatalogue = new ClientDiagnosticChatCatalogue();
             diagnosticRouter = new ClientDiagnosticRouter(
                     gameDirectory,
                     new ClientDiagnosticPolicy(this::diagnosticModuleIds),
                     config::isDebugEnabled,
-                    chatSink,
+                    presentation,
                     chatCatalogue
             );
             ClientSession.Ownership diagnosticsOwnership = startingSession.own(diagnosticRouter::close);
@@ -225,7 +216,7 @@ public final class NeoForgeClientBootstrap {
                     gameContextPort,
                     config::isDebugEnabled,
                     chatCatalogue,
-                    new LocalPresentation()
+                    presentation
             );
             coreManager = new TianshuCoreManager(environment, audioManager, clientPorts,
                     context -> new ClientTianshuModuleAssembler(

@@ -1,7 +1,6 @@
 package com.rheinmetal.tianshu.mc.host;
 
 import com.rheinmetal.tianshu.api.LogSink;
-import com.rheinmetal.tianshu.mc.compat.WorldClockTime;
 import com.rheinmetal.tianshu.client.host.game.ClientGameContextPort;
 import com.rheinmetal.tianshu.client.host.game.GameBlockTarget;
 import com.rheinmetal.tianshu.client.host.game.GameContainerEntry;
@@ -17,6 +16,7 @@ import com.rheinmetal.tianshu.client.host.game.GamePlayerVitals;
 import com.rheinmetal.tianshu.client.host.game.GameScreenKind;
 import com.rheinmetal.tianshu.client.host.game.GameTarget;
 import com.rheinmetal.tianshu.client.host.game.GameWorldEnvironment;
+import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -194,7 +194,7 @@ public final class LiveGameContext implements ClientGameContextPort {
         }
         Level level = minecraft.level;
         String languageCode = languageSnapshot.languageCode();
-        long dayTime = WorldClockTime.totalTicks(level) % WorldClockTime.TICKS_PER_DAY;
+        long dayTime = level.getDefaultClockTime() % SharedConstants.TICKS_PER_GAME_DAY;
         String biomeId = "";
         String biomeDisplayName = "";
         try {
