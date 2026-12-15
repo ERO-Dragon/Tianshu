@@ -26,6 +26,7 @@
   "tianshu.gui.file_picker.choose": "Choose",
   "tianshu.gui.file_picker.cancel": "Cancel",
   "tianshu.gui.file_picker.path": "Type a folder path and press Enter",
+  "tianshu.gui.file_picker.loading": "Reading folder…",
   "tianshu.gui.file_picker.empty": "No matching file in this folder",
   "tianshu.gui.file_picker.unreadable": "This folder cannot be read"
 }

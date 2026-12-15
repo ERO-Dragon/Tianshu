@@ -26,6 +26,7 @@
   "tianshu.gui.file_picker.choose": "选择",
   "tianshu.gui.file_picker.cancel": "取消",
   "tianshu.gui.file_picker.path": "输入文件夹路径后回车",
+  "tianshu.gui.file_picker.loading": "正在读取文件夹…",
   "tianshu.gui.file_picker.empty": "此文件夹里没有可用的文件",
   "tianshu.gui.file_picker.unreadable": "无法读取此文件夹"
 }
