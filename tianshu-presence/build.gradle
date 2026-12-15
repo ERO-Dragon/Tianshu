@@ -106,9 +106,25 @@ processResources {
                 def block = new StringBuilder('layout(std140) uniform HudUniforms {')
                 declared.each { block << "\n    $it.type $it.name;".toString() }
                 block << '\n};'
-                // The version directive has to stay first; the block replaces the run of declarations that followed
-                // it, and everything else keeps its place.
-                def rewritten = [body[0], block.toString()] + body.drop(1)
+                // 26.3 compiles GLSL to SPIR-V, which requires every stage input and output to carry an explicit
+                // location — and GLSL 150 has no way to say one. The block copy is therefore written in the dialect
+                // the platform's own shaders use (330 plus separate shader objects), while the loose copy stays at
+                // 150 for the lines that still compile it directly. The version directive has to stay first, the
+                // extension before any declaration, and the block replaces the run of loose declarations that
+                // followed; everything else keeps its place.
+                def header = ['#version 330', '#extension GL_ARB_separate_shader_objects : require']
+                def varying = ~/^\s*(in|out)\s+(vec2|vec3|vec4|float|int)\s+([A-Za-z_][A-Za-z0-9_]*)\s*;\s*$/
+                def locations = [in: 0, out: 0]
+                def stage = body.drop(1).collect { line ->
+                    def match = varying.matcher(line)
+                    if (!match.matches()) {
+                        return line
+                    }
+                    def direction = match.group(1)
+                    def slot = locations[direction]++
+                    return "layout(location = $slot) $direction ${match.group(2)} ${match.group(3)};".toString()
+                }
+                def rewritten = header + [block.toString()] + stage
                 new File(dir, base + '_block.fsh').setText(rewritten.join('\n') + '\n', utf8)
 
                 def original = new groovy.json.JsonSlurper().parse(declaration, utf8)
