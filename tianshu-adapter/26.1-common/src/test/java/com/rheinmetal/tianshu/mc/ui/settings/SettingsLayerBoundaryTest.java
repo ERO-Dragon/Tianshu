@@ -1,0 +1,103 @@
+package com.rheinmetal.tianshu.mc.ui.settings;
+
+import com.rheinmetal.tianshu.mc.SharedSources;
+
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The settings page owns its background on both loaders. The modal owns the dim, panel and controls. */
+final class SettingsLayerBoundaryTest {
+    private static final String HOST = SharedSources.layerString("src/main/java/com/rheinmetal/tianshu/mc/ui/settings/SettingsLayerScreen.java");
+    private static final String RENDERER =
+            SharedSources.layerString("src/main/java/com/rheinmetal/tianshu/mc/ui/settings/VanillaSettingsLayerRenderer.java");
+
+    @Test
+    void replacementScreenDrawsTheWholeParentOnlyInTheBackgroundPhase() throws Exception {
+        String host = read(HOST);
+        String background = methodBody(host, "public void extractBackground(GuiGraphicsExtractor");
+        String replacement = methodBody(background, "if (drawParent)");
+        assertTrue(replacement.contains("parent.extractRenderStateWithTooltipAndSubtitles(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE"),
+                "Fabric needs both the parent background and its controls, with pointer focus on the modal");
+        assertFalse(background.replace(replacement, "").contains("parent.extractRenderState"),
+                "NeoForge already rendered the page on the layer stack");
+        assertFalse(methodBody(host, "public void extractRenderState(GuiGraphicsExtractor").contains("parent.extractRenderState"),
+                "the modal content must occupy a separate stratum");
+    }
+
+    @Test
+    void modalLeavesThePanoramaAndSingleBlurToTheParent() throws Exception {
+        String host = read(HOST);
+        assertFalse(host.contains("super.extractBackground("));
+        assertFalse(host.contains("extractBlurredBackground("));
+        String renderer = read(RENDERER);
+        assertFalse(renderer.contains("parent.extractRenderState"));
+        assertFalse(renderer.contains("extractBackground("));
+        assertFalse(renderer.contains("extractRenderStateWithTooltipAndSubtitles("));
+    }
+
+    @Test
+    void layerDrawsDimThenContentThenControls() throws Exception {
+        String render = methodBody(read(HOST), "public void extractRenderState(GuiGraphicsExtractor");
+
+        int refresh = render.indexOf("renderer.refresh(");
+        int dim = render.indexOf("graphics.fill(");
+        int content = render.indexOf("renderer.render(");
+        int controls = render.indexOf("super.extractRenderState(");
+
+        assertTrue(refresh >= 0, "the description is re-read before drawing");
+        assertTrue(dim >= 0, "the page below is dimmed");
+        assertTrue(content >= 0, "the panel is drawn");
+        assertTrue(controls >= 0, "the controls are drawn");
+        assertTrue(dim < content, "the dim goes under the panel, not over it");
+        assertTrue(content < controls, "controls are drawn last, above the panel content");
+        assertTrue(refresh < dim, "state is read before anything is drawn from it");
+    }
+
+    @Test
+    void closingRestoresTheReplacedPageOrPopsTheLayerStack() throws Exception {
+        String source = read(HOST);
+
+        assertTrue(source.contains("super.onClose()"), "closing pops the layer instead of replacing screens");
+        assertTrue(source.contains("minecraft.setScreen(parent)"), "Fabric must restore the settings page");
+        assertTrue(source.contains("requestRebuildCurrentPage()"), "the page is rebuilt after the layer goes");
+        assertTrue(source.contains("layer.onClosed().run()"), "the description's close hook runs");
+    }
+
+    @Test
+    void closeHookRunsExactlyOnce() throws Exception {
+        String finish = methodBody(read(HOST), "private void finishLayer()");
+
+        assertTrue(finish.contains("if (closed)"), "a second close is ignored");
+        assertTrue(finish.indexOf("closed = true") < finish.indexOf("layer.onClosed().run()"),
+                "the guard is raised before the hook can run again");
+    }
+
+    private static String read(String path) throws Exception {
+        return Files.readString(Path.of(path), StandardCharsets.UTF_8);
+    }
+
+    private static String methodBody(String source, String signature) {
+        int start = source.indexOf(signature);
+        if (start < 0) {
+            throw new AssertionError("Missing method: " + signature);
+        }
+        int opening = source.indexOf('{', start);
+        int depth = 0;
+        for (int index = opening; index < source.length(); index++) {
+            char value = source.charAt(index);
+            if (value == '{') {
+                depth++;
+            }
+            if (value == '}' && --depth == 0) {
+                return source.substring(opening + 1, index);
+            }
+        }
+        throw new AssertionError("Unclosed method: " + signature);
+    }
+}

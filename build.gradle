@@ -955,7 +955,11 @@ tasks.named('check') {
 // compete for the CPU turns them into flakes: they pass alone and time out in a full `check`. One
 // shared service with a single usage slot serialises them; the configuration has to reach the
 // subprojects, because the root project has no Test task of its own.
-def testSerialService = gradle.sharedServices.registerIfAbsent('tianshuTestSerial', org.gradle.api.services.BuildService) {
+// The service is registered with a concrete implementation type: Gradle 9.9 rejects the `BuildService` interface itself
+// ("an implementation type is required"), which earlier versions tolerated.
+abstract class TianshuTestSerialService implements org.gradle.api.services.BuildService<org.gradle.api.services.BuildServiceParameters.None> {
+}
+def testSerialService = gradle.sharedServices.registerIfAbsent('tianshuTestSerial', TianshuTestSerialService) {
     maxParallelUsages = 1
 }
 
