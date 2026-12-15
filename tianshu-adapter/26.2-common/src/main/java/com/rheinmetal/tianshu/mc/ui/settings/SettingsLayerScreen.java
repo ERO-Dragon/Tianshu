@@ -2,55 +2,50 @@ package com.rheinmetal.tianshu.mc.ui.settings;
 
 import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.Component;
 
 import java.util.Objects;
 
-/**
- * A modal panel over the settings page. NeoForge draws the page through its layer stack.
- * Fabric replaces the current screen, so the panel draws its parent as the background.
- */
+/** A modal screen that draws and restores the same settings page, including its unsaved drafts. */
 public final class SettingsLayerScreen extends Screen {
-    /** The page is on screen below; this only darkens it so the panel reads as the active surface. */
     private static final int DIM_COLOR = 0xA0101418;
 
-    private final Screen parent;
+    private final TianshuSettingsScreen parent;
     private final SettingsLayerModel layer;
     private VanillaSettingsLayerRenderer renderer;
-    private final boolean drawParent;
     private boolean closed;
 
-    /** The layer-stack form: the page below is drawn by the stack, so this screen does not paint it. */
-    public SettingsLayerScreen(Screen parent, SettingsLayerModel layer) {
-        this(parent, layer, false);
-    }
-
-    /**
-     * @param drawParent whether the page below has to be drawn by this screen. False on a loader whose GUI layer
-     *                   stack keeps the page alive underneath; true on one that replaces the current screen, where
-     *                   nothing else would paint it.
-     */
-    public SettingsLayerScreen(Screen parent, SettingsLayerModel layer, boolean drawParent) {
-        super(titleOf(layer));
+    private SettingsLayerScreen(TianshuSettingsScreen parent, SettingsLayerModel layer) {
+        super(UiTexts.toComponent(layer.title()));
         this.parent = parent;
-        this.layer = Objects.requireNonNull(layer, "layer");
-        this.drawParent = drawParent;
+        this.layer = layer;
     }
 
-    /** Lets the renderer hand its controls to this screen. */
-    public void addLayerWidget(AbstractWidget widget) {
-        addRenderableWidget(widget);
+    public static void open(SettingsLayerModel layer) {
+        Objects.requireNonNull(layer, "layer");
+        Minecraft client = Minecraft.getInstance();
+        client.execute(() -> {
+            if (!(client.gui.screen() instanceof TianshuSettingsScreen parent)) {
+                layer.onClosed().run();
+                return;
+            }
+            SettingsLayerScreen modal = new SettingsLayerScreen(parent, layer);
+            client.gui.setScreen(modal);
+            // A screen-opening listener can cancel or redirect the transition before removed() can run.
+            if (client.gui.screen() != modal) {
+                modal.finishLayer();
+            }
+        });
     }
 
     @Override
     protected void init() {
-        if (drawParent && (parent.width != width || parent.height != height)) {
+        if (parent.width != width || parent.height != height) {
             parent.resize(width, height);
         }
-        renderer = new VanillaSettingsLayerRenderer(this::addLayerWidget, this::onClose);
+        renderer = new VanillaSettingsLayerRenderer(this::addRenderableWidget, this::onClose);
         renderer.build(layer, font, width, height);
         if (renderer.initialFocus() != null) {
             setInitialFocus(renderer.initialFocus());
@@ -60,9 +55,7 @@ public final class SettingsLayerScreen extends Screen {
     /** The parent owns the panorama, blur and page decorations. Its controls stay outside pointer focus. */
     @Override
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        if (drawParent) {
-            parent.extractRenderStateWithTooltipAndSubtitles(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE, partialTick);
-        }
+        parent.extractRenderStateWithTooltipAndSubtitles(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE, partialTick);
     }
 
     @Override
@@ -110,19 +103,12 @@ public final class SettingsLayerScreen extends Screen {
 
     @Override
     public void onClose() {
-        if (closed) return;
         try {
             finishLayer();
         } finally {
+            // Respect a new screen selected by the close hook. A cancelled return can be retried.
             if (minecraft.gui.screen() == this) {
-                if (drawParent) {
-                    minecraft.gui.setScreen(parent);
-                } else {
-                    super.onClose();
-                    if (parent instanceof TianshuSettingsScreen settingsScreen) {
-                        settingsScreen.requestRebuildCurrentPage();
-                    }
-                }
+                minecraft.gui.setScreen(parent);
             }
         }
     }
@@ -143,9 +129,5 @@ public final class SettingsLayerScreen extends Screen {
         }
         closed = true;
         layer.onClosed().run();
-    }
-
-    private static Component titleOf(SettingsLayerModel layer) {
-        return UiTexts.toComponent(Objects.requireNonNull(layer, "layer").title());
     }
 }

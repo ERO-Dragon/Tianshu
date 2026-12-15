@@ -21,11 +21,10 @@ final class SettingsLayerBoundaryTest {
     void replacementScreenDrawsTheWholeParentOnlyInTheBackgroundPhase() throws Exception {
         String host = read(HOST);
         String background = methodBody(host, "public void extractBackground(GuiGraphicsExtractor");
-        String replacement = methodBody(background, "if (drawParent)");
-        assertTrue(replacement.contains("parent.extractRenderStateWithTooltipAndSubtitles(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE"),
-                "Fabric needs both the parent background and its controls, with pointer focus on the modal");
-        assertFalse(background.replace(replacement, "").contains("parent.extractRenderState"),
-                "NeoForge already rendered the page on the layer stack");
+        assertTrue(background.contains("parent.extractRenderStateWithTooltipAndSubtitles(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE"),
+                "the parent draws its background and controls with pointer focus on the modal");
+        assertTrue(methodBody(host, "protected void init()").contains("parent.resize(width, height)"),
+                "the parent follows window resizes while the modal is active");
         assertFalse(methodBody(host, "public void extractRenderState(GuiGraphicsExtractor").contains("parent.extractRenderState"),
                 "the modal content must occupy a separate stratum");
     }
@@ -60,13 +59,24 @@ final class SettingsLayerBoundaryTest {
     }
 
     @Test
-    void closingRestoresTheReplacedPageOrPopsTheLayerStack() throws Exception {
+    void closingRestoresTheSamePageOnlyIfTheModalIsStillActive() throws Exception {
         String source = read(HOST);
+        String close = methodBody(source, "public void onClose()");
+        String restore = methodBody(close, "if (minecraft.gui.screen() == this)");
+        assertTrue(restore.contains("minecraft.gui.setScreen(parent)"), "return to the original settings session");
+        assertTrue(close.contains("finishLayer()") && close.indexOf("finishLayer()") < close.indexOf("minecraft.gui.screen()"),
+                "the close hook can open a different screen");
+        assertTrue(methodBody(source, "public void removed()").contains("finishLayer()"),
+                "replacing the modal externally must also finish it");
+    }
 
-        assertTrue(source.contains("super.onClose()"), "closing pops the layer instead of replacing screens");
-        assertTrue(source.contains("minecraft.gui.setScreen(parent)"), "Fabric must restore the settings page");
-        assertTrue(source.contains("requestRebuildCurrentPage()"), "the page is rebuilt after the layer goes");
-        assertTrue(source.contains("layer.onClosed().run()"), "the description's close hook runs");
+    @Test
+    void rejectedOpenReleasesTheLayer() throws Exception {
+        String open = methodBody(read(HOST), "public static void open(SettingsLayerModel");
+        assertTrue(methodBody(open, "if (!(client.gui.screen() instanceof TianshuSettingsScreen").contains("layer.onClosed().run()"),
+                "the settings page might already have closed");
+        assertTrue(methodBody(open, "if (client.gui.screen() != modal)").contains("modal.finishLayer()"),
+                "a cancelled screen transition has no removal callback");
     }
 
     @Test
@@ -74,6 +84,7 @@ final class SettingsLayerBoundaryTest {
         String finish = methodBody(read(HOST), "private void finishLayer()");
 
         assertTrue(finish.contains("if (closed)"), "a second close is ignored");
+        assertTrue(finish.contains("closed = true"), "closing marks the layer as finished");
         assertTrue(finish.indexOf("closed = true") < finish.indexOf("layer.onClosed().run()"),
                 "the guard is raised before the hook can run again");
     }

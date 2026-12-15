@@ -88,13 +88,20 @@ public final class GameFactCollector {
         gameBus.addListener(this::onXpLevelChange);
         gameBus.addListener(this::onPlayerJoin);
         gameBus.addListener(this::onPlayerLeave);
-        HealthDamage.register(gameBus, this::onLivingDamage);
+        gameBus.addListener(this::onLivingDamage);
         gameBus.addListener(this::onItemPickup);
         gameBus.addListener(this::onTrade);
         gameBus.addListener(this::onRespawn);
     }
 
-    private void onLivingDamage(ServerPlayer player, LivingDamageEvent.Post event, float amount) {
+    private void onLivingDamage(LivingDamageEvent.Post event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        float amount = event.getHealthDamage();
+        if (!(amount > 0.0F)) {
+            return;
+        }
         // Falling has its own line: the amount alone reads the same as any other hit, and "I fell" is the fact the
         // player actually wants commented on.
         String type = event.getSource().is(DamageTypes.FALL)

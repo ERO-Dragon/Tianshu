@@ -30,9 +30,8 @@ import java.util.function.Consumer;
  * per-frame reads of the description.
  *
  * <p>Drawing order inside the frame is fixed: frame background, then text content (title, rows, empty
- * hint, status), then the input and button widgets the screen owns. The page underneath is deliberately
- * not drawn here: it is already on screen as a lower layer of the GUI stack, and painting it again would
- * put its text above this panel.
+ * hint, status), then the input and button widgets the screen owns. {@link SettingsLayerScreen} draws
+ * the parent page once during background extraction.
  *
  * <p>A layer describes at most one list; that is the minimal vocabulary this version supports.
  */

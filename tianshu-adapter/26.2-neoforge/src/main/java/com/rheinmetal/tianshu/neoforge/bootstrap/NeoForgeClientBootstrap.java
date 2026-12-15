@@ -16,7 +16,6 @@ import com.rheinmetal.tianshu.client.runtime.ClientRuntimeServices;
 import com.rheinmetal.tianshu.client.runtime.TianshuClientRuntime;
 import com.rheinmetal.tianshu.client.runtime.module.ClientOnnxRuntimeModuleInstaller;
 import com.rheinmetal.tianshu.client.runtime.module.ClientTianshuModuleAssembler;
-import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerHost;
 import com.rheinmetal.tianshu.client.settings.registry.CompositeSettingsRegistrySource;
 import com.rheinmetal.tianshu.client.settings.registry.ExternalSettingsRegistrySource;
 import com.rheinmetal.tianshu.client.settings.registry.ModuleSettingsRegistrySource;
@@ -65,7 +64,6 @@ import com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket;
 import com.rheinmetal.tianshu.mc.ui.hud.HudLayerHost;
 import com.rheinmetal.tianshu.mc.ui.settings.SettingsLayerScreen;
 import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsModule;
-import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsScreen;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -207,7 +205,7 @@ public final class NeoForgeClientBootstrap {
                     clientUiHost,
                     clientTexts,
                     clientFilePicker,
-                    createSettingsLayerHost(),
+                    SettingsLayerScreen::open,
                     audioManager instanceof com.rheinmetal.tianshu.client.host.ClientAudioDeviceCatalog catalog ? catalog : null,
                     moduleConfigs,
                     loadQueue,
@@ -423,25 +421,6 @@ public final class NeoForgeClientBootstrap {
         return List.of(
                 registrar -> registrar.addModule(new ClientOnnxRuntimeModuleInstaller())
         );
-    }
-
-
-    /**
-     * A layer is shown on NeoForge's GUI layer stack, which keeps the settings page below it alive: that
-     * page keeps its widgets and its unsaved state, and the stack draws it under the new layer.
-     */
-    private SettingsLayerHost createSettingsLayerHost() {
-        return layer -> {
-            Minecraft minecraft = Minecraft.getInstance();
-            if (minecraft.gui.screen() instanceof TianshuSettingsScreen settingsScreen) {
-                // 26.2 has one screen slot, and NeoForge no longer stacks GUI layers on top of it. The shared layer
-            // screen draws the settings page beneath itself, which is how the Fabric side has always kept that page
-            // (and its unsaved state) alive, so both loaders now reach the same place by the same route.
-            minecraft.gui.setScreen(new SettingsLayerScreen(settingsScreen, layer, true));
-            } else {
-                layer.onClosed().run();
-            }
-        };
     }
 
     private TianshuSettingsRegistrySource createSettingsRegistrySource(ClientPorts ports) {

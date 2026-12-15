@@ -14,7 +14,6 @@ import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.client.tool.BodyStatusTool;
 import com.rheinmetal.tianshu.mc.tool.ActorStatusSource;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 

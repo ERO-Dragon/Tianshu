@@ -4,7 +4,6 @@ import com.rheinmetal.tianshu.api.ModIdentity;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.api.entity.EntityTypeSpec;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.MobCategory;
 
 import java.util.ArrayList;

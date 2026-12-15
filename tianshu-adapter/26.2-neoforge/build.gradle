@@ -346,8 +346,7 @@ jar {
 
 var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
     var replaceProperties = [
-            // The range the package declares, not the version it was compiled against: this one jar serves 26.1,
-            // 26.1.1 and 26.1.2, and an exact pin would have FML refuse it on the two patch releases it exists for.
+            // Use the adapter's declared compatibility range, defaulting to the compile target.
             minecraft_version_range: adapterProperties.getProperty('minecraft_version_range') ?: "[${mcVersion}]",
             neo_version            : neoVersion,
             loader_version_range   : loader_version_range,

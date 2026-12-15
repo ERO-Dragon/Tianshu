@@ -7,11 +7,14 @@ import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.textures.GpuTexture;
-import net.minecraft.client.renderer.MappableRingBuffer;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.rheinmetal.tianshu.api.ModIdentity;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.MappableRingBuffer;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.Identifier;
+import org.joml.Vector4f;
+import org.joml.Vector4fc;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -24,6 +27,10 @@ import java.util.Optional;
  * until the next frame, including two draws of the same program at different sizes.
  */
 final class HudDrawSlots implements AutoCloseable {
+    private static final int QUAD_VERTEX_COUNT = 4;
+    // Fragments discarded by a shader must not expose the previous draw in a reused slot.
+    private static final Optional<Vector4fc> CLEAR_TRANSPARENT = Optional.of(new Vector4f(0.0F));
+
     private final List<Slot> slots = new ArrayList<>();
     private int used;
     private GpuBuffer quad;
@@ -45,7 +52,6 @@ final class HudDrawSlots implements AutoCloseable {
     /** One finished square: where it lives on the texture manager, and the pixel size that image actually has. */
     record Drawn(Identifier texture, int width, int height) {}
 
-
     Drawn draw(HudShaderPrograms.Program program, int width, int height) {
         if (quad == null) {
             quad = uploadQuad();
@@ -58,7 +64,8 @@ final class HudDrawSlots implements AutoCloseable {
 
     private static GpuBuffer uploadQuad() {
         // POSITION_TEX in clip space, as a triangle strip. The GUI samples v=0 at the top of its blit.
-        ByteBuffer vertices = ByteBuffer.allocateDirect(4 * 5 * Float.BYTES).order(ByteOrder.nativeOrder());
+        int size = QUAD_VERTEX_COUNT * DefaultVertexFormat.POSITION_TEX.getVertexSize();
+        ByteBuffer vertices = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder());
         vertices.asFloatBuffer().put(new float[]{
                 -1,  1, 0, 0, 1,
                 -1, -1, 0, 0, 0,
@@ -130,14 +137,14 @@ final class HudDrawSlots implements AutoCloseable {
         private void render(HudShaderPrograms.Program program, GpuBuffer vertices) {
             CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
             GpuBufferSlice block = upload(program.uniforms());
-            try (var pass = encoder.createRenderPass(location::toString, textureView, Optional.empty())) {
+            try (var pass = encoder.createRenderPass(location::toString, textureView, CLEAR_TRANSPARENT)) {
                 pass.setPipeline(program.pipeline());
                 if (block != null) {
                     pass.setUniform(HudShaderPrograms.BLOCK, block);
                 }
                 pass.setVertexBuffer(0, vertices.slice());
-                // 26.2 states the instance explicitly: one instance, starting at zero.
-                pass.draw(0, 4, 1, 0);
+                // RenderPass takes the vertex and instance counts before the two starting offsets.
+                pass.draw(QUAD_VERTEX_COUNT, 1, 0, 0);
             } finally {
                 // rotate inserts the fence that protects the submitted draw.
                 if (block != null) {

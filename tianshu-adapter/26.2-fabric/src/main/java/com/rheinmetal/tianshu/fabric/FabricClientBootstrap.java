@@ -54,7 +54,6 @@ import com.rheinmetal.tianshu.mc.ui.hud.HudLayerHost;
 import com.rheinmetal.tianshu.mc.ui.hud.HudShaderPrograms;
 import com.rheinmetal.tianshu.mc.ui.settings.SettingsLayerScreen;
 import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsModule;
-import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsScreen;
 import com.rheinmetal.tianshu.model.NativeModelLoadQueue;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -187,7 +186,7 @@ public final class FabricClientBootstrap {
                     clientUiHost,
                     clientTexts,
                     clientFilePicker,
-                    this::openSettingsLayer,
+                    SettingsLayerScreen::open,
                     audioManager instanceof com.rheinmetal.tianshu.client.host.ClientAudioDeviceCatalog catalog ? catalog : null,
                     moduleConfigs,
                     loadQueue,
@@ -347,21 +346,6 @@ public final class FabricClientBootstrap {
         diagnosticRouter = null;
         settingsModule = null;
         externalSettingsContributors = null;
-    }
-
-    /**
-     * The settings layer opens over the page and closing goes back to it.
-     *
-     * <p>Fabric replaces the current screen instead of stacking one, so the layer draws the page underneath
-     * itself; that flag is the only difference from the NeoForge form.</p>
-     */
-    private void openSettingsLayer(com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel layer) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.gui.screen() instanceof TianshuSettingsScreen settingsScreen) {
-            minecraft.gui.setScreen(new SettingsLayerScreen(settingsScreen, layer, true));
-        } else {
-            layer.onClosed().run();
-        }
     }
 
     private List<TianshuModuleProvider> createModuleProviders(
