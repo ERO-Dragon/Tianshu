@@ -22,5 +22,10 @@
   "tianshu.gui.text_input.title": "与助手对话",
   "tianshu.gui.text_input.hint": "输入要对助手说的话，回车发送，Esc 取消",
   "tianshu.gui.key_capture.waiting": "等待输入…",
-  "tianshu.gui.key_capture.unbound": "未绑定"
+  "tianshu.gui.key_capture.unbound": "未绑定",
+  "tianshu.gui.file_picker.choose": "选择",
+  "tianshu.gui.file_picker.cancel": "取消",
+  "tianshu.gui.file_picker.path": "输入文件夹路径后回车",
+  "tianshu.gui.file_picker.empty": "此文件夹里没有可用的文件",
+  "tianshu.gui.file_picker.unreadable": "无法读取此文件夹"
 }
