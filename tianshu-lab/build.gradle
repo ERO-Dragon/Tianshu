@@ -100,7 +100,12 @@ def adapters = project(':tianshu-adapter').childProjects
 
 // Each loader compiles the same hello against its own mappings. The two classes coexist in the Lab jar,
 // with only the Fabric class remapped to intermediary. Minecraft renamed ResourceLocation in 1.21.11.
+//
+// A second template travels with the first: the configuration-phase channel registry was renamed on the 26.x line
+// (configurationS2C/configurationC2S became clientboundConfiguration/serverboundConfiguration), so the lab's channel
+// helper is generated from the adapter's own line instead of pinning one spelling into a source every line shares.
 def helloTemplate = file('src/labEntry/LabHello.java.template')
+def channelTemplate = file('src/labEntry/LabChannelRegistry.java.template')
 adapters.each { name, adapter ->
     def loader = name.tokenize('-').last()
     def payload = [fabric: 'LabFabricHello', neoforge: 'LabNeoForgeHello'][loader]
@@ -110,12 +115,25 @@ adapters.each { name, adapter ->
     adapter.file('adapter.properties').withInputStream { properties.load(it) }
     def version = Runtime.Version.parse(properties.getProperty('minecraft_version'))
     def identifier = version >= Runtime.Version.parse('1.21.11') ? 'Identifier' : 'ResourceLocation'
+    def directionRenamed = version >= Runtime.Version.parse('26')
+    def configurationS2C = directionRenamed ? 'clientboundConfiguration' : 'configurationS2C'
+    def configurationC2S = directionRenamed ? 'serverboundConfiguration' : 'configurationC2S'
     def generateHello = adapter.tasks.register('generateLabHello', Sync) {
-        inputs.properties(payload: payload, identifier: identifier)
+        inputs.properties(payload: payload, identifier: identifier,
+                configurationS2C: configurationS2C, configurationC2S: configurationC2S)
         from(helloTemplate) {
             into 'com/rheinmetal/tianshu/lab'
             expand(payload: payload, identifier: identifier)
             rename('LabHello.java.template', "${payload}.java")
+        }
+        // Fabric only: the helper names a Fabric API type, and the NeoForge adapter's lab entry has no Fabric API on
+        // its classpath. Only the Fabric shell calls it.
+        if (loader == 'fabric') {
+            from(channelTemplate) {
+                into 'com/rheinmetal/tianshu/lab'
+                expand(configurationS2C: configurationS2C, configurationC2S: configurationC2S)
+                rename('LabChannelRegistry.java.template', 'LabChannelRegistry.java')
+            }
         }
         into adapter.layout.buildDirectory.dir('generated/sources/labEntry/java')
     }

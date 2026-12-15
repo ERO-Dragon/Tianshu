@@ -1,7 +1,6 @@
 package com.rheinmetal.tianshu.lab;
 
 import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
 import net.minecraft.network.chat.Component;
@@ -36,8 +35,8 @@ public final class LabFabricMod implements ModInitializer {
     @Override
     public void onInitialize() {
         com.rheinmetal.tianshu.lab.tool.LabTools.register();
-        PayloadTypeRegistry.configurationS2C().register(LabFabricHello.TYPE, LabFabricHello.CODEC);
-        PayloadTypeRegistry.configurationC2S().register(LabFabricHello.TYPE, LabFabricHello.CODEC);
+        // The two registry accessors were renamed on the 26.x line; the generated helper carries this adapter's names.
+        LabChannelRegistry.registerConfiguration(LabFabricHello.TYPE, LabFabricHello.CODEC);
         // A bench server takes the client's hello and needs nothing else from it; the packet carries identity only.
         ServerConfigurationNetworking.registerGlobalReceiver(LabFabricHello.TYPE, (payload, context) -> {});
         ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
