@@ -371,8 +371,8 @@ public final class HudShaderPrograms {
     private static RenderPipeline pipeline(String declaration, Declaration spec) {
         RenderPipeline.Builder builder = RenderPipeline.builder()
                 .withLocation(Identifier.parse(declaration).withPrefix("hud/"))
-                .withVertexShader(Identifier.parse(spec.vertex()))
-                .withFragmentShader(Identifier.parse(spec.fragment()))
+                .withVertexShader(coreShader(spec.vertex()))
+                .withFragmentShader(coreShader(spec.fragment()))
                 // 26.2 states the primitive layout in two parts: which binding carries which vertex format, and how
                 // those vertices are assembled. The quad is a triangle strip on binding 0, as before.
                 .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
@@ -388,6 +388,17 @@ public final class HudShaderPrograms {
             builder.withBindGroupLayout(BindGroupLayout.builder().withUniform(BLOCK, UniformType.UNIFORM_BUFFER).build());
         }
         return builder.build();
+    }
+
+    /**
+     * The declarations this adapter reads live under {@code shaders/core}. Earlier pipeline APIs implied that path;
+     * RenderPearl's shader source converter instead treats the identifier path as relative to {@code shaders}.
+     */
+    static Identifier coreShader(String shader) {
+        Identifier id = Identifier.parse(shader);
+        return id.getPath().startsWith("core/")
+                ? id
+                : Identifier.fromNamespaceAndPath(id.getNamespace(), "core/" + id.getPath());
     }
 
     private static Declaration read(String declaration) {

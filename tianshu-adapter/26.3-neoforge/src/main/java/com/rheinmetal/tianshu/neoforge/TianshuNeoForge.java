@@ -167,12 +167,13 @@ public final class TianshuNeoForge {
         // Server-side action switches: independent of the client config, off by default. The side that registers those
         // tools applies them, including on a reload — this class is created on clients too, and a client that merely
         // loaded the server's config file must not try to flip a switch for a tool it does not have.
-        // 26.3's loader no longer has a SERVER config type: the four it has are LOCAL, CLIENT, SYNCED and STARTUP,
-        // and SYNCED is the one that is sent to connecting clients — which is what SERVER used to mean here, and what
-        // the line below relies on when it says a client that merely loaded this file must not act on it. The file
-        // name follows the type, so these switches now live in `tianshu_ferry-synced.toml`.
+        // 26.3's loader no longer has a SERVER config type. SYNCED keeps these settings server-owned and sends the
+        // server's values to connecting clients. A config's default file name follows its type, so the name is given
+        // here instead: `tianshu_ferry-server.toml` is simply this project's file, not a name carried over from an
+        // earlier release — there is no released version to migrate from. A missing file starts from the defaults.
         modContainer.registerConfig(net.neoforged.fml.config.ModConfig.Type.SYNCED,
-                com.rheinmetal.tianshu.neoforge.config.ServerActionConfig.SPEC);
+                com.rheinmetal.tianshu.neoforge.config.ServerActionConfig.SPEC,
+                "tianshu_ferry-server.toml");
         // The collector is registered on both distributions: in single player the integrated server lives in this
         // same process, and "single player takes the same packet path" is a stated requirement. Its listeners only
         // act on {@code ServerPlayer}, so on a client connected to a remote server they simply never fire.

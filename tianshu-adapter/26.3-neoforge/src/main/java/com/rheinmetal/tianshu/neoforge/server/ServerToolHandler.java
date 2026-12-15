@@ -83,6 +83,8 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
+import java.util.UUID;
+
 /**
  * The server half of the tool channel: announces which server-side tools exist and answers calls.
  *
@@ -240,10 +242,10 @@ public final class ServerToolHandler {
     /**
      * The file the server-side switches actually came from.
      *
-     * <p>26.3 renamed the config types, and a config's file name follows its type: these switches moved from
-     * {@code -server.toml} to {@code -synced.toml}. Spelling the new name a second time here would be the same
-     * mistake the old line made — so the path is asked of the config that was registered, which is the only thing
-     * that knows it.</p>
+     * <p>The config uses NeoForge's {@code SYNCED} type for server ownership and client synchronization. That type
+     * would derive a different default file name, so {@code tianshu_ferry-server.toml} is passed at registration —
+     * this project's own name, not one kept for an earlier release. Resolve the path from the registered config so
+     * diagnostics report the actual file location.</p>
      */
     private static String serverActionConfigFile() {
         for (net.neoforged.fml.config.ModConfig config
@@ -296,30 +298,34 @@ public final class ServerToolHandler {
         if (player == null) {
             return;
         }
-        ToolCaller caller = ToolRequestCaller.of(packet, player);
-        ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
-                .whenComplete((reply, failure) -> {
-                    if (reply != null) {
-                        send(player, new ToolCallResultPacket(reply.requestId(), reply.ok(),
-                                reply.valueJson(), reply.errorCode(), reply.message()));
-                    } else if (failure != null) {
-                        // Answer instead of staying silent: a dropped reply arrives at the client as a timeout,
-                        // which blames the network for a server-side failure.
-                        send(player, new ToolCallResultPacket(packet.requestId(), false, "",
-                                com.rheinmetal.tianshu.api.tool.ToolError.FAILED.name(),
-                                "the server failed to run the tool"));
-                    }
-                });
-    }
-    private static void send(ServerPlayer player, ToolCallResultPacket result) {
         MinecraftServer server = player.level().getServer();
         if (server == null) {
             return;
         }
-        server.execute(() -> {
-            if (player.connection != null) {
-                PacketDistributor.sendToPlayer(player, result);
-            }
-        });
+        UUID playerId = player.getUUID();
+        var connection = player.connection;
+        ToolCaller caller = ToolRequestCaller.of(packet, player);
+        ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
+                .whenComplete((reply, failure) -> {
+                    ToolCallResultPacket result;
+                    if (reply != null) {
+                        result = new ToolCallResultPacket(reply.requestId(), reply.ok(),
+                                reply.valueJson(), reply.errorCode(), reply.message());
+                    } else if (failure != null) {
+                        // Answer instead of staying silent: a dropped reply arrives at the client as a timeout,
+                        // which blames the network for a server-side failure.
+                        result = new ToolCallResultPacket(packet.requestId(), false, "",
+                                com.rheinmetal.tianshu.api.tool.ToolError.FAILED.name(),
+                                "the server failed to run the tool");
+                    } else {
+                        return;
+                    }
+                    server.execute(() -> {
+                        ServerPlayer connectedPlayer = server.getPlayerList().getPlayer(playerId);
+                        if (connectedPlayer != null && connectedPlayer.connection == connection) {
+                            PacketDistributor.sendToPlayer(connectedPlayer, result);
+                        }
+                    });
+                });
     }
 }

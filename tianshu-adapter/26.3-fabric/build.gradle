@@ -45,6 +45,8 @@ sourceSets {
     }
     test {
         java.srcDir "${sharedLayerRoot}/src/test/java"
+        compileClasspath += sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
     }
 }
 

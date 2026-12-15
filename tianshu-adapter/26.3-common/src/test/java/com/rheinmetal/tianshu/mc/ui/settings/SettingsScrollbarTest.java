@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.mc.ui.settings;
 
 import com.rheinmetal.tianshu.client.settings.layout.ScrollState;
+import com.mojang.blaze3d.platform.InputConstants;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -9,10 +10,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class SettingsScrollbarTest {
     // 26.3 counts mouse buttons from one (1 left, 2 middle, 3 right) where the handlers used to compare against zero.
-    // These tests run without Minecraft on the class path — that is the point of the shared layer's cases — so the
-    // numbering is written out here and tied to the one place that owns it.
-    private static final int LEFT = 1;
-    private static final int RIGHT = 3;
+    // The cases below say which button a drag belongs to, so they ask the platform rather than restating its numbers.
+    private static final int LEFT = InputConstants.MOUSE_BUTTON_LEFT;
+    private static final int RIGHT = InputConstants.MOUSE_BUTTON_RIGHT;
 
     @Test
     void rowsLeaveAnInactiveGapBeforeTheDraggableTrack() {

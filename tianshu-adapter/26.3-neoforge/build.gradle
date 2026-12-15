@@ -93,6 +93,8 @@ sourceSets {
     }
     test {
         java.srcDir "${sharedLayerRoot}/src/test/java"
+        compileClasspath += sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
     }
     // Output-only: holds the kernel modules that ship inside the `tianshu` mod but are compiled by their
     // own projects. Its folder is what keeps those classes inside the mod's module layer — the plain

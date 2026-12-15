@@ -796,6 +796,11 @@ public final class PlayerSupportGameTests {
                             && overworld.getDefaultClockTime() % SharedConstants.TICKS_PER_GAME_DAY == 6000
                             && end.getDefaultClockTime() == 1234,
                     Component.literal("noon must move only the overworld clock"));
+            long noonTime = overworld.getDefaultClockTime();
+            var alreadyNoon = actions.execute(FakePlayerFactory.getMinecraft(overworld), "set_time", Map.of("time", "noon"));
+            helper.assertTrue(alreadyNoon.status() == ServerActionResult.Status.OK
+                            && overworld.getDefaultClockTime() == noonTime,
+                    Component.literal("a clock already at noon is a successful no-op"));
         } finally {
             server.clockManager().setTotalTicks(endClock, endTime);
             server.clockManager().setTotalTicks(overworldClock, overworldTime);

@@ -1,18 +1,23 @@
 package com.rheinmetal.tianshu.mc.ui;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -26,7 +31,8 @@ import java.util.stream.Stream;
  *
  * <p>The path field is not decoration: a native dialog can be pointed anywhere, so the screen keeps that reach by
  * letting a path be typed and pressing Enter. Without it the browser could only ever see the subtree it started
- * in, and that would be a capability lost rather than a dialog replaced.</p>
+ * in, and that would be a capability lost rather than a dialog replaced. Directory enumeration and sorting happen
+ * on Minecraft's background executor, then the result is applied only if this screen and request are still current.</p>
  */
 public final class FileBrowserScreen extends Screen {
 
@@ -39,6 +45,7 @@ public final class FileBrowserScreen extends Screen {
 
     private final String extension;
     private final Component filterHint;
+    private final Component loadingLabel;
     private final Component emptyLabel;
     private final Component unreadableLabel;
     private final Consumer<Path> onChoose;
@@ -52,6 +59,8 @@ public final class FileBrowserScreen extends Screen {
     private EditBox pathField;
     private Button chooseButton;
     private boolean filterHintVisible;
+    private volatile int listingGeneration;
+    private CompletableFuture<DirectoryListing> listing;
 
     /**
      * @param title       the caller's title, already translated
@@ -66,6 +75,7 @@ public final class FileBrowserScreen extends Screen {
         super(Component.literal(title));
         this.extension = extension;
         this.filterHint = Component.literal(filterLabel + " (*." + extension + ")");
+        this.loadingLabel = Component.translatable("tianshu.gui.file_picker.loading");
         this.emptyLabel = Component.translatable("tianshu.gui.file_picker.empty");
         this.unreadableLabel = Component.translatable("tianshu.gui.file_picker.unreadable");
         this.directory = directory;
@@ -92,7 +102,7 @@ public final class FileBrowserScreen extends Screen {
                 .build();
         addRenderableWidget(chooseButton);
 
-        addRenderableWidget(Button.builder(Component.translatable("tianshu.gui.file_picker.cancel"), button -> onCancel.run())
+        addRenderableWidget(Button.builder(Component.translatable("tianshu.gui.file_picker.cancel"), button -> cancel())
                 .pos(MARGIN, height - BUTTON_HEIGHT - 8)
                 .size(BUTTON_WIDTH, BUTTON_HEIGHT)
                 .build());
@@ -114,7 +124,14 @@ public final class FileBrowserScreen extends Screen {
 
     /** Re-reads the current directory. Called on open and on every navigation. */
     private void refresh() {
-        rows = read(directory);
+        int request = ++listingGeneration;
+        if (listing != null) {
+            listing.cancel(true);
+        }
+        Path target = directory;
+        String filterExtension = extension;
+        rows = List.of();
+        notice = loadingLabel;
         scroll = 0;
         selection = null;
         if (chooseButton != null) {
@@ -123,13 +140,35 @@ public final class FileBrowserScreen extends Screen {
         if (pathField != null) {
             pathField.setValue(directory.toString());
         }
+        listing = CompletableFuture.supplyAsync(
+                () -> read(target, filterExtension, () -> request != listingGeneration), Util.backgroundExecutor());
+        listing.whenComplete((contents, failure) -> Minecraft.getInstance().execute(
+                () -> finishRefresh(request, contents, failure)));
     }
 
-    private List<Row> read(Path target) {
-        notice = null;
-        if (target == null || !Files.isDirectory(target)) {
+    private void finishRefresh(int request, DirectoryListing contents, Throwable failure) {
+        if (request != listingGeneration || Minecraft.getInstance().gui.screen() != this) {
+            return;
+        }
+        listing = null;
+        if (failure != null || contents == null || contents.unreadable()) {
             notice = unreadableLabel;
-            return List.of();
+            return;
+        }
+        rows = contents.rows();
+        notice = contents.empty() ? emptyLabel : null;
+    }
+
+    static DirectoryListing read(Path target, String extension) {
+        return read(target, extension, () -> false);
+    }
+
+    private static DirectoryListing read(Path target, String extension, BooleanSupplier cancelled) {
+        if (cancelled.getAsBoolean()) {
+            return new DirectoryListing(List.of(), false, false);
+        }
+        if (target == null || !Files.isDirectory(target)) {
+            return new DirectoryListing(List.of(), false, true);
         }
         List<Row> found = new ArrayList<>();
         Path parent = target.getParent();
@@ -138,10 +177,15 @@ public final class FileBrowserScreen extends Screen {
         }
         List<Row> entries = new ArrayList<>();
         try (Stream<Path> children = Files.list(target)) {
-            children.forEach(child -> {
+            var iterator = children.iterator();
+            while (iterator.hasNext()) {
+                if (cancelled.getAsBoolean()) {
+                    return new DirectoryListing(List.of(), false, false);
+                }
+                Path child = iterator.next();
                 Path name = child.getFileName();
                 if (name == null) {
-                    return;
+                    continue;
                 }
                 String label = name.toString();
                 if (Files.isDirectory(child)) {
@@ -151,10 +195,12 @@ public final class FileBrowserScreen extends Screen {
                     // native dialog's pattern hides it too.
                     entries.add(new Row(label, child, false));
                 }
-            });
-        } catch (IOException | SecurityException unreadable) {
-            notice = unreadableLabel;
-            return List.of();
+            }
+        } catch (IOException | SecurityException | UncheckedIOException unreadable) {
+            return new DirectoryListing(List.of(), false, true);
+        }
+        if (cancelled.getAsBoolean()) {
+            return new DirectoryListing(List.of(), false, false);
         }
         entries.sort((left, right) -> {
             if (left.directory() != right.directory()) {
@@ -163,14 +209,11 @@ public final class FileBrowserScreen extends Screen {
             return left.label().compareToIgnoreCase(right.label());
         });
         found.addAll(entries);
-        if (entries.isEmpty()) {
-            notice = emptyLabel;
-        }
-        return List.copyOf(found);
+        return new DirectoryListing(List.copyOf(found), entries.isEmpty(), false);
     }
 
     private void navigate(Path target) {
-        if (target == null || !Files.isDirectory(target)) {
+        if (target == null) {
             return;
         }
         directory = target;
@@ -182,7 +225,21 @@ public final class FileBrowserScreen extends Screen {
         if (chosen == null) {
             return;
         }
+        cancelListing();
         onChoose.accept(chosen);
+    }
+
+    private void cancel() {
+        cancelListing();
+        onCancel.run();
+    }
+
+    private void cancelListing() {
+        listingGeneration++;
+        if (listing != null) {
+            listing.cancel(true);
+            listing = null;
+        }
     }
 
     private void select(Row row) {
@@ -203,11 +260,11 @@ public final class FileBrowserScreen extends Screen {
         int top = listTop();
         int bottom = listBottom();
         guiGraphics.fill(MARGIN - 2, top - 2, width - MARGIN + 2, bottom + 2, 0x66000000);
-        if (notice != null) {
+        int visible = visibleRows();
+        if (notice != null && rows.isEmpty()) {
             guiGraphics.centeredText(font, notice, width / 2, top + 4, 0xFFC0C0C0);
             return;
         }
-        int visible = visibleRows();
         for (int row = 0; row < visible && scroll + row < rows.size(); row++) {
             Row entry = rows.get(scroll + row);
             int rowY = top + row * ROW_HEIGHT;
@@ -224,6 +281,10 @@ public final class FileBrowserScreen extends Screen {
             int room = Math.max(0, width - MARGIN * 2 - 4);
             guiGraphics.text(font, Language.getInstance().getVisualOrder(font.substrByWidth(label, room)),
                     MARGIN + 2, rowY + 2, color, false);
+        }
+        if (notice != null && rows.size() < visible) {
+            int noticeY = top + rows.size() * ROW_HEIGHT + 2;
+            guiGraphics.centeredText(font, notice, width / 2, noticeY, 0xFFC0C0C0);
         }
         drawScrollbar(guiGraphics, top, bottom, visible);
     }
@@ -294,7 +355,7 @@ public final class FileBrowserScreen extends Screen {
 
     @Override
     public void onClose() {
-        onCancel.run();
+        cancel();
     }
 
     @Override
@@ -303,5 +364,8 @@ public final class FileBrowserScreen extends Screen {
     }
 
     private record Row(String label, Path path, boolean directory) {
+    }
+
+    record DirectoryListing(List<Row> rows, boolean empty, boolean unreadable) {
     }
 }

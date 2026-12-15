@@ -75,7 +75,10 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+
+import java.util.UUID;
 
 /**
  * The server half of the tool channel: announces which server-side tools exist and answers calls.
@@ -153,7 +156,7 @@ public final class FabricServerToolHandler {
                     FabricToolConfig.commandRun());
         }));
         ServerPlayNetworking.registerGlobalReceiver(ToolCallRequestPacket.TYPE, (packet, context) ->
-                context.server().execute(() -> respond(context.player(), packet)));
+                context.server().execute(() -> respond(context.server(), context.player(), packet)));
         // Fabric fires JOIN before the player is in PlayerList. Resolve the live player after login completes.
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 ServerTicks.INSTANCE.onNextTick(() -> SESSION.syncCatalogue(handler.getPlayer())));
@@ -189,23 +192,34 @@ public final class FabricServerToolHandler {
         });
     }
 
-    private static void respond(ServerPlayer player, ToolCallRequestPacket packet) {
+    private static void respond(MinecraftServer server, ServerPlayer player, ToolCallRequestPacket packet) {
         if (player == null) {
             return;
         }
+        UUID playerId = player.getUUID();
+        var connection = player.connection;
         ToolCaller caller = ToolRequestCaller.of(packet, player);
         ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
                 .whenComplete((reply, failure) -> {
+                    ToolCallResultPacket result;
                     if (reply != null) {
-                        send(player, new ToolCallResultPacket(reply.requestId(), reply.ok(),
-                                reply.valueJson(), reply.errorCode(), reply.message()));
+                        result = new ToolCallResultPacket(reply.requestId(), reply.ok(),
+                                reply.valueJson(), reply.errorCode(), reply.message());
                     } else if (failure != null) {
                         // Answer instead of staying silent: a dropped reply reaches the client as a timeout, which
                         // blames the network for a server-side failure.
-                        send(player, new ToolCallResultPacket(packet.requestId(), false, "",
+                        result = new ToolCallResultPacket(packet.requestId(), false, "",
                                 com.rheinmetal.tianshu.api.tool.ToolError.FAILED.name(),
-                                "the server failed to run the tool"));
+                                "the server failed to run the tool");
+                    } else {
+                        return;
                     }
+                    server.execute(() -> {
+                        ServerPlayer connectedPlayer = server.getPlayerList().getPlayer(playerId);
+                        if (connectedPlayer != null && connectedPlayer.connection == connection) {
+                            send(connectedPlayer, result);
+                        }
+                    });
                 });
     }
     private static void send(ServerPlayer player, ToolCallResultPacket result) {
