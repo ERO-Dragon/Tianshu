@@ -11,7 +11,7 @@
 ## 返回
 
 ```json
-{"ok":true,"result":{"dimension":"minecraft:overworld","dimensionType":"minecraft:overworld","biome":"minecraft:plains","dayTime":4200,"dayNumber":3,"daylight":true,"weather":"clear","difficulty":"normal","lightLevel":15,"playerCount":2,"message":""},"durationMs":2}
+{"ok":true,"result":{"dimension":"minecraft:overworld","dimensionType":"minecraft:overworld","biome":"minecraft:plains","dayTime":76200,"dayNumber":3,"daylight":true,"weather":"clear","difficulty":"normal","lightLevel":15,"playerCount":2,"message":"read"},"durationMs":2}
 ```
 
-用 `dayTime`、`lightLevel`、`weather` 判断当前环境。读取失败时用 `entity.list` 确认身体仍在世界中。
+`dayTime` 是累计刻数，日内时间取 `dayTime % 24000`。26.1.x 按身体所在维度的默认时钟读取，无时钟时返回 0。读取失败时用 `entity.list` 确认身体仍在世界中。

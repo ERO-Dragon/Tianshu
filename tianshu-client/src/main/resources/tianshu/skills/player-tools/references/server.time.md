@@ -15,3 +15,5 @@
 ```
 
 可选 day、noon、night、midnight，或 ticks:<数值>。
+
+26.1.x 使用当前维度的默认时钟。缺少时钟或指定时刻时返回 `UNAVAILABLE`。原版末地可用 `ticks:<数值>`，下界无法设置时间。

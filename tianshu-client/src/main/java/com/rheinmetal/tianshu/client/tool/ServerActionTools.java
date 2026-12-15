@@ -262,6 +262,7 @@ public final class ServerActionTools {
         throw new ToolException(switch (result.status()) {
             case DENIED -> ToolError.NO_PERMISSION;
             case DISABLED -> ToolError.DISABLED;
+            case UNAVAILABLE -> ToolError.UNAVAILABLE;
             case INVALID -> ToolError.INVALID_ARGS;
             case FAILED, OK -> ToolError.FAILED;
         }, result.message());

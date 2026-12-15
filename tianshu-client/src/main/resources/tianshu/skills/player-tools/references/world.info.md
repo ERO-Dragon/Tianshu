@@ -11,7 +11,7 @@
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"dimension":"minecraft:overworld","dimensionType":"minecraft:overworld","biome":"minecraft:plains","dayTime":4200,"dayNumber":3,"daylight":true,"weather":"clear","difficulty":"normal","lightLevel":15,"playerCount":2,"message":""}}
+{"ok":true,"result":{"dimension":"minecraft:overworld","dimensionType":"minecraft:overworld","biome":"minecraft:plains","dayTime":76200,"dayNumber":3,"daylight":true,"weather":"clear","difficulty":"normal","lightLevel":15,"playerCount":2,"message":"read"}}
 ```
 
-时间读 dayTime，位置亮度读 lightLevel。
+`dayTime` 是累计刻数，日内时间取 `dayTime % 24000`。26.1.x 按所在维度的默认时钟读取，无时钟时返回 0。位置亮度读 `lightLevel`。

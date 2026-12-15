@@ -20,7 +20,6 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
@@ -97,6 +96,20 @@ class ServerActionToolDelegationTest {
     }
 
     @Test
+    void aDimensionWithoutAClockReportsTimeAsUnavailable() {
+        ToolId time = ToolId.of("minecraft", "server.time");
+        TianshuTools.setEnabled(time, true);
+        try {
+            install(refusing(ServerActionResult.Status.UNAVAILABLE));
+            JsonObject args = new JsonObject();
+            args.addProperty("time", "noon");
+            assertEquals("UNAVAILABLE", refusalCode(time, args));
+        } finally {
+            TianshuTools.clearEnabledOverride(time);
+        }
+    }
+
+    @Test
     void withNoExecutorTheToolSaysSoInsteadOfPretending() {
         TianshuRuntimePorts.clear();
         JsonObject args = new JsonObject();
@@ -126,12 +139,8 @@ class ServerActionToolDelegationTest {
         }
     }
 
-    /** A port that records calls and always refuses, used to prove the mapping without a server. */
+    /** A fixed refusal for testing the tool's error mapping without a server. */
     private static ServerActionExecutionPort refusing(ServerActionResult.Status status) {
         return (actor, action, params) -> ServerActionResult.of(status, "refused");
-    }
-
-    private static String unused(Map<String, String> params) {
-        return params.toString();
     }
 }

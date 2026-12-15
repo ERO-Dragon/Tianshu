@@ -13,7 +13,9 @@ public record ServerActionResult(Status status, String message) {
         /** The parameters were invalid; nothing was executed. */
         INVALID,
         /** The action was attempted and failed. */
-        FAILED
+        FAILED,
+        /** The current world does not provide a resource required by the action. */
+        UNAVAILABLE
     }
 
     public ServerActionResult {
