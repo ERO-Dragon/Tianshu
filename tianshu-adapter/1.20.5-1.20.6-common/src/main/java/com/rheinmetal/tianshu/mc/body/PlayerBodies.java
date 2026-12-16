@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.mc.body;
 
 import com.mojang.authlib.GameProfile;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
+import com.rheinmetal.tianshu.mc.host.PlayerLoginCache;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketSendListener;
@@ -13,9 +14,13 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 
 import java.util.UUID;
 
@@ -70,8 +75,30 @@ public final class PlayerBodies {
         return entity instanceof BodyPlayer;
     }
 
-    /** Check ownership before the player constructor touches vanilla's per-UUID caches. */
-    static ServerPlayer create(BodyRegistry bodies, ServerLevel level, UUID id) {
+    static ServerPlayer spawn(BodyRegistry bodies, ServerLevel level, Vec3 at, float yaw, float pitch) {
+        return join(bodies, UUID.randomUUID(), level, at, yaw, pitch, false);
+    }
+
+    static ServerPlayer restore(BodyRegistry bodies, UUID id, ServerLevel level, Vec3 at) {
+        return join(bodies, id, level, at, 0, 0, true);
+    }
+
+    /** Inspect the data vanilla already read before it registers the login or writes a new save. */
+    public static void validateLogin(ServerPlayer player, CompoundTag data) {
+        if (!(player instanceof BodyPlayer body)) {
+            return;
+        }
+        if (body.restoring != (data != null)) {
+            throw BodyFailure.SPAWN_FAILED.exception();
+        }
+        UUID expected = body.getGameProfile().getId();
+        if (data != null && (!data.hasUUID("UUID") || !expected.equals(data.getUUID("UUID")))) {
+            throw BodyFailure.SPAWN_FAILED.exception();
+        }
+    }
+
+    private static ServerPlayer join(BodyRegistry bodies, UUID id, ServerLevel level, Vec3 at,
+                                     float yaw, float pitch, boolean restoring) {
         MinecraftServer server = bodies.server();
         if (!server.isSameThread()) {
             throw new IllegalStateException("a body must join on the server thread");
@@ -81,34 +108,38 @@ public final class PlayerBodies {
         if (players.getPlayer(id) != null || players.getPlayerByName(profile.getName()) != null) {
             throw BodyFailure.SPAWN_FAILED.exception("profile already in use: " + profile.getName());
         }
-        return new BodyPlayer(bodies, level, profile);
-    }
-
-    /** New logins have no saved dimension, so vanilla places them in the overworld first. */
-    static void joinNew(ServerPlayer player) {
-        join(player, player.serverLevel());
-    }
-
-    /** Returning players use vanilla's saved dimension and position. */
-    private static void join(ServerPlayer player, ServerLevel spawnLevel) {
-        PlayerList players = player.serverLevel().getServer().getPlayerList();
-        UUID id = player.getUUID();
+        BodyPlayer player;
+        try {
+            player = new BodyPlayer(bodies, level, profile, restoring);
+            player.moveTo(at.x, at.y, at.z, yaw, pitch);
+        } catch (RuntimeException | Error failure) {
+            try {
+                ((PlayerLoginCache) players).tianshu$discardUnregisteredPlayer(id);
+            } catch (RuntimeException | Error cleanup) {
+                if (failure != cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
+        }
         var connection = new SilentConnection();
         try {
             players.placeNewPlayer(connection, player,
                     new CommonListenerCookie(player.getGameProfile(), 0, ClientInformation.createDefault(), false));
             requireRegistered(players, player, player.serverLevel());
-            if (spawnLevel != null && player.serverLevel() != spawnLevel) {
-                player.teleportTo(spawnLevel, player.getX(), player.getY(), player.getZ(),
+            if (!restoring && player.serverLevel() != level) {
+                player.teleportTo(level, player.getX(), player.getY(), player.getZ(),
                         player.getYRot(), player.getXRot());
-                requireRegistered(players, player, spawnLevel);
+                requireRegistered(players, player, level);
             }
+            return player;
         } catch (RuntimeException | Error failure) {
             try {
                 if (players.getPlayer(id) == player) {
                     release(players, id);
                 } else {
                     connection.carrier.finishAndReleaseAll();
+                    ((PlayerLoginCache) players).tianshu$discardUnregisteredPlayer(id);
                 }
             } catch (RuntimeException | Error cleanup) {
                 failure.addSuppressed(cleanup);
@@ -137,26 +168,14 @@ public final class PlayerBodies {
         }
     }
 
-    /**
-     * Brings a body's player back where it stopped.
-     *
-     * <p>A player body is not held by a chunk — it leaves the world whenever it leaves the player list, whether that was
-     * a kick, an operator removing it or a restart. One path puts it back, so "offline" means the same thing however it
-     * happened.</p>
-     */
-    static ServerPlayer respawn(BodyRegistry bodies, UUID bodyId, ServerLevel level, Vec3 position) {
-        ServerPlayer player = create(bodies, level, bodyId);
-        player.moveTo(position.x, position.y, position.z, player.getYRot(), player.getXRot());
-        join(player, null);
-        return player;
-    }
-
     private static final class BodyPlayer extends ServerPlayer {
         private final BodyRegistry bodies;
+        private final boolean restoring;
 
-        BodyPlayer(BodyRegistry bodies, ServerLevel level, GameProfile profile) {
+        BodyPlayer(BodyRegistry bodies, ServerLevel level, GameProfile profile, boolean restoring) {
             super(bodies.server(), level, profile, ClientInformation.createDefault());
             this.bodies = bodies;
+            this.restoring = restoring;
         }
 
         @Override
@@ -178,6 +197,15 @@ public final class PlayerBodies {
 
         @Override
         public void send(Packet<?> packet, PacketSendListener listener, boolean flush) {
+            // Vanilla ends dimension-change invulnerability when the client accepts the pending teleport.
+            if (packet instanceof ClientboundPlayerPositionPacket position
+                    && getPacketListener() instanceof ServerGamePacketListenerImpl game) {
+                game.player.serverLevel().getServer().execute(() -> {
+                    if (isConnected() && getPacketListener() == game) {
+                        game.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(position.getId()));
+                    }
+                });
+            }
             if (listener != null) {
                 listener.onSuccess();
             }

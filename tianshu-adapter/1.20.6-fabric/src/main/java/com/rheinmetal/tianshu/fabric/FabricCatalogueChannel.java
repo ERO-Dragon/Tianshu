@@ -8,12 +8,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 import java.util.List;
 
-/**
- * Fabric's half of catalogue delivery.
- *
- * <p>Fabric lets a peer announce play channels after JOIN, so "not ready" is a normal, temporary answer here — which
- * is exactly why the session asks again on the next tick instead of treating the first answer as final.</p>
- */
+/** Fabric reports catalogue availability at login and on later channel changes. */
 public final class FabricCatalogueChannel implements ServerCatalogueChannel {
 
     @Override
@@ -23,13 +18,6 @@ public final class FabricCatalogueChannel implements ServerCatalogueChannel {
 
     @Override
     public void send(ServerPlayer player, List<ToolCatalogEntry> tools) {
-        if (player.level().getServer() == null) {
-            return;
-        }
-        player.level().getServer().execute(() -> {
-            if (ready(player)) {
-                ServerPlayNetworking.send(player, new ToolCatalogPacket(tools));
-            }
-        });
+        ServerPlayNetworking.send(player, new ToolCatalogPacket(tools));
     }
 }

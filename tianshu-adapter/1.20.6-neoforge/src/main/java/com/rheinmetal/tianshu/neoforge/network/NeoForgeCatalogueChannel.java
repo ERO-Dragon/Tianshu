@@ -8,13 +8,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.List;
 
-/**
- * NeoForge's half of catalogue delivery: the client has to have announced the channel, and sending happens on the
- * server thread.
- *
- * <p>Both halves are the framework's own answer to "can this player take a packet right now", so the session can ask
- * on every tick without stepping over a half-negotiated connection.</p>
- */
+/** NeoForge's negotiated catalogue channel. */
 public final class NeoForgeCatalogueChannel implements ServerCatalogueChannel {
 
     @Override
@@ -24,13 +18,6 @@ public final class NeoForgeCatalogueChannel implements ServerCatalogueChannel {
 
     @Override
     public void send(ServerPlayer player, List<ToolCatalogEntry> tools) {
-        if (player.level().getServer() == null) {
-            return;
-        }
-        player.level().getServer().execute(() -> {
-            if (ready(player)) {
-                PacketDistributor.sendToPlayer(player, new ToolCatalogPacket(tools));
-            }
-        });
+        PacketDistributor.sendToPlayer(player, new ToolCatalogPacket(tools));
     }
 }

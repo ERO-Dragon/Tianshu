@@ -3,7 +3,6 @@ package com.rheinmetal.tianshu.mc.body;
 import com.rheinmetal.tianshu.api.entity.BodyRoutePort;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.mojang.authlib.GameProfile;
-import net.minecraft.world.entity.player.Player;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.api.entity.BodyController;
 import net.minecraft.core.registries.Registries;
@@ -24,6 +23,8 @@ import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.mc.host.ServerTicks;
+import com.rheinmetal.tianshu.mc.host.PlayerLoginCache;
+import com.rheinmetal.tianshu.mc.tool.Inventories;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -33,6 +34,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Marker;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
@@ -62,7 +65,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private final Map<UUID, EntityAccess> accessPolicies = new LinkedHashMap<>();
     private final Map<UUID, Set<UUID>> trusted = new LinkedHashMap<>();
     private final Map<UUID, EnumMap<EntitySlot, ItemStack>> equipment = new LinkedHashMap<>();
-    /** Held keys per player body: a pressed key belongs to the body, not to the call that pressed it. */
     /**
      * Inputs a driver is holding, each with the tick it stops counting.
      *
@@ -249,7 +251,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     @Override
     public CompletableFuture<EntityActor> spawn(BodyController controller, String kind,
             ActorPosition position) {
-        return CompletableFuture.supplyAsync(() -> {
+        return supplyOnServer(() -> {
             String moduleId = controller.moduleId();
             IdSegments.require(moduleId, "body", "owner module");
             BodyCarriers.Carrier carrier = BodyCarriers.resolve(moduleId, kind);
@@ -261,7 +263,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
             return spawn(moduleId, controller.playerId(), false, carrier, level,
                     new Vec3(position.x(), position.y(), position.z()), 0, 0);
-        }, server);
+        });
     }
 
     /**
@@ -300,7 +302,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     @Override
     public CompletableFuture<Void> release(BodyController controller, String bodyId) {
-        return CompletableFuture.supplyAsync(() -> {
+        return runOnServer(() -> {
             UUID id = parse(bodyId);
             BodyState state = id == null ? null : bodies.get(id);
             if (state == null) {
@@ -313,8 +315,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             // One teardown path: despawn already knows that a player body leaves through the player list, and a
             // second copy here is how that rule got missed the first time.
             despawn(bodyId);
-            return null;
-        }, server);
+        });
     }
 
     private EntityActor spawn(String ownerModule, UUID playerOwner, boolean operator, BodyCarriers.Carrier carrier,
@@ -329,38 +330,27 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             bodies.put(marker.id(), marker);
             return view(marker);
         }
-        Entity entity = switch (kind) {
-            case MARKER -> throw new IllegalStateException("markers are recorded before an entity is chosen");
-            case CUSTOM -> {
-                WalkerBody walker = carrier.type().create(level);
-                if (walker == null) {
-                    throw BodyFailure.SPAWN_FAILED.exception();
-                }
-                yield walker;
+        EntityType<?> type = kind == BodyKind.HUMAN ? EntityType.PLAYER : carrier.type();
+        Vec3 feet = spawnPosition(level, at, type.getDimensions());
+        Entity entity;
+        Container inventory = null;
+        if (kind == BodyKind.HUMAN) {
+            entity = PlayerBodies.spawn(this, level, feet, yaw, pitch);
+        } else {
+            WalkerBody walker = carrier.type().create(level);
+            if (walker == null) {
+                throw BodyFailure.SPAWN_FAILED.exception();
             }
-            case HUMAN -> PlayerBodies.create(this, level, UUID.randomUUID());
-        };
-        // The spawn point names a block, and a block is not a surface: standing on the middle of the block puts a
-        // body inside the ground on a slab and half a block up in the air over a stair. The surface is the top of the
-        // collision shape that is actually there.
-        entity.moveTo(at.x, at.y, at.z, yaw, pitch);
-        standOnTop(level, entity);
-        if (entity instanceof net.minecraft.world.entity.Mob mob) {
-            // A body is an NPC the world keeps, not a mob that wandered in: nothing about distance or idleness may
-            // decide it stops existing. This is what a maid-style carrier does, and it is also the only thing that
-            // keeps vanilla's despawn pass from touching a body while it stands still.
-            mob.setPersistenceRequired();
+            walker.moveTo(feet.x, feet.y, feet.z, yaw, pitch);
+            walker.setPersistenceRequired();
+            if (!level.addFreshEntity(walker)) {
+                throw BodyFailure.SPAWN_FAILED.exception();
+            }
+            entity = walker;
+            if (carrier.spec() == null || carrier.spec().capabilities().contains(EntityCapability.INVENTORY)) {
+                inventory = new SimpleContainer(INVENTORY_SIZE);
+            }
         }
-        if (entity instanceof net.minecraft.server.level.ServerPlayer player) {
-            // The player list owns a player body: joining it also puts the entity in the level, so adding the entity
-            // again would duplicate it.
-            PlayerBodies.joinNew(player);
-        } else if (!level.addFreshEntity(entity)) {
-            throw BodyFailure.SPAWN_FAILED.exception();
-        }
-        boolean holdsItems = carrier.spec() == null
-                || carrier.spec().capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.INVENTORY);
-        Container inventory = kind == BodyKind.CUSTOM && holdsItems ? new SimpleContainer(INVENTORY_SIZE) : null;
         BodyState state = new BodyState(entity.getUUID(), kind, carrierTokenOf(entity), inventory, playerOwner,
                 ownerModule, operator, entity, level.dimension().location().toString(), entity.position());
         if (carrier.spec() != null) {
@@ -566,7 +556,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * <p>A queued task cannot run while the thread that queued it parks waiting for it, so a caller that is already on
      * the server thread (a tick action, a gametest, a tool invoked in turn) has to run inline instead of hopping.</p>
      */
-    private <T> java.util.concurrent.CompletableFuture<T> supplyOnServer(java.util.function.Supplier<T> work) {
+    <T> CompletableFuture<T> supplyOnServer(java.util.function.Supplier<T> work) {
         if (server.isSameThread()) {
             try {
                 return java.util.concurrent.CompletableFuture.completedFuture(work.get());
@@ -1026,29 +1016,22 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     /** The level a body belongs to, by its saved dimension; the overworld when the record names none. */
 
-    /**
-     * Puts a freshly spawned body on top of whatever occupies its cell.
-     *
-     * <p>A body spawned from a bare coordinate stands in the middle of a block: sunk into the ground on a slab, or
-     * half a block up over a stair, and in both cases the path finder refuses the first move and placement has no
-     * effect because the feet are inside a block. The surface is the top of the collision shape that is really there,
-     * not the top of the block.</p>
-     */
-    private static void standOnTop(ServerLevel level, Entity entity) {
-        net.minecraft.core.BlockPos base = entity.blockPosition();
-        for (int dy = 3; dy >= -1; dy--) {
-            net.minecraft.core.BlockPos cell = base.offset(0, dy, 0);
-            net.minecraft.world.phys.shapes.VoxelShape shape = level.getBlockState(cell).getCollisionShape(level, cell);
-            if (!shape.isEmpty()) {
-                double top = cell.getY() + shape.max(net.minecraft.core.Direction.Axis.Y);
-                // Onto the surface, not "at least on it": a body left hovering above the ground has no path either,
-                // because vanilla path finding starts from the node the body stands in and a floating body is in none.
-                if (Math.abs(entity.getY() - top) > 1.0E-4D) {
-                    entity.moveTo(entity.getX(), top, entity.getZ(), entity.getYRot(), entity.getXRot());
+    /** Only a surface intersecting the requested feet can raise the body. A ceiling needs clearance. */
+    private static Vec3 spawnPosition(ServerLevel level, Vec3 at, EntityDimensions dimensions) {
+        var bounds = dimensions.makeBoundingBox(at);
+        double floor = at.y;
+        for (var shape : level.getBlockCollisions(null, bounds)) {
+            for (var box : shape.toAabbs()) {
+                if (box.minY <= at.y && box.intersects(bounds)) {
+                    floor = Math.max(floor, box.maxY);
                 }
-                return;
             }
         }
+        Vec3 feet = new Vec3(at.x, floor, at.z);
+        if (level.getBlockCollisions(null, dimensions.makeBoundingBox(feet)).iterator().hasNext()) {
+            throw BodyFailure.SPAWN_FAILED.exception();
+        }
+        return feet;
     }
 
     private ServerLevel levelOf(BodyState state) {
@@ -1113,11 +1096,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 applyDeclaredHealth(state.entity(), spec.maxHealth(), true);
             }
         });
-        if (state.kind() == BodyKind.HUMAN && state.shouldBeOnline() && !state.loaded()) {
-            // A removed dimension only affects this login. Retain the record for an explicit recall.
-            if (!bringOnline(state)) {
-                state.setShouldBeOnline(false);
-            }
+        if (state.kind() == BodyKind.HUMAN && state.shouldBeOnline() && !state.loaded()
+                && !bringOnline(state)) {
+            state.setShouldBeOnline(false);
         }
         bodies.put(state.id(), state);
         rememberPlayerBody(state);
@@ -1129,21 +1110,15 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (level == null) {
             return false;
         }
-        state.attach(PlayerBodies.respawn(this, state.id(), level, state.position()));
+        ServerPlayer player = PlayerBodies.restore(this, state.id(), level, state.position());
+        state.attach(player);
         state.setShouldBeOnline(true);
         return true;
     }
 
-    /**
-     * Brings a human body back into the world where it stopped.
-     *
-     * <p>The counterpart of a kick: a body that went offline stays offline, and this is how a module says "come back".
-     * A restart needs no call — the saved flag already says the body should be online, and {@link #restore} logs it in
-     * while the world loads.</p>
-     */
     @Override
     public CompletableFuture<EntityActor> recall(String moduleId, String bodyId) {
-        return CompletableFuture.supplyAsync(() -> {
+        return supplyOnServer(() -> {
             BodyState state = state(bodyId).orElseThrow(() -> BodyFailure.BODY_REQUIRED.exception());
             if (state.kind() != BodyKind.HUMAN) {
                 throw BodyFailure.WRONG_TARGET.exception();
@@ -1164,7 +1139,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 }
             }
             return view(state);
-        }, server);
+        });
     }
 
     /** The item equipped on one body slot; empty when nothing is equipped there. */
@@ -1239,26 +1214,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (state == null || state.inventory() == null) {
             return 0;
         }
-        Container inventory = state.inventory();
-        int remaining = stack.getCount();
-        for (int slot = 0; slot < INVENTORY_SIZE && remaining > 0; slot++) {
-            ItemStack existing = inventory.getItem(slot);
-            if (existing.isEmpty()) {
-                int put = Math.min(remaining, stack.getMaxStackSize());
-                inventory.setItem(slot, stack.copyWithCount(put));
-                remaining -= put;
-            } else if (ItemStack.isSameItemSameComponents(existing, stack)
-                    && existing.getCount() < existing.getMaxStackSize()) {
-                int put = Math.min(remaining, existing.getMaxStackSize() - existing.getCount());
-                existing.grow(put);
-                remaining -= put;
-            }
-        }
-        int added = stack.getCount() - remaining;
-        if (added > 0) {
-            inventory.setChanged();
-        }
-        return added;
+        return Inventories.add(state.inventory(), stack, INVENTORY_SIZE);
     }
 
     /**
@@ -1339,11 +1295,19 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         return Optional.of(actions);
     }
 
-    Player actionPlayer(BodyState body) {
+    ServerPlayer actionPlayer(BodyState body) {
         UUID id = body.id();
         var profile = new GameProfile(id, "npc_" + id.toString().replace("-", "").substring(0, 12));
-        var player = actionPlayers.create(body.level(), profile);
         Entity carrier = body.entity();
+        ServerPlayer player;
+        try {
+            player = actionPlayers.create(body.level(), profile);
+        } finally {
+            // A facade shares its human's UUID. Vanilla may rebind that login's progress during construction.
+            if (carrier instanceof ServerPlayer owner) {
+                owner.getAdvancements().setPlayer(owner);
+            }
+        }
         player.moveTo(carrier.getX(), carrier.getY(), carrier.getZ(), carrier.getYRot(), carrier.getXRot());
         return player;
     }
@@ -1547,7 +1511,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return kind == BodyKind.MARKER || kind == BodyKind.HUMAN || loaded();
         }
 
-        /** Whether the carrier entity is in the world; a marker never has one. */
         /** Whether the body is supposed to be in the world; a kicked human body is offline until recalled. */
         public boolean shouldBeOnline() {
             return shouldBeOnline;
@@ -1628,6 +1591,11 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             lastPosition = current.position();
             dimensionId = current.level().dimension().location().toString();
             entity = null;
+            // Vanilla caches by UUID. Share the data between actions on a loaded carrier, then release the
+            // stats and advancement listeners along with that carrier, including on chunk unload.
+            if (kind == BodyKind.CUSTOM && current.level() instanceof ServerLevel level) {
+                ((PlayerLoginCache) level.getServer().getPlayerList()).tianshu$discardUnregisteredPlayer(id);
+            }
         }
     }
 }
