@@ -158,10 +158,16 @@ public final class BodyPersistence {
                 throw new IOException("body.load.unsupported_format");
             }
             ListTag saved = Tags.list(root, "bodies", Tag.TAG_COMPOUND);
+            boolean complete = true;
             for (int index = 0; index < saved.size(); index++) {
-                restoreOne(server, bodies, Tags.compound(saved, index));
+                try {
+                    restoreOne(server, bodies, Tags.compound(saved, index));
+                } catch (RuntimeException failure) {
+                    complete = false;
+                    LOGGER.warn("body.load.record_failed index=" + index, failure);
+                }
             }
-            loadFailed = false;
+            loadFailed = !complete;
             // A record whose carrier is not loaded yet is not a restored body: the chunk may simply not be in memory
             // at this point, and saying "restored" for it sent a reader looking for a body that only shows up once its
             // chunk loads. Two numbers, so the line means what it says.
@@ -182,12 +188,15 @@ public final class BodyPersistence {
         if (!tag.contains("id") || !tag.contains("kind") || Tags.flag(tag, "playerLike")) {
             return;
         }
-        UUID id = Tags.uuid(tag, "id").orElse(null);
+        UUID id = Tags.uuid(tag, "id").orElseThrow();
         Optional<BodyKind> kind = BodyKind.parse(Tags.string(tag, "kind"));
         if (kind.isEmpty()) {
             return;
         }
-        Entity entity = find(server, id);
+        boolean online = !tag.contains("online") || Tags.flag(tag, "online");
+        Entity entity = kind.get() == BodyKind.HUMAN
+                ? online ? server.getPlayerList().getPlayer(id) : null
+                : find(server, id);
         // Early records stored only the shape. Learn their exact type when the original UUID loads.
         String carrier = Tags.string(tag, "carrier");
         if (BodyKind.parse(carrier).isPresent()) {
@@ -220,18 +229,6 @@ public final class BodyPersistence {
         net.minecraft.world.phys.Vec3 position = tag.contains("x")
                 ? new net.minecraft.world.phys.Vec3(Tags.decimal(tag, "x"), Tags.decimal(tag, "y"), Tags.decimal(tag, "z"))
                 : (entity == null ? net.minecraft.world.phys.Vec3.ZERO : entity.position());
-        if (entity == null && kind.get() == BodyKind.HUMAN) {
-            // A player body is not stored in a level: it comes back by logging in again, at the position it left.
-            // This runs on the tick after the server started, so the player list is ready to take it.
-            net.minecraft.resources.ResourceLocation dimensionId =
-                    net.minecraft.resources.ResourceLocation.tryParse(dimension);
-            net.minecraft.server.level.ServerLevel level = dimensionId == null ? server.overworld()
-                    : server.getLevel(net.minecraft.resources.ResourceKey.create(
-                            net.minecraft.core.registries.Registries.DIMENSION, dimensionId));
-            if (level != null) {
-                entity = PlayerBodies.respawn(server, id, level, position);
-            }
-        }
         // One item source for a player body: the player's own inventory, never a container built from the record.
         Container inventory = kind.get() == BodyKind.HUMAN
                 && entity instanceof net.minecraft.server.level.ServerPlayer player

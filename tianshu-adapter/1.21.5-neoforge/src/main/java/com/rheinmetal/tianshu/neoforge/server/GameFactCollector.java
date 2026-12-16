@@ -2,8 +2,8 @@ package com.rheinmetal.tianshu.neoforge.server;
 
 import com.rheinmetal.tianshu.mc.event.PlayerFoodConsumption;
 import com.rheinmetal.tianshu.mc.network.GameFact;
-import com.rheinmetal.tianshu.mc.network.GameFactBatch;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
+import com.rheinmetal.tianshu.mc.network.GameFactDelivery;
 import com.rheinmetal.tianshu.neoforge.network.PlayerChannels;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -25,11 +25,12 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerXpEvent;
 import net.neoforged.neoforge.event.entity.player.TradeWithVillagerEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,19 +51,31 @@ import java.util.Objects;
  */
 public final class GameFactCollector {
 
-    /**
-     * Facts produced during the current server tick, per receiving player.
-     *
-     * <p>Flushing happens once at the end of the tick, so a burst costs one packet instead of one per fact. The
-     * list order is the production order; the receiver replays it as-is. All access is on the server thread.</p>
-     */
-    private final Map<ServerPlayer, List<GameFact>> pendingByPlayer = new LinkedHashMap<>();
+    private final GameFactDelivery delivery = new GameFactDelivery(
+            player -> PlayerChannels.canReceive(player, GameFactBatchPacket.TYPE), PacketDistributor::sendToPlayer);
     private final Map<ServerPlayer, Boolean> sleepingOld = new java.util.HashMap<>();
     private final Map<ServerLevel, String> weatherOld = new java.util.HashMap<>();
 
     /** Subscribing is the whole registration; {@link #send} is the only network path. */
     public void register(IEventBus gameBus) {
-        PlayerFoodConsumption.bind((player, values) -> send(player, WorldEventTypes.EVENT_EAT_FOOD, values));
+        gameBus.addListener((ServerStartingEvent event) ->
+                PlayerFoodConsumption.bind((player, values) -> send(player, WorldEventTypes.EVENT_EAT_FOOD, values)));
+        gameBus.addListener((LevelEvent.Unload event) -> {
+            if (event.getLevel() instanceof ServerLevel level) {
+                weatherOld.remove(level);
+            }
+        });
+        gameBus.addListener((PlayerEvent.Clone event) -> {
+            if (event.getOriginal() instanceof ServerPlayer player) {
+                sleepingOld.remove(player);
+            }
+        });
+        gameBus.addListener((ServerStoppedEvent event) -> {
+            PlayerFoodConsumption.bind(null);
+            delivery.clear();
+            sleepingOld.clear();
+            weatherOld.clear();
+        });
         gameBus.addListener(this::onServerTick);
         gameBus.addListener(this::onLivingDeath);
         gameBus.addListener(this::onItemCrafted);
@@ -175,14 +188,14 @@ public final class GameFactCollector {
     }
 
     public void onPlayerLeave(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer leaving) || leaving.getServer() == null) {
+        if (!(event.getEntity() instanceof ServerPlayer leaving)) {
             return;
         }
-        // The connection is already going away; buffered facts cannot be delivered and must not leak.
-        pendingByPlayer.remove(leaving);
-        // The per-player transition memories belong to that player alone; keeping them would carry a stale
-        // "sleep state" into the next session of the same account.
+        delivery.disconnect(leaving.getUUID());
         sleepingOld.remove(leaving);
+        if (leaving.getServer() == null) {
+            return;
+        }
         String name = leaving.getGameProfile().getName();
         for (ServerPlayer other : leaving.getServer().getPlayerList().getPlayers()) {
             if (other != leaving) {
@@ -296,12 +309,7 @@ public final class GameFactCollector {
     }
 
     void enqueue(ServerPlayer player, GameFact fact) {
-        if (!PlayerChannels.canReceive(player, GameFactBatchPacket.TYPE)) {
-            return;
-        }
-        pendingByPlayer
-                .computeIfAbsent(player, ignored -> new ArrayList<>())
-                .add(fact);
+        delivery.enqueue(player, fact);
     }
 
     /** End of the server tick: every buffered fact goes out in order, split into bounded packets. */
@@ -312,7 +320,7 @@ public final class GameFactCollector {
         for (ServerLevel level : event.getServer().getAllLevels()) {
             sampleWeather(level);
         }
-        flush();
+        delivery.flush(event.getServer());
     }
 
     /** Sleeping on and off, per player: `sleep` is the moment they lay down. */
@@ -348,25 +356,6 @@ public final class GameFactCollector {
         }
         send(player, WorldEventTypes.EVENT_RESPAWN,
                 Map.of(WorldEventTypes.VALUE_DIMENSION, dimensionId(player.level())));
-    }
-
-    /**
-     * Sends everything buffered so far and clears the buffer; the batch size cap is the only reason a tick's facts
-     * become more than one packet.
-     */
-    public void flush() {
-        if (pendingByPlayer.isEmpty()) {
-            return;
-        }
-        pendingByPlayer.forEach((player, facts) -> {
-            if (player.connection == null || !player.connection.hasChannel(GameFactBatchPacket.TYPE)) {
-                return;
-            }
-            new GameFactBatch(facts)
-                    .split(GameFactBatch.MAX_FACTS)
-                    .forEach(batch -> PacketDistributor.sendToPlayer(player, new GameFactBatchPacket(batch)));
-        });
-        pendingByPlayer.clear();
     }
 
     private static Map<String, String> itemValues(ItemStack stack) {

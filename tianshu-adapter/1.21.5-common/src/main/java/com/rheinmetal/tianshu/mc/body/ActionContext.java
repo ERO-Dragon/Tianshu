@@ -1,11 +1,12 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.mc.tool.Inventories;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -14,51 +15,53 @@ import java.util.UUID;
  * The "who is acting" context a vanilla player-typed API needs, valid for one call.
  *
  * <p>A player acts as themselves. A body borrows a facade player positioned at the body; {@link #commit()} writes
- * changes back and {@link #close()} discards the facade. Two shapes exist: a full copy of the 36 main slots (for
- * placement and use, which may pick any slot), and a hand-only copy (for mining, where the game reads the main hand
- * and applies durability to it).</p>
+ * changes back and {@link #close()} discards the facade. The facade starts with a copy of the full main inventory,
+ * just the active item in its main hand, or an empty hand. Only copied slots map back to a fixed destination.
+ * Any other items returned by the interaction go into the body's inventory or drop at its feet.</p>
  */
 public final class ActionContext implements AutoCloseable {
 
-    private static final int MAIN_SLOTS = 36;
-
-    private final Player player;
+    private final ServerPlayer player;
     private final Container target;
-    private final Container working;
-    private final int handSlot;
-    private final boolean handOnly;
+    private final int firstSlot;
+    private final int copiedSlots;
+    private boolean committed;
 
-    private ActionContext(Player player, Container target, Container working, int handSlot,
-                          boolean handOnly) {
+    private ActionContext(ServerPlayer player, Container target, int firstSlot, int copiedSlots) {
         this.player = player;
         this.target = target;
-        this.working = working;
-        this.handSlot = handSlot;
-        this.handOnly = handOnly;
+        this.firstSlot = firstSlot;
+        this.copiedSlots = copiedSlots;
     }
 
     /** The player or facade to pass to vanilla APIs; never null for an opened context. */
-    public Player player() {
+    public ServerPlayer player() {
         return player;
     }
 
-    /** The inventory the call should read and write; for a body this is the facade's copy. */
-    public Container inventory() {
-        return working;
+    /** The live inventory for a player or the working copy for a body. */
+    public Inventory inventory() {
+        return player.getInventory();
     }
 
     /** Writes the working slots back to the body. A player context has nothing to commit. */
     public void commit() {
-        if (target == null) {
+        if (target == null || committed) {
             return;
         }
-        if (handOnly) {
-            if (handSlot >= 0) {
-                target.setItem(handSlot, working.getItem(0).copy());
+        committed = true;
+        Inventory working = inventory();
+        for (int slot = 0; slot < copiedSlots; slot++) {
+            target.setItem(firstSlot + slot, working.getItem(slot).copy());
+        }
+        for (int slot = copiedSlots; slot < working.getContainerSize(); slot++) {
+            ItemStack returned = working.getItem(slot);
+            if (returned.isEmpty()) {
+                continue;
             }
-        } else {
-            for (int slot = 0; slot < MAIN_SLOTS; slot++) {
-                target.setItem(slot, working.getItem(slot).copy());
+            int stored = Inventories.add(target, returned, Inventory.INVENTORY_SIZE);
+            if (stored < returned.getCount()) {
+                player.spawnAtLocation(player.serverLevel(), returned.copyWithCount(returned.getCount() - stored));
             }
         }
         target.setChanged();
@@ -77,18 +80,9 @@ public final class ActionContext implements AutoCloseable {
             if (player == null) {
                 return Optional.empty();
             }
-            return Optional.of(new ActionContext(player, null, player.getInventory(), -1, false));
+            return Optional.of(new ActionContext(player, null, 0, 0));
         }
-        BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null || body.inventory() == null) {
-            return Optional.empty();
-        }
-        Player acting = bodies.actionPlayer(body);
-        Inventory working = acting.getInventory();
-        for (int slot = 0; slot < MAIN_SLOTS; slot++) {
-            working.setItem(slot, body.inventory().getItem(slot).copy());
-        }
-        return Optional.of(new ActionContext(acting, body.inventory(), working, -1, false));
+        return borrow(actor, bodies, 0, Inventory.INVENTORY_SIZE);
     }
 
     /**
@@ -96,20 +90,30 @@ public final class ActionContext implements AutoCloseable {
      * and wears it down, so copying the whole inventory would let it mine with an item the body never equipped.
      */
     public static Optional<ActionContext> hand(ActorRef actor, BodyRegistry bodies, int activeSlot) {
-        if (actor.kind() != ActorRef.Kind.BODY) {
+        if (actor.kind() != ActorRef.Kind.BODY || activeSlot < -1 || activeSlot >= Inventory.INVENTORY_SIZE) {
             return Optional.empty();
         }
+        return borrow(actor, bodies, activeSlot, activeSlot < 0 ? 0 : 1);
+    }
+
+    private static Optional<ActionContext> borrow(ActorRef actor, BodyRegistry bodies, int firstSlot, int copiedSlots) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null || body.inventory() == null) {
+        if (body == null || !body.loaded() || body.inventory() == null) {
             return Optional.empty();
         }
-        Player acting = bodies.actionPlayer(body);
-        Inventory working = acting.getInventory();
-        if (activeSlot >= 0) {
-            working.setItem(0, body.inventory().getItem(activeSlot).copy());
+        Container target = body.inventory();
+        ServerPlayer acting = bodies.actionPlayer(body);
+        try {
+            Inventory working = acting.getInventory();
+            for (int slot = 0; slot < copiedSlots; slot++) {
+                working.setItem(slot, target.getItem(firstSlot + slot).copy());
+            }
+            working.setSelectedSlot(0);
+            return Optional.of(new ActionContext(acting, target, firstSlot, copiedSlots));
+        } catch (RuntimeException | Error failure) {
+            acting.discard();
+            throw failure;
         }
-        working.setSelectedSlot(0);
-        return Optional.of(new ActionContext(acting, body.inventory(), working, activeSlot, true));
     }
 
     private static ServerPlayer player(MinecraftServer server, String playerId) {

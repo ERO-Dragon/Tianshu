@@ -22,15 +22,10 @@ class ContainerTransferSourceBoundaryTest {
     @Test
     void transferMovesByTheRequestedSlotThroughTheResolvedStore() throws Exception {
         String transfer = read(SOURCES + "ContainerTransferSource.java");
-        String toActor = methodBody(transfer, "private static ContainerTransferResult blockToActor");
-        String toBlock = methodBody(transfer, "private static ContainerTransferResult actorToBlock");
-
-        // The requested slot is the slot used, on both sides and in both directions.
-        assertTrue(toActor.contains("actor.insert(request.playerSlot(), moving)"));
-        assertTrue(toBlock.contains("block.insert(request.containerSlot(), moving)"));
-        // And the move is never a bulk inventory add: that ignored the slot the caller asked for.
-        assertFalse(toActor.contains("Inventories.add"));
-        assertFalse(toBlock.contains("Inventories.add"));
+        assertTrue(transfer.contains("inventory.getItem(request.playerSlot())"));
+        assertTrue(transfer.contains("block.stackIn(request.containerSlot())"));
+        assertTrue(transfer.contains("block.transfer(inventory, request, offered)"));
+        assertFalse(transfer.contains("Inventories.add"));
         // The block side is resolved through the shared resolution, which is what makes its slot numbers the ones
         // container.inspect reports — two different resolutions would let a caller fill a slot it never saw.
         assertTrue(transfer.contains("ItemStores.of(holder.level(), pos, probe)"));
@@ -38,10 +33,11 @@ class ContainerTransferSourceBoundaryTest {
 
     @Test
     void theStoreHonorsSlotCapacityBeforeAnythingIsWritten() throws Exception {
+        String transfer = read(SOURCES + "ContainerTransferSource.java");
         String container = read(SOURCES + "ContainerStore.java");
-        assertTrue(container.contains("isSameItemSameComponents"), "a slot holding another item takes nothing");
-        assertTrue(container.contains("container.getMaxStackSize()"), "capacity comes from the container");
-        assertTrue(container.contains("container.canPlaceItem(slot, stack)"), "the container's own rule decides");
+        assertTrue(transfer.contains("isSameItemSameComponents(target, source)"), "a slot holding another item takes nothing");
+        assertTrue(container.contains("container.getMaxStackSize(stack)"), "capacity comes from the container");
+        assertTrue(container.contains("container.canPlaceItem(index, stack)"), "the container's own rule decides");
     }
 
     @Test
@@ -55,19 +51,5 @@ class ContainerTransferSourceBoundaryTest {
 
     private static String read(String relative) throws Exception {
         return Files.readString(Path.of(relative), StandardCharsets.UTF_8);
-    }
-
-    private static String methodBody(String source, String signature) {
-        int start = source.indexOf(signature);
-        int opening = source.indexOf('{', start);
-        int depth = 0;
-        for (int index = opening; index < source.length(); index++) {
-            char value = source.charAt(index);
-            if (value == '{') depth++;
-            if (value == '}' && --depth == 0) {
-                return source.substring(opening + 1, index);
-            }
-        }
-        throw new AssertionError("Missing method: " + signature);
     }
 }
