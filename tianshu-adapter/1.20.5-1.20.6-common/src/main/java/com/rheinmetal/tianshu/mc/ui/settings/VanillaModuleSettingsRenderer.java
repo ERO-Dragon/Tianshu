@@ -135,13 +135,14 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
                 if (entry == null || !safeBoolean(entry.visible(), true)) {
                     continue;
                 }
-                renderControlRow(safeComponent(entry.label(), Component.empty()), groupActive && enabled(entry.enabled()), SWITCH_CONTROL, item -> {
+                boolean active = groupActive && enabled(entry.enabled());
+                renderControlRow(safeComponent(entry.label(), Component.empty()), active, SWITCH_CONTROL, item -> {
                     CycleButton<Boolean> button = booleanToggleBuilder(safeBoolean(entry.getter(), false))
                             .create(item.controlX(), item.screenY(), item.controlWidth(), SettingsLayoutMetrics.CONTROL_HEIGHT, Component.empty(), (btn, selected) -> {
                                 entry.setter().accept(selected);
                                 requestSettingsRebuild();
                             });
-                    addIfVisible(button, item.row(), groupActive && enabled(entry.enabled()));
+                    addIfVisible(button, item.row(), active);
                 });
             }
         });
@@ -773,7 +774,8 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     private <T> List<SettingsTemplateModel.ItemActionEntry<T>> visibleItemActions(SettingsTemplateModel.ListGroup<T> group, T item) {
         List<SettingsTemplateModel.ItemActionEntry<T>> entries = safeList(safeApply(group.itemActions(), item, List.of()));
         return entries.stream()
-                .filter(entry -> entry != null && safeTest(entry.visible(), item, true) && safeTest(entry.enabled(), item, true))
+                .filter(action -> action != null && visible(action.visible(), item)
+                        && enabled(() -> action.enabled() == null || action.enabled().test(item)))
                 .toList();
     }
 
@@ -818,11 +820,11 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         }
     }
 
-    private <T> boolean safeTest(Predicate<T> predicate, T value, boolean fallback) {
+    private <T> boolean visible(Predicate<T> predicate, T value) {
         try {
-            return predicate == null ? fallback : predicate.test(value);
+            return predicate == null || predicate.test(value);
         } catch (RuntimeException ignored) {
-            return fallback;
+            return true;
         }
     }
 

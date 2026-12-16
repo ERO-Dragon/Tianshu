@@ -23,9 +23,14 @@ final class ServerFactCoverageTest {
     private static final Path COLLECTOR =
             Path.of("src/main/java/com/rheinmetal/tianshu/fabric/FabricGameFactCollector.java");
 
-    /** Produced through a native Fabric server event. */
+    private static final Path PLAYER_FACTS = Path.of(
+            "../1.20.5-1.20.6-common/src/main/java/com/rheinmetal/tianshu/mc/event/PlayerFacts.java");
+
+    /** Produced by this loader or a shared server hook. */
     private static final Set<String> PRODUCED = Set.of(
             "EVENT_DAMAGE_TAKEN",
+            "EVENT_FALL_DAMAGE",
+            "EVENT_EAT_FOOD",
             "EVENT_PLAYER_DEATH",
             "EVENT_MOB_KILLED",
             "EVENT_BLOCK_BROKEN",
@@ -47,7 +52,10 @@ final class ServerFactCoverageTest {
 
     @Test
     void producedAndAbsentFactsAreExactlyWhatThisLoaderClaims() throws Exception {
-        String source = Files.readString(COLLECTOR, StandardCharsets.UTF_8);
+        String collector = Files.readString(COLLECTOR, StandardCharsets.UTF_8);
+        assertTrue(collector.contains("PlayerFacts.bind("));
+        assertFalse(collector.contains("ALLOW_DAMAGE"), "damage can still be cancelled at this point");
+        String source = collector + Files.readString(PLAYER_FACTS, StandardCharsets.UTF_8);
 
         TreeSet<String> missing = new TreeSet<>();
         for (String kind : PRODUCED) {

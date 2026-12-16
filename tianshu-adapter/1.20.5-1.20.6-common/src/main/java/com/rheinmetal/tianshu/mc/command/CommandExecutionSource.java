@@ -1,6 +1,5 @@
 package com.rheinmetal.tianshu.mc.command;
 
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.game.CommandApprovals;
 import com.rheinmetal.tianshu.api.game.CommandExecutionPort;
@@ -8,6 +7,7 @@ import com.rheinmetal.tianshu.api.game.CommandRequest;
 import com.rheinmetal.tianshu.api.game.CommandResult;
 import com.rheinmetal.tianshu.mc.tool.ToolActor;
 import com.rheinmetal.tianshu.mc.tool.ToolActors;
+import net.minecraft.commands.CommandResultCallback;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
@@ -69,7 +69,6 @@ public final class CommandExecutionSource implements CommandExecutionPort {
             return CommandResult.rejected("that actor has no entity in the world to run a command as");
         }
         String actorKey = actor.kind() + ":" + actor.id();
-        String approvedLine;
         if (!request.hasApproval()) {
             String token = approvals.request(actorKey, request.line());
             return CommandResult.pending(token, "this command needs an operator's approval: /tianshu approve " + token);
@@ -79,8 +78,7 @@ public final class CommandExecutionSource implements CommandExecutionPort {
             return CommandResult.rejected("that approval is unknown, expired, already used, or was given for another "
                     + "command");
         }
-        approvedLine = consumed.get();
-        return execute(entity, approvedLine);
+        return execute(entity, consumed.get());
     }
 
     private CommandResult execute(Entity entity, String line) {
@@ -89,26 +87,24 @@ public final class CommandExecutionSource implements CommandExecutionPort {
         if (level == null) {
             return CommandResult.rejected("that actor is not in a server level");
         }
+        int levelId = Math.max(0, Math.min(4, permissionLevel.getAsInt()));
         CommandSourceStack stack = new CommandSourceStack(
                 recording,
                 Vec3.atCenterOf(entity.blockPosition()),
                 Vec2.ZERO,
                 level,
-                Math.max(0, permissionLevel.getAsInt()),
+                levelId,
                 entity.getName().getString(),
                 entity.getDisplayName(),
                 server,
-                entity);
+                entity).withCallback(recording);
         try {
-            int outcome = server.getCommands().getDispatcher().execute(line, stack);
-            String output = recording.text();
-            return CommandResult.executed(output.isBlank() ? Integer.toString(outcome) : output);
-        } catch (CommandSyntaxException malformed) {
-            return CommandResult.rejected("the command was refused: " + malformed.getMessage() + levelHint());
+            server.getCommands().performPrefixedCommand(stack, line);
+            return recording.result(levelId);
         } catch (RuntimeException failure) {
             return CommandResult.rejected("the command failed: "
                     + (failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage())
-                    + levelHint());
+                    + levelHint(levelId));
         }
     }
 
@@ -117,19 +113,35 @@ public final class CommandExecutionSource implements CommandExecutionPort {
      *
      * <p>Saying which number to change is the difference between "the platform is broken" and "raise the setting".</p>
      */
-    private String levelHint() {
-        int level = permissionLevel.getAsInt();
+    private static String levelHint(int level) {
         return level >= 4 ? "" : " (commands run at permission level " + level
                 + "; raise command_permission_level if this one needs more)";
     }
 
-    /** Collects what the command says, so the caller can read the result instead of guessing it. */
-    private static final class RecordingSource implements CommandSource {
+    /** Explicit results take priority. A function without a return value only sends success feedback. */
+    private static final class RecordingSource implements CommandSource, CommandResultCallback {
 
         private final StringBuilder text = new StringBuilder();
+        private Integer successfulResult;
+        private boolean failed;
+        private boolean successChannel;
+        private boolean successFeedback;
+
+        @Override
+        public void onResult(boolean success, int result) {
+            // A fork may succeed for only some targets. Zero is a valid success.
+            if (success) {
+                successfulResult = result;
+            } else {
+                failed = true;
+            }
+        }
 
         @Override
         public void sendSystemMessage(Component message) {
+            // CommandSourceStack checks the channel before delivery, even for suppressed feedback.
+            successFeedback = successChannel;
+            successChannel = false;
             if (message == null) {
                 return;
             }
@@ -141,11 +153,13 @@ public final class CommandExecutionSource implements CommandExecutionPort {
 
         @Override
         public boolean acceptsSuccess() {
+            successChannel = true;
             return true;
         }
 
         @Override
         public boolean acceptsFailure() {
+            successChannel = false;
             return true;
         }
 
@@ -154,8 +168,16 @@ public final class CommandExecutionSource implements CommandExecutionPort {
             return false;
         }
 
-        private String text() {
-            return text.toString().trim();
+        private CommandResult result(int level) {
+            String output = text.toString().trim();
+            if (successfulResult != null) {
+                return CommandResult.executed(output.isEmpty() ? successfulResult.toString() : output);
+            }
+            if (!failed && successFeedback) {
+                return CommandResult.executed(output);
+            }
+            String reason = output.isEmpty() ? "the command was refused" : output;
+            return CommandResult.rejected(failed ? reason : reason + levelHint(level));
         }
     }
 }

@@ -1,8 +1,11 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import com.mojang.authlib.GameProfile;
+import com.rheinmetal.tianshu.api.entity.BodyFailure;
+import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketSendListener;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
@@ -10,11 +13,14 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.UUID;
 
 /**
- * The durable player behind a {@code player} body.
+ * The durable player behind a {@code human} body.
  *
  * <p>Different from {@link ActionPlayerFactory} in what the player <em>is</em>: that one is a call context built for one
  * vanilla API and thrown away, while this one is an identity — it joins the player list, owns a {@code playerdata}
@@ -35,7 +41,7 @@ public final class PlayerBodies {
      * <p>Derived rather than stored: the same body id yields the same login name in every session, so no second record
      * has to be kept in step with the first, and two bodies cannot collide.</p>
      */
-    static GameProfile profile(UUID bodyId) {
+    private static GameProfile profile(UUID bodyId) {
         return new GameProfile(bodyId, name(bodyId));
     }
 
@@ -60,30 +66,75 @@ public final class PlayerBodies {
         return name != null && AGENT_NAME.matcher(name).matches();
     }
 
-    /** A player that has not joined yet, so the caller can position it before the server announces it. */
-    static ServerPlayer create(MinecraftServer server, ServerLevel level, GameProfile profile) {
-        return new ServerPlayer(server, level, profile, ClientInformation.createDefault());
+    static boolean isBody(Entity entity) {
+        return entity instanceof BodyPlayer;
     }
 
-    /**
-     * Adds the player to the server: the player list owns the entity from here, which also means the level already has
-     * it — adding the entity a second time would duplicate it.
-     */
-    static void join(MinecraftServer server, ServerPlayer player) {
-        // Vanilla logs a real player out when a second player joins under the same name. A body must never take a
-        // live player's session away, so a taken name is a refusal, not a kick.
-        String name = player.getGameProfile().getName();
-        if (server.getPlayerList().getPlayerByName(name) != null) {
-            throw com.rheinmetal.tianshu.api.entity.BodyFailure.SPAWN_FAILED
-                    .exception("profile name already in use: " + name);
+    /** Check ownership before the player constructor touches vanilla's per-UUID caches. */
+    static ServerPlayer create(BodyRegistry bodies, ServerLevel level, UUID id) {
+        MinecraftServer server = bodies.server();
+        if (!server.isSameThread()) {
+            throw new IllegalStateException("a body must join on the server thread");
         }
-        server.getPlayerList().placeNewPlayer(new SilentConnection(), player,
-                new CommonListenerCookie(player.getGameProfile(), 0, ClientInformation.createDefault(), false));
+        GameProfile profile = profile(id);
+        PlayerList players = server.getPlayerList();
+        if (players.getPlayer(id) != null || players.getPlayerByName(profile.getName()) != null) {
+            throw BodyFailure.SPAWN_FAILED.exception("profile already in use: " + profile.getName());
+        }
+        return new BodyPlayer(bodies, level, profile);
+    }
+
+    /** New logins have no saved dimension, so vanilla places them in the overworld first. */
+    static void joinNew(ServerPlayer player) {
+        join(player, player.serverLevel());
+    }
+
+    /** Returning players use vanilla's saved dimension and position. */
+    private static void join(ServerPlayer player, ServerLevel spawnLevel) {
+        PlayerList players = player.serverLevel().getServer().getPlayerList();
+        UUID id = player.getUUID();
+        var connection = new SilentConnection();
+        try {
+            players.placeNewPlayer(connection, player,
+                    new CommonListenerCookie(player.getGameProfile(), 0, ClientInformation.createDefault(), false));
+            requireRegistered(players, player, player.serverLevel());
+            if (spawnLevel != null && player.serverLevel() != spawnLevel) {
+                player.teleportTo(spawnLevel, player.getX(), player.getY(), player.getZ(),
+                        player.getYRot(), player.getXRot());
+                requireRegistered(players, player, spawnLevel);
+            }
+        } catch (RuntimeException | Error failure) {
+            try {
+                if (players.getPlayer(id) == player) {
+                    release(players, id);
+                } else {
+                    connection.carrier.finishAndReleaseAll();
+                }
+            } catch (RuntimeException | Error cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
+    }
+
+    /** A login or dimension change can be cancelled by another mod. */
+    private static void requireRegistered(PlayerList players, ServerPlayer player, ServerLevel level) {
+        UUID id = player.getUUID();
+        if (players.getPlayer(id) != player || player.isRemoved()
+                || player.serverLevel() != level || level.getEntity(id) != player) {
+            throw BodyFailure.SPAWN_FAILED.exception();
+        }
     }
 
     /** Removes a body the way a disconnect does, so the player writes its own save instead of vanishing. */
-    static void release(MinecraftServer server, ServerPlayer player) {
-        server.getPlayerList().remove(player);
+    static void release(PlayerList players, UUID id) {
+        if (!(players.getPlayer(id) instanceof BodyPlayer player)) {
+            return;
+        }
+        player.connection.disconnect(Component.empty());
+        if (players.getPlayer(id) == player) {
+            throw new IllegalStateException("body player still registered after disconnect: " + id);
+        }
     }
 
     /**
@@ -93,40 +144,43 @@ public final class PlayerBodies {
      * a kick, an operator removing it or a restart. One path puts it back, so "offline" means the same thing however it
      * happened.</p>
      */
-    static ServerPlayer respawn(MinecraftServer server, UUID bodyId, ServerLevel level,
-                                net.minecraft.world.phys.Vec3 position) {
-        ServerPlayer player = create(server, level, profile(bodyId));
+    static ServerPlayer respawn(BodyRegistry bodies, UUID bodyId, ServerLevel level, Vec3 position) {
+        ServerPlayer player = create(bodies, level, bodyId);
         player.moveTo(position.x, position.y, position.z, player.getYRot(), player.getXRot());
-        join(server, player);
+        join(player, null);
         return player;
     }
 
+    private static final class BodyPlayer extends ServerPlayer {
+        private final BodyRegistry bodies;
 
-    /** A one-way socket: the body has no client, so outbound packets are dropped here and nowhere else. */
-    private static final class SilentConnection extends Connection {
-
-        /**
-         * Kept so the connection has a channel at all.
-         *
-         * <p>Every vanilla send path dereferences {@code Connection.channel}, and a connection built without one dies
-         * there — the player list closes the connection before the body exists. An embedded channel is a real channel
-         * that carries no traffic, which is exactly what a body with nobody behind it needs.</p>
-         */
-        private final io.netty.channel.embedded.EmbeddedChannel carrier;
-
-        SilentConnection() {
-            super(PacketFlow.SERVERBOUND);
-            this.carrier = new io.netty.channel.embedded.EmbeddedChannel(this);
+        BodyPlayer(BodyRegistry bodies, ServerLevel level, GameProfile profile) {
+            super(bodies.server(), level, profile, ClientInformation.createDefault());
+            this.bodies = bodies;
         }
 
         @Override
-        public void send(Packet<?> packet) {
-            // No client: dropping is the whole behaviour.
+        public void disconnect() {
+            super.disconnect();
+            bodies.disconnected(this);
+        }
+    }
+
+    /** Vanilla closes the connection in the write callback, then handles logout on the server thread. */
+    private static final class SilentConnection extends Connection {
+        private final EmbeddedChannel carrier;
+
+        SilentConnection() {
+            super(PacketFlow.SERVERBOUND);
+            carrier = new EmbeddedChannel(this);
+            carrier.closeFuture().addListener(ignored -> carrier.releaseOutbound());
         }
 
         @Override
         public void send(Packet<?> packet, PacketSendListener listener, boolean flush) {
-            // Same, for the overload the pipeline actually calls.
+            if (listener != null) {
+                listener.onSuccess();
+            }
         }
     }
 }

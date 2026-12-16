@@ -1,6 +1,6 @@
 package com.rheinmetal.tianshu.neoforge.server;
 
-import com.rheinmetal.tianshu.mc.event.PlayerFoodConsumption;
+import com.rheinmetal.tianshu.mc.event.PlayerFacts;
 import com.rheinmetal.tianshu.mc.network.GameFact;
 import com.rheinmetal.tianshu.mc.network.GameFactBatch;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
@@ -16,7 +16,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.entity.EntityMountEvent;
 import net.neoforged.neoforge.event.entity.living.AnimalTameEvent;
-import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.MobEffectEvent;
 import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
@@ -25,6 +24,9 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerXpEvent;
 import net.neoforged.neoforge.event.entity.player.TradeWithVillagerEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
@@ -50,6 +52,8 @@ import java.util.Objects;
  */
 public final class GameFactCollector {
 
+    private final PlayerFacts.Sink playerFactSink = this::send;
+
     /**
      * Facts produced during the current server tick, per receiving player.
      *
@@ -62,7 +66,23 @@ public final class GameFactCollector {
 
     /** Subscribing is the whole registration; {@link #send} is the only network path. */
     public void register(IEventBus gameBus) {
-        PlayerFoodConsumption.bind((player, values) -> send(player, WorldEventTypes.EVENT_EAT_FOOD, values));
+        gameBus.addListener((ServerStartingEvent event) -> PlayerFacts.bind(playerFactSink));
+        gameBus.addListener((LevelEvent.Unload event) -> {
+            if (event.getLevel() instanceof ServerLevel level) {
+                weatherOld.remove(level);
+            }
+        });
+        gameBus.addListener((PlayerEvent.Clone event) -> {
+            if (event.getOriginal() instanceof ServerPlayer player) {
+                forgetPlayer(player);
+            }
+        });
+        gameBus.addListener((ServerStoppedEvent event) -> {
+            PlayerFacts.unbind(playerFactSink);
+            pendingByPlayer.clear();
+            sleepingOld.clear();
+            weatherOld.clear();
+        });
         gameBus.addListener(this::onServerTick);
         gameBus.addListener(this::onLivingDeath);
         gameBus.addListener(this::onItemCrafted);
@@ -76,28 +96,14 @@ public final class GameFactCollector {
         gameBus.addListener(this::onXpLevelChange);
         gameBus.addListener(this::onPlayerJoin);
         gameBus.addListener(this::onPlayerLeave);
-        gameBus.addListener(this::onLivingDamage);
         gameBus.addListener(this::onItemPickup);
         gameBus.addListener(this::onTrade);
         gameBus.addListener(this::onRespawn);
     }
 
-    public void onLivingDamage(LivingDamageEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || event.getAmount() <= 0.0F) {
-            return;
-        }
-        Map<String, String> values = new HashMap<>();
-        values.put(WorldEventTypes.VALUE_AMOUNT, Integer.toString(Math.round(event.getAmount())));
-        // Falling has its own line: the amount alone reads the same as any other hit, and "I fell" is the fact the
-        // player actually wants commented on.
-        send(player, isFall(event.getSource())
-                ? WorldEventTypes.EVENT_FALL_DAMAGE
-                : WorldEventTypes.EVENT_DAMAGE_TAKEN, values);
-    }
-
-    /** Whether the damage came from falling; the message id is the stable way to ask without a registry lookup. */
-    private static boolean isFall(net.minecraft.world.damagesource.DamageSource source) {
-        return source != null && "fall".equals(source.getMsgId());
+    private void forgetPlayer(ServerPlayer player) {
+        pendingByPlayer.remove(player);
+        sleepingOld.remove(player);
     }
 
     public void onItemPickup(ItemEntityPickupEvent.Post event) {
@@ -175,14 +181,13 @@ public final class GameFactCollector {
     }
 
     public void onPlayerLeave(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer leaving) || leaving.getServer() == null) {
+        if (!(event.getEntity() instanceof ServerPlayer leaving)) {
             return;
         }
-        // The connection is already going away; buffered facts cannot be delivered and must not leak.
-        pendingByPlayer.remove(leaving);
-        // The per-player transition memories belong to that player alone; keeping them would carry a stale
-        // "sleep state" into the next session of the same account.
-        sleepingOld.remove(leaving);
+        forgetPlayer(leaving);
+        if (leaving.getServer() == null) {
+            return;
+        }
         String name = leaving.getGameProfile().getName();
         for (ServerPlayer other : leaving.getServer().getPlayerList().getPlayers()) {
             if (other != leaving) {

@@ -48,6 +48,11 @@ import com.rheinmetal.tianshu.api.game.RecipeAvailabilityPort;
 import com.rheinmetal.tianshu.api.game.WorldInfo;
 import com.rheinmetal.tianshu.api.game.WorldInfoPort;
 import com.rheinmetal.tianshu.api.game.WorldLocatePort;
+import com.rheinmetal.tianshu.api.game.WorldEventSession;
+import com.rheinmetal.tianshu.api.tool.ToolSide;
+import com.rheinmetal.tianshu.mc.command.CommandExecutionSource;
+import com.rheinmetal.tianshu.protocol.payload.WorldEventPayload;
+import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
@@ -69,6 +74,7 @@ import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -381,75 +387,44 @@ public final class PlayerSupportGameTests {
 
     @GameTest(template = PLAZA, timeoutTicks = 300)
     public void aBodyUsesTheItemInItsHand(GameTestHelper helper) {
-        ServerPlayer player = mockPlayer(helper);
-        EntitySpawnPort spawn = port(EntitySpawnPort.class, helper);
-        BlockPos at = helper.absolutePos(new BlockPos(0, 1, 0));
-        EntityActor body;
-        try {
-            body = spawn.spawn(TianshuGameTests.MOD_ID, "custom",
-                            new ActorPosition(helper.getLevel().dimension().location().toString(),
-                                    at.getX() + 0.5D, at.getY(), at.getZ() + 0.5D))
-                    .get(5, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (Exception refused) {
-            helper.fail("the body could not be spawned: " + reasonOf(refused));
+        var level = helper.getLevel();
+        var spawn = port(EntitySpawnPort.class, helper);
+        BlockPos at = helper.absolutePos(new BlockPos(1, 1, 1));
+        EntityActor body = spawn.spawn(TianshuGameTests.MOD_ID, "custom", new ActorPosition(
+                level.dimension().location().toString(), at.getX() + 0.5D, at.getY(), at.getZ() + 0.5D)).join();
+        // The body settles on the local collision surface, which can differ from the template's requested Y.
+        var feet = body.position();
+        var drop = new ItemEntity(level, feet.x(), feet.y() + 0.2D, feet.z(), new ItemStack(Items.SNOWBALL, 4));
+        if (!level.addFreshEntity(drop)) {
+            spawn.release(TianshuGameTests.MOD_ID, body.id()).join();
+            helper.fail("the snowball stack could not enter the level");
             return;
         }
-        try {
-            // The item has to arrive by the body's own route: drop it in the world, pick it up, put it in the hand. An
-            // inventory written from the outside would prove nothing about the ports.
-            helper.getLevel().addFreshEntity(new ItemEntity(helper.getLevel(),
-                    at.getX() + 0.5D, at.getY() + 0.2D, at.getZ() + 0.5D,
-                    new ItemStack(Items.SNOWBALL, 4)));
-            ActorRef actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
-            var actions = EntityActors.actions(actor);
-            AtomicReference<Throwable> refused = new AtomicReference<>();
-            AtomicReference<Integer> step = new AtomicReference<>(0);
-            actions.pickup( 2).whenComplete((picked, error) -> {
-                if (error != null) {
-                    refused.set(error);
-                    return;
-                }
-                actions.equip( new EquipRequest(0, EntitySlot.MAIN_HAND)).whenComplete((equipped, equipError) -> {
-                    if (equipError != null) {
-                        refused.set(equipError);
-                        return;
+        var actions = EntityActors.actions(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)));
+        var use = actions.pickup(2).thenCompose(picked -> {
+            helper.assertTrue(picked.items().stream().anyMatch(item ->
+                    item.itemId().equals("minecraft:snowball") && item.count() == 4), "pickup returned " + picked);
+            return actions.equip(new EquipRequest(0, EntitySlot.MAIN_HAND));
+        }).thenCompose(equipped -> {
+            helper.assertTrue(equipped.itemId().equals("minecraft:snowball") && equipped.count() == 4,
+                    "equip returned " + equipped);
+            return actions.use(ItemUseTarget.Air.INSTANCE, 0);
+        });
+        helper.startSequence()
+                .thenWaitUntil(await(use::isDone, "item.use"))
+                .thenExecute(() -> {
+                    try {
+                        var used = use.join();
+                        helper.assertTrue(used.outcome() == ActionOutcome.DONE, "item.use returned " + used);
+                        var thrown = level.getEntitiesOfClass(Snowball.class, new AABB(at).inflate(16.0D));
+                        helper.assertTrue(!thrown.isEmpty(), "the body reported a use but no snowball exists in the world");
+                    } catch (java.util.concurrent.CompletionException failure) {
+                        helper.fail("using the item failed: " + reasonOf(failure));
+                    } finally {
+                        spawn.release(TianshuGameTests.MOD_ID, body.id()).join();
                     }
-                    actions.use( ItemUseTarget.Air.INSTANCE, 0).whenComplete((used, useError) -> {
-                        if (useError != null) {
-                            refused.set(useError);
-                            return;
-                        }
-                        if (used.outcome() == ActionOutcome.DONE) {
-                            step.set(1);
-                        } else {
-                            refused.set(new AssertionError("item.use ended as " + used.outcome()
-                                    + ": " + used.detail()));
-                        }
-                    });
-                });
-            });
-            helper.startSequence()
-                    .thenWaitUntil(await(() -> step.get() == 1 || refused.get() != null, "item.use"))
-                    .thenExecute(() -> {
-                        if (refused.get() != null) {
-                            helper.fail("using the item failed: " + reasonOf(refused.get()));
-                            return;
-                        }
-                        // A thrown snowball is the world evidence: the item left the hand and became an entity.
-                        List<Snowball> thrown = helper.getLevel().getEntitiesOfClass(Snowball.class,
-                                new AABB(at).inflate(16.0D));
-                        if (thrown.isEmpty()) {
-                            helper.fail("the body reported a use but no snowball exists in the world");
-                        }
-                    })
-                    .thenSucceed();
-        } finally {
-            try {
-                spawn.release(TianshuGameTests.MOD_ID, body.id()).get(5, java.util.concurrent.TimeUnit.SECONDS);
-            } catch (Exception ignored) {
-                // The verdict is already decided above.
-            }
-        }
+                })
+                .thenSucceed();
     }
 
     @GameTest(template = PLAZA, timeoutTicks = 200)
@@ -808,7 +783,7 @@ public final class PlayerSupportGameTests {
         ServerPlayer player = mockPlayer(helper);
         // The source is built with the level an operator would configure; the packaged default is 0 (a plain player),
         // which would make "time" look like an unknown command rather than a forbidden one.
-        CommandExecutionPort port = new com.rheinmetal.tianshu.mc.command.CommandExecutionSource(
+        CommandExecutionPort port = new CommandExecutionSource(
                 helper.getLevel().getServer(), CommandApprovals.shared(), () -> 2);
         ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
         ServerLevel level = player.serverLevel();
@@ -848,6 +823,70 @@ public final class PlayerSupportGameTests {
         if (again.status() != CommandResult.Status.REJECTED) {
             helper.fail("a consumed approval ran again: " + again);
             return;
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = PLAZA, timeoutTicks = 200)
+    public void approvedCommandsReportTheDispatchResult(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        ActorRef actor = ActorRef.player(player.getStringUUID(), true);
+        var server = helper.getLevel().getServer();
+        var operator = new CommandExecutionSource(server, CommandApprovals.shared(), () -> 2);
+        var limited = new CommandExecutionSource(server, CommandApprovals.shared(), () -> 0);
+        for (CommandResult result : List.of(
+                runApproved(helper, operator, actor, "time set"),
+                runApproved(helper, limited, actor, "time set day"),
+                runApproved(helper, operator, actor, "return fail"),
+                runApproved(helper, operator, actor, "execute unless entity @s run return 1"))) {
+            helper.assertTrue(result.status() == CommandResult.Status.REJECTED && !result.message().isBlank(),
+                    "expected a refusal with the dispatch error: " + result);
+        }
+        CommandResult zero = runApproved(helper, operator, actor, "return 0");
+        helper.assertTrue(zero.ran() && "0".equals(zero.output()), "lost a successful zero: " + zero);
+        CommandResult function = runApproved(helper, operator, actor, "function tianshu_ferry:no_return");
+        helper.assertTrue(function.ran() && player.getTags().contains("ran_no_return"),
+                "a function can run without returning a value: " + function);
+        helper.succeed();
+    }
+
+    private static CommandResult runApproved(GameTestHelper helper, CommandExecutionPort port, ActorRef actor, String line) {
+        CommandRequest request = CommandRequest.pending(line);
+        CommandResult pending = awaitCommand(helper, port, actor, request);
+        helper.assertTrue(CommandApprovals.shared().approve(pending.approvalToken()), "could not approve " + line);
+        return awaitCommand(helper, port, actor, request.withApproval(pending.approvalToken()));
+    }
+
+    @GameTest(template = PLAZA, timeoutTicks = 200)
+    public void playerFactsUseSettledDamageAndConsumedFood(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        // A newly logged-in ServerPlayer has 60 ticks of spawn protection.
+        helper.runAfterDelay(61, () -> checkPlayerFacts(helper, player));
+    }
+
+    private static void checkPlayerFacts(GameTestHelper helper, ServerPlayer player) {
+        WorldEventSession session = WorldEventSession.current(ToolSide.SERVER);
+        var facts = new ArrayList<WorldEventPayload>();
+        var subscriptions = new ArrayList<Runnable>();
+        try {
+            for (String type : List.of(WorldEventTypes.EVENT_DAMAGE_TAKEN, WorldEventTypes.EVENT_FALL_DAMAGE,
+                    WorldEventTypes.EVENT_EAT_FOOD)) {
+                subscriptions.add(session.subscribe(type, player.getStringUUID(), facts::add));
+            }
+            player.eat(helper.getLevel(), new ItemStack(Items.APPLE));
+            helper.assertTrue(facts.size() == 1 && "minecraft:apple".equals(
+                    facts.get(0).values().get(WorldEventTypes.VALUE_ITEM_ID)), "missing or duplicate meal: " + facts);
+            player.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                    net.minecraft.world.effect.MobEffects.ABSORPTION, 100));
+            player.hurt(player.damageSources().fall(), 2);
+            helper.assertTrue(player.getAbsorptionAmount() == 2 && facts.size() == 1,
+                    "expected two points to be absorbed without a damage event: " + facts);
+            player.invulnerableTime = 0;
+            player.hurt(player.damageSources().fall(), 5);
+            helper.assertTrue(facts.size() == 2 && WorldEventTypes.EVENT_FALL_DAMAGE.equals(facts.get(1).eventType())
+                    && "3".equals(facts.get(1).values().get(WorldEventTypes.VALUE_AMOUNT)), "wrong damage: " + facts);
+        } finally {
+            subscriptions.forEach(Runnable::run);
         }
         helper.succeed();
     }

@@ -108,6 +108,7 @@ final class TianshuSettingsScreenBoundaryTest {
 
         // Every enable question goes through the helper; the fail-open helper stays for visibility only.
         assertFalse(renderer.contains(".enabled(), true)"), "enable predicates must not fall back to true");
+        assertTrue(renderer.contains("enabled(() -> action.enabled()"), "list buttons must use the same enable check");
         assertTrue(renderer.contains(".visible(), true)"), "an unreadable visibility still shows the row");
     }
     private static String read(String path) throws Exception {

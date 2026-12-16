@@ -89,6 +89,31 @@ public final class CarrierRegistrationGameTests {
     }
 
     @GameTest(template = "plaza")
+    public void aHumanBodyJoinsTheRequestedDimension(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var target = server.getLevel(net.minecraft.world.level.Level.NETHER);
+        if (target == null) {
+            helper.fail("expected a Nether dimension for the player body");
+            return;
+        }
+        var bodies = BodyRuntime.require();
+        var at = new ActorPosition(target.dimension().location().toString(), 0.5D, target.getMaxBuildHeight() - 2, 0.5D);
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+        var id = UUID.fromString(body.id());
+        try {
+            var player = server.getPlayerList().getPlayer(id);
+            if (player == null || player.serverLevel() != target || target.getEntity(id) != player
+                    || server.overworld().getEntity(id) != null || !body.position().dimension().equals(at.dimension())) {
+                helper.fail("the player, its body and the level must agree on the requested dimension");
+                return;
+            }
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "plaza")
     public void aKickedPlayerBodyStaysOfflineUntilRecalled(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -102,29 +127,29 @@ public final class CarrierRegistrationGameTests {
                 helper.fail("a player body must start in the player list");
                 return;
             }
-            // What a kick looks like from here: the body leaves the player list without being released.
-            level.getServer().getPlayerList().remove(player);
-            for (int tick = 0; tick < 3; tick++) {
-                bodies.tickForTests();
-            }
+            player.getInventory().setItem(player.getInventory().selected, new ItemStack(Items.APPLE, 3));
+            player.setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND, new ItemStack(Items.SHIELD));
+            bodies.driveInput(body.id(), com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+            // The kick command disconnects the listener. Directly removing the player skips its write callback.
+            player.connection.disconnect(Component.empty());
             if (level.getServer().getPlayerList().getPlayer(id) != null) {
                 helper.fail("a kicked body must not log itself back in");
                 return;
             }
-            if (bodies.state(body.id()).orElseThrow().shouldBeOnline()) {
-                helper.fail("a kick must clear the online flag, or a restart would bring the body back");
+            var state = bodies.state(body.id()).orElseThrow();
+            if (state.shouldBeOnline() || state.loaded() || state.inventory() != null || bodies.heldInput(body.id()).isPresent()) {
+                helper.fail("a kick must clear the online flag, inventory reference and held input");
                 return;
             }
             bodies.recall(TianshuGameTests.MOD_ID, body.id()).join();
-            for (int tick = 0; tick < 3; tick++) {
-                bodies.tickForTests();
-            }
-            if (level.getServer().getPlayerList().getPlayer(id) == null) {
-                helper.fail("recalling an offline body must put it back in the player list");
+            var recalled = level.getServer().getPlayerList().getPlayer(id);
+            if (recalled == null || recalled == player || !state.shouldBeOnline() || state.inventory() != recalled.getInventory()) {
+                helper.fail("recall must bind the new login and its inventory");
                 return;
             }
-            if (!bodies.state(body.id()).orElseThrow().shouldBeOnline()) {
-                helper.fail("a recalled body must be online again");
+            if (!recalled.getMainHandItem().is(Items.APPLE) || recalled.getMainHandItem().getCount() != 3
+                    || !recalled.getOffhandItem().is(Items.SHIELD)) {
+                helper.fail("recall must keep the selected stack and offhand from playerdata");
                 return;
             }
         } finally {

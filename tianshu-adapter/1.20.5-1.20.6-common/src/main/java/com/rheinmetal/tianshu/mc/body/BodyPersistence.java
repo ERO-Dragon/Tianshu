@@ -69,17 +69,15 @@ public final class BodyPersistence {
             tag.putUUID("id", state.id());
             tag.putString("kind", state.kind().token());
             tag.putString("carrier", state.carrierToken());
-        if (state.appearance() != null) {
-            // Part of what the body is: an appearance has to come back with it, the way its items do.
-            tag.putString("appearance", state.appearance().toString());
-        }
+            if (state.appearance() != null) {
+                tag.putString("appearance", state.appearance().toString());
+            }
             if (state.owner() != null) {
                 tag.putUUID("owner", state.owner());
             }
             tag.putString("ownerModule", state.ownerModule());
             tag.putBoolean("operator", state.operator());
-        // Saved with the body: a restart brings an online body back, a kick leaves it offline.
-        tag.putBoolean("online", state.shouldBeOnline());
+            tag.putBoolean("online", state.shouldBeOnline());
             // Where the body is, not only which entity carries it: an unloaded carrier still has a home.
             tag.putString("dimension", state.dimensionId());
             tag.putDouble("x", state.position().x);
@@ -92,22 +90,23 @@ public final class BodyPersistence {
                 trusted.add(StringTag.valueOf(player.toString()));
             }
             tag.put("trusted", trusted);
-            ListTag equipment = new ListTag();
-            for (EntitySlot slot : EntitySlot.values()) {
-                ItemStack stack = bodies.equipment(state.id().toString(), slot);
-                if (stack.isEmpty()) {
-                    continue;
+            // Playerdata owns all human inventory and equipment, including the selected hotbar stack.
+            if (state.kind() == BodyKind.CUSTOM) {
+                ListTag equipment = new ListTag();
+                for (EntitySlot slot : EntitySlot.values()) {
+                    ItemStack stack = bodies.equipment(state.id().toString(), slot);
+                    if (stack.isEmpty()) {
+                        continue;
+                    }
+                    CompoundTag item = new CompoundTag();
+                    item.putString("slot", slot.name());
+                    item.put("item", stack.save(server.registryAccess()));
+                    equipment.add(item);
                 }
-                CompoundTag item = new CompoundTag();
-                item.putString("slot", slot.name());
-                item.put("item", stack.save(server.registryAccess()));
-                equipment.add(item);
+                tag.put("equipment", equipment);
             }
-            tag.put("equipment", equipment);
-            ListTag inventory = new ListTag();
-            // A player body keeps its items in playerdata; a copy here would be a second source that silently wins
-            // or loses depending on which side ran last.
-            if (state.inventory() != null && state.kind() != BodyKind.HUMAN) {
+            if (state.kind() == BodyKind.CUSTOM && state.inventory() != null) {
+                ListTag inventory = new ListTag();
                 for (int slot = 0; slot < MAIN_SLOTS; slot++) {
                     ItemStack stack = state.inventory().getItem(slot);
                     if (stack.isEmpty()) {
@@ -118,8 +117,8 @@ public final class BodyPersistence {
                     item.put("item", stack.save(server.registryAccess()));
                     inventory.add(item);
                 }
+                tag.put("inventory", inventory);
             }
-            tag.put("inventory", inventory);
             saved.add(tag);
         }
         root.put("bodies", saved);
@@ -218,25 +217,9 @@ public final class BodyPersistence {
         net.minecraft.world.phys.Vec3 position = tag.contains("x")
                 ? new net.minecraft.world.phys.Vec3(tag.getDouble("x"), tag.getDouble("y"), tag.getDouble("z"))
                 : (entity == null ? net.minecraft.world.phys.Vec3.ZERO : entity.position());
-        if (entity == null && kind.get() == BodyKind.HUMAN) {
-            // A player body is not stored in a level: it comes back by logging in again, at the position it left.
-            // This runs on the tick after the server started, so the player list is ready to take it.
-            net.minecraft.resources.ResourceLocation dimensionId =
-                    net.minecraft.resources.ResourceLocation.tryParse(dimension);
-            net.minecraft.server.level.ServerLevel level = dimensionId == null ? server.overworld()
-                    : server.getLevel(net.minecraft.resources.ResourceKey.create(
-                            net.minecraft.core.registries.Registries.DIMENSION, dimensionId));
-            if (level != null) {
-                entity = PlayerBodies.respawn(server, id, level, position);
-            }
-        }
-        // One item source for a player body: the player's own inventory, never a container built from the record.
-        Container inventory = kind.get() == BodyKind.HUMAN
-                && entity instanceof net.minecraft.server.level.ServerPlayer player
-                ? player.getInventory()
-                : restoredInventory;
-        var state = new BodyRegistry.BodyState(id, kind.get(), carrier, inventory, tag.hasUUID("owner") ? tag.getUUID("owner") : null,
-                tag.getString("ownerModule"), tag.getBoolean("operator"), entity, dimension, position);
+        var state = new BodyRegistry.BodyState(id, kind.get(), carrier, restoredInventory,
+                tag.hasUUID("owner") ? tag.getUUID("owner") : null, tag.getString("ownerModule"),
+                tag.getBoolean("operator"), entity, dimension, position);
         if (tag.contains("online") && !tag.getBoolean("online")) {
             state.setShouldBeOnline(false);
         }
@@ -246,7 +229,7 @@ public final class BodyPersistence {
                     .ifPresent(appearance -> bodies.bindAppearance(id.toString(), appearance));
         }
         ListTag equipment = tag.getList("equipment", Tag.TAG_COMPOUND);
-        for (int index = 0; index < equipment.size(); index++) {
+        for (int index = 0; state.kind() == BodyKind.CUSTOM && index < equipment.size(); index++) {
             CompoundTag item = equipment.getCompound(index);
             EntitySlot slot = null;
             for (EntitySlot candidate : EntitySlot.values()) {
@@ -262,10 +245,7 @@ public final class BodyPersistence {
                 bodies.setEquipment(id.toString(), slot, stack.get());
             }
         }
-        BodyRegistry.BodyState restored = bodies.state(id.toString()).orElse(null);
-        if (restored != null) {
-            bodies.applyEquipment(restored);
-        }
+        bodies.applyEquipment(state);
         EntityAccess access = parseAccess(tag.getString("access"));
         bodies.setAccess(id.toString(), access);
         ListTag trusted = tag.getList("trusted", Tag.TAG_STRING);
