@@ -154,12 +154,12 @@ final class VanillaSettingsLayerRenderer {
     }
 
     /** Panel frame, title and text content; the controls are drawn by the screen after this. */
-    void render(GuiGraphicsExtractor graphics, Font font, SettingsLayerModel layer, int mouseX, int mouseY) {
+    void render(GuiGraphicsExtractor graphics, Font font, SettingsLayerModel layer) {
         graphics.fill(panelX, panelY, panelX + panelWidth, panelY + panelHeight, FRAME_COLOR);
         graphics.outline(panelX, panelY, panelWidth, panelHeight, FRAME_BORDER_COLOR);
         graphics.centeredText(font, UiTexts.toComponent(layer.title()),
                 panelX + panelWidth / 2, panelY + SettingsLayoutMetrics.SECTION_PADDING, TITLE_COLOR);
-        renderRows(graphics, font, mouseX, mouseY);
+        renderRows(graphics);
         scrollbar().draw(graphics);
         renderEmptyHint(graphics, font);
         renderStatus(graphics, font);
@@ -410,7 +410,7 @@ final class VanillaSettingsLayerRenderer {
         return List.copyOf(widgets);
     }
 
-    private void renderRows(GuiGraphicsExtractor graphics, Font font, int mouseX, int mouseY) {
+    private void renderRows(GuiGraphicsExtractor graphics) {
         if (rows.isEmpty()) {
             return;
         }

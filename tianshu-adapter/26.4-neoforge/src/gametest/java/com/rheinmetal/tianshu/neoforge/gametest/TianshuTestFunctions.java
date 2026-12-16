@@ -4,6 +4,7 @@ import java.util.function.Consumer;
 
 import com.mojang.serialization.MapCodec;
 import com.rheinmetal.tianshu.mc.body.BodyPersistenceGameTests;
+import com.rheinmetal.tianshu.mc.tool.GeneratedChunkSearchGameTests;
 import com.rheinmetal.tianshu.mc.tool.ItemStoreTransferGameTests;
 import com.rheinmetal.tianshu.mc.tool.RecipeOutputsGameTests;
 import net.minecraft.core.Holder;
@@ -62,6 +63,7 @@ public final class TianshuTestFunctions {
         add(event, bench, "cancelled_player_body_join_leaves_no_login", 100, CARRIER::cancelledPlayerBodyJoinLeavesNoLogin);
         add(event, bench, "a_human_acknowledges_dimension_changes", 100, CARRIER::aHumanAcknowledgesDimensionChanges);
         add(event, bench, "a_kicked_player_body_stays_offline_until_recalled", 100, CARRIER::aKickedPlayerBodyStaysOfflineUntilRecalled);
+        add(event, bench, "player_body_disconnect_runs_on_server", 100, CARRIER::playerBodyDisconnectRunsOnServer);
         add(event, bench, "human_online_state_survives_reload", 100, BodyPersistenceGameTests::humanOnlineStateSurvivesReload);
         add(event, bench, "failed_recall_can_retry_from_saved_data", 100, BodyPersistenceGameTests::failedRecallCanRetryFromSavedData);
         add(event, bench, "a_dead_human_leaves_the_player_list", 100, CARRIER::aDeadHumanLeavesThePlayerList);
@@ -94,12 +96,15 @@ public final class TianshuTestFunctions {
         add(event, bench, "walker_reaches_both_ends_of_a_flat_path", 200, PLAYER::walkerReachesBothEndsOfAFlatPath);
         add(event, bench, "a_body_uses_the_item_in_its_hand", 300, PLAYER::aBodyUsesTheItemInItsHand);
         add(event, bench, "inspecting_a_block_reads_what_it_holds_without_opening_it", 200, PLAYER::inspectingABlockReadsWhatItHoldsWithoutOpeningIt);
+        add(event, bench, "inspect_world_ceiling", 100, PLAYER::inspectWorldCeiling);
         add(event, bench, "reading_an_actors_own_state_reports_live_health", 200, PLAYER::readingAnActorsOwnStateReportsLiveHealth);
         add(event, bench, "reading_the_world_around_an_actor_reports_its_position_and_time", 200, PLAYER::readingTheWorldAroundAnActorReportsItsPositionAndTime);
         add(event, bench, "locating_reports_what_it_searched_and_what_it_found", 300, PLAYER::locatingReportsWhatItSearchedAndWhatItFound);
+        add(event, bench, "locate_saved_chunks", 200, GeneratedChunkSearchGameTests::savedChunks);
         add(event, bench, "listing_what_the_body_could_craft_matches_its_inventory", 200, PLAYER::listingWhatTheBodyCouldCraftMatchesItsInventory);
         add(event, bench, "reading_an_entity_and_a_stack_reports_what_decisions_need", 200, PLAYER::readingAnEntityAndAStackReportsWhatDecisionsNeed);
         add(event, bench, "a_command_runs_only_after_an_operator_approves_that_exact_line", 200, PLAYER::aCommandRunsOnlyAfterAnOperatorApprovesThatExactLine);
+        add(event, bench, "approved_commands_report_the_dispatch_result", 100, PLAYER::approvedCommandsReportTheDispatchResult);
         add(event, bench, "tool_requests_respect_combined_permissions", 100, BASE::toolRequestsRespectCombinedPermissions);
     }
 

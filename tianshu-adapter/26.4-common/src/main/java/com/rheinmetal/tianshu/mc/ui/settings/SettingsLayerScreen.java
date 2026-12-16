@@ -66,7 +66,7 @@ public final class SettingsLayerScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor graphics) {
         renderer.refresh(layer);
         graphics.fill(0, 0, width, height, DIM_COLOR);
-        renderer.render(graphics, font, layer, graphics.mouseX(), graphics.mouseY());
+        renderer.render(graphics, font, layer);
         super.extractRenderState(graphics);
     }
 

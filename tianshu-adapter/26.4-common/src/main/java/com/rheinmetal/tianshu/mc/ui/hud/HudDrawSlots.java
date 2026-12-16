@@ -44,7 +44,7 @@ final class HudDrawSlots implements AutoCloseable {
 
     void beginFrame() {
         while (slots.size() > used) {
-            slots.removeLast().release();
+            slots.removeLast().close();
         }
         used = 0;
     }
@@ -100,11 +100,11 @@ final class HudDrawSlots implements AutoCloseable {
      * {@link ExternalTextureProvider} — the provider hands the same handle back and releases nothing, so the texture
      * stays ours to rebuild when the square changes size.</p>
      */
-    static final class Slot implements TextureHandle {
+    static final class Slot implements TextureHandle, AutoCloseable {
         private final Identifier location;
+        private final GpuSampler sampler;
         private GpuTexture texture;
         private GpuTextureView textureView;
-        private GpuSampler sampler;
         private MappableRingBuffer blocks;
         private boolean registered;
 
@@ -160,7 +160,7 @@ final class HudDrawSlots implements AutoCloseable {
                     registered = true;
                 }
             } catch (RuntimeException failure) {
-                closeTexture();
+                close();
                 throw failure;
             }
         }
@@ -220,20 +220,20 @@ final class HudDrawSlots implements AutoCloseable {
             return slice;
         }
 
-        private void release() {
-            if (registered) {
-                Minecraft.getInstance().getTextureManager().release(location);
-            } else {
-                close();
-            }
-        }
-
+        @Override
         public void close() {
-            registered = false;
-            closeTexture();
-            if (blocks != null) {
-                blocks.close();
-                blocks = null;
+            // ExternalTextureProvider unregisters the name only. The slot owns all three GPU allocations.
+            try {
+                if (registered) {
+                    registered = false;
+                    Minecraft.getInstance().getTextureManager().release(location);
+                }
+            } finally {
+                closeTexture();
+                if (blocks != null) {
+                    blocks.close();
+                    blocks = null;
+                }
             }
         }
     }

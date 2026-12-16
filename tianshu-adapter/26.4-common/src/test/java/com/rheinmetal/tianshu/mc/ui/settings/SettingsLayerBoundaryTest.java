@@ -33,6 +33,16 @@ final class SettingsLayerBoundaryTest {
     }
 
     @Test
+    void selectionPanelOwnsThePointerWhileThePageStillDraws() throws Exception {
+        String source = read(SharedSources.layerString(
+                "src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java"));
+        String render = methodBody(source, "public void extractRenderState(GuiGraphicsExtractor");
+        int page = render.indexOf("extractWithoutMouse(() -> extractPage(");
+        assertTrue(page >= 0 && render.indexOf("selectionPanel.render(") > page,
+                "draw the underlying page without the pointer before drawing the active selection");
+    }
+
+    @Test
     void modalLeavesThePanoramaAndSingleBlurToTheParent() throws Exception {
         String host = read(HOST);
         assertFalse(host.contains("super.extractBackground("));

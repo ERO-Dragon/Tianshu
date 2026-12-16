@@ -254,15 +254,13 @@ public final class HudSurfaceRenderer implements ScalableTextSurface {
         int pixelsWide = squareWidth * scale;
         int pixelsHigh = squareHeight * scale;
         try {
-            HudShaderPrograms.Program built = HudShaderPrograms.program(program.id(), declaration);
+            var generation = HudShaderPrograms.program(program.id(), declaration);
+            String failure = generation.takeFailure();
+            if (failure != null) {
+                reportUnavailableWithReason(program, failure);
+            }
+            HudShaderPrograms.Program built = generation.drawable();
             if (built == null) {
-                // Nothing is drawable for this program yet. That is the ordinary state of its first frames — the
-                // device is still compiling it — so the frame is simply left without that layer rather than
-                // stalled. Only a compile that has actually answered "no" is worth reporting.
-                String failure = HudShaderPrograms.failure(program.id());
-                if (failure != null && unavailablePrograms.add(declaration)) {
-                    reportUnavailableWithReason(program, failure);
-                }
                 return;
             }
             built.uniforms().reset(frame == null ? 0.0F : frame.renderMillis() / 1000.0F);

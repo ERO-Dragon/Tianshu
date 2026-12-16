@@ -3,18 +3,15 @@ package com.rheinmetal.tianshu.mc.ui.hud;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.pipeline.ShaderSource;
 import com.mojang.renderpearl.api.pipeline.UniformType;
-import com.mojang.blaze3d.pipeline.PipelineBuilder;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.rheinmetal.tianshu.api.client.host.hud.HudProgramId;
 import com.rheinmetal.tianshu.api.client.host.hud.HudShaderCatalog;
 import net.minecraft.client.Minecraft;
@@ -31,43 +28,13 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 
-/**
- * Resolves feature declarations and compiles each HUD pipeline in the background.
- *
- * <p>26.3 splits what used to be one synchronous call in two: a device compiles a pipeline <em>with</em> the shader
- * source that satisfies it, off the render thread, and answers with a {@code Pending} that only becomes a drawable
- * {@code CompiledRenderPipeline} once the render thread finishes it. A program therefore has states, and this class
- * is where they live:</p>
- *
- * <ul>
- *   <li><b>compiling</b> — that layer draws nothing this frame; the frame never waits for a compile;</li>
- *   <li><b>drawable</b> — the compiled pipeline the draws bind;</li>
- *   <li><b>failed</b> — the compile came back {@code Pending.NULL}, which finishes as null. The last generation that
- *       did compile keeps drawing and one diagnostic names the declaration. A failed generation is not retried on
- *       every frame — that would compile on every frame; a resource reload or registering the program again starts a
- *       new one.</li>
- * </ul>
- *
- * <p>That is why the current generation and the last compiled one are kept apart: the next draw asks for the current
- * generation, and the last good one is what answers while that one is not drawable yet.</p>
- */
+/** Compiles HUD pipelines off-thread and installs their finished GPU resources on the render thread. */
 public final class HudShaderPrograms {
     static final String BLOCK = "HudUniforms";
 
     private static final Map<HudProgramId, String> DECLARATIONS = new ConcurrentHashMap<>();
-    /** The generation the next draw asks for: building, compiling, drawable or failed. */
-    private static final Map<HudProgramId, Program> PROGRAMS = new ConcurrentHashMap<>();
-    /** The newest generation that compiled, kept drawable while a newer one is compiling or has failed. */
-    private static final Map<HudProgramId, Program> LAST_GOOD = new ConcurrentHashMap<>();
-    /** Orders generations, so a compile that lands after a reload cannot replace a newer one. */
-    private static final AtomicLong SEQUENCE = new AtomicLong();
-
-    /** One resource generation's shader source, held until the last compile that uses it has finished. */
-    private static ShaderSource shaders;
-    private static int shadersInFlight;
-    private static PipelineBuilder pipelineBuilder;
+    private static final Map<HudProgramId, Generation> PROGRAMS = new ConcurrentHashMap<>();
 
     /** One declared uniform: the name a feature writes and the std140 type that name occupies in the block. */
     public record Slot(String name, Kind kind) {
@@ -98,98 +65,36 @@ public final class HudShaderPrograms {
         }
     }
 
-    /**
-     * One generation of one program.
-     *
-     * <p>The declaration is read and the pipeline described synchronously — both are cheap and both decide whether
-     * the program is usable at all. Only the compile is asynchronous, so {@link #compiled()} stays null until the
-     * device answers.</p>
-     */
-    static final class Program {
-        private final HudProgramId id;
-        private final long sequence;
-        private final RenderPipeline pipeline;
-        private final GuiPipeline composite;
-        private final HudUniformBlock uniforms;
+    /** A drawable and its matching parameters always change together. */
+    record Program(CompiledRenderPipeline compiled, GuiPipeline composite, HudUniformBlock uniforms) {}
+
+    /** Each reload gets a fresh request and keeps the old drawable until its replacement is ready. */
+    static final class Generation {
         private final GpuDevice device;
-        private volatile CompiledRenderPipeline compiled;
-        private volatile String failure;
-        private volatile boolean retired;
+        private Program drawable;
+        private boolean started;
+        private String failure;
 
-        private Program(HudProgramId id, long sequence, RenderPipeline pipeline, GuiPipeline composite,
-                        HudUniformBlock uniforms, GpuDevice device) {
-            this.id = id;
-            this.sequence = sequence;
-            this.pipeline = pipeline;
-            this.composite = composite;
-            this.uniforms = uniforms;
+        private Generation(GpuDevice device, Program drawable) {
             this.device = device;
+            this.drawable = drawable;
         }
 
-        HudProgramId id() {
-            return id;
+        Program drawable() {
+            return drawable;
         }
 
-        long sequence() {
-            return sequence;
+        String takeFailure() {
+            String reason = failure;
+            failure = null;
+            return reason;
         }
 
-        RenderPipeline pipeline() {
-            return pipeline;
-        }
-
-        GuiPipeline composite() {
-            return composite;
-        }
-
-        HudUniformBlock uniforms() {
-            return uniforms;
-        }
-
-        /** The compiled pipeline the pass binds; null while compiling, after a failure, or after being dropped. */
-        CompiledRenderPipeline compiled() {
-            return compiled;
-        }
-
-        boolean drawable() {
-            return compiled != null;
-        }
-
-        /** The reason the compile answered nothing, or null while it is still on its way. */
-        String failure() {
-            return failure;
-        }
-
-        /** Whether this generation can still be drawn on the device that is current now. */
-        boolean onDevice(GpuDevice current) {
-            return device == current;
-        }
-
-        /** Whether this generation has been dropped, which is how a compile still in flight learns it is unwanted. */
-        boolean retired() {
-            return retired;
-        }
-
-        private void succeed(CompiledRenderPipeline compiled) {
-            this.compiled = compiled;
-            this.failure = null;
-        }
-
-        private void fail(String reason) {
-            this.failure = reason;
-        }
-
-        /** Drops this generation: nothing draws with it again, and a compile still in flight lands into a bin. */
-        private void retire() {
-            retired = true;
-            closeCompiled();
-        }
-
-        private void closeCompiled() {
-            CompiledRenderPipeline current = compiled;
-            compiled = null;
-            if (current != null) {
-                current.close();
+        private void replace(Program replacement) {
+            Program previous = drawable;
+            drawable = replacement;
+            if (previous != null) {
+                previous.compiled().close();
             }
         }
     }
@@ -198,7 +103,10 @@ public final class HudShaderPrograms {
 
     public static void register(HudProgramId program, String shaderId) {
         Objects.requireNonNull(program, "program");
-        drop(program);
+        Generation previous = PROGRAMS.remove(program);
+        if (previous != null) {
+            previous.replace(null);
+        }
         if (shaderId == null || shaderId.isBlank()) {
             DECLARATIONS.remove(program);
         } else {
@@ -211,180 +119,66 @@ public final class HudShaderPrograms {
         return DECLARATIONS.computeIfAbsent(program, id -> HudShaderCatalog.declarations().get(id));
     }
 
-    /**
-     * The program to draw with, or null when this frame has nothing to draw for it.
-     *
-     * <p>Null is a normal answer, not a failure: the first frame of a program is spent compiling it. The caller
-     * distinguishes the two through {@link #failure}.
-     */
-    static Program program(HudProgramId program, String declared) {
-        Program current = PROGRAMS.get(program);
-        if (current == null) {
-            current = PROGRAMS.computeIfAbsent(program, id -> start(id, declared));
+    static Generation program(HudProgramId id, String declaration) {
+        GpuDevice device = RenderSystem.getDevice();
+        Generation current = PROGRAMS.get(id);
+        if (current == null || current.device != device) {
+            if (current != null) {
+                current.replace(null);
+            }
+            current = new Generation(device, null);
+            PROGRAMS.put(id, current);
         }
-        if (current.drawable()) {
-            return current;
+        if (!current.started) {
+            current.started = true;
+            try {
+                compile(id, declaration, current);
+            } catch (RuntimeException failure) {
+                // A malformed declaration is a failed reload too. Keep the previous drawable.
+                current.failure = failure.toString();
+            }
         }
-        Program fallback = LAST_GOOD.get(program);
-        if (fallback != null && fallback != current && fallback.drawable()
-                && fallback.onDevice(RenderSystem.getDevice())) {
-            return fallback;
-        }
-        return null;
+        return current;
     }
 
-    /** Why the current generation of a program cannot be drawn, or null when it simply has not compiled yet. */
-    static String failure(HudProgramId program) {
-        Program current = PROGRAMS.get(program);
-        return current == null ? null : current.failure();
-    }
-
-    /** Drops every compiled generation but leaves the declarations: the next draw rebuilds from the same files. */
     static void invalidate() {
-        PROGRAMS.clear();
-        // LAST_GOOD is deliberately left alone: a reload must not blank the HUD while the replacement compiles, and
-        // the last compiled pipeline is exactly what keeps drawing in the meantime.
-        retireShaders();
+        PROGRAMS.replaceAll((id, old) -> new Generation(old.device, old.drawable));
     }
 
     public static void clear() {
         DECLARATIONS.clear();
-        List<HudProgramId> live = new ArrayList<>(PROGRAMS.keySet());
-        live.addAll(LAST_GOOD.keySet());
-        for (HudProgramId program : live) {
-            drop(program);
+        // The JVM fallback hook runs without a graphics context.
+        if (RenderSystem.isOnRenderThread()) {
+            PROGRAMS.values().forEach(generation -> generation.replace(null));
         }
         PROGRAMS.clear();
-        LAST_GOOD.clear();
-        retireShaders();
     }
 
-    private static void drop(HudProgramId program) {
-        Program current = PROGRAMS.remove(program);
-        if (current != null) {
-            current.retire();
-        }
-        Program good = LAST_GOOD.remove(program);
-        if (good != null && good != current) {
-            good.retire();
-        }
-    }
-
-    private static Program start(HudProgramId id, String declaration) {
+    private static void compile(HudProgramId id, String declaration, Generation generation) {
         Declaration spec = read(declaration);
+        HudUniformBlock uniforms = new HudUniformBlock(spec.slots());
         RenderPipeline pipeline = pipeline(declaration, spec);
-        GpuDevice device = RenderSystem.getDevice();
-        Program program = new Program(id, SEQUENCE.incrementAndGet(), pipeline, spec.composite(),
-                new HudUniformBlock(spec.slots()), device);
-        compile(program);
-        return program;
-    }
-
-    private static void compile(Program program) {
-        ShaderSource source = acquireShaders();
-        if (source == null) {
-            program.fail("no shader source: the client has no resource manager yet");
-            return;
-        }
-        CompletableFuture<CompiledRenderPipeline.Pending> pending;
-        try {
-            // 26.4 compiles through a builder that knows the pass the program will draw into: the pipeline and the
-            // shader source are handed over together with the subpass, and the answer is the same Pending as before.
-            pending = pipelineBuilder().compilePipeline(program.pipeline(),
-                    HudDrawSlots.SLOT_PASS.subpass(0), source, Util.backgroundExecutor());
-        } catch (RuntimeException rejected) {
-            releaseShaders();
-            program.fail(rejected.getClass().getSimpleName()
-                    + (rejected.getMessage() == null ? "" : ": " + rejected.getMessage()));
-            return;
-        }
-        // finishCompile() is a render-thread call — it is where the backend actually creates the program object — so
-        // the answer hops back here instead of being finished on the worker that compiled it.
-        pending.thenApplyAsync(CompiledRenderPipeline.Pending::finishCompile, Minecraft.getInstance())
-                .whenComplete((compiled, error) -> {
-                    try {
-                        settle(program, compiled, error, source);
-                    } finally {
-                        releaseShaders();
+        Minecraft client = Minecraft.getInstance();
+        var builder = RenderSystem.getPipelineBuilder();
+        var source = new ResourceShaderSource(client.getResourceManager());
+        CompletableFuture.supplyAsync(() -> {
+            try (source) {
+                return builder.compilePipeline(pipeline, HudDrawSlots.SLOT_PASS.subpass(0), source);
+            }
+        }, Util.backgroundExecutor())
+                .thenApplyAsync(CompiledRenderPipeline.Pending::finishCompile, client)
+                .whenCompleteAsync((compiled, error) -> {
+                    if (compiled == null) {
+                        String reason = error == null ? "the pipeline did not compile" : error.toString();
+                        String missing = source.problem();
+                        generation.failure = missing == null ? reason : reason + " [" + missing + "]";
+                    } else if (PROGRAMS.get(id) != generation) {
+                        // Reload, replacement or shutdown retired the request during compilation.
+                        compiled.close();
+                    } else {
+                        generation.replace(new Program(compiled, spec.composite(), uniforms));
                     }
-                });
-    }
-
-    private static void settle(Program program, CompiledRenderPipeline compiled, Throwable error, ShaderSource source) {
-        if (compiled == null || error != null) {
-            String reason = error == null
-                    ? "the pipeline did not compile"
-                    : error.getClass().getSimpleName() + (error.getMessage() == null ? "" : ": " + error.getMessage());
-            String missing = source instanceof ResourceShaderSource resource ? resource.problem() : null;
-            program.fail(missing == null ? reason : reason + " [" + missing + "]");
-            return;
-        }
-        if (program.retired()) {
-            // Registered again or cleared while this compile was in flight: the answer belongs to nobody.
-            compiled.close();
-            return;
-        }
-        program.succeed(compiled);
-        LAST_GOOD.merge(program.id(), program, (existing, fresh) -> {
-            if (existing == fresh || existing.sequence() > fresh.sequence()) {
-                // A generation that has already been replaced landed late; the newer one keeps the slot.
-                fresh.retire();
-                return existing;
-            }
-            existing.retire();
-            return fresh;
-        });
-    }
-
-    /**
-     * The shader source every compile in this resource generation shares.
-     *
-     * <p>Reading the include tree is a pack walk, so one source serves every program of a generation, and it is
-     * closed once the last compile that might still consult it has finished. Everything here runs on the client
-     * thread — builds come from the HUD draw, settles from the client-thread continuation — but the shader source
-     * itself is consulted from the compile workers, which is why it is only handed out while it is open.</p>
-     */
-    private static ShaderSource acquireShaders() {
-        if (shaders == null) {
-            Minecraft minecraft = Minecraft.getInstance();
-            if (minecraft == null || minecraft.getResourceManager() == null) {
-                return null;
-            }
-            shaders = ResourceShaderSource.of(minecraft.getResourceManager());
-        }
-        shadersInFlight++;
-        return shaders;
-    }
-
-    private static void releaseShaders() {
-        shadersInFlight--;
-        closeShadersIfDone();
-    }
-
-    private static void retireShaders() {
-        closeShadersIfDone();
-    }
-
-    private static void closeShadersIfDone() {
-        if (shadersInFlight > 0 || shaders == null) {
-            return;
-        }
-        shaders.close();
-        shaders = null;
-    }
-
-    /**
-     * The object that turns a pipeline plus its source into a compiled program.
-     *
-     * <p>26.4 only exposes that through {@link PipelineBuilder}, which is built for one device and stays open while
-     * the programs it compiled are alive. There is one device, so there is one builder; it is created on the client
-     * thread, which is where both the compile request and the settle run.</p>
-     */
-    private static PipelineBuilder pipelineBuilder() {
-        if (pipelineBuilder == null) {
-            pipelineBuilder = new PipelineBuilder(RenderSystem.getDevice());
-        }
-        return pipelineBuilder;
+                }, client);
     }
 
     private static RenderPipeline pipeline(String declaration, Declaration spec) {

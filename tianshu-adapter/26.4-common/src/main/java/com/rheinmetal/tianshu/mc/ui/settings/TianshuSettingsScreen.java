@@ -372,24 +372,26 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor guiGraphics) {
-        int mouseX = guiGraphics.mouseX();
-        int mouseY = guiGraphics.mouseY();
-        int contentMouseX = selectionPanel == null ? mouseX : Integer.MIN_VALUE;
-        int contentMouseY = selectionPanel == null ? mouseY : Integer.MIN_VALUE;
-        clearPointerFocus(contentMouseX, contentMouseY);
+        if (selectionPanel == null) {
+            extractPage(guiGraphics);
+            return;
+        }
+        guiGraphics.extractWithoutMouse(() -> extractPage(guiGraphics));
+        selectionPanel.render(guiGraphics, font, width, height);
+    }
+
+    private void extractPage(GuiGraphicsExtractor guiGraphics) {
+        clearPointerFocus(guiGraphics.mouseX(), guiGraphics.mouseY());
         updateActionStates();
         super.extractRenderState(guiGraphics);
         SettingsScreenLayout layout = pageLayout();
-        renderScrollRegionWidgets(guiGraphics, contentMouseX, contentMouseY);
+        renderScrollRegionWidgets(guiGraphics, layout);
         drawRightPanelDecorationBorders(guiGraphics, layout);
         chrome.drawForeground(guiGraphics, font, width, height, TITLE, LEFT_TITLE, selectedCategory(), statusMessage());
         if (registry.categories().isEmpty()) {
             drawEmptyState(guiGraphics, layout);
         }
         chrome.drawOverlay(guiGraphics, layout, rightPanelScroll);
-        if (selectionPanel != null) {
-            selectionPanel.render(guiGraphics, font, width, height, mouseX, mouseY);
-        }
     }
 
     /** Called by a key row when it starts waiting for input. */
@@ -546,8 +548,7 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
         }
     }
 
-    private void renderScrollRegionWidgets(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY) {
-        SettingsScreenLayout layout = pageLayout();
+    private void renderScrollRegionWidgets(GuiGraphicsExtractor guiGraphics, SettingsScreenLayout layout) {
         for (SettingsScrollRegion region : rightPanelScrollRegions) {
             VisibleRegion visible = visibleRegion(layout, region);
             if (visible == null) {
@@ -747,7 +748,9 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
             this.onSelect = onSelect == null ? value -> {} : onSelect;
         }
 
-        private void render(GuiGraphicsExtractor guiGraphics, Font font, int screenWidth, int screenHeight, int mouseX, int mouseY) {
+        private void render(GuiGraphicsExtractor guiGraphics, Font font, int screenWidth, int screenHeight) {
+            int mouseX = guiGraphics.mouseX();
+            int mouseY = guiGraphics.mouseY();
             int visibleCount = Math.min(MAX_VISIBLE, values.size());
             int titleHeight = font.lineHeight + PADDING * 2;
             int height = titleHeight + visibleCount * ENTRY_HEIGHT + PADDING;

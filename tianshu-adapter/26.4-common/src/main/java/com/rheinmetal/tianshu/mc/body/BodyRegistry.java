@@ -406,14 +406,10 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (state == null) {
             return false;
         }
-        if (state.loaded()) {
-            if (state.entity() instanceof net.minecraft.server.level.ServerPlayer player) {
-                // A player body leaves through the player list, which is also what writes its save; discarding the
-                // entity instead would orphan the playerdata file.
-                PlayerBodies.release(player);
-            } else {
-                state.entity().discard();
-            }
+        if (state.kind() == BodyKind.HUMAN) {
+            PlayerBodies.release(server.getPlayerList(), id);
+        } else if (state.loaded()) {
+            state.entity().discard();
         }
         forget(state.id());
         return true;

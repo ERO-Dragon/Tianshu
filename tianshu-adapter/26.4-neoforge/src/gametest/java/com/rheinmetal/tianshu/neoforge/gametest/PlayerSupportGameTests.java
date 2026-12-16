@@ -50,6 +50,7 @@ import com.rheinmetal.tianshu.api.game.WorldInfoPort;
 import com.rheinmetal.tianshu.api.game.WorldLocatePort;
 import com.rheinmetal.tianshu.api.server.ServerActionResult;
 import com.rheinmetal.tianshu.mc.ServerActions;
+import com.rheinmetal.tianshu.mc.command.CommandExecutionSource;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -480,6 +481,26 @@ public final class PlayerSupportGameTests {
                 })
                 .thenSucceed();
     }
+
+    public void inspectWorldCeiling(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        int top = helper.getLevel().getMaxY();
+        player.absSnapTo(player.getX(), top, player.getZ(), 0, 0);
+        var actor = ActorRef.player(player.getUUID().toString(), true);
+        var inspect = port(BlockInspectPort.class, helper);
+        int x = player.getBlockX();
+        int z = player.getBlockZ();
+        var inside = inspect.inspect(actor, new BlockInspectRequest(x, top, z));
+        var outside = inspect.inspect(actor, new BlockInspectRequest(x, top + 1, z));
+        helper.startSequence()
+                .thenWaitUntil(await(() -> inside.isDone() && outside.isDone(), "inspect world ceiling"))
+                .thenExecute(() -> {
+                    helper.assertTrue(inside.join().inspected(), Component.literal("the top block is inside the world"));
+                    helper.assertFalse(outside.join().inspected(), "the block above the ceiling is outside the world");
+                })
+                .thenSucceed();
+    }
+
     public void readingAnActorsOwnStateReportsLiveHealth(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         ActorStatusPort port = port(ActorStatusPort.class, helper);
@@ -813,7 +834,7 @@ public final class PlayerSupportGameTests {
         ServerPlayer player = mockPlayer(helper);
         // The source is built with the level an operator would configure; the packaged default is 0 (a plain player),
         // which would make "time" look like an unknown command rather than a forbidden one.
-        CommandExecutionPort port = new com.rheinmetal.tianshu.mc.command.CommandExecutionSource(
+        CommandExecutionPort port = new CommandExecutionSource(
                 helper.getLevel().getServer(), CommandApprovals.shared(), () -> 2);
         ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
         ServerLevel level = player.level();
@@ -855,6 +876,44 @@ public final class PlayerSupportGameTests {
             return;
         }
         helper.succeed();
+    }
+
+    public void approvedCommandsReportTheDispatchResult(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
+        CommandApprovals approvals = CommandApprovals.shared();
+        var server = player.level().getServer();
+        var operator = new CommandExecutionSource(server, approvals, () -> 2);
+        var limited = new CommandExecutionSource(server, approvals, () -> 0);
+
+        CommandResult malformed = runApproved(helper, operator, actor, "time set");
+        CommandResult denied = runApproved(helper, limited, actor, "time set day");
+        CommandResult failed = runApproved(helper, operator, actor, "return fail");
+        CommandResult skipped = runApproved(helper, operator, actor, "execute unless entity @s run return 1");
+        for (CommandResult result : List.of(malformed, denied, failed, skipped)) {
+            if (result.status() != CommandResult.Status.REJECTED || result.message().isBlank()) {
+                helper.fail(Component.literal("expected a refusal with the dispatch error: " + result));
+                return;
+            }
+        }
+        CommandResult zero = runApproved(helper, operator, actor, "return 0");
+        if (!zero.ran() || !"0".equals(zero.output())) {
+            helper.fail(Component.literal("a successful zero must survive dispatch: " + zero));
+            return;
+        }
+        CommandResult function = runApproved(helper, operator, actor, "function tianshu_ferry:no_return");
+        helper.assertTrue(function.ran() && player.entityTags().contains("ran_no_return"),
+                Component.literal("a function can run without returning a value: " + function));
+        helper.succeed();
+    }
+
+    private static CommandResult runApproved(GameTestHelper helper, CommandExecutionPort port, ActorRef actor, String line) {
+        CommandRequest request = CommandRequest.pending(line);
+        CommandResult pending = awaitCommand(helper, port, actor, request);
+        if (!CommandApprovals.shared().approve(pending.approvalToken())) {
+            throw new IllegalStateException("could not approve " + line);
+        }
+        return awaitCommand(helper, port, actor, request.withApproval(pending.approvalToken()));
     }
 
     /** The port runs on the server thread when it is already there, so this does not need a tick sequence. */

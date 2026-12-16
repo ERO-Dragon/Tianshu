@@ -5,46 +5,33 @@ import com.mojang.renderpearl.api.pipeline.ShaderType;
 
 import net.minecraft.client.renderer.ShaderManager;
 import net.minecraft.resources.Identifier;
-import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.ResourceProvider;
 
+import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
 
-/**
- * The shaders a HUD pipeline is compiled from, read out of the loaded resource packs.
- *
- * <p>26.3 does not let a pipeline carry its GLSL any more: the device asks whoever owns the shaders for the text of
- * each stage and for every {@code #moj_import} it pulls in. The vanilla owner is the game renderer, whose shaders are
- * the GUI's own; the HUD's shaders belong to features, so the HUD brings its own source over the same resource
- * manager. This is the same shape as vanilla's ({@code ShaderType.idConverter()} in, resource text out), which is
- * what makes a feature's shader indistinguishable from a built-in one.</p>
- */
+/** One compilation owns its diagnostics and the native include buffers requested by its shaders. */
 final class ResourceShaderSource implements ShaderSource {
-    private final ResourceManager resources;
-    private Map<Identifier, CachedIncludeSource> includes;
-    /** The stage file that could not be read, for the one diagnostic that will report the failure. */
-    private volatile String unreadable;
-    private boolean closed;
+    private final ResourceProvider resources;
+    private Map<Identifier, CachedIncludeSource> includes = new HashMap<>();
+    private String unreadable;
 
-    private ResourceShaderSource(ResourceManager resources) {
+    ResourceShaderSource(ResourceProvider resources) {
         this.resources = resources;
-    }
-
-    static ResourceShaderSource of(ResourceManager resources) {
-        return new ResourceShaderSource(resources);
     }
 
     @Override
     public String getShader(Identifier shader, ShaderType type) {
-        Identifier file = fileOf(shader, type);
+        return read(fileOf(shader, type));
+    }
+
+    private String read(Identifier file) {
         try {
-            String text = resources.getResourceOrThrow(file).readAllAsString();
-            unreadable = null;
-            return text;
-        } catch (Exception missing) {
-            // Vanilla answers null here and logs the file itself. The adapter has no host logger of its own — its
-            // diagnostics go through the router — so the name of the file is remembered here and travels with the
-            // compile failure that this null causes.
-            unreadable = file + " (" + type.getName() + ")";
+            return resources.getResourceOrThrow(file).readAllAsString();
+        } catch (IOException | RuntimeException missing) {
+            // The native include callback signals a missing source with null.
+            unreadable = file.toString();
             return null;
         }
     }
@@ -61,37 +48,27 @@ final class ResourceShaderSource implements ShaderSource {
                 ShaderManager.SHADER_PATH + "/" + shader.getPath() + type.getExtension());
     }
 
-    /** Which stage file failed to load, or null when the last read succeeded. */
+    /** The stage or include that failed to load, if any. */
     String problem() {
         return unreadable;
     }
 
-    /**
-     * The include tree, read on the first request.
-     *
-     * <p>Loading every include of every pack is not free, and a HUD shader that imports nothing never asks — the
-     * ones shipped today do not. The map therefore waits for a shader that actually has an {@code #moj_import},
-     * which leaves the common case costing one small file read per stage.</p>
-     */
     @Override
-    public synchronized CachedIncludeSource getInclude(Identifier include) {
-        if (closed) {
+    public CachedIncludeSource getInclude(Identifier include) {
+        // Vanilla include ids already carry the extension. Resolve only the files this compilation imports.
+        if (includes == null || !include.getPath().endsWith(ShaderManager.SHADER_INCLUDE_EXTENSION)) {
             return null;
         }
-        if (includes == null) {
-            includes = ShaderManager.listAllIncludes(resources);
-        }
-        return includes.get(include);
+        return includes.computeIfAbsent(include, id -> {
+            String text = read(id.withPrefix(ShaderManager.SHADER_INCLUDE_PATH));
+            return text == null ? null : CachedIncludeSource.create(id, text);
+        });
     }
 
     @Override
-    public synchronized void close() {
-        closed = true;
+    public void close() {
         if (includes != null) {
-            // Each entry owns native memory; the whole point of the interface being AutoCloseable.
-            for (CachedIncludeSource include : includes.values()) {
-                include.close();
-            }
+            includes.values().forEach(CachedIncludeSource::close);
             includes = null;
         }
     }

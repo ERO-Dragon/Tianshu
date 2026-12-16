@@ -8,15 +8,14 @@ import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.QuartPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.core.Holder;
-import net.minecraft.world.level.biome.NoiseBiomeResolver;
 
 import java.util.HashSet;
 import java.util.List;
@@ -119,10 +118,11 @@ public final class WorldLocateSource implements WorldLocatePort, AutoCloseable {
             if (biome) {
                 var key = ResourceKey.create(Registries.BIOME, id);
                 if (server.registryAccess().lookupOrThrow(Registries.BIOME).containsKey(key)) {
-                    if (request.scope() == LocateRequest.Scope.GENERATED) {
-                        return GeneratedChunkSearch.biome(actor.level(), from, key, request.radiusBlocks());
-                    }
-                    return biomeSearch(actor.level(), from, key, request.radiusBlocks());
+                    ServerLevel level = actor.level();
+                    BlockPos sample = from.atY(Math.clamp(from.getY(), level.getMinY(), level.getMaxY()));
+                    return request.scope() == LocateRequest.Scope.GENERATED
+                            ? GeneratedChunkSearch.biome(level, sample, key, request.radiusBlocks())
+                            : biomeSearch(level, sample, key, request.radiusBlocks());
                 }
             } else {
                 var structure = server.registryAccess().lookupOrThrow(Registries.STRUCTURE).get(id);
@@ -140,26 +140,18 @@ public final class WorldLocateSource implements WorldLocatePort, AutoCloseable {
     }
 
     private static Search biomeSearch(ServerLevel level, BlockPos from, ResourceKey<Biome> target, int radius) {
-        // 26.4 removed the level's biome manager and its uncached noise lookup. The generator's biome source still
-        // answers in quart coordinates through a resolver, and a chunk that is already loaded answers for itself —
-        // which is the pair the old manager was assembled from, so nothing here requests a ticket.
-        NoiseBiomeResolver generated = level.getChunkSource().getGenerator().getBiomeSource()
-                .createCachingResolver(level.getChunkSource().randomState());
         int y = from.getY();
         return new LocateGridSearch(from.getX(), y, from.getZ(), from.getX(), from.getZ(), radius, "biome",
                 target.identifier().toString(), (x, z) -> CompletableFuture.completedFuture(
-                        biomeAt(level, generated, x, y, z).is(target)
+                        biomeAt(level, x, y, z).is(target)
                                 ? LocateGridSearch.Match.HIT
                                 : LocateGridSearch.Match.MISS));
     }
 
-    /** A loaded chunk answers for itself; anything else comes from the generator, which does not load it. */
-    private static Holder<Biome> biomeAt(ServerLevel level, NoiseBiomeResolver generated, int x, int y, int z) {
-        var loaded = level.getChunkSource().getChunkNow(QuartPos.toSection(QuartPos.fromBlock(x)),
-                QuartPos.toSection(QuartPos.fromBlock(z)));
-        return loaded == null
-                ? generated.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z))
-                : loaded.getBiome(x, y, z);
+    /** Use the level's block-scale prediction without waiting for a chunk that is still generating. */
+    private static Holder<Biome> biomeAt(ServerLevel level, int x, int y, int z) {
+        var loaded = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z));
+        return loaded == null ? level.getUncachedBiome(x, y, z) : loaded.getBiome(x, y, z);
     }
 
     @Override

@@ -32,6 +32,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 
 /**
  * The durable player behind a {@code human} body.
@@ -126,7 +127,7 @@ public final class PlayerBodies {
         if (players.getPlayer(id) != null || players.getPlayerByName(profile.name()) != null) {
             throw BodyFailure.SPAWN_FAILED.exception("profile already in use: " + profile.name());
         }
-        var connection = new SilentConnection();
+        var connection = new SilentConnection(server);
         BodyPlayer player = null;
         try {
             player = new BodyPlayer(bodies, level, profile);
@@ -159,7 +160,7 @@ public final class PlayerBodies {
 
     private static void rollbackLogin(PlayerList players, UUID id, BodyPlayer player, SilentConnection connection) {
         if (player != null && players.getPlayer(id) == player) {
-            release(player);
+            release(players, id);
             return;
         }
         try {
@@ -169,9 +170,15 @@ public final class PlayerBodies {
         }
     }
 
-    /** Close the connection through the same listener that handles a kick and saves the player. */
-    static void release(ServerPlayer player) {
+    /** A logout hook can fail after the body detaches but before vanilla removes the player. */
+    static void release(PlayerList players, UUID id) {
+        if (!(players.getPlayer(id) instanceof BodyPlayer player)) {
+            return;
+        }
         player.connection.disconnect(Component.empty());
+        if (players.getPlayer(id) == player) {
+            throw new IllegalStateException("body player still registered after disconnect: " + id);
+        }
     }
 
     /** Notify the owning registry when this login ends. */
@@ -193,39 +200,33 @@ public final class PlayerBodies {
     /** A local write completes immediately. Vanilla disconnects in the send completion listener. */
     private static final class SilentConnection extends Connection {
 
+        private final MinecraftServer server;
         private final EmbeddedChannel carrier;
-        private boolean disconnecting;
 
-        SilentConnection() {
+        SilentConnection(MinecraftServer server) {
             super(PacketFlow.SERVERBOUND);
+            this.server = server;
             carrier = new EmbeddedChannel(this);
             carrier.closeFuture().addListener(ignored -> carrier.releaseOutbound());
         }
 
         /**
-         * Finishes the disconnect the way a ticked connection would.
-         *
-         * <p>26.4 moved the bookkeeping out of {@code disconnect}: a real connection sends the packet and closes the
-         * channel, and {@code Connection#tick} notices the closed channel and calls {@code handleDisconnection}. An
-         * embedded connection is never ticked, so the bookkeeping happens here, right after the local write has
-         * synchronously closed the channel — exactly where the old disconnect did it at its end.</p>
-         *
-         * <p>{@code channelInactive} calls back into {@code disconnect} when the channel closes. That call is the
-         * close notifying its listener, not a new disconnect request; the disconnect is already in progress, so it is
-         * ignored, or the session would be finished twice, the second time as {@code endOfStream}.</p>
+         * Embedded connections have no server tick to finish a kick. Only the server thread may close the
+         * channel and remove the player. A closed channel means this is an inactive notification or a later kick.
+         * On shutdown vanilla closes the channel itself and calls handleDisconnectionOnShutdown.
          */
         @Override
         public void disconnect(DisconnectionDetails details) {
-            if (disconnecting) {
+            if (!server.isSameThread()) {
+                if (!server.isStopped()) {
+                    server.schedule(server.wrapRunnable(() -> disconnect(details)));
+                }
                 return;
             }
-            disconnecting = true;
-            try {
+            if (isConnected()) {
                 super.disconnect(details);
-            } finally {
-                disconnecting = false;
+                handleDisconnection();
             }
-            handleDisconnection();
         }
 
         @Override
@@ -235,7 +236,15 @@ public final class PlayerBodies {
                 acknowledgeAfterSend(game, position);
             }
             if (listener != null) {
-                carrier.newSucceededFuture().addListener(listener);
+                // Complete the local write directly. Netty's addListener logs and consumes listener exceptions,
+                // which would turn a failed logout into a successful release.
+                try {
+                    listener.operationComplete(carrier.newSucceededFuture());
+                } catch (RuntimeException failure) {
+                    throw failure;
+                } catch (Exception failure) {
+                    throw new CompletionException(failure);
+                }
             }
         }
 

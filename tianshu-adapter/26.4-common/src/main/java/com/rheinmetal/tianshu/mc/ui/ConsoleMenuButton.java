@@ -51,9 +51,8 @@ public final class ConsoleMenuButton extends SpriteIconButton {
 
         if (screen.children().stream().anyMatch(ConsoleMenuButton.class::isInstance)) return;
         for (var child : screen.children()) {
-            if (child instanceof AbstractWidget widget && widget.isVisible()
-                    && widget instanceof Button button && target.equals(button.getMessage())) {
-                ConsoleMenuButton entry = new ConsoleMenuButton(widget, open);
+            if (child instanceof Button button && button.isVisible() && target.equals(button.getMessage())) {
+                ConsoleMenuButton entry = new ConsoleMenuButton(button, open);
                 entry.place(screen.width, screen.height, screen.children());
                 addWidget.accept(entry);
                 return;

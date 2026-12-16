@@ -34,7 +34,9 @@ import com.rheinmetal.tianshu.mc.tool.ServerCatalogueChannel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -54,6 +56,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -224,6 +227,61 @@ public final class CarrierRegistrationGameTests {
             bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
         }
         helper.succeed();
+    }
+
+    public void playerBodyDisconnectRunsOnServer(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var players = level.getServer().getPlayerList();
+        var bodies = BodyRuntime.require();
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().identifier().toString(), pos.x, pos.y, pos.z);
+        String id = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join().id();
+        UUID uuid = UUID.fromString(id);
+        var player = players.getPlayer(uuid);
+        var logoutThread = new AtomicReference<Thread>();
+        Consumer<PlayerEvent.PlayerLoggedOutEvent> logout = event -> {
+            if (event.getEntity() == player) {
+                logoutThread.set(Thread.currentThread());
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(logout);
+        Runnable cleanup = () -> {
+            NeoForge.EVENT_BUS.unregister(logout);
+            bodies.despawn(id);
+        };
+        helper.runBeforeTestEnd(cleanup);
+        var kick = CompletableFuture.runAsync(() -> player.connection.disconnect(Component.empty()));
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(kick.isDone() && (kick.isCompletedExceptionally()
+                        || logoutThread.get() != null), Component.literal("kick did not complete")))
+                .thenExecute(() -> {
+                    try {
+                        kick.join();
+                        helper.assertTrue(logoutThread.get() == Thread.currentThread() && players.getPlayer(uuid) == null,
+                                Component.literal("an asynchronous kick must log out on the server thread"));
+                        bodies.recall(TianshuGameTests.MOD_ID, id).join();
+                        var connection = players.getPlayer(uuid).connection.getConnection();
+                        var failure = new IllegalStateException("test logout failure");
+                        try {
+                            connection.send(new ClientboundDisconnectPacket(Component.empty()), future -> { throw failure; });
+                            helper.fail(Component.literal("the connection swallowed a failed logout callback"));
+                        } catch (IllegalStateException thrown) {
+                            helper.assertTrue(thrown == failure, Component.literal("the original failure must propagate"));
+                        }
+                        connection.disconnectNonBlocking(new DisconnectionDetails(Component.empty()));
+                        try {
+                            helper.assertTrue(players.getPlayer(uuid) != null,
+                                    Component.literal("an inactive notification must leave shutdown to vanilla"));
+                        } finally {
+                            connection.handleDisconnectionOnShutdown();
+                        }
+                        helper.assertTrue(players.getPlayer(uuid) == null,
+                                Component.literal("shutdown must finish the recalled login"));
+                    } finally {
+                        cleanup.run();
+                    }
+                })
+                .thenSucceed();
     }
 
     public void aDeadHumanLeavesThePlayerList(GameTestHelper helper) {

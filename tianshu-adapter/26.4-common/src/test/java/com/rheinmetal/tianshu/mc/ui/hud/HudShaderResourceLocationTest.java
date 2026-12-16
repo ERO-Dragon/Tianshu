@@ -4,7 +4,12 @@ import com.mojang.renderpearl.api.pipeline.ShaderType;
 import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 final class HudShaderResourceLocationTest {
 
@@ -26,5 +31,20 @@ final class HudShaderResourceLocationTest {
     void shaderIdsAlreadyQualifiedWithCoreAreNotPrefixedTwice() {
         assertEquals(Identifier.parse("tianshu_presence:core/presence_icon_block"),
                 HudShaderPrograms.coreShader("tianshu_presence:core/presence_icon_block"));
+    }
+
+    @Test
+    void includesResolveOnlyWithinTheOwningCompilation() {
+        List<Identifier> requested = new ArrayList<>();
+        Identifier include = Identifier.parse("example:lib/color.glsl");
+        ResourceShaderSource source = new ResourceShaderSource(file -> {
+            requested.add(file);
+            return Optional.empty();
+        });
+        try (source) {
+            assertNull(source.getInclude(include));
+        }
+        assertNull(source.getInclude(include));
+        assertEquals(List.of(Identifier.parse("example:shaders/include/lib/color.glsl")), requested);
     }
 }
