@@ -106,13 +106,14 @@ public final class AgentActionSource implements EntityActionPort {
             }
         });
         Player player = context.player();
-        if (initial.getDestroyProgress(player, body.level(), pos) <= 0.0F) {
+        if (initial.getDestroyProgress(player, level, pos) <= 0.0F) {
             result.complete(ActionResult.rejected("this body cannot break that block"));
             return;
         }
         Runnable step = new Runnable() {
             private double progress = 0.0D;
             private int elapsed;
+            private int stage = -1;
 
             @Override
             public void run() {
@@ -120,13 +121,26 @@ public final class AgentActionSource implements EntityActionPort {
                     finish(ActionOutcome.REJECTED, "the call was cancelled");
                     return;
                 }
-                if (body.entity() != carrier || carrier.isRemoved() || carrier.level() != level) {
-                    result.complete(ActionResult.rejected("the body disappeared"));
+                if (body.entity() != carrier || carrier.isRemoved()) {
+                    finish(ActionOutcome.REJECTED, "the body disappeared");
                     return;
                 }
-                BlockState current = body.level().getBlockState(pos);
+                if (carrier.level() != level) {
+                    finish(ActionOutcome.REJECTED, "the target is in another dimension");
+                    return;
+                }
+                if (!level.hasChunkAt(pos)) {
+                    finish(ActionOutcome.REJECTED, "that chunk is not loaded");
+                    return;
+                }
+                BlockState current = level.getBlockState(pos);
                 if (current != initial) {
                     finish(ActionOutcome.REJECTED, "the block changed");
+                    return;
+                }
+                ItemStack held = activeSlot < 0 ? ItemStack.EMPTY : body.inventory().getItem(activeSlot);
+                if (bodies.activeSlot(body.id().toString()) != activeSlot || !ItemStack.matches(held, player.getMainHandItem())) {
+                    finish(ActionOutcome.REJECTED, "the equipped item changed");
                     return;
                 }
                 if (distanceSquared(body.position(), pos) > REACH_SQUARED) {
@@ -137,22 +151,32 @@ public final class AgentActionSource implements EntityActionPort {
                     finish(ActionOutcome.REJECTED, "mining timed out");
                     return;
                 }
-                float added = current.getDestroyProgress(player, body.level(), pos);
+                float added = current.getDestroyProgress(player, level, pos);
                 if (added <= 0.0F) {
                     finish(ActionOutcome.REJECTED, "this body cannot break that block");
                     return;
                 }
                 progress += added;
-                player.getMainHandItem().mineBlock(body.level(), current, pos, player);
-                body.level().destroyBlockProgress(body.entity().getId(), pos, (int) (progress * 10.0F));
                 if (progress >= 1.0F) {
-                    boolean broken = body.level().destroyBlock(pos, true, body.entity());
+                    boolean broken = level.destroyBlock(pos, true, carrier);
+                    if (broken) {
+                        // Only a completed break consumes durability: mineBlock wears the tool, and the wear
+                        // reaches the body through commit(), so both belong to the same moment.
+                        player.getMainHandItem().mineBlock(level, current, pos, player);
+                        context.commit();
+                    }
                     finish(broken ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT,
                             broken
                                     ? "broke " + blockId + " at " + dimension + " " + pos.getX() + " "
                                             + pos.getY() + " " + pos.getZ()
                                     : "the block did not break");
                     return;
+                }
+                // One broadcast per tenth of the way in, not one per tick: the client animates the crack stage.
+                int nextStage = (int) (progress * 10.0D);
+                if (stage != nextStage) {
+                    stage = nextStage;
+                    level.destroyBlockProgress(carrier.getId(), pos, nextStage);
                 }
                 result.next(ticks, this);
             }
