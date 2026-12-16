@@ -129,7 +129,7 @@ class TtsRuntimePipelineSmokeTest {
     @Test
     void aChineseOnlyModelNeverReceivesLatinLetters() throws Exception {
         PipelineEngine engine = new PipelineEngine();
-        engine.actAsModelWithLanguages(List.of("zh"));
+        engine.actAsModelWithScripts(List.of("HAN"));
         SlowAudioBridge audioBridge = new SlowAudioBridge();
         TtsRuntime runtime = new TtsRuntime(new FakeGameEnvironment(), executorManager, engine, audioBridge, ignored -> {}, ignored -> {});
         prepareRuntime(runtime);
@@ -145,7 +145,7 @@ class TtsRuntimePipelineSmokeTest {
     @Test
     void aModelThatDeclaresEnglishKeepsLatinLetters() throws Exception {
         PipelineEngine engine = new PipelineEngine();
-        engine.actAsModelWithLanguages(List.of("zh", "en"));
+        engine.actAsModelWithScripts(List.of("HAN", "LATIN"));
         SlowAudioBridge audioBridge = new SlowAudioBridge();
         TtsRuntime runtime = new TtsRuntime(new FakeGameEnvironment(), executorManager, engine, audioBridge, ignored -> {}, ignored -> {});
         prepareRuntime(runtime);
@@ -160,7 +160,7 @@ class TtsRuntimePipelineSmokeTest {
     @Test
     void textTheModelCannotSayIsReportedAsSuchAndNeverSynthesized() throws Exception {
         PipelineEngine engine = new PipelineEngine();
-        engine.actAsModelWithLanguages(List.of("zh"));
+        engine.actAsModelWithScripts(List.of("HAN"));
         SlowAudioBridge audioBridge = new SlowAudioBridge();
         TtsRuntime runtime = new TtsRuntime(new FakeGameEnvironment(), executorManager, engine, audioBridge, ignored -> {}, ignored -> {});
         prepareRuntime(runtime);
@@ -186,7 +186,7 @@ class TtsRuntimePipelineSmokeTest {
     @Test
     void aStreamOfEnglishIsReportedOnceWhenItsEndPacketArrives() throws Exception {
         PipelineEngine engine = new PipelineEngine();
-        engine.actAsModelWithLanguages(List.of("zh"));
+        engine.actAsModelWithScripts(List.of("HAN"));
         SlowAudioBridge audioBridge = new SlowAudioBridge();
         List<com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent> diagnostics =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -205,7 +205,7 @@ class TtsRuntimePipelineSmokeTest {
         assertEquals(0, engine.invocations.size(), "nothing in the stream was sayable");
         List<com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent> reports = scriptFiltered(diagnostics);
         assertEquals(1, reports.size(), "the whole stream reports once, when it ends");
-        assertEquals("29", reports.getFirst().attributes().get("removedCharacters"),
+        assertEquals("29", reports.getFirst().attributes().get("removedLatin"),
                 "the count is the stream's, not the last packet's");
         runtime.stopAll("test done");
     }
@@ -213,7 +213,7 @@ class TtsRuntimePipelineSmokeTest {
     @Test
     void aStreamThatSaidSomethingDoesNotReportTheEnglishFeet() throws Exception {
         PipelineEngine engine = new PipelineEngine();
-        engine.actAsModelWithLanguages(List.of("zh"));
+        engine.actAsModelWithScripts(List.of("HAN"));
         SlowAudioBridge audioBridge = new SlowAudioBridge();
         List<com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent> diagnostics =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -281,8 +281,8 @@ class TtsRuntimePipelineSmokeTest {
         private final List<Invocation> invocations = java.util.Collections.synchronizedList(new ArrayList<>());
         private final boolean blockFirstSynthesis;
         private final CountDownLatch releaseFirstSynthesis = new CountDownLatch(1);
-        /** Catalog language tags of the model this fake pretends to run; null means "not loaded". */
-        private volatile List<String> languages;
+        /** Catalog script declarations of the model this fake pretends to run; null means "not loaded". */
+        private volatile List<String> supportedScripts;
 
         private PipelineEngine() {
             this(false);
@@ -322,19 +322,19 @@ class TtsRuntimePipelineSmokeTest {
             return true;
         }
 
-        void actAsModelWithLanguages(List<String> catalogLanguages) {
-            this.languages = List.copyOf(catalogLanguages);
+        void actAsModelWithScripts(List<String> scripts) {
+            this.supportedScripts = List.copyOf(scripts);
         }
 
         @Override
         public java.util.Optional<com.rheinmetal.tianshu.echo.synthesis.TtsBackendSelection> activeSelection() {
-            List<String> current = languages;
+            List<String> current = supportedScripts;
             if (current == null) {
                 return java.util.Optional.empty();
             }
             com.rheinmetal.tianshu.echo.model.TtsModelInfo info = new com.rheinmetal.tianshu.echo.model.TtsModelInfo();
             info.name = "lab.model." + String.join("_", current);
-            info.lang = current;
+            info.supportedScripts = current;
             return java.util.Optional.of(new com.rheinmetal.tianshu.echo.synthesis.LocalTtsBackendSelection(
                     new com.rheinmetal.tianshu.echo.synthesis.TtsResolvedModel(Path.of("."), info, TtsBackendType.POCKET)));
         }

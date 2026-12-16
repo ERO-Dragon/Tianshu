@@ -48,6 +48,8 @@ public class TtsModelInfo {
      */
     public String performance;
     public List<String> lang;
+    /** Explicit TtsTextNormalizer.Script identifiers supported by this model. */
+    public List<String> supportedScripts;
     public String engine;
     /**
      * Legacy coarse tier. New TTS catalog entries should use explicit scores.

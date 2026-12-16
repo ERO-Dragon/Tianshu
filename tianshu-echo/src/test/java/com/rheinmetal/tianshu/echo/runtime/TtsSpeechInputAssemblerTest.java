@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.echo.runtime;
 
 import com.rheinmetal.tianshu.echo.contract.TtsTextInputMode;
+import com.rheinmetal.tianshu.echo.text.TtsTextNormalizer;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -75,15 +76,15 @@ class TtsSpeechInputAssemblerTest {
         TtsSpeechSessionKey key = TtsSpeechSessionKey.of("module.dubhe", 7L, 1, "e7");
 
         assembler.accept(key, TtsTextInputMode.SENTENCE_STREAM, "Hello there.", false);
-        assembler.noteScriptLoss(key, 10, false);
+        assembler.noteScriptLoss(key, java.util.Map.of(TtsTextNormalizer.Script.LATIN, 10), false);
         assembler.accept(key, TtsTextInputMode.SENTENCE_STREAM, "How are you?", false);
-        assembler.noteScriptLoss(key, 9, false);
+        assembler.noteScriptLoss(key, java.util.Map.of(TtsTextNormalizer.Script.LATIN, 9), false);
 
         TtsSpeechInputAssembler.Batch end = assembler.accept(key, TtsTextInputMode.SENTENCE_STREAM, "", true);
 
         assertTrue(end.ended());
         TtsSpeechInputAssembler.ScriptLoss loss = assembler.scriptLoss(key);
-        assertEquals(19, loss.removedLatinCharacters(), "the count is the stream's, not the last packet's");
+        assertEquals(19, loss.totalRemovedCharacters(), "the count is the stream's, not the last packet's");
         assertFalse(loss.spoke());
         assertTrue(loss.silent(), "a stream that never spoke and lost text is worth one report");
     }
@@ -94,11 +95,11 @@ class TtsSpeechInputAssemblerTest {
         TtsSpeechSessionKey key = TtsSpeechSessionKey.of("module.dubhe", 8L, 1, "e8");
 
         assembler.accept(key, TtsTextInputMode.SENTENCE_STREAM, "Hello.", false);
-        assembler.noteScriptLoss(key, 5, false);
+        assembler.noteScriptLoss(key, java.util.Map.of(TtsTextNormalizer.Script.LATIN, 5), false);
         assembler.accept(key, TtsTextInputMode.SENTENCE_STREAM, "", true);
 
         assertFalse(assembler.isOpen(key), "an ended stream cannot take more text");
-        assertEquals(5, assembler.scriptLoss(key).removedLatinCharacters());
+        assertEquals(5, assembler.scriptLoss(key).totalRemovedCharacters());
 
         assembler.finish(key);
         assertEquals(TtsSpeechInputAssembler.ScriptLoss.NONE, assembler.scriptLoss(key));
@@ -110,7 +111,7 @@ class TtsSpeechInputAssemblerTest {
         TtsSpeechSessionKey key = TtsSpeechSessionKey.of("module.dubhe", 9L, 1, "e9");
 
         assembler.accept(key, TtsTextInputMode.SENTENCE_STREAM, "Hello.", false);
-        assembler.noteScriptLoss(key, 5, false);
+        assembler.noteScriptLoss(key, java.util.Map.of(TtsTextNormalizer.Script.LATIN, 5), false);
         assembler.accept(key, TtsTextInputMode.SENTENCE_STREAM, "", true);
 
         TtsSpeechInputAssembler.Batch next = assembler.accept(
@@ -126,7 +127,7 @@ class TtsSpeechInputAssemblerTest {
         TtsSpeechSessionKey key = TtsSpeechSessionKey.of("module.dubhe", 10L, 1, "e10");
 
         assembler.accept(key, TtsTextInputMode.SENTENCE_STREAM, "Hello.", false);
-        assembler.noteScriptLoss(key, 7, false);
+        assembler.noteScriptLoss(key, java.util.Map.of(TtsTextNormalizer.Script.HAN, 7), false);
         assembler.cancel(key);
 
         assertFalse(assembler.isOpen(key));

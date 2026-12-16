@@ -132,43 +132,127 @@ class TtsTextNormalizerTest {
         }
     }
 
+    private static final TtsTextNormalizer.ScriptCoverage HAN_ONLY =
+            TtsTextNormalizer.ScriptCoverage.fromSupportedScripts(java.util.List.of("HAN"));
+    private static final TtsTextNormalizer.ScriptCoverage LATIN_ONLY =
+            TtsTextNormalizer.ScriptCoverage.fromSupportedScripts(java.util.List.of("LATIN"));
+
     @Test
     void aModelWithoutEnglishNeverSeesLatinLetters() {
-        assertEquals("你好 今天 吗", normalizer.normalizeWithReport("你好 world 今天 hello 吗", false).text(),
+        assertEquals("你好 今天 吗", normalizer.normalizeWithReport("你好 world 今天 hello 吗", HAN_ONLY).text(),
                 "a Chinese-only model has no phonemes for English letters; keeping them is what it reads as noise");
-        String once = normalizer.normalizeWithReport("你好 world 今天 hello 吗", false).text();
-        assertEquals(once, normalizer.normalizeWithReport(once, false).text(), "脚本过滤必须幂等");
-        assertEquals("你好 吗", normalizer.normalizeWithReport("café ＡＢＣ 你好 吗", false).text(),
+        String once = normalizer.normalizeWithReport("你好 world 今天 hello 吗", HAN_ONLY).text();
+        assertEquals(once, normalizer.normalizeWithReport(once, HAN_ONLY).text(), "脚本过滤必须幂等");
+        assertEquals("你好 吗", normalizer.normalizeWithReport("café ＡＢＣ 你好 吗", HAN_ONLY).text(),
                 "带重音与全角的拉丁字母同样不能被这个模型念出来");
     }
 
     @Test
-    void textThatWasEntirelyEnglishBecomesEmptyForAChineseOnlyModel() {
-        TtsTextNormalizer.Result result = normalizer.normalizeWithReport("hello world", false);
+    void anEnglishOnlyModelNeverSeesHanCharacters() {
+        assertEquals("the sunset", normalizer.normalizeWithReport("好的，我们去看 the sunset。", LATIN_ONLY).text(),
+                "an English model has no phonemes for Han characters; that is the mirror of the Latin rule");
+        assertEquals("world", normalizer.normalizeWithReport("你好 world", LATIN_ONLY).text());
+        assertEquals("", normalizer.normalizeWithReport("我们去看", LATIN_ONLY).text(),
+                "Chinese through an English model is the noise the player reports as gibberish");
+        assertEquals("好的，我们去看 。", normalizer.normalizeWithReport("好的，我们去看 the sunset。", HAN_ONLY).text(),
+                "a Chinese model keeps the Chinese and drops the English half");
+    }
 
-        assertEquals("", result.text(), "没有可念的字就留空，让运行时按空文本拒绝，而不是把噪声念出来");
-        assertEquals(10, result.removedLatinCharacters(), "被丢掉的拉丁字母数决定拒绝理由，不能靠猜");
-        assertEquals("", normalizer.normalizeWithReport("Hello, world!", false).text(),
+    @Test
+    void removedCharactersAreCountedPerScriptSoTheReasonCanBeNamed() {
+        TtsTextNormalizer.Result englishText = normalizer.normalizeWithReport("hello world", HAN_ONLY);
+        assertEquals("", englishText.text());
+        assertEquals(10, englishText.removedCharacters(TtsTextNormalizer.Script.LATIN), "被丢掉的拉丁字母数决定拒绝理由");
+        assertEquals(0, englishText.removedCharacters(TtsTextNormalizer.Script.HAN));
+
+        TtsTextNormalizer.Result chineseText = normalizer.normalizeWithReport("我们去看", LATIN_ONLY);
+        assertEquals("", chineseText.text());
+        assertEquals(4, chineseText.removedCharacters(TtsTextNormalizer.Script.HAN));
+        assertEquals(0, chineseText.removedCharacters(TtsTextNormalizer.Script.LATIN));
+
+        assertEquals("", normalizer.normalizeWithReport("Hello, world!", HAN_ONLY).text(),
                 "标点不该剩下，否则中文模型会收到一串纯符号");
-        assertEquals(0, normalizer.normalizeWithReport("hello world", true).removedLatinCharacters(),
+        assertEquals(0, normalizer.normalizeWithReport("hello world", LATIN_ONLY).totalRemovedCharacters(),
                 "说英文的模型一个字母都不该丢");
-        assertEquals(0, normalizer.normalizeWithReport("你好 吗", false).removedLatinCharacters());
+        assertEquals(0, normalizer.normalizeWithReport("你好 吗", HAN_ONLY).totalRemovedCharacters());
     }
 
     @Test
-    void aModelThatDeclaresEnglishKeepsTheLetters() {
+    void unknownCoverageKeepsMixedTextAndDeclaredLatinCoverageFiltersHan() {
         assertEquals("你好 world", normalizer.normalize("你好 world"));
-        assertEquals("你好 world", normalizer.normalizeWithReport("你好 world", true).text());
+        assertEquals("world", normalizer.normalizeWithReport("你好 world", LATIN_ONLY).text(),
+                "an English model keeps the Latin and drops the Han half");
     }
 
     @Test
-    void languageTagsAreComparedBySubtag() {
-        assertTrue(TtsTextNormalizer.speaksLatin(null), "没有语言标签时保留文本，不猜");
-        assertTrue(TtsTextNormalizer.speaksLatin(java.util.List.of()));
-        assertTrue(TtsTextNormalizer.speaksLatin(java.util.List.of("en")));
-        assertTrue(TtsTextNormalizer.speaksLatin(java.util.List.of("zh", "en-US")));
-        assertTrue(TtsTextNormalizer.speaksLatin(java.util.List.of("zh_en")));
-        assertFalse(TtsTextNormalizer.speaksLatin(java.util.List.of("zh")));
-        assertFalse(TtsTextNormalizer.speaksLatin(java.util.List.of("zh-CN")));
+    void unknownCoverageKeepsEveryScript() {
+        TtsTextNormalizer.ScriptCoverage unknown = TtsTextNormalizer.ScriptCoverage.fromSupportedScripts(null);
+        assertTrue(unknown.canSpeak(TtsTextNormalizer.Script.LATIN), "没有文字系统声明时不猜，保留文本");
+        assertTrue(unknown.canSpeak(TtsTextNormalizer.Script.HAN));
+        assertEquals("你好 world", normalizer.normalizeWithReport("你好 world", unknown).text());
+        assertEquals("你好 world", normalizer.normalizeWithReport("你好 world").text());
+    }
+
+    @Test
+    void catalogScriptDeclarationsAreIndependentOfLanguageTags() {
+        TtsTextNormalizer.ScriptCoverage empty =
+                TtsTextNormalizer.ScriptCoverage.fromSupportedScripts(java.util.List.of());
+        TtsTextNormalizer.ScriptCoverage latin =
+                TtsTextNormalizer.ScriptCoverage.fromSupportedScripts(java.util.List.of("latin"));
+        TtsTextNormalizer.ScriptCoverage bilingual =
+                TtsTextNormalizer.ScriptCoverage.fromSupportedScripts(java.util.List.of("HAN", "LATIN"));
+
+        assertTrue(empty.canSpeak(TtsTextNormalizer.Script.HAN), "no declaration means unknown coverage");
+        assertTrue(latin.canSpeak(TtsTextNormalizer.Script.LATIN));
+        assertFalse(latin.canSpeak(TtsTextNormalizer.Script.HAN));
+        assertTrue(bilingual.canSpeak(TtsTextNormalizer.Script.HAN));
+        assertTrue(bilingual.canSpeak(TtsTextNormalizer.Script.LATIN));
+        TtsTextNormalizer.ScriptCoverage unknownIdentifier =
+                TtsTextNormalizer.ScriptCoverage.fromSupportedScripts(java.util.List.of("HAN", "FUTURE_SCRIPT"));
+        assertTrue(unknownIdentifier.canSpeak(TtsTextNormalizer.Script.LATIN),
+                "unknown metadata keeps all text instead of guessing");
+        assertTrue(unknownIdentifier.canSpeak(TtsTextNormalizer.Script.HAN));
+    }
+
+    @Test
+    void aModelCanDeclareAllThreeJapaneseWritingSystems() {
+        TtsTextNormalizer.ScriptCoverage japanese =
+                TtsTextNormalizer.ScriptCoverage.fromSupportedScripts(
+                        java.util.List.of("HAN", "HIRAGANA", "KATAKANA"));
+
+        assertTrue(japanese.canSpeak(TtsTextNormalizer.Script.HAN), "Japanese uses Han characters too");
+        assertTrue(japanese.canSpeak(TtsTextNormalizer.Script.HIRAGANA));
+        assertTrue(japanese.canSpeak(TtsTextNormalizer.Script.KATAKANA));
+        assertFalse(japanese.canSpeak(TtsTextNormalizer.Script.LATIN));
+    }
+
+    @Test
+    void everyWritingSystemAModelCannotSayIsDroppedAndCounted() {
+        // The hole this closes: before the table existed, only Latin and Han were ever filtered, so any other
+        // script reached a model that had no phonemes for it.
+        assertEquals("ok", normalizer.normalizeWithReport("こんにちは ok", LATIN_ONLY).text());
+        assertEquals("ok", normalizer.normalizeWithReport("Привет ok", LATIN_ONLY).text());
+        assertEquals("ok", normalizer.normalizeWithReport("안녕 ok", LATIN_ONLY).text());
+        assertEquals("ok", normalizer.normalizeWithReport("你好 ok", LATIN_ONLY).text());
+        assertEquals("", normalizer.normalizeWithReport("สวัสดี", LATIN_ONLY).text());
+        assertEquals("你好", normalizer.normalizeWithReport("你好 Привет", HAN_ONLY).text(),
+                "a Chinese model keeps Han and drops every other script, not just Latin");
+
+        assertEquals(6, normalizer.normalizeWithReport("Привет", LATIN_ONLY)
+                .removedCharacters(TtsTextNormalizer.Script.CYRILLIC));
+        assertEquals(5, normalizer.normalizeWithReport("こんにちは", LATIN_ONLY)
+                .removedCharacters(TtsTextNormalizer.Script.HIRAGANA));
+        assertEquals(2, normalizer.normalizeWithReport("안녕", LATIN_ONLY)
+                .removedCharacters(TtsTextNormalizer.Script.HANGUL));
+    }
+
+    @Test
+    void eachWritingSystemNamesItsOwnDiagnosticAttribute() {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (TtsTextNormalizer.Script script : TtsTextNormalizer.Script.values()) {
+            assertTrue(names.add(script.attributeName()), "attribute name collides: " + script);
+        }
+        assertEquals("removedLatin", TtsTextNormalizer.Script.LATIN.attributeName());
+        assertEquals("removedHan", TtsTextNormalizer.Script.HAN.attributeName());
     }
 }

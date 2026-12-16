@@ -1,7 +1,11 @@
 package com.rheinmetal.tianshu.echo.text;
 
 import java.util.Collection;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,9 +27,9 @@ import java.util.regex.Pattern;
  *       untouched;</li>
  *   <li><b>Word-free</b>: every substitution either deletes characters or turns them into punctuation (URLs are
  *       dropped, never read as "link"), so this class carries no localized text and needs no resource key.</li>
- *   <li><b>Script-aware</b>: for a model that declares no English, Latin letters are removed instead of being
- *       tokenised into noise — see {@link #normalizeWithReport(String, boolean)} and
- *       {@link #speaksLatin(java.util.Collection)};</li>
+ *   <li><b>Script-aware</b>: characters of a writing system the loaded model has no phonemes for are removed
+ *       instead of being tokenised into noise — see {@link #normalizeWithReport(String, ScriptCoverage)} and
+ *       {@link ScriptCoverage#fromSupportedScripts(java.util.Collection)};</li>
  * </ul>
  *
  * <p>The only degradation that is counted: an item id whose namespace-stripped body has nothing readable (for
@@ -35,22 +39,107 @@ import java.util.regex.Pattern;
 public final class TtsTextNormalizer {
 
     /**
-     * Outcome of one pass: the text to speak, the number of ids that could not be made readable, and how
-     * many Latin characters were dropped because the model declares no English.
+     * A writing system a model may or may not be able to say.
      *
-     * <p>The last count is what lets the caller tell "the caller sent nothing" apart from "this model cannot
-     * say what the caller sent" — both end up blank, and only one of them is the caller's mistake.</p>
+     * <p>One row owns the writing-system pattern and any punctuation that travels with it. The model catalog
+     * declares which of these identifiers a model supports. Filtering, counting and per-stream reporting all
+     * use this enum, so a writing system has one implementation and each model has one explicit declaration.</p>
      */
-    public record Result(String text, int unresolvedIdentifiers, int removedLatinCharacters) {
+    public enum Script {
+        /** Latin letters, including accented and full-width forms. */
+        LATIN("\\p{IsLatin}+", null),
+        /** Han characters, with the CJK punctuation that carries their intonation. */
+        HAN("\\p{IsHan}+", CJK_PUNCTUATION),
+        HIRAGANA("\\p{IsHiragana}+", null),
+        KATAKANA("\\p{IsKatakana}+", null),
+        HANGUL("\\p{IsHangul}+", null),
+        CYRILLIC("\\p{IsCyrillic}+", null),
+        GREEK("\\p{IsGreek}+", null),
+        ARABIC("\\p{IsArabic}+", null),
+        HEBREW("\\p{IsHebrew}+", null),
+        THAI("\\p{IsThai}+", null),
+        DEVANAGARI("\\p{IsDevanagari}+", null);
+
+        private final Pattern pattern;
+        private final Pattern companion;
+
+        Script(String regex, String companionRegex) {
+            this.pattern = Pattern.compile(regex);
+            this.companion = companionRegex == null ? null : Pattern.compile(companionRegex);
+        }
+
+        /** The diagnostic attribute name, e.g. {@code removedLatin}. */
+        public String attributeName() {
+            return "removed" + name().charAt(0) + name().substring(1).toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /**
+     * Which scripts one model can actually say, from its explicit catalog declaration.
+     *
+     * <p>An empty coverage means "unknown", and unknown keeps the text: deleting characters from a model that
+     * could have said them is worse than the one model that cannot. The values are {@link Script} identifiers,
+     * independent of the model's human-language labels.</p>
+     */
+    public record ScriptCoverage(Set<Script> speakable) {
+
+        public static final ScriptCoverage UNKNOWN = new ScriptCoverage(Set.of());
+
+        public ScriptCoverage {
+            speakable = speakable == null ? Set.of() : Set.copyOf(speakable);
+        }
+
+        public static ScriptCoverage fromSupportedScripts(Collection<String> supportedScripts) {
+            if (supportedScripts == null || supportedScripts.isEmpty()) {
+                return UNKNOWN;
+            }
+            Set<Script> scripts = EnumSet.noneOf(Script.class);
+            for (String identifier : supportedScripts) {
+                if (identifier == null || identifier.isBlank()) {
+                    continue;
+                }
+                try {
+                    scripts.add(Script.valueOf(identifier.trim().toUpperCase(Locale.ROOT)));
+                } catch (IllegalArgumentException unknownScript) {
+                    // A typo or a catalog entry newer than this runtime must not make us guess what to delete.
+                    return UNKNOWN;
+                }
+            }
+            return scripts.isEmpty() ? UNKNOWN : new ScriptCoverage(scripts);
+        }
+
+        /** Unset coverage says yes: only a model that declared some scripts can be judged against them. */
+        public boolean canSpeak(Script script) {
+            return speakable.isEmpty() || speakable.contains(script);
+        }
+    }
+
+    /**
+     * Outcome of one pass: the text to speak, the number of ids that could not be made readable, and how many
+     * characters were dropped per writing system the model cannot say.
+     *
+     * <p>The counts are what let the caller tell "the caller sent nothing" apart from "this model cannot say
+     * what the caller sent" — both end up blank, and only one of them is the caller's mistake.</p>
+     */
+    public record Result(String text, int unresolvedIdentifiers, Map<Script, Integer> removedCharacters) {
+
         public Result {
             text = text == null ? "" : text;
             unresolvedIdentifiers = Math.max(0, unresolvedIdentifiers);
-            removedLatinCharacters = Math.max(0, removedLatinCharacters);
+            removedCharacters = removedCharacters == null ? Map.of() : Map.copyOf(removedCharacters);
         }
 
-        /** A pass that dropped no letters, for the paths that do not filter by script. */
+        /** A pass that dropped no characters, for the paths that do not filter by script. */
         public Result(String text, int unresolvedIdentifiers) {
-            this(text, unresolvedIdentifiers, 0);
+            this(text, unresolvedIdentifiers, Map.of());
+        }
+
+        public int removedCharacters(Script script) {
+            return removedCharacters.getOrDefault(script, 0);
+        }
+
+        public int totalRemovedCharacters() {
+            return removedCharacters.values().stream().mapToInt(Integer::intValue).sum();
         }
     }
 
@@ -82,12 +171,13 @@ public final class TtsTextNormalizer {
                     + "\\x{2600}-\\x{27BF}\\x{2B00}-\\x{2BFF}\\x{FE0E}\\x{FE0F}\\x{200D}\\x{20E3}]");
 
     /**
-     * Latin letters, including accented and full-width forms.
-     *
-     * <p>Only used for a model that declares no English: such a model has no phonemes for these letters,
-     * and its tokenizer turns them into noise instead of words.</p>
+     * CJK punctuation: a mark that belongs to a writing system the model cannot say carries its intonation, and
+     * an English model receives it as an unknown token. It travels with {@link Script#HAN} instead of being
+     * counted on its own — the player asked about characters, not commas.
      */
-    private static final Pattern LATIN = Pattern.compile("\\p{IsLatin}+");
+    private static final String CJK_PUNCTUATION =
+            "[\\x{3000}\\x{3001}\\x{3002}\\x{300A}-\\x{3011}\\x{3014}\\x{3015}\\x{FF01}\\x{FF08}\\x{FF09}"
+                    + "\\x{FF0C}\\x{FF1A}\\x{FF1B}\\x{FF1F}]";
 
     // Item ids: minecraft:anvil -> anvil. The namespace carries no information for a listener.
     private static final Pattern IDENTIFIER =
@@ -120,49 +210,25 @@ public final class TtsTextNormalizer {
     }
 
     /**
-     * Whether a model with these catalog language tags has English phonemes.
-     *
-     * <p>Tags are short subtags such as {@code zh} or {@code en}; a tag carrying a region or a joined pair
-     * ({@code en-US}, {@code zh_en}) is split before the comparison. No tags means "unknown", and unknown
-     * keeps the text: deleting letters from a model that could have said them is worse than the one model
-     * that cannot.</p>
-     */
-    public static boolean speaksLatin(Collection<String> modelLanguages) {
-        if (modelLanguages == null || modelLanguages.isEmpty()) {
-            return true;
-        }
-        for (String tag : modelLanguages) {
-            if (tag == null) {
-                continue;
-            }
-            for (String part : tag.toLowerCase(Locale.ROOT).split("[-_]")) {
-                if ("en".equals(part)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /**
      * Same as {@link #normalize}, but also reports how many item ids could not be made readable, so the caller
      * can record a diagnostic.
      */
     public Result normalizeWithReport(String rawText) {
-        return normalizeWithReport(rawText, true);
+        return normalizeWithReport(rawText, ScriptCoverage.UNKNOWN);
     }
 
     /**
-     * Same as {@link #normalizeWithReport(String)}, with the model's script coverage as an input.
+     * Same as {@link #normalizeWithReport(String)}, with the model's declared script coverage as an input.
      *
-     * <p>A model that declares no English has no phonemes for Latin letters: its tokenizer turns them into
-     * noise, and the player hears gibberish inside otherwise correct Chinese. The letters are therefore
-     * removed — a Chinese-only model reading Chinese is the expected outcome, and text that was entirely
-     * English becomes blank so the caller can reject it as empty instead of speaking nonsense.</p>
+     * <p>A model that does not declare {@link Script#LATIN} may lack phonemes for Latin letters, and one that
+     * does not declare {@link Script#HAN} may lack phonemes for Han characters. Its tokenizer can turn those
+     * characters into noise, so uncovered characters are removed. Text left with nothing to say becomes blank
+     * so the caller can reject it with the real reason instead of speaking nonsense.</p>
      *
-     * @param latinSpeakable {@link #speaksLatin(Collection)} for the model that will speak this text
+     * @param coverage {@link ScriptCoverage#fromSupportedScripts(Collection)} for the model that will speak this text
      */
-    public Result normalizeWithReport(String rawText, boolean latinSpeakable) {
+    public Result normalizeWithReport(String rawText, ScriptCoverage coverage) {
+        ScriptCoverage model = coverage == null ? ScriptCoverage.UNKNOWN : coverage;
         if (rawText == null || rawText.isBlank()) {
             return new Result("", 0);
         }
@@ -188,13 +254,11 @@ public final class TtsTextNormalizer {
         text = NUMBER_SEPARATOR.matcher(text).replaceAll(" ");
 
         text = text.replace('\r', ' ').replace('\n', ' ');
-        int removedLatin = 0;
-        if (!latinSpeakable) {
-            Matcher latin = LATIN.matcher(text);
-            while (latin.find()) {
-                removedLatin += latin.group().length();
+        Map<Script, Integer> removed = new EnumMap<>(Script.class);
+        for (Script script : Script.values()) {
+            if (!model.canSpeak(script)) {
+                text = drop(text, script, removed);
             }
-            text = LATIN.matcher(text).replaceAll(" ");
         }
         text = WHITESPACE.matcher(text).replaceAll(" ");
         text = LEADING_PAUSE.matcher(text).replaceAll("");
@@ -202,11 +266,34 @@ public final class TtsTextNormalizer {
         text = PAUSE_RUN.matcher(text).replaceAll("，");
         String trimmed = text.trim();
         if (!trimmed.isEmpty() && trimmed.chars().noneMatch(Character::isLetterOrDigit)) {
-            // Punctuation left behind by a script the model cannot say is noise, not a pause: "Hello, world!"
-            // must not reach a Chinese-only model as ", !".
+            // Punctuation left behind by unsupported text is noise, not a pause. A filtered request with no
+            // speakable characters must not reach synthesis as punctuation alone.
             trimmed = "";
         }
-        return new Result(trimmed, identifiers.unresolved(), removedLatin);
+        return new Result(trimmed, identifiers.unresolved(), removed);
+    }
+
+    /**
+     * Replaces every run of one writing system with a space, counting the characters it took out.
+     *
+     * <p>For a model that cannot say the script this is the difference between noise and silence, and the count
+     * is what lets the caller name the reason instead of reporting an empty request.</p>
+     */
+    private static String drop(String text, Script script, Map<Script, Integer> removed) {
+        String result = text;
+        Matcher matcher = script.pattern.matcher(text);
+        int count = 0;
+        while (matcher.find()) {
+            count += matcher.group().length();
+        }
+        if (count > 0) {
+            removed.merge(script, count, Integer::sum);
+            result = script.pattern.matcher(text).replaceAll(" ");
+        }
+        if (script.companion != null) {
+            result = script.companion.matcher(result).replaceAll(" ");
+        }
+        return result;
     }
 
     /** Drops the namespace of item ids; a body with nothing readable is kept verbatim and counted. */

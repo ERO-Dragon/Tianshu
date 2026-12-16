@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.echo.runtime;
 
 import com.rheinmetal.tianshu.echo.text.TtsStreamBuffer;
+import com.rheinmetal.tianshu.echo.text.TtsTextNormalizer;
 import com.rheinmetal.tianshu.echo.contract.TtsTextInputMode;
 import com.rheinmetal.tianshu.text.SentenceSegmenter;
 
@@ -85,19 +86,26 @@ public final class TtsSpeechInputAssembler {
      * empty on its own. The assembler owns the stream's lifetime, so the bookkeeping cannot outlive it and
      * a cancelled stream takes its record with it.</p>
      */
-    public synchronized void noteScriptLoss(TtsSpeechSessionKey key, int removedLatinCharacters, boolean spoke) {
+    public synchronized void noteScriptLoss(
+            TtsSpeechSessionKey key,
+            Map<TtsTextNormalizer.Script, Integer> removedCharacters,
+            boolean spoke
+    ) {
         StreamState state = key == null ? null : streams.get(key);
         if (state == null) {
             return;
         }
-        state.removedLatinCharacters += Math.max(0, removedLatinCharacters);
+        if (removedCharacters != null) {
+            removedCharacters.forEach((script, count) ->
+                    state.removedCharacters.merge(script, Math.max(0, count), Integer::sum));
+        }
         state.spoke |= spoke;
     }
 
     /** What this open stream has lost to the model's script coverage so far. */
     public synchronized ScriptLoss scriptLoss(TtsSpeechSessionKey key) {
         StreamState state = key == null ? null : streams.get(key);
-        return state == null ? ScriptLoss.NONE : new ScriptLoss(state.removedLatinCharacters, state.spoke);
+        return state == null ? ScriptLoss.NONE : new ScriptLoss(state.removedCharacters, state.spoke);
     }
 
     /** Drops the stream record after the runtime has read its last batch. */
@@ -178,19 +186,23 @@ public final class TtsSpeechInputAssembler {
     }
 
     /**
-     * What an open stream has lost to the loaded model's script coverage: how many letters were dropped, and
-     * whether the stream ever produced a sentence the model could say.
+     * What an open stream has lost to the loaded model's script coverage: how many characters were dropped per
+     * writing system, and whether the stream ever produced a sentence the model could say.
      */
-    public record ScriptLoss(int removedLatinCharacters, boolean spoke) {
-        public static final ScriptLoss NONE = new ScriptLoss(0, false);
+    public record ScriptLoss(Map<TtsTextNormalizer.Script, Integer> removedCharacters, boolean spoke) {
+        public static final ScriptLoss NONE = new ScriptLoss(Map.of(), false);
 
         public ScriptLoss {
-            removedLatinCharacters = Math.max(0, removedLatinCharacters);
+            removedCharacters = removedCharacters == null ? Map.of() : Map.copyOf(removedCharacters);
+        }
+
+        public int totalRemovedCharacters() {
+            return removedCharacters.values().stream().mapToInt(Integer::intValue).sum();
         }
 
         /** A stream that never said a word and had text dropped to nothing is worth exactly one report. */
         public boolean silent() {
-            return !spoke && removedLatinCharacters > 0;
+            return !spoke && totalRemovedCharacters() > 0;
         }
     }
 
@@ -200,7 +212,8 @@ public final class TtsSpeechInputAssembler {
         /** When the last packet of this stream arrived; the only thing that keeps it alive. */
         private long lastPacketMillis = System.currentTimeMillis();
         /** What the stream lost to script coverage, accumulated over its packets. */
-        private int removedLatinCharacters;
+        private final Map<TtsTextNormalizer.Script, Integer> removedCharacters =
+                new java.util.EnumMap<>(TtsTextNormalizer.Script.class);
         private boolean spoke;
         /** The end packet arrived; the record waits for the runtime to read it and call {@link #finish}. */
         private boolean ending;

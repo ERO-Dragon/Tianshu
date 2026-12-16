@@ -29,6 +29,10 @@ TTS catalog 的模型条目以 `TtsModelInfo` 为准，常用字段包括：
     "zh",
     "en"
   ],
+  "supportedScripts": [
+    "LATIN",
+    "HAN"
+  ],
   "modelFiles": [
     "model.int8.onnx",
     "model.onnx"

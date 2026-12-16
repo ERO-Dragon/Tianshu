@@ -7,6 +7,7 @@
     "engine": "sherpa-pocket",
     "previewTextKey": "tianshu.gui.tts.preview.english_text",
     "lang": ["en"],
+    "supportedScripts": ["LATIN"],
     "pocketFiles": {
       "lmFlow": "lm_flow.int8.onnx",
       "lmMain": "lm_main.int8.onnx",
@@ -26,6 +27,7 @@
     "id": "csukuangfj/vits-melo-tts-zh_en",
     "engine": "vits",
     "lang": ["zh", "en"],
+    "supportedScripts": ["LATIN", "HAN"],
     "modelFiles": ["model.int8.onnx", "model.onnx"],
     "lexiconFiles": ["lexicon.txt"],
     "ruleFsts": ["date.fst", "new_heteronym.fst", "number.fst", "phone.fst"],
@@ -42,6 +44,7 @@
     "codecRepoId": "OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX",
     "engine": "moss",
     "lang": ["zh", "en"],
+    "supportedScripts": ["LATIN", "HAN"],
     "modelFiles": [],
     "supportsVoiceClone": true,
     "synthesisQualityScore": 9,
@@ -58,6 +61,7 @@
     "decoderContextFrames": 250,
     "bundledVoiceSample": "voice-zh-03.wav",
     "lang": ["zh"],
+    "supportedScripts": ["HAN"],
     "modelFiles": [
       "conditioner.onnx",
       "flowlm_prefill.onnx",

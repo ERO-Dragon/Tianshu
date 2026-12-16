@@ -30,6 +30,7 @@ import com.rheinmetal.tianshu.protocol.runtime.ProtocolTaskState;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -337,22 +338,22 @@ public final class TtsRuntime implements TtsPlaybackListener {
             return reject(TtsFailureCode.INVALID_REQUEST, exception.getMessage(), onFailure);
         }
         List<String> sentences = new ArrayList<>(batch.sentences().size());
-        int removedLatin = 0;
+        Map<TtsTextNormalizer.Script, Integer> removed = new EnumMap<>(TtsTextNormalizer.Script.class);
         for (String sentence : batch.sentences()) {
             TtsTextNormalizer.Result normalized = normalizeSpeechResult(sentence);
-            removedLatin += normalized.removedLatinCharacters();
+            mergeRemoved(removed, normalized);
             if (!normalized.text().isBlank()) {
                 sentences.add(normalized.text());
             }
         }
         if (inputMode != TtsTextInputMode.DOCUMENT) {
             // A stream is many packets; the count and "did it say anything at all" belong to the stream.
-            speechInputAssembler.noteScriptLoss(key, removedLatin, !sentences.isEmpty());
+            speechInputAssembler.noteScriptLoss(key, removed, !sentences.isEmpty());
         }
         if (inputMode == TtsTextInputMode.DOCUMENT) {
             if (sentences.isEmpty()) {
                 speechInputAssembler.cancel(key);
-                TtsFailure failure = unspeakable(removedLatin,
+                TtsFailure failure = unspeakable(removed,
                         "TTS_SPEECH_TEXT_EMPTY", "TTS_SPEECH_TEXT_SCRIPT_UNSUPPORTED");
                 return reject(failure.code(), failure.message(), onFailure);
             }
@@ -440,7 +441,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
         }
         TtsTextNormalizer.Result normalized = normalizeSpeechResult(request.text());
         if (normalized.text().isBlank()) {
-            TtsFailure failure = unspeakable(normalized.removedLatinCharacters(),
+            TtsFailure failure = unspeakable(normalized.removedCharacters(),
                     "TTS_SYNTHESIS_TEXT_EMPTY", "TTS_SYNTHESIS_TEXT_SCRIPT_UNSUPPORTED");
             return reject(failure.code(), failure.message(), onFailure);
         }
@@ -485,7 +486,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
         }
         TtsTextNormalizer.Result normalized = normalizeSpeechResult(request.text());
         if (normalized.text().isBlank()) {
-            TtsFailure failure = unspeakable(normalized.removedLatinCharacters(),
+            TtsFailure failure = unspeakable(normalized.removedCharacters(),
                     "TTS_SYNTHESIS_TEXT_EMPTY", "TTS_SYNTHESIS_TEXT_SCRIPT_UNSUPPORTED");
             return reject(failure.code(), failure.message(), onFailure);
         }
@@ -581,18 +582,18 @@ public final class TtsRuntime implements TtsPlaybackListener {
      */
     private void closeIdleStream(TtsSpeechSessionKey key) {
         TtsSpeechInputAssembler.Batch batch = speechInputAssembler.endStream(key);
-        int removedLatin = 0;
+        Map<TtsTextNormalizer.Script, Integer> removed = new EnumMap<>(TtsTextNormalizer.Script.class);
         boolean spoke = false;
         for (String sentence : batch.sentences()) {
             TtsTextNormalizer.Result normalized = normalizeSpeechResult(sentence);
-            removedLatin += normalized.removedLatinCharacters();
+            mergeRemoved(removed, normalized);
             if (!normalized.text().isBlank()) {
                 speechSessionCoordinator.appendSentence(key, normalized.text());
                 spoke = true;
             }
         }
         // The flushed tail counts like any other packet; the stream record is still open until finish.
-        speechInputAssembler.noteScriptLoss(key, removedLatin, spoke);
+        speechInputAssembler.noteScriptLoss(key, removed, spoke);
         speechSessionCoordinator.end(key);
         finishSpeechStream(key);
         publishSpeechTerminations();
@@ -1335,7 +1336,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
      * difference is whose mistake it is, and the caller that shows the reason should not be told the wrong one.</p>
      */
     private TtsTextNormalizer.Result normalizeSpeechResult(String rawText) {
-        TtsTextNormalizer.Result result = normalizer.normalizeWithReport(rawText, latinSpeakable());
+        TtsTextNormalizer.Result result = normalizer.normalizeWithReport(rawText, scriptCoverage());
         if (result.unresolvedIdentifiers() > 0) {
             env.diagnostics().publish(DiagnosticEvent.now(
                     TtsModuleId.VALUE,
@@ -1351,27 +1352,44 @@ public final class TtsRuntime implements TtsPlaybackListener {
     /**
      * The failure for a request whose text was normalised to nothing.
      *
-     * <p>A model that declares no English can only drop the letters it cannot say; reporting that as an
-     * empty request would blame the caller for sending text it did send.</p>
+     * <p>When a declared script is filtered, reporting the result as an empty request would blame the caller
+     * for sending text it did send.</p>
      */
-    private TtsFailure unspeakable(int removedLatinCharacters, String emptyReason, String scriptReason) {
-        if (removedLatinCharacters <= 0) {
+    private TtsFailure unspeakable(
+            Map<TtsTextNormalizer.Script, Integer> removed,
+            String emptyReason,
+            String scriptReason
+    ) {
+        if (totalRemoved(removed) <= 0) {
             return TtsFailure.of(TtsFailureCode.EMPTY_TEXT, emptyReason);
         }
-        publishScriptFiltered(removedLatinCharacters);
+        publishScriptFiltered(removed);
         return TtsFailure.of(TtsFailureCode.TEXT_SCRIPT_UNSUPPORTED, scriptReason);
     }
 
     /** Records that text was dropped because the loaded model has no phonemes for its script. */
-    private void publishScriptFiltered(int removedLatinCharacters) {
+    private void publishScriptFiltered(Map<TtsTextNormalizer.Script, Integer> removed) {
+        Map<String, String> attributes = new java.util.LinkedHashMap<>();
+        removed.forEach((script, count) -> attributes.put(script.attributeName(), Integer.toString(count)));
+        attributes.put("model", activeModelName());
         env.diagnostics().publish(DiagnosticEvent.now(
                 TtsModuleId.VALUE,
                 "TTS_TEXT_SCRIPT_FILTERED",
                 DiagnosticSeverity.WARN,
                 DiagnosticPrivacy.PUBLIC,
-                Map.of("removedCharacters", Integer.toString(removedLatinCharacters),
-                        "model", activeModelName())
+                attributes
         ));
+    }
+
+    private static void mergeRemoved(
+            Map<TtsTextNormalizer.Script, Integer> into,
+            TtsTextNormalizer.Result result
+    ) {
+        result.removedCharacters().forEach((script, count) -> into.merge(script, count, Integer::sum));
+    }
+
+    private static int totalRemoved(Map<TtsTextNormalizer.Script, Integer> removed) {
+        return removed.values().stream().mapToInt(Integer::intValue).sum();
     }
 
 
@@ -1384,7 +1402,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
     private void finishSpeechStream(TtsSpeechSessionKey key) {
         TtsSpeechInputAssembler.ScriptLoss loss = speechInputAssembler.scriptLoss(key);
         if (loss.silent()) {
-            publishScriptFiltered(loss.removedLatinCharacters());
+            publishScriptFiltered(loss.removedCharacters());
         }
         speechInputAssembler.finish(key);
     }
@@ -1399,18 +1417,20 @@ public final class TtsRuntime implements TtsPlaybackListener {
     }
 
     /**
-     * Whether the loaded model can pronounce Latin letters.
+     * Which writing systems the loaded model declares that it can say.
      *
-     * <p>Unknown coverage keeps the text: an idle or cloud selection has no local language tags, and deleting
-     * letters on a guess would silence English for the models that do speak it.</p>
+     * <p>Read from the model that is actually running rather than from the configured name: a preview or a
+     * failed switch can leave a different model on the backend than the settings say. Unknown coverage keeps
+     * the text — an idle or cloud selection has no local script declarations, and deleting characters on a guess
+     * would silence a model that could have said them.</p>
      */
-    private boolean latinSpeakable() {
+    private TtsTextNormalizer.ScriptCoverage scriptCoverage() {
         TtsBackendSelection selection = synthesisEngine.activeSelection().orElse(null);
         if (!(selection instanceof LocalTtsBackendSelection local) || local.model() == null
                 || local.model().modelInfo() == null) {
-            return true;
+            return TtsTextNormalizer.ScriptCoverage.UNKNOWN;
         }
-        return TtsTextNormalizer.speaksLatin(local.model().modelInfo().lang);
+        return TtsTextNormalizer.ScriptCoverage.fromSupportedScripts(local.model().modelInfo().supportedScripts);
     }
 
     private static final class SpeechContext {

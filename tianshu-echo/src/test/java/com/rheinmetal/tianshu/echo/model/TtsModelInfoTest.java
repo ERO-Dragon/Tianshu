@@ -23,6 +23,14 @@ class TtsModelInfoTest {
         assertNotNull(find(catalog, "MOSS-TTS-Nano-100M-ONNX"));
         assertNotNull(find(catalog, "PocketTTS-ZH-6L-ONNX"));
         assertEquals(List.of("en"), find(catalog, "PocketTTS-EN-ONNX").lang);
+        for (TtsModelInfo info : catalog) {
+            assertNotNull(info.supportedScripts, info.name + " must declare supportedScripts");
+            assertFalse(info.supportedScripts.isEmpty(), info.name + " must declare at least one supported script");
+        }
+        assertEquals(List.of("LATIN"), find(catalog, "PocketTTS-EN-ONNX").supportedScripts);
+        assertEquals(List.of("HAN"), find(catalog, "PocketTTS-ZH-6L-ONNX").supportedScripts);
+        assertEquals(List.of("LATIN", "HAN"), find(catalog, "MOSS-TTS-Nano-100M-ONNX").supportedScripts);
+        assertEquals(List.of("LATIN", "HAN"), find(catalog, "vits-melo-tts-zh_en").supportedScripts);
     }
 
     @Test
