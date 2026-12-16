@@ -324,7 +324,9 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             if (runtimePage) {
                 settingsApplier().apply(before, after);
             }
-            return SettingsSaveResult.success(tts("message.saved"), runtimePage, runtimePage);
+            // Applying a runtime change already asks the module host to refresh itself; nothing here waits for a
+            // game restart or for the player to reload the runtime by hand.
+            return SettingsSaveResult.success(tts("message.saved"), true, false, false);
         }
 
         @Override
