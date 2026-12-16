@@ -194,7 +194,7 @@ public final class FabricClientBootstrap {
                     clientTexts,
                     clientFilePicker,
                     this::openSettingsLayer,
-                    audioManager instanceof com.rheinmetal.tianshu.client.host.ClientAudioDeviceCatalog catalog ? catalog : null,
+                    audioManager,
                     moduleConfigs,
                     loadQueue,
                     hudHost,

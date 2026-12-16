@@ -2,11 +2,13 @@ package com.rheinmetal.tianshu.neoforge.gametest;
 
 import static com.rheinmetal.tianshu.neoforge.gametest.BenchCoordinates.at;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.entity.BlockTarget;
 import com.rheinmetal.tianshu.api.entity.BodyRoute;
 import com.rheinmetal.tianshu.api.entity.MoveOptions;
 import com.rheinmetal.tianshu.mc.body.BodyPathfinder;
 import com.rheinmetal.tianshu.api.entity.RouteOptions;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
+import com.rheinmetal.tianshu.api.entity.EntityTarget;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
@@ -26,6 +28,7 @@ import java.util.Set;
 import com.rheinmetal.tianshu.mc.body.BodyKind;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.common.util.ITeleporter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
@@ -85,6 +88,39 @@ public final class CarrierRegistrationGameTests {
         if (level.getServer().getPlayerList().getPlayer(id) != null) {
             helper.fail("releasing a player body must take it out of the player list");
             return;
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "plaza")
+    public void aHumanCompletesPortalTravelAndLeavesOldTargetsBehind(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var nether = level.getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+        helper.assertTrue(nether != null, "portal travel requires the Nether");
+        var pig = helper.spawn(EntityType.PIG, at(1, 2, 1));
+        var start = new ActorPosition(level.dimension().location().toString(), pig.getX(), pig.getY(), pig.getZ());
+        var bodies = BodyRuntime.require();
+        var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", start).join();
+        try {
+            var player = level.getServer().getPlayerList().getPlayer(UUID.fromString(body.id()));
+            // Spawning a body snaps it to a supporting surface. Keep the old target at that actual position.
+            pig.setPos(player.position());
+            // The default test teleporter preserves coordinates, so distance alone cannot reject the old target.
+            player.changeDimension(nether, new ITeleporter() {});
+            helper.assertTrue(player.serverLevel() == nether && !player.isChangingDimension(),
+                    "the body must acknowledge the destination and leave dimension-change invulnerability");
+            helper.assertTrue(level.getEntity(pig.getUUID()) == pig && player.position().equals(pig.position()),
+                    "the old target must remain at the same coordinates in the original dimension");
+            var actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
+            var actions = bodies.actions(body.id()).orElseThrow();
+            var target = new EntityTarget(pig.getStringUUID());
+            var attack = actions.action().orElseThrow().attack(actor, target).join();
+            var use = actions.entityUse().orElseThrow().useOn(actor, target.id()).join();
+            helper.assertTrue(attack.outcome() == ActionOutcome.REJECTED && use.outcome() == ActionOutcome.REJECTED,
+                    "a body must not attack or interact with an entity left in its previous dimension");
+        } finally {
+            bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+            pig.discard();
         }
         helper.succeed();
     }
@@ -438,7 +474,7 @@ public final class CarrierRegistrationGameTests {
             }
             com.mojang.logging.LogUtils.getLogger().info("Human route batch: bodies={}, visits={}, totalMs={}, peakMs={}",
                     group.size(), totalVisits, (System.nanoTime() - started) / 1_000_000D, peakNanos / 1_000_000D);
-            EntityActors.actions(group.getFirst()).plan(at, RouteOptions.DEFAULT).join();
+            EntityActors.actions(group.get(0)).plan(at, RouteOptions.DEFAULT).join();
             var alreadyThere = BodyPathfinder.lastPlan();
             if (alreadyThere.visits() != 0 || alreadyThere.nodes() != 1) {
                 throw new AssertionError("a same-cell plan retained previous search statistics: " + alreadyThere);
@@ -784,6 +820,38 @@ public final class CarrierRegistrationGameTests {
             return;
         }
         helper.succeed();
+    }
+
+    @GameTest(template = "plaza")
+    public void miningOneStoneWearsThePickaxeOnce(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var start = Vec3.atBottomCenterOf(helper.absolutePos(at(1, 1, 1)));
+        var stone = helper.absolutePos(at(2, 1, 1));
+        level.setBlockAndUpdate(stone, Blocks.STONE.defaultBlockState());
+        var position = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
+        var caller = ToolCaller.mod(TianshuGameTests.MOD_ID);
+        var bodies = BodyRuntime.require();
+        var body = bodies.spawn(caller.id(), "custom", position).join();
+        var inventory = bodies.state(body.id()).orElseThrow().inventory();
+        inventory.setItem(0, new ItemStack(Items.IRON_PICKAXE));
+        bodies.setActiveSlot(body.id(), 0);
+        var actions = EntityActors.actions(ActorRef.body(body.id(), caller));
+        var mining = actions.mine(new BlockTarget(position.dimension(), stone.getX(), stone.getY(), stone.getZ()));
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(mining.isDone(), "waiting for the stone to break"))
+                .thenExecute(() -> {
+                    try {
+                        var result = mining.join();
+                        helper.assertTrue(result.outcome() == ActionOutcome.DONE, result.detail());
+                        helper.assertTrue(helper.getTick() > 1 && level.isEmptyBlock(stone),
+                                "the stone must break after multiple ticks");
+                        var pick = inventory.getItem(0);
+                        helper.assertTrue(pick.is(Items.IRON_PICKAXE) && pick.getDamageValue() == 1,
+                                "one broken block must cost one durability, got " + pick.getDamageValue());
+                    } finally {
+                        bodies.release(caller.id(), body.id()).join();
+                    }
+                }).thenSucceed();
     }
 
     @GameTest(template = "plaza")

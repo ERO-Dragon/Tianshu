@@ -11,6 +11,7 @@ group = mod_group_id
 def adapterProperties = new Properties()
 file('adapter.properties').withInputStream { adapterProperties.load(it) }
 def mcVersion = adapterProperties.getProperty('minecraft_version')
+def gameJava = adapterProperties.getProperty('java_version').toInteger()
 def loaderVersion = adapterProperties.getProperty('fabric_loader_version')
 def apiVersion = adapterProperties.getProperty('fabric_api_version')
 def sharedLayer = adapterProperties.getProperty('shared_layer')
@@ -111,6 +112,7 @@ tasks.named('processResources') {
 
 // ---------------------------------------------------------------- manifest expansion
 def manifestProperties = [
+        java_version       : gameJava,
         mod_id             : mod_id,
         mod_name           : mod_name,
         mod_version        : mod_version,
@@ -120,7 +122,7 @@ def manifestProperties = [
 ]
 processResources {
     inputs.properties manifestProperties
-    filesMatching('fabric.mod.json') {
+    filesMatching(['fabric.mod.json', '*.mixins.json']) {
         expand manifestProperties
     }
     from(tianshuBuildProfile.map { it.asFile.parentFile })
@@ -143,6 +145,13 @@ jar {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+// Both entry points load in the game JVM. Gradle and the unit tests can use a newer JDK.
+[sourceSets.main, sourceSets.labEntry].each { entry ->
+    tasks.named(entry.compileJavaTaskName) {
+        options.release = gameJava
+    }
 }
 
 // A development run installs this adapter plus the feature modules it names: a module is discovered by its own

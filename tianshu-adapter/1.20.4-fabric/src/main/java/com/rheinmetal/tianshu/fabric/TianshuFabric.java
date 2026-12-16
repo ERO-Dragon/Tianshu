@@ -13,20 +13,26 @@ import com.rheinmetal.tianshu.api.assembly.InstalledMods;
 import com.rheinmetal.tianshu.api.assembly.ModResources;
 import com.rheinmetal.tianshu.mc.resource.ModResourceFiles;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
-import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
+import com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket;
+import com.rheinmetal.tianshu.mc.network.Packet;
+import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import com.rheinmetal.tianshu.client.tool.ToolCallClient;
-import com.rheinmetal.tianshu.mc.network.ToolCatalogPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
-import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
 import com.rheinmetal.tianshu.api.tool.ToolTransport;
 import com.rheinmetal.tianshu.protocol.ProtocolWireVersion;
 
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+
+import java.util.function.BiConsumer;
 
 /**
  * The Fabric entry point, loaded on both sides.
@@ -105,9 +111,11 @@ public final class TianshuFabric implements ModInitializer {
                 FabricLoader.getInstance().getModContainer(modId)
                         .flatMap(container -> container.findPath(path))
                         .orElse(null)));
-        // Payload types first: a receiver may only be registered for a type the registry already knows, on both
-        // sides. Getting this order wrong fails the server at startup with "no payload type has been registered".
-        registerPayloads();
+        receiveFromClient(AppearanceRequestPacket.ID, AppearanceRequestPacket::read, (viewer, packet) -> {
+            var carrier = viewer.level().getEntity(packet.entityId());
+            BodyRuntime.current().ifPresent(bodies -> bodies.sendAppearanceOf(carrier, viewer));
+        });
+        receiveFromClient(ToolCallRequestPacket.ID, ToolCallRequestPacket::read, FabricServerToolHandler::handle);
         // A dedicated server has no client classes to touch: everything that names one lives in the client branch.
         if (net.fabricmc.loader.api.FabricLoader.getInstance().getEnvironmentType()
                 == net.fabricmc.api.EnvType.CLIENT) {
@@ -116,7 +124,6 @@ public final class TianshuFabric implements ModInitializer {
                             com.rheinmetal.tianshu.mc.network.Wire.buffer(
                                     new ToolCallRequestPacket(requestId, toolId, argsJson, callerModule))));
             TianshuRuntimePorts.register(ToolTransport.class, toolClient);
-            registerClientReceivers();
         }
         // The optional server component: present on every distribution, listens only to server events, and sends
         // only to a client that registered the channel.
@@ -127,60 +134,17 @@ public final class TianshuFabric implements ModInitializer {
         FabricServerToolHandler.register(facts);
     }
 
-    /**
-     * The one channel Tianshu owns.
-     *
-     * <p>The payloads themselves are the shared records; only the registration and the thread hop are Fabric's.
-     * The server component registers the same payload types and is what lets an integrated server
-     * send facts on this side; the client half is registered separately so a dedicated server never touches
-     * a client class. The wire shape is the shared records either way.</p>
-     */
-    private static void registerPayloads() {
-        // Pre-1.20.5 channels are id + buffer on both sides: no payload registry, and a receiver is bound per id.
-        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.registerGlobalReceiver(
-                com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket.ID,
-                (server, viewer, handler, buf, sender) -> {
-                    var packet = com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket.read(buf);
-                    server.execute(() -> {
-                        var carrier = viewer.level().getEntity(packet.entityId());
-                        com.rheinmetal.tianshu.mc.body.BodyRuntime.current()
-                                .ifPresent(bodies -> bodies.sendAppearanceOf(carrier, viewer));
-                    });
-                });
+    /** Decode while the buffer is valid. Resolve the current player after switching to the server thread. */
+    private static <P extends Packet> void receiveFromClient(ResourceLocation id, FriendlyByteBuf.Reader<P> reader,
+                                                             BiConsumer<ServerPlayer, P> receive) {
+        ServerPlayNetworking.registerGlobalReceiver(id, (server, player, handler, buffer, sender) -> {
+            P packet = reader.apply(buffer);
+            server.execute(() -> {
+                ServerPlayer current = handler.getPlayer();
+                if (handler.isAcceptingMessages() && server.getPlayerList().getPlayer(current.getUUID()) == current) {
+                    receive.accept(current, packet);
+                }
+            });
+        });
     }
-
-    /** The client half of the one channel: receiving what the server component (or an integrated server) sends. */
-    private static void registerClientReceivers() {
-        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
-            var session = WorldEventSession.current(ToolSide.CLIENT);
-            if (session != null && session.hasSubscribers()) session.entityUnloaded(entity.getStringUUID());
-            com.rheinmetal.tianshu.mc.host.ClientAppearances.forget(entity.getId());
-        });
-        ClientPlayNetworking.registerGlobalReceiver(GameFactBatchPacket.ID, (client, handler, buf, sender) -> {
-            var packet = GameFactBatchPacket.read(buf);
-            var events = packet.toEvents(client.player.getStringUUID());
-            if (events.isEmpty()) {
-                return;
-            }
-            client.execute(() -> events.forEach(com.rheinmetal.tianshu.mc.event.WorldEventHooks::publish));
-        });
-        ClientPlayNetworking.registerGlobalReceiver(ToolCallResultPacket.ID, (client, handler, buf, sender) -> {
-            var packet = ToolCallResultPacket.read(buf);
-            client.execute(() -> toolClient.receiveResult(packet.requestId(), packet.ok(), packet.valueJson(),
-                    packet.errorCode(), packet.message()));
-        });
-        ClientPlayNetworking.registerGlobalReceiver(ToolCatalogPacket.ID, (client, handler, buf, sender) -> {
-            var packet = ToolCatalogPacket.read(buf);
-            client.execute(() -> toolClient.receiveCatalog(packet.tools()));
-        });
-        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
-                com.rheinmetal.tianshu.mc.host.ClientAppearances.clear());
-        ClientPlayNetworking.registerGlobalReceiver(com.rheinmetal.tianshu.mc.network.AppearancePacket.ID,
-                (client, handler, buf, sender) -> {
-                    var packet = com.rheinmetal.tianshu.mc.network.AppearancePacket.read(buf);
-                    client.execute(() -> com.rheinmetal.tianshu.mc.host.ClientAppearances.accept(packet));
-                });
-    }
-
-
 }

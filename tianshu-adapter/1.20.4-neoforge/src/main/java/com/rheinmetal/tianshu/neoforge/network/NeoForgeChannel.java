@@ -21,13 +21,13 @@ public final class NeoForgeChannel {
         if (player == null || packet == null) {
             return;
         }
-        var server = player.level().getServer();
+        var server = player.server;
         if (server == null) {
             return;
         }
         server.execute(() -> {
             if (PlayerChannels.canReceive(player, packet)) {
-                PacketDistributor.PLAYER.with(player).send(new TianshuPayload(packet));
+                PacketDistributor.PLAYER.with(player).send(new TianshuPayload<>(packet));
             }
         });
     }
@@ -37,6 +37,6 @@ public final class NeoForgeChannel {
         if (packet == null) {
             return;
         }
-        PacketDistributor.SERVER.noArg().send(new TianshuPayload(packet));
+        PacketDistributor.SERVER.noArg().send(new TianshuPayload<>(packet));
     }
 }

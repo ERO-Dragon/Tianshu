@@ -33,14 +33,11 @@ import com.rheinmetal.tianshu.api.game.WorldInfoPort;
 import com.rheinmetal.tianshu.api.tool.ServerAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.ServerBodyAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
-import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
-import com.rheinmetal.tianshu.api.tool.ToolCaller;
-import com.rheinmetal.tianshu.mc.tool.ToolRequestCaller;
 import com.rheinmetal.tianshu.api.server.ServerActionExecutionPort;
-import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCatalogPacket;
+import com.rheinmetal.tianshu.mc.network.Wire;
 
 import com.rheinmetal.tianshu.mc.host.ServerTicks;
 import com.rheinmetal.tianshu.mc.host.ServerPlayerAuthority;
@@ -77,7 +74,6 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.level.ServerPlayer;
 
-import java.util.List;
 
 /**
  * The server half of the tool channel: announces which server-side tools exist and answers calls.
@@ -86,8 +82,6 @@ import java.util.List;
  * requesting player's identity and operator state.</p>
  */
 public final class FabricServerToolHandler {
-
-    private static final int OPERATOR_PERMISSION_LEVEL = 2;
 
     /** What the current server start installed, so the stop can take exactly that back. */
     private static final ServerToolSession SESSION = new ServerToolSession();
@@ -155,20 +149,20 @@ public final class FabricServerToolHandler {
             TianshuTools.setEnabled(com.rheinmetal.tianshu.client.tool.CommandRunTool.ID,
                     FabricToolConfig.commandRun());
         }));
-        ServerPlayNetworking.registerGlobalReceiver(ToolCallRequestPacket.ID,
-                (server, player, handler, buf, sender) -> {
-                    ToolCallRequestPacket packet = ToolCallRequestPacket.read(buf);
-                    server.execute(() -> respond(player, packet));
-                });
-        // Fabric also permits peers to announce play channels after JOIN.
+        // JOIN can fire before the player is in PlayerList. Channel changes are delivered on the server thread.
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                ServerTicks.INSTANCE.onNextTick(() -> SESSION.syncCatalogue(handler.getPlayer())));
         S2CPlayChannelEvents.REGISTER.register((handler, sender, server, channels) -> {
             if (channels.contains(ToolCatalogPacket.ID)) {
-                onPlayerLogin(handler.getPlayer());
+                SESSION.syncCatalogue(handler.getPlayer());
             }
         });
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> onPlayerLogin(handler.getPlayer()));
-
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> onPlayerLogout(handler.getPlayer()));
+        S2CPlayChannelEvents.UNREGISTER.register((handler, sender, server, channels) -> {
+            if (channels.contains(ToolCatalogPacket.ID)) {
+                SESSION.syncCatalogue(handler.getPlayer());
+            }
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> SESSION.onPlayerLogout(handler.getPlayer()));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             // An approval belongs to the session that asked for it; the next one must not start pre-approved.
             com.rheinmetal.tianshu.api.game.CommandApprovals.shared().clear();
@@ -190,56 +184,11 @@ public final class FabricServerToolHandler {
         });
     }
 
-
-    /** Sends an appearance payload to one player, if that player's client can take it. */
-    private static void sendToPlayer(ServerPlayer player, com.rheinmetal.tianshu.mc.network.Packet payload) {
-        var server = player.level().getServer();
-        if (server == null) {
-            return;
-        }
-        server.execute(() -> {
-            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload.id(),
-                    com.rheinmetal.tianshu.mc.network.Wire.buffer(payload));
+    static void handle(ServerPlayer player, ToolCallRequestPacket packet) {
+        SESSION.respond(player, packet, (current, result) -> {
+            if (ServerPlayNetworking.canSend(current, ToolCallResultPacket.ID)) {
+                ServerPlayNetworking.send(current, ToolCallResultPacket.ID, Wire.buffer(result));
+            }
         });
-    }
-
-    private static void onPlayerLogin(ServerPlayer player) {
-        // The peer may announce its channels after JOIN; the session keeps asking and sends the catalogue once the
-        // channel is usable, so joining early no longer means never getting one.
-        SESSION.onPlayerJoin(player);
-        // A player arriving after the bodies were bound was not there for the broadcast: tell them what is on show.
-        // No appearance push here: a client asks for the look of a body it cannot draw yet, so a joining player
-        // receives only the bodies it actually sees.
-    }
-
-    private static void onPlayerLogout(ServerPlayer player) {
-        SESSION.onPlayerLogout(player);
-    }
-
-    private static void respond(ServerPlayer player, ToolCallRequestPacket packet) {
-        if (player == null) {
-            return;
-        }
-        ToolCaller caller = ToolRequestCaller.of(packet, player, OPERATOR_PERMISSION_LEVEL);
-        ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
-                .whenComplete((reply, failure) -> {
-                    if (reply != null) {
-                        send(player, new ToolCallResultPacket(reply.requestId(), reply.ok(),
-                                reply.valueJson(), reply.errorCode(), reply.message()));
-                    } else if (failure != null) {
-                        // Answer instead of staying silent: a dropped reply reaches the client as a timeout, which
-                        // blames the network for a server-side failure.
-                        send(player, new ToolCallResultPacket(packet.requestId(), false, "",
-                                com.rheinmetal.tianshu.api.tool.ToolError.FAILED.name(),
-                                "the server failed to run the tool"));
-                    }
-                });
-    }
-    private static void send(ServerPlayer player, ToolCallResultPacket result) {
-        if (player.connection == null || !ServerPlayNetworking.canSend(player, ToolCallResultPacket.ID)) {
-            return;
-        }
-        ServerPlayNetworking.send(player, ToolCallResultPacket.ID,
-                com.rheinmetal.tianshu.mc.network.Wire.buffer(result));
     }
 }

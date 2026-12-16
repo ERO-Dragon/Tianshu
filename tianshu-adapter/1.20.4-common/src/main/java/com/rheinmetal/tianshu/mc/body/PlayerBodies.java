@@ -9,11 +9,14 @@ import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
@@ -67,7 +70,7 @@ public final class PlayerBodies {
         return name != null && AGENT_NAME.matcher(name).matches();
     }
 
-    static boolean isBody(Entity entity) {
+    public static boolean isBody(Entity entity) {
         return entity instanceof BodyPlayer;
     }
 
@@ -182,22 +185,17 @@ public final class PlayerBodies {
             carrier.attr(ATTRIBUTE_CLIENTBOUND_PROTOCOL).set(ConnectionProtocol.PLAY.codec(PacketFlow.CLIENTBOUND));
         }
 
-        // All three send forms are silent: this era routes the one- and two-argument sends separately instead of
-        // funnelling them through the flag-taking one, and a body has no client to write to in any of them. The
-        // listener still hears "sent", because vanilla code finishes its own bookkeeping in that callback.
-        @Override
-        public void send(Packet<?> packet) {
-        }
-
-        @Override
-        public void send(Packet<?> packet, PacketSendListener listener) {
-            if (listener != null) {
-                listener.onSuccess();
-            }
-        }
-
         @Override
         public void send(Packet<?> packet, PacketSendListener listener, boolean flush) {
+            // Vanilla ends dimension-change invulnerability when the client accepts the pending teleport.
+            if (packet instanceof ClientboundPlayerPositionPacket position
+                    && getPacketListener() instanceof ServerGamePacketListenerImpl game) {
+                game.player.server.execute(() -> {
+                    if (isConnected() && getPacketListener() == game) {
+                        game.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(position.getId()));
+                    }
+                });
+            }
             if (listener != null) {
                 listener.onSuccess();
             }

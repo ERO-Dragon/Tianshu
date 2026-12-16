@@ -242,7 +242,7 @@ public final class NeoForgeClientBootstrap {
                     clientTexts,
                     clientFilePicker,
                     createSettingsLayerHost(),
-                    audioManager instanceof com.rheinmetal.tianshu.client.host.ClientAudioDeviceCatalog catalog ? catalog : null,
+                    audioManager,
                     moduleConfigs,
                     loadQueue,
                     hudHost,

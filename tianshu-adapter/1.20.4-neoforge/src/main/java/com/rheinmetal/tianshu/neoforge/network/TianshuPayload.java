@@ -16,7 +16,7 @@ import net.minecraft.resources.ResourceLocation;
  * <p>Nothing about the bytes changes here — {@link #write} is the packet's own writer — so a payload on this channel and
  * a payload on the Fabric channel carry exactly the same body.</p>
  */
-public record TianshuPayload(Packet packet) implements CustomPacketPayload {
+public record TianshuPayload<P extends Packet>(P packet) implements CustomPacketPayload {
 
     public TianshuPayload {
         if (packet == null) {

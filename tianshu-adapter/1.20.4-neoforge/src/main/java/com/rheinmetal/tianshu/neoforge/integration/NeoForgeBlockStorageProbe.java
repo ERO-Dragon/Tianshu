@@ -8,6 +8,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.energy.IEnergyStorage;
@@ -59,7 +60,7 @@ public final class NeoForgeBlockStorageProbe implements BlockStorageProbe {
             return EnergyView.EMPTY;
         }
         int capacity = Math.max(0, storage.getMaxEnergyStored());
-        int stored = Math.clamp(storage.getEnergyStored(), 0, capacity);
+        int stored = Mth.clamp(storage.getEnergyStored(), 0, capacity);
         return new EnergyView(stored, capacity);
     }
 }

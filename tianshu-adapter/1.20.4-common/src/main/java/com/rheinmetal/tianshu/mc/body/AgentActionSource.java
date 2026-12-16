@@ -28,12 +28,11 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The 1.21.1 world actions: break a block, strike an entity.
+ * World actions for a body in its current dimension.
  *
  * <p>Breaking is progressive, like a player: each server tick adds the block's destroy progress for the equipped
- * item, the tool wears as it is used, and the call completes only when the block actually breaks — or when the block
- * changes, the body moves out of reach, or the mine times out. Striking stays single-hit; an equipped item adds its
- * attack damage and wears one point per successful strike.</p>
+ * item. Only a completed break consumes durability. A change of dimension, block or tool interrupts the action.
+ * An equipped item adds its attack damage and wears one point per successful strike.</p>
  */
 public final class AgentActionSource implements EntityActionPort {
 
@@ -62,17 +61,19 @@ public final class AgentActionSource implements EntityActionPort {
     /** Starts a progressive mine; completes when the block breaks, changes, goes out of reach or times out. */
     private void startMine(ActorRef actor, BlockTarget target, TickAction<ActionResult> result) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
+        if (body == null || !body.loaded()) {
             result.complete(ActionResult.rejected("the agent body is not present"));
             return;
         }
-        String dimension = body.level().dimension().location().toString();
+        Entity carrier = body.entity();
+        ServerLevel level = body.level();
+        String dimension = level.dimension().location().toString();
         if (!dimension.equals(target.dimension())) {
             result.complete(ActionResult.rejected("the target is in another dimension"));
             return;
         }
         BlockPos pos = new BlockPos(target.x(), target.y(), target.z());
-        if (!body.level().hasChunkAt(pos)) {
+        if (!level.hasChunkAt(pos)) {
             result.complete(ActionResult.rejected("that chunk is not loaded"));
             return;
         }
@@ -80,7 +81,7 @@ public final class AgentActionSource implements EntityActionPort {
             result.complete(ActionResult.rejected("the block is out of reach"));
             return;
         }
-        BlockState initial = body.level().getBlockState(pos);
+        BlockState initial = level.getBlockState(pos);
         if (initial.isAir()) {
             result.complete(new ActionResult(ActionOutcome.NO_EFFECT, "there is no block there"));
             return;
@@ -100,17 +101,18 @@ public final class AgentActionSource implements EntityActionPort {
         }
         result.onClose(() -> {
             try (context) {
-                body.level().destroyBlockProgress(body.entity().getId(), pos, -1);
+                level.destroyBlockProgress(carrier.getId(), pos, -1);
             }
         });
         Player player = context.player();
-        if (initial.getDestroyProgress(player, body.level(), pos) <= 0.0F) {
+        if (initial.getDestroyProgress(player, level, pos) <= 0.0F) {
             result.complete(ActionResult.rejected("this body cannot break that block"));
             return;
         }
         Runnable step = new Runnable() {
             private double progress = 0.0D;
             private int elapsed;
+            private int stage = -1;
 
             @Override
             public void run() {
@@ -118,13 +120,26 @@ public final class AgentActionSource implements EntityActionPort {
                     finish(ActionOutcome.REJECTED, "the call was cancelled");
                     return;
                 }
-                if (body.entity().isRemoved()) {
+                if (body.entity() != carrier || carrier.isRemoved()) {
                     finish(ActionOutcome.REJECTED, "the body disappeared");
                     return;
                 }
-                BlockState current = body.level().getBlockState(pos);
+                if (carrier.level() != level) {
+                    finish(ActionOutcome.REJECTED, "the target is in another dimension");
+                    return;
+                }
+                if (!level.hasChunkAt(pos)) {
+                    finish(ActionOutcome.REJECTED, "that chunk is not loaded");
+                    return;
+                }
+                BlockState current = level.getBlockState(pos);
                 if (current != initial) {
                     finish(ActionOutcome.REJECTED, "the block changed");
+                    return;
+                }
+                ItemStack held = activeSlot < 0 ? ItemStack.EMPTY : body.inventory().getItem(activeSlot);
+                if (bodies.activeSlot(actor.id()) != activeSlot || !ItemStack.matches(held, player.getMainHandItem())) {
+                    finish(ActionOutcome.REJECTED, "the equipped item changed");
                     return;
                 }
                 if (distanceSquared(body.position(), pos) > REACH_SQUARED) {
@@ -135,16 +150,18 @@ public final class AgentActionSource implements EntityActionPort {
                     finish(ActionOutcome.REJECTED, "mining timed out");
                     return;
                 }
-                float added = current.getDestroyProgress(player, body.level(), pos);
+                float added = current.getDestroyProgress(player, level, pos);
                 if (added <= 0.0F) {
                     finish(ActionOutcome.REJECTED, "this body cannot break that block");
                     return;
                 }
                 progress += added;
-                player.getMainHandItem().mineBlock(body.level(), current, pos, player);
-                body.level().destroyBlockProgress(body.entity().getId(), pos, (int) (progress * 10.0F));
                 if (progress >= 1.0F) {
-                    boolean broken = body.level().destroyBlock(pos, true, body.entity());
+                    boolean broken = level.destroyBlock(pos, true, carrier);
+                    if (broken) {
+                        player.getMainHandItem().mineBlock(level, current, pos, player);
+                        context.commit();
+                    }
                     finish(broken ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT,
                             broken
                                     ? "broke " + blockId + " at " + dimension + " " + pos.getX() + " "
@@ -152,11 +169,15 @@ public final class AgentActionSource implements EntityActionPort {
                                     : "the block did not break");
                     return;
                 }
+                int nextStage = (int) (progress * 10.0D);
+                if (stage != nextStage) {
+                    stage = nextStage;
+                    level.destroyBlockProgress(carrier.getId(), pos, stage);
+                }
                 result.next(ticks, this);
             }
 
             private void finish(ActionOutcome outcome, String detail) {
-                context.commit();
                 result.complete(new ActionResult(outcome, detail));
             }
         };
@@ -165,7 +186,7 @@ public final class AgentActionSource implements EntityActionPort {
 
     private ActionResult attackNow(ActorRef actor, EntityTarget target) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
+        if (body == null || !body.loaded()) {
             return ActionResult.rejected("the agent body is not present");
         }
         if (!(body.entity() instanceof LivingEntity attacker)) {
@@ -178,11 +199,11 @@ public final class AgentActionSource implements EntityActionPort {
         if (id.equals(body.entity().getUUID())) {
             return ActionResult.rejected("a body cannot attack itself");
         }
-        Entity victim = find(id);
+        Entity victim = body.level().getEntity(id);
         if (victim == null || victim.isRemoved()) {
             return ActionResult.rejected("the target entity is not present");
         }
-        if (distanceSquared(body.position(), victim.position()) > REACH_SQUARED) {
+        if (body.position().distanceToSqr(victim.position()) > REACH_SQUARED) {
             return ActionResult.rejected("the target is out of reach");
         }
         boolean struck = victim.hurt(victim.level().damageSources().mobAttack(attacker), attackDamageOf(activeItem(body)));
@@ -208,15 +229,13 @@ public final class AgentActionSource implements EntityActionPort {
         if (weapon.isEmpty()) {
             return BASE_ATTACK_DAMAGE;
         }
-        float[] bonus = {0.0F};
-        // Before 1.20.5 the modifiers still hang off the item's default set instead of a stack component, and the
-        // attribute itself is a plain object rather than a holder.
+        float bonus = 0.0F;
         for (var entry : weapon.getAttributeModifiers(EquipmentSlot.MAINHAND).entries()) {
             if (entry.getKey() == Attributes.ATTACK_DAMAGE) {
-                bonus[0] += (float) entry.getValue().getAmount();
+                bonus += (float) entry.getValue().getAmount();
             }
         }
-        return BASE_ATTACK_DAMAGE + bonus[0];
+        return BASE_ATTACK_DAMAGE + bonus;
     }
 
     /** Wears the equipped item by one point; a carrier without a living body simply has nothing to wear. */
@@ -226,19 +245,8 @@ public final class AgentActionSource implements EntityActionPort {
         }
         ItemStack weapon = activeItem(body);
         if (!weapon.isEmpty()) {
-            // This era's hurtAndBreak takes the broken-item callback instead of naming the slot.
-            weapon.hurtAndBreak(1, living, broken -> { });
+            weapon.hurtAndBreak(1, living, broken -> broken.broadcastBreakEvent(EquipmentSlot.MAINHAND));
         }
-    }
-
-    private Entity find(UUID id) {
-        for (ServerLevel level : server.getAllLevels()) {
-            Entity found = level.getEntity(id);
-            if (found != null) {
-                return found;
-            }
-        }
-        return null;
     }
 
     private static UUID uuid(String raw) {
@@ -257,9 +265,5 @@ public final class AgentActionSource implements EntityActionPort {
         double dy = from.y - (pos.getY() + 0.5);
         double dz = from.z - (pos.getZ() + 0.5);
         return dx * dx + dy * dy + dz * dz;
-    }
-
-    private static double distanceSquared(Vec3 from, Vec3 to) {
-        return from.distanceToSqr(to);
     }
 }

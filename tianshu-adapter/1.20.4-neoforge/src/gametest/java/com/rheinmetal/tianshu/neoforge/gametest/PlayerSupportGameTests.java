@@ -768,6 +768,10 @@ public final class PlayerSupportGameTests {
                     + " of " + itemRead.get().maxDamage());
             return;
         }
+        if (!itemRead.get().components().isEmpty()) {
+            helper.fail("legacy stack tags exposed as component IDs: " + itemRead.get().components());
+            return;
+        }
 
         // An empty slot is a refusal with a reason, not a stack with no name.
         AtomicReference<ItemInspectResult> emptyRead = new AtomicReference<>();

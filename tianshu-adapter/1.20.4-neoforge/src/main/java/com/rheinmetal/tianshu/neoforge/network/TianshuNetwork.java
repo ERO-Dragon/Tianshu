@@ -2,7 +2,9 @@ package com.rheinmetal.tianshu.neoforge.network;
 
 import com.rheinmetal.tianshu.client.tool.ToolCallClient;
 import com.rheinmetal.tianshu.api.ModIdentity;
+import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import com.rheinmetal.tianshu.mc.event.WorldEventHooks;
+import com.rheinmetal.tianshu.mc.host.ClientAppearances;
 import com.rheinmetal.tianshu.mc.network.AppearancePacket;
 import com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
@@ -20,6 +22,8 @@ import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlerEvent;
 import net.neoforged.neoforge.network.handling.IPlayPayloadHandler;
 import net.neoforged.neoforge.network.registration.IPayloadRegistrar;
+
+import java.util.function.BiConsumer;
 
 /**
  * The one set of channels Tianshu owns.
@@ -51,72 +55,71 @@ public final class TianshuNetwork {
         IPayloadRegistrar registrar = event.registrar(ModIdentity.MOD_ID)
                 .versioned(ProtocolWireVersion.VERSION)
                 .optional();
-        // One enqueue keeps a batch atomic with respect to other client work: consumers see the facts in the order the
-        // server produced them, not interleaved with another packet.
-        fromServer(registrar, GameFactBatchPacket.ID, GameFactBatchPacket::read, (payload, context) -> {
-            if (!(payload.packet() instanceof GameFactBatchPacket packet)) {
-                return;
-            }
-            var events = packet.toEvents(context.player().map(Player::getStringUUID).orElse(""));
-            if (events.isEmpty()) {
-                return;
-            }
-            context.workHandler().execute(() -> events.forEach(WorldEventHooks::publish));
+        fromServer(registrar, GameFactBatchPacket.ID, GameFactBatchPacket::read, (player, packet) ->
+                packet.toEvents(player.getStringUUID()).forEach(WorldEventHooks::publish));
+        fromServer(registrar, ToolCallResultPacket.ID, ToolCallResultPacket::read, (player, packet) ->
+                tools.receiveResult(packet.requestId(), packet.ok(), packet.valueJson(), packet.errorCode(), packet.message()));
+        fromServer(registrar, ToolCatalogPacket.ID, ToolCatalogPacket::read, (player, packet) ->
+                tools.receiveCatalog(packet.tools()));
+        fromServer(registrar, AppearancePacket.ID, AppearancePacket::read, (player, packet) ->
+                ClientAppearances.accept(packet));
+        fromClient(registrar, AppearanceRequestPacket.ID, AppearanceRequestPacket::read, (viewer, packet) -> {
+            var carrier = viewer.level().getEntity(packet.entityId());
+            BodyRuntime.current().ifPresent(bodies -> bodies.sendAppearanceOf(carrier, viewer));
         });
-        fromServer(registrar, ToolCallResultPacket.ID, ToolCallResultPacket::read, (payload, context) -> {
-            if (!(payload.packet() instanceof ToolCallResultPacket packet)) {
-                return;
-            }
-            context.workHandler().execute(() -> tools.receiveResult(packet.requestId(), packet.ok(),
-                    packet.valueJson(), packet.errorCode(), packet.message()));
-        });
-        fromServer(registrar, ToolCatalogPacket.ID, ToolCatalogPacket::read, (payload, context) -> {
-            if (!(payload.packet() instanceof ToolCatalogPacket packet)) {
-                return;
-            }
-            context.workHandler().execute(() -> tools.receiveCatalog(packet.tools()));
-        });
-        fromServer(registrar, AppearancePacket.ID, AppearancePacket::read, (payload, context) -> {
-            if (!(payload.packet() instanceof AppearancePacket packet)) {
-                return;
-            }
-            context.workHandler().execute(() -> com.rheinmetal.tianshu.mc.host.ClientAppearances.accept(packet));
-        });
-        // A client that cannot draw a body yet asks; the answer is the same packet the broadcast would have sent.
-        fromClient(registrar, AppearanceRequestPacket.ID, AppearanceRequestPacket::read, (payload, context) -> {
-            if (!(payload.packet() instanceof AppearanceRequestPacket packet)) {
-                return;
-            }
-            context.workHandler().execute(() -> {
-                if (context.player().orElse(null) instanceof ServerPlayer viewer) {
-                    var carrier = viewer.level().getEntity(packet.entityId());
-                    com.rheinmetal.tianshu.mc.body.BodyRuntime.current()
-                            .ifPresent(bodies -> bodies.sendAppearanceOf(carrier, viewer));
-                }
-            });
-        });
-        fromClient(registrar, ToolCallRequestPacket.ID, ToolCallRequestPacket::read, (payload, context) -> {
-            if (payload.packet() instanceof ToolCallRequestPacket packet) {
-                ServerToolHandler.handle(packet, context);
-            }
-        });
+        fromClient(registrar, ToolCallRequestPacket.ID, ToolCallRequestPacket::read, ServerToolHandler::handle);
     }
 
-    /** A packet only a server sends: the client half gets the handler, the server half stays silent. */
-    private static void fromServer(IPayloadRegistrar registrar, ResourceLocation id, FriendlyByteBuf.Reader<? extends Packet> reader,
-                                   IPlayPayloadHandler<TianshuPayload> handler) {
-        registrar.play(id, wrapped(reader), builder -> builder.client(handler).server(IPlayPayloadHandler.noop()));
+    /** NeoForge 20.4 dispatches on Netty. Resolve the live player on the game thread for this channel only. */
+    private static <P extends Packet> void fromServer(IPayloadRegistrar registrar, ResourceLocation id,
+                                                       FriendlyByteBuf.Reader<P> reader, BiConsumer<Player, P> receive) {
+        registrar.play(id, wrapped(reader), builder -> builder.server(IPlayPayloadHandler.noop())
+                .client((payload, context) -> {
+                    var channel = context.channelHandlerContext().channel();
+                    context.workHandler().execute(() -> {
+                        Player player = Client.currentPlayer(channel);
+                        if (player != null) {
+                            receive.accept(player, payload.packet());
+                        }
+                    });
+                }));
     }
 
-    /** A packet only a client sends: the server half gets the handler, the client half stays silent. */
-    private static void fromClient(IPayloadRegistrar registrar, ResourceLocation id, FriendlyByteBuf.Reader<? extends Packet> reader,
-                                   IPlayPayloadHandler<TianshuPayload> handler) {
-        registrar.play(id, wrapped(reader), builder -> builder.server(handler).client(IPlayPayloadHandler.noop()));
+    private static <P extends Packet> void fromClient(IPayloadRegistrar registrar, ResourceLocation id,
+                                                       FriendlyByteBuf.Reader<P> reader, BiConsumer<ServerPlayer, P> receive) {
+        registrar.play(id, wrapped(reader), builder -> builder.client(IPlayPayloadHandler.noop())
+                .server((payload, context) -> {
+                    var channel = context.channelHandlerContext().channel();
+                    context.workHandler().execute(() -> {
+                        if (!(context.player().orElse(null) instanceof ServerPlayer source)) {
+                            return;
+                        }
+                        var connection = source.connection;
+                        if (connection == null || connection.getConnection().channel() != channel
+                                || !connection.isAcceptingMessages()) {
+                            return;
+                        }
+                        ServerPlayer current = connection.getPlayer();
+                        if (current.server.getPlayerList().getPlayer(current.getUUID()) == current) {
+                            receive.accept(current, payload.packet());
+                        }
+                    });
+                }));
     }
 
-    /** The envelope's reader: the registered reader fills the body, the envelope carries it. */
-    private static FriendlyByteBuf.Reader<TianshuPayload> wrapped(FriendlyByteBuf.Reader<? extends Packet> reader) {
-        // This era's reader is a Function, not a named method.
-        return buffer -> new TianshuPayload(reader.apply(buffer));
+    private static <P extends Packet> FriendlyByteBuf.Reader<TianshuPayload<P>> wrapped(FriendlyByteBuf.Reader<P> reader) {
+        return buffer -> new TianshuPayload<>(reader.apply(buffer));
+    }
+
+    /** Keeps client classes out of dedicated server registration. */
+    private static final class Client {
+        static Player currentPlayer(io.netty.channel.Channel channel) {
+            var client = net.minecraft.client.Minecraft.getInstance();
+            var connection = client.getConnection();
+            if (connection == null || connection.getConnection().channel() != channel || !connection.isAcceptingMessages()) {
+                return null;
+            }
+            return client.player;
+        }
     }
 }
