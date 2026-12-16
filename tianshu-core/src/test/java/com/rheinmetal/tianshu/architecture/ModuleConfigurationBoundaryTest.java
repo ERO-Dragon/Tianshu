@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,9 +73,15 @@ class ModuleConfigurationBoundaryTest {
                         "com/rheinmetal/tianshu/neoforge/config/ClientConfig.java",
                         "com/rheinmetal/tianshu/neoforge/config/ServerActionConfig.java")),
                 () -> "client and server toml specs must each have exactly one owner:\n" + String.join("\n", specOwners));
-        assertTrue(bootstrap.contains("registerConfig(net.neoforged.fml.config.ModConfig.Type.CLIENT, ClientConfig.SPEC)"));
-        assertTrue(bootstrap.contains("ModConfig.Type.SERVER"));
-        assertTrue(bootstrap.contains("ServerActionConfig.SPEC"));
+        // Compared as a pairing rather than as one call spelling: the registration API changed at the 1.20.5
+        // boundary (a `registerConfig` helper there, `modContainer.addConfig` here), and what this test is about is
+        // that each side has exactly one spec owner, not which method the era uses to attach it.
+        assertTrue(Pattern.compile("ModConfig\\.Type\\.CLIENT[\\s\\S]{0,80}?ClientConfig\\.SPEC")
+                        .matcher(bootstrap).find(),
+                () -> "the client spec must be registered as the client config");
+        assertTrue(Pattern.compile("ModConfig\\.Type\\.SERVER[\\s\\S]{0,80}?ServerActionConfig\\.SPEC")
+                        .matcher(bootstrap).find(),
+                () -> "the server spec must be registered as the server config");
         assertTrue(bootstrap.contains("MOD_ID = \"tianshu_ferry\""));
     }
 
