@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.neoforge.event;
 
+import com.rheinmetal.tianshu.mc.testing.SharedLayerSources;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -24,7 +25,7 @@ final class AdapterDiagnosticTextBoundaryTest {
     @Test
     void javaDiagnosticsUseStableCodesOutsideTheTomlDefinition() throws Exception {
         List<Path> roots = List.of(
-                Path.of("../1.20.4-common/src/main/java/com/rheinmetal/tianshu/mc"),
+                SharedLayerSources.path("com/rheinmetal/tianshu/mc"),
                 Path.of("src/main/java/com/rheinmetal/tianshu/neoforge"));
         List<Path> sources = new ArrayList<>();
         for (Path root : roots) {

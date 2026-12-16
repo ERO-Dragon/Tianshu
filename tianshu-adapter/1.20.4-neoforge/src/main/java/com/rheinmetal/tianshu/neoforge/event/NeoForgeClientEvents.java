@@ -42,7 +42,9 @@ public final class NeoForgeClientEvents {
 
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
-        events.onClientTick();
+        if (event.phase == TickEvent.Phase.END) {
+            events.onClientTick();
+        }
     }
 
     @SubscribeEvent

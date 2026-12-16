@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.fabric;
 
+import com.rheinmetal.tianshu.mc.testing.SharedLayerSources;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -26,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class DeliveryCoverageTest {
     private static final Path SHARED_EVENTS =
-            Path.of("../1.20.4-common/src/main/java/com/rheinmetal/tianshu/mc/event/ClientEvents.java");
+            SharedLayerSources.path("com/rheinmetal/tianshu/mc/event/ClientEvents.java");
     private static final List<Path> ADAPTER = List.of(
             Path.of("src/main/java/com/rheinmetal/tianshu/fabric/FabricClientEvents.java"),
             Path.of("src/main/java/com/rheinmetal/tianshu/fabric/FabricClientBootstrap.java"));

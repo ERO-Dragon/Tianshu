@@ -1,20 +1,14 @@
 package com.rheinmetal.tianshu.mc.ui.settings;
 
+import com.rheinmetal.tianshu.mc.testing.SharedLayerSources;
 import org.junit.jupiter.api.Test;
-
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UiTextsBoundaryTest {
     @Test
     void adapterPreservesCompositeOrderAndNestedTranslationArguments() throws Exception {
-        String source = Files.readString(
-                Path.of("../1.20.4-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/UiTexts.java"),
-                StandardCharsets.UTF_8
-        );
+        String source = SharedLayerSources.read("com/rheinmetal/tianshu/mc/ui/settings/UiTexts.java");
 
         assertTrue(source.contains("for (UiText part : text.parts())"));
         assertTrue(source.contains("result.append(toComponent(part))"));

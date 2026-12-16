@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.neoforge.config;
 
+import com.rheinmetal.tianshu.api.tool.BodyAutonomy;
+import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
@@ -19,10 +21,20 @@ public final class ServerActionConfig {
     public static final ModConfigSpec.BooleanValue SET_WEATHER;
     public static final ModConfigSpec.BooleanValue SPAWN_ENTITY;
     public static final ModConfigSpec.BooleanValue BROADCAST;
-    public static final ModConfigSpec.BooleanValue BLOCK_INTERACT;
-    public static final ModConfigSpec.BooleanValue CONTAINER_TRANSFER;
-    public static final ModConfigSpec.BooleanValue CRAFT_RECIPE;
-    public static final ModConfigSpec.BooleanValue BLOCK_MACHINE;
+    public static final ModConfigSpec.BooleanValue SETBLOCK;
+    public static final ModConfigSpec.BooleanValue KILL;
+    public static final ModConfigSpec.BooleanValue ENCHANT;
+    public static final ModConfigSpec.BooleanValue DIFFICULTY;
+    public static final ModConfigSpec.BooleanValue GAMERULE;
+    public static final ModConfigSpec.BooleanValue XP;
+    public static final ModConfigSpec.BooleanValue EFFECT;
+    public static final ModConfigSpec.BooleanValue GAMEMODE;
+    public static final ModConfigSpec.BooleanValue COMMAND_RUN;
+    public static final ModConfigSpec.IntValue COMMAND_PERMISSION_LEVEL;
+    public static final ModConfigSpec.ConfigValue<String> AUTONOMY_CEILING;
+
+    public static final ModConfigSpec.BooleanValue NPC_SURVIVAL;
+    public static final ModConfigSpec.BooleanValue NPC_CHEAT;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -34,18 +46,93 @@ public final class ServerActionConfig {
         SET_WEATHER = builder.comment("Change the level's weather.").define("set_weather", false);
         SPAWN_ENTITY = builder.comment("Spawn entities at the requesting player.").define("spawn_entity", false);
         BROADCAST = builder.comment("Broadcast one line to every player.").define("broadcast", false);
+    GAMEMODE = builder.comment("Change the requesting player's game mode.").define("gamemode", false);
+    EFFECT = builder.comment("Give or clear status effects on the requesting player.").define("effect", false);
+    XP = builder.comment("Change the requesting player's experience level.").define("xp", false);
+    SETBLOCK = builder.comment("Place one block in the requesting player's level.").define("setblock", false);
+    KILL = builder.comment("Remove one entity in the requesting player's level.").define("kill", false);
+    ENCHANT = builder.comment("Enchant the requesting player's main hand.").define("enchant", false);
+    DIFFICULTY = builder.comment("Change the server difficulty.").define("difficulty", false);
+    GAMERULE = builder.comment("Change a whitelisted game rule.").define("gamerule", false);
         builder.pop();
-        builder.comment("Server-side tools. Every switch is separate and off by default.").push("tools");
-        BLOCK_INTERACT = builder.comment("Press buttons, toggle levers, open doors/trapdoors/fence gates.")
-                .define("block_interact", false);
-        CONTAINER_TRANSFER = builder.comment("Move items between a container and the player inventory.")
-                .define("container_transfer", false);
-        CRAFT_RECIPE = builder.comment("Craft one recipe from the player's inventory at a nearby crafting table.")
-                .define("craft_recipe", false);
-        BLOCK_MACHINE = builder.comment("Insert fuel/input or take output from a furnace-family machine.")
-                .define("block_machine", false);
+        builder.comment("One switch per FULL-tier tool: those are powers an operator hands over deliberately, and a server",
+                        "may want only some of them. Survival actions need no switch — the ceiling below is their gate.")
+                .push("tools");
+        COMMAND_RUN = builder
+                .comment("Let the assistant ASK to run a command. Nothing runs until an operator approves the exact line",
+                        "with /tianshu approve <token>: one token runs one command once.")
+                .define("command_run", false);
+        COMMAND_PERMISSION_LEVEL = builder
+                .comment("The permission level an approved command runs with: 0 = as a plain player (default),",
+                        "2 = what an operator would use, 4 = anything. Raise it only if you mean to.")
+                .defineInRange("command_permission_level", 0, 0, 4);
+        builder.pop();
+        builder.comment("How much an agent may do on this server, whatever the client configures for itself.")
+                .push("autonomy");
+        AUTONOMY_CEILING = builder
+                .comment("Highest tier a server-side tool may require:",
+                        "read_only = reads only; conservative = survival actions, no cheats (default);",
+                        "full = teleport, weather, item grants, spawns, broadcasts.",
+                        "A client cannot go above this, whatever it set for itself. Raise it only if you mean to")
+                .define("ceiling", "conservative");
+        builder.pop();
+        builder.push("npc");
+        // Two switches, not one per tool: which tier an action belongs to comes from the body provider
+        // (EntityActor.requiredAutonomy), and finer control is the exposure surface, not another switch.
+        NPC_SURVIVAL = builder.comment("Allow NPC actions at the survival tier: walking, mining, placing, hands.")
+                .define("survival", true);
+        NPC_CHEAT = builder.comment("Allow NPC actions at the cheat tier: teleporting, flying, running commands.")
+                .define("cheat", false);
         builder.pop();
         SPEC = builder.build();
+    }
+
+    /** The switch that governs a whitelisted action, or {@code null} when the action is not one of them. */
+    public static ModConfigSpec.BooleanValue switchFor(String action) {
+        return switch (action) {
+            case "give_item" -> GIVE_ITEM;
+            case "teleport" -> TELEPORT;
+            case "set_time" -> SET_TIME;
+            case "set_weather" -> SET_WEATHER;
+            case "spawn_entity" -> SPAWN_ENTITY;
+            case "broadcast" -> BROADCAST;
+            case "gamemode" -> GAMEMODE;
+            case "effect" -> EFFECT;
+            case "xp" -> XP;
+            case "setblock" -> SETBLOCK;
+            case "kill" -> KILL;
+            case "enchant" -> ENCHANT;
+            case "difficulty" -> DIFFICULTY;
+            case "gamerule" -> GAMERULE;
+            default -> null;
+        };
+    }
+
+    /** Whether a body action of this tier is allowed right now; read live so a reload takes effect. */
+    public static boolean permitsTier(BodyAutonomy required) {
+        return required == BodyAutonomy.CHEAT ? NPC_CHEAT.get() : NPC_SURVIVAL.get();
+    }
+
+    /** The ceiling as the tool layer understands it; unreadable text falls back to the safe middle tier. */
+    public static ToolAutonomy autonomyCeiling() {
+        return ToolAutonomy.parse(AUTONOMY_CEILING.get(), ToolAutonomy.CONSERVATIVE);
+    }
+
+    /**
+     * One line saying what this server will actually allow.
+     *
+     * <p>Logged once at server start. Without it, "I edited the file and nothing changed" is unresolvable from the
+     * outside: the effective values and the file on disk can differ, and the reader has no way to tell which is in
+     * force.</p>
+     */
+    public static String describe() {
+        return "ceiling=" + AUTONOMY_CEILING.get() + " npc.survival=" + NPC_SURVIVAL.get() + " npc.cheat=" + NPC_CHEAT.get()
+                + " actions[teleport=" + TELEPORT.get() + " weather=" + SET_WEATHER.get() + " time=" + SET_TIME.get()
+                + " give=" + GIVE_ITEM.get() + " spawn=" + SPAWN_ENTITY.get() + " broadcast=" + BROADCAST.get()
+                + " gamemode=" + GAMEMODE.get() + " effect=" + EFFECT.get() + " xp=" + XP.get()
+                + " setblock=" + SETBLOCK.get() + " kill=" + KILL.get() + " enchant=" + ENCHANT.get()
+                + " difficulty=" + DIFFICULTY.get() + " gamerule=" + GAMERULE.get() + "]"
+                + " command_run=" + COMMAND_RUN.get();
     }
 
     private ServerActionConfig() {

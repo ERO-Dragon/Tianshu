@@ -1,0 +1,28 @@
+package com.rheinmetal.tianshu.neoforge.network;
+
+import com.rheinmetal.tianshu.api.tool.ToolCatalogEntry;
+import com.rheinmetal.tianshu.mc.network.ToolCatalogPacket;
+import com.rheinmetal.tianshu.mc.tool.ServerCatalogueChannel;
+import net.minecraft.server.level.ServerPlayer;
+
+import java.util.List;
+
+/**
+ * NeoForge's half of catalogue delivery: the client has to have announced the channel, and sending happens on the
+ * server thread.
+ *
+ * <p>Both halves are the framework's own answer to "can this player take a packet right now", so the session can ask on
+ * every tick without stepping over a half-negotiated connection.</p>
+ */
+public final class NeoForgeCatalogueChannel implements ServerCatalogueChannel {
+
+    @Override
+    public boolean announced(ServerPlayer player) {
+        return PlayerChannels.canReceive(player, ToolCatalogPacket.ID);
+    }
+
+    @Override
+    public void send(ServerPlayer player, List<ToolCatalogEntry> tools) {
+        NeoForgeChannel.sendToPlayer(player, new ToolCatalogPacket(tools));
+    }
+}

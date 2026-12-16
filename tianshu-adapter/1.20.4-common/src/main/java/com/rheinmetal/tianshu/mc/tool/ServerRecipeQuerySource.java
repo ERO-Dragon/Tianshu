@@ -26,15 +26,7 @@ public final class ServerRecipeQuerySource implements RecipeQueryPort {
 
     @Override
     public CompletableFuture<List<RecipeInfo>> query(RecipeQuery query) {
-        CompletableFuture<List<RecipeInfo>> result = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(lookup(query));
-            } catch (RuntimeException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        return CompletableFuture.supplyAsync(() -> lookup(query), server);
     }
 
     private List<RecipeInfo> lookup(RecipeQuery query) {
