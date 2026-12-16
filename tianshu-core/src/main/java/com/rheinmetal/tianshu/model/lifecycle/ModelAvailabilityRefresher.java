@@ -87,9 +87,10 @@ public final class ModelAvailabilityRefresher {
 
     /**
      * Runs the scan on the calling thread and publishes it. Callers already on the IO lane use this
-     * to avoid a redundant dispatch.
+     * to avoid a redundant dispatch. Serialize those calls with background scans so an older scan
+     * cannot overwrite the installed set after a download or deletion. Snapshot reads stay lock-free.
      */
-    public void refreshNow() {
+    public synchronized void refreshNow() {
         snapshot.set(scan.get());
     }
 
