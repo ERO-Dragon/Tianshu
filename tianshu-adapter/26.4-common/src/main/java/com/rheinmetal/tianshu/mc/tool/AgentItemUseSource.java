@@ -123,10 +123,10 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                     : new ActionResult(ActionOutcome.NO_EFFECT, "nothing happened"));
             return;
         }
-        startHeldUse(body, context, itemId, holdTicks, result);
+        startHeldUse(body, context, slot, itemId, holdTicks, result);
     }
 
-    private void startHeldUse(BodyRegistry.BodyState body, ActionContext context, String itemId,
+    private void startHeldUse(BodyRegistry.BodyState body, ActionContext context, int slot, String itemId,
                               int holdTicks, TickAction<ActionResult> result) {
         var player = context.player();
         ServerLevel level = player.level();
@@ -137,6 +137,7 @@ public final class AgentItemUseSource implements EntityItemUsePort {
             result.complete(ActionResult.rejected("the server does not offer a tick source"));
             return;
         }
+        ItemStack equipped = body.inventory().getItem(slot).copy();
         ItemStack before = player.getUseItem().copy();
         int duration = player.getUseItem().getUseDuration(player);
         if (duration <= 0) {
@@ -154,6 +155,10 @@ public final class AgentItemUseSource implements EntityItemUsePort {
             public void run() {
                 if (!body.loaded() || body.entity() != carrier || carrier.level() != level) {
                     result.complete(ActionResult.rejected("the body disappeared"));
+                    return;
+                }
+                if (bodies.activeSlot(actorId) != slot || !ItemStack.matches(body.inventory().getItem(slot), equipped)) {
+                    result.complete(ActionResult.rejected("the equipped item changed"));
                     return;
                 }
                 if (com.rheinmetal.tianshu.client.tool.BodyOperations.cancelled(actorId)) {

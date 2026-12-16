@@ -273,15 +273,16 @@ public final class BodyCommands {
             return null;
         }
         String reference = token.trim();
-        if (reference.chars().allMatch(Character::isDigit)) {
-            Integer index = com.google.common.primitives.Ints.tryParse(reference);
+        String numericReference = reference.startsWith("#") ? reference.substring(1) : reference;
+        if (numericReference.chars().allMatch(Character::isDigit)) {
+            Integer index = com.google.common.primitives.Ints.tryParse(numericReference);
             if (index != null && index >= 1 && index <= bodies.size()) {
                 return bodies.get(index - 1).id();
             }
             source.sendFailure(Component.literal("no body #" + reference + "; there are " + bodies.size()));
             return null;
         }
-        String needle = reference.replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        String needle = numericReference.replace("-", "").toLowerCase(java.util.Locale.ROOT);
         List<String> matches = bodies.stream()
                 .map(EntityActor::id)
                 .filter(id -> !needle.isEmpty() && id.replace("-", "").toLowerCase(java.util.Locale.ROOT).startsWith(needle))
