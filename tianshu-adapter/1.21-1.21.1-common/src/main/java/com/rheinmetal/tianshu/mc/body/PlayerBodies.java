@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.mc.body;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketSendListener;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
@@ -10,6 +11,7 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.players.PlayerList;
 
 import java.util.UUID;
 
@@ -81,9 +83,15 @@ public final class PlayerBodies {
                 new CommonListenerCookie(player.getGameProfile(), 0, ClientInformation.createDefault(), false));
     }
 
-    /** Removes a body the way a disconnect does, so the player writes its own save instead of vanishing. */
-    static void release(MinecraftServer server, ServerPlayer player) {
-        server.getPlayerList().remove(player);
+    /** Removes a body the way a logout does: the player leaves the list and writes its save, instead of being lifted out. */
+    static void release(PlayerList players, UUID id) {
+        if (!(players.getPlayer(id) instanceof ServerPlayer player)) {
+            return;
+        }
+        player.connection.disconnect(Component.empty());
+        if (players.getPlayer(id) == player) {
+            throw new IllegalStateException("body player still registered after disconnect: " + id);
+        }
     }
 
     /**
@@ -126,7 +134,11 @@ public final class PlayerBodies {
 
         @Override
         public void send(Packet<?> packet, PacketSendListener listener, boolean flush) {
-            // Same, for the overload the pipeline actually calls.
+            // Nothing leaves, but the write itself succeeds: vanilla finishes a kick in this listener, and dropping the
+            // listener would leave the logout half-done — the body would stay in the player list.
+            if (listener != null) {
+                listener.onSuccess();
+            }
         }
     }
 }
