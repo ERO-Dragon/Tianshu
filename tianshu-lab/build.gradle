@@ -117,45 +117,32 @@ adapters.each { name, adapter ->
     adapter.file('adapter.properties').withInputStream { properties.load(it) }
     def version = Runtime.Version.parse(properties.getProperty('minecraft_version'))
     def identifier = version >= Runtime.Version.parse('1.21.11') ? 'Identifier' : 'ResourceLocation'
-    // The namespaced-id factory moved twice: 1.20.6 and earlier take the (namespace, path) constructor, the 1.21 lines
-    // added fromNamespaceAndPath. Both spellings exist in only one of the two eras, so the generated hello names the
-    // one its own line has.
-    def helloResource = version >= Runtime.Version.parse('1.21.11')
-            ? "${identifier}.fromNamespaceAndPath(LabModuleRegistration.MOD_ID, \"hello\")"
-            : "new ${identifier}(LabModuleRegistration.MOD_ID, \"hello\")"
-    // The configuration-phase registration gained its two-handler overload with the 1.21 line. Below that the single
-    // handler fills both directions; above it the loader rejects a clientbound payload that no handler answers.
-    def payloadRegistration = version >= Runtime.Version.parse('1.21')
-            ? "event.registrar(\"1\").configurationBidirectional(LabNeoForgeHello.TYPE, LabNeoForgeHello.CODEC, (payload, context) -> { }, (payload, context) -> { });"
-            : "event.registrar(\"1\").configurationBidirectional(LabNeoForgeHello.TYPE, LabNeoForgeHello.CODEC, (payload, context) -> { });"
-    // 1.21.2 moved the disconnect reason into a record; before it the listener takes the component itself.
-    def disconnectReason = version >= Runtime.Version.parse('1.21.2')
-            ? "new DisconnectionDetails(reason)"
-            : "reason"
+    // Among the supported NeoForge lines, 21.5 has a shared handler and 21.8 accepts one per direction.
+    def splitHandlers = version >= Runtime.Version.parse('1.21.8')
+    def disconnectDetails = version >= Runtime.Version.parse('1.21')
     def directionRenamed = version >= Runtime.Version.parse('26')
     def configurationS2C = directionRenamed ? 'clientboundConfiguration' : 'configurationS2C'
     def configurationC2S = directionRenamed ? 'serverboundConfiguration' : 'configurationC2S'
     def generateHello = adapter.tasks.register('generateLabHello', Sync) {
-        inputs.properties(payload: payload, identifier: identifier, helloResource: helloResource,
-                payloadRegistration: payloadRegistration, disconnectReason: disconnectReason,
-                configurationS2C: configurationS2C, configurationC2S: configurationC2S)
+        inputs.properties(payload: payload, identifier: identifier)
         from(helloTemplate) {
             into 'com/rheinmetal/tianshu/lab'
-            expand(payload: payload, identifier: identifier, helloResource: helloResource)
+            expand(payload: payload, identifier: identifier)
             rename('LabHello.java.template', "${payload}.java")
         }
-        // NeoForge only: the payload registration moved from a single handler to one per direction on the 1.21 line,
-        // and only one of the two calls exists on any given line.
         if (loader == 'neoforge') {
+            inputs.property('splitHandlers', splitHandlers)
             from(registrationTemplate) {
                 into 'com/rheinmetal/tianshu/lab'
-                expand(payloadRegistration: payloadRegistration)
+                expand(splitHandlers: splitHandlers)
                 rename('LabConfigurationChannel.java.template', 'LabConfigurationChannel.java')
             }
         }
         // Fabric only: the helper names a Fabric API type, and the NeoForge adapter's lab entry has no Fabric API on
         // its classpath. Only the Fabric shell calls it.
         if (loader == 'fabric') {
+            inputs.properties(disconnectDetails: disconnectDetails,
+                    configurationS2C: configurationS2C, configurationC2S: configurationC2S)
             from(channelTemplate) {
                 into 'com/rheinmetal/tianshu/lab'
                 expand(configurationS2C: configurationS2C, configurationC2S: configurationC2S)
@@ -163,7 +150,7 @@ adapters.each { name, adapter ->
             }
             from(disconnectTemplate) {
                 into 'com/rheinmetal/tianshu/lab'
-                expand(disconnectReason: disconnectReason)
+                expand(disconnectDetails: disconnectDetails)
                 rename('LabDisconnect.java.template', 'LabDisconnect.java')
             }
         }

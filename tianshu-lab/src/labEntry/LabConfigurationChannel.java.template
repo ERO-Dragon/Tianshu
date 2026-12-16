@@ -2,17 +2,12 @@ package com.rheinmetal.tianshu.lab;
 
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
-/**
- * Registers Lab's configuration-phase channel with the overload this loader line has.
- *
- * <p>1.21 gained a registration that names one handler per direction; before it, the single-handler overload fills
- * both, and no line accepts the other spelling. The bench is compiled once per adapter line, so the call is generated
- * by {@code generateLabHello} from the adapter's Minecraft version rather than guessed here.</p>
- */
+/** Newer loaders need an explicit handler for clientbound packets as well. */
 final class LabConfigurationChannel {
 
     static void register(RegisterPayloadHandlersEvent event) {
-        ${payloadRegistration}
+        event.registrar("1").configurationBidirectional(LabNeoForgeHello.TYPE, LabNeoForgeHello.CODEC,
+                (payload, context) -> { }${splitHandlers ? ', (payload, context) -> { }' : ''});
     }
 
     private LabConfigurationChannel() {

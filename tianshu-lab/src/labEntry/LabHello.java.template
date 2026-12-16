@@ -5,8 +5,11 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.${identifier};
 
+import java.util.Objects;
+
 record ${payload}() implements CustomPacketPayload {
-    static final Type<${payload}> TYPE = new Type<>(${helloResource});
+    static final Type<${payload}> TYPE = new Type<>(
+            Objects.requireNonNull(${identifier}.tryBuild(LabModuleRegistration.MOD_ID, "hello")));
     static final StreamCodec<FriendlyByteBuf, ${payload}> CODEC = StreamCodec.unit(new ${payload}());
 
     @Override
