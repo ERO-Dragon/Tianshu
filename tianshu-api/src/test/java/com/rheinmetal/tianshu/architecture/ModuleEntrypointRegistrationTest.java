@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -42,8 +43,8 @@ class ModuleEntrypointRegistrationTest {
     /**
      * Feature worktrees that carry a module but are not shipped features.
      *
-     * <p>{@code tianshu-lab} is a development-only bench: it ships one loader shell for the development
-     * run, no adapter packages it, and the universal-jar contract below does not apply to it. It is listed
+     * <p>{@code tianshu-lab} is a development-only bench. The selected adapters compile its entry points
+     * and the universal-jar contract below does not apply to it. It is listed
      * here instead of silently skipped so {@link #theScanCoversExactlyTheGradleFeatureSet()} can prove the
      * exclusion is the only one.</p>
      */
@@ -158,9 +159,8 @@ class ModuleEntrypointRegistrationTest {
     }
 
     /**
-     * One jar reaches NeoForge 1.20.1-1.20.3 through the legacy {@code mods.toml} and the {@code net.minecraftforge}
-     * shell, and 1.20.4+ through {@code neoforge.mods.toml} and the {@code net.neoforged} shell. Both manifests must
-     * name the same mod id, or one of the two lines installs a different mod than the other.
+     * Forge 47 and NeoForge 20.4 both read {@code mods.toml}, but use different annotation packages.
+     * Both shells and both manifests must identify the same mod.
      */
     @Test
     void theLegacyShellAndManifestNameTheSameMod() throws Exception {
@@ -185,16 +185,18 @@ class ModuleEntrypointRegistrationTest {
      */
     @Test
     void theDevelopmentRunDeclaresEveryEntrySourceSet() throws Exception {
-        String adapterBuild = read(AdapterSources.adapter("-neoforge", "build.gradle").resolve("build.gradle"));
+        Path adapter = AdapterSources.adapter("-neoforge", "build.gradle");
+        String adapterBuild = read(adapter.resolve("build.gradle"));
+        Properties properties = new Properties();
+        try (var reader = Files.newBufferedReader(adapter.resolve("adapter.properties"), StandardCharsets.UTF_8)) {
+            properties.load(reader);
+        }
+        String entry = properties.containsKey("forge_version") ? "legacyEntry" : "neoforgeEntry";
 
         List<String> offenders = new ArrayList<>();
         for (Path module : featureModules()) {
-            if (!Files.isDirectory(module.resolve("src/neoforgeEntry"))) {
-                continue;
-            }
-            String expected = "project(':" + gradleNameOf(module) + "').sourceSets.neoforgeEntry";
-            if (!adapterBuild.contains(expected)) {
-                offenders.add(gradleNameOf(module) + " is declared for development without " + expected);
+            if (!adapterBuild.contains("project(':" + gradleNameOf(module) + "').sourceSets." + entry)) {
+                offenders.add(gradleNameOf(module) + " is declared for development without its " + entry + " source set");
             }
         }
 

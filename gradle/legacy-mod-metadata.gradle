@@ -1,0 +1,27 @@
+// Forge 47 reads mandatory. NeoForge 20.4 reads type first. Both open META-INF/mods.toml.
+// Every adapter branch builds the same universal jars. Read the supported range from Ferry.
+def ferryProperties = new Properties()
+project(':tianshu-api').file('../gradle.properties').withReader('UTF-8') { ferryProperties.load(it) }
+def legacyMetadata = [
+        mod_version                   : project.version.toString(),
+        mod_name                      : project.property('mod_name'),
+        minecraft_version_range_legacy: ferryProperties.getProperty('minecraft_version_range_legacy'),
+        tianshu_host_version_range    : project.property('tianshu_ferry_version_range'),
+        tianshu_foundry_version_range : project.property('tianshu_foundry_version_range')
+]
+if (project.hasProperty('tianshu_presence_min_version')) {
+    legacyMetadata.tianshu_presence_min_version = project.property('tianshu_presence_min_version')
+}
+
+tasks.named('processResources') {
+    filteringCharset = 'UTF-8'
+    inputs.property('legacyMetadata', legacyMetadata)
+    filesMatching('META-INF/mods.toml') {
+        expand(legacyMetadata)
+        filter { String line ->
+            def dependency = line =~ /^(\s*)type\s*=\s*"(required|optional)"\s*(?:#.*)?$/
+            if (!dependency.matches()) return line
+            return "${line}\n${dependency.group(1)}mandatory=${dependency.group(2) == 'required'}".toString()
+        }
+    }
+}

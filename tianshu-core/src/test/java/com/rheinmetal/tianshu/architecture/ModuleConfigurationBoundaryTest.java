@@ -62,8 +62,15 @@ class ModuleConfigurationBoundaryTest {
     @Test
     void neoforgeKeepsOneTomlConfigurationOwnerPerSide() throws Exception {
         Assumptions.assumeTrue(NEOFORGE_SOURCES != null, "this branch has no NeoForge adapter");
-        List<String> specOwners = violations(NEOFORGE_SOURCES, "new ModConfigSpec.Builder()").stream()
+        // The toml spec type has two spellings across the matrix: NeoForge names it ModConfigSpec, and the 1.20.1
+        // Forge 47 line names the same class ForgeConfigSpec. The invariant is "one owner per side", which is what
+        // the assertion below states, so the owner is looked up under either spelling instead of one line's name.
+        List<String> specOwners = java.util.stream.Stream.concat(
+                        violations(NEOFORGE_SOURCES, "new ModConfigSpec.Builder()").stream(),
+                        violations(NEOFORGE_SOURCES, "new ForgeConfigSpec.Builder()").stream())
+                .distinct()
                 .map(owner -> owner.replace('\\', '/'))
+                .sorted()
                 .toList();
         String bootstrap = read(NEOFORGE_SOURCES.resolve(
                 "com/rheinmetal/tianshu/neoforge/TianshuNeoForge.java"
