@@ -1,9 +1,4 @@
-# Read by the lines that still look for this file name: NeoForge 20.2-20.4, and 1.20.1's Forge once its
-# own packaging rewrites this file. FML for 1.20.5+ reads META-INF/neoforge.mods.toml and never opens this one.
-# The vocabulary here is the modern one because 20.4 rejects `mandatory`; the dependency edges are declared
-# once, in neoforge.mods.toml, and translated per line rather than duplicated.
-# The loader dependency is deliberately absent: this file is read by 1.20.1's `forge` and by 20.2-20.4's
-# `neoforge`, so naming either one would fail on the other line.
+# Forge 47 and NeoForge 20.4 share this file. Resource processing also writes Forge's mandatory flag for each type.
 
 modLoader="javafml"
 loaderVersion="[1,)"
