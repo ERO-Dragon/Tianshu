@@ -6,7 +6,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.${identifier};
 
 record ${payload}() implements CustomPacketPayload {
-    static final Type<${payload}> TYPE = new Type<>(${identifier}.fromNamespaceAndPath(LabModuleRegistration.MOD_ID, "hello"));
+    static final Type<${payload}> TYPE = new Type<>(${helloResource});
     static final StreamCodec<FriendlyByteBuf, ${payload}> CODEC = StreamCodec.unit(new ${payload}());
 
     @Override

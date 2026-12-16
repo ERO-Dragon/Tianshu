@@ -4,7 +4,6 @@ import com.rheinmetal.tianshu.fabric.ClientConnectionAccess;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
-import net.minecraft.network.DisconnectionDetails;
 
 /**
  * The client half of the bench handshake.
@@ -45,7 +44,7 @@ public final class LabFabricClient implements ClientModInitializer {
                 throw new IllegalStateException("Fabric client connection accessor was not applied");
             }
             access.tianshu$getConnection().disconnect(LabFabricMod.requiredPeer());
-            handler.onDisconnect(new DisconnectionDetails(LabFabricMod.requiredPeer()));
+            LabDisconnect.report(handler, LabFabricMod.requiredPeer());
         });
     }
 }

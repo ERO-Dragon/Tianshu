@@ -2,18 +2,15 @@ package com.rheinmetal.tianshu.lab;
 
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 @Mod(LabModuleRegistration.MOD_ID)
 public final class LabNeoForgeMod {
     public LabNeoForgeMod(IEventBus modBus) {
         // Required, not optional: a peer without the bench fails the channel comparison during configuration, which is
         // how NeoForge expresses "this module has to be on both sides".
-        // Both handlers are spelled out: the single-handler overload fills only the serverbound slot and leaves the
-        // clientbound one null, and this loader rejects a clientbound payload that no handler answers.
-        modBus.addListener((RegisterPayloadHandlersEvent event) ->
-                event.registrar("1").configurationBidirectional(LabNeoForgeHello.TYPE,
-                        LabNeoForgeHello.CODEC, (payload, context) -> { }, (payload, context) -> { }));
+        // The registration call is generated per adapter line: 1.21 wants one handler per direction, and the lines
+        // below it only accept the single-handler form.
+        modBus.addListener(LabConfigurationChannel::register);
         // The bench's capabilities exist in every process that loads the bench, including a dedicated server: the
         // tools run on the authoritative side, and a client only ever asks for them over the tool channel.
         com.rheinmetal.tianshu.lab.tool.LabTools.register();
