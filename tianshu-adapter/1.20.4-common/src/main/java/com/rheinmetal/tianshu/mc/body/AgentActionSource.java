@@ -56,7 +56,7 @@ public final class AgentActionSource implements EntityActionPort {
 
     @Override
     public CompletableFuture<ActionResult> attack(ActorRef actor, EntityTarget target) {
-        return CompletableFuture.supplyAsync(() -> attackNow(actor, target), server);
+        return bodies.supplyOnServer(() -> attackNow(actor, target));
     }
 
     /** Starts a progressive mine; completes when the block breaks, changes, goes out of reach or times out. */

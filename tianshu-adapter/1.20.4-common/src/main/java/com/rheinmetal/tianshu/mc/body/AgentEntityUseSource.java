@@ -6,7 +6,6 @@ import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityUsePort;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
@@ -25,17 +24,15 @@ public final class AgentEntityUseSource implements EntityUsePort {
 
     private static final double REACH_SQUARED = 36.0;
 
-    private final MinecraftServer server;
     private final BodyRegistry bodies;
 
-    public AgentEntityUseSource(MinecraftServer server, BodyRegistry bodies) {
-        this.server = server;
+    public AgentEntityUseSource(BodyRegistry bodies) {
         this.bodies = bodies;
     }
 
     @Override
     public CompletableFuture<ActionResult> useOn(ActorRef actor, String entityId) {
-        return CompletableFuture.supplyAsync(() -> useNow(actor, entityId), server);
+        return bodies.supplyOnServer(() -> useNow(actor, entityId));
     }
 
     private ActionResult useNow(ActorRef actor, String entityId) {

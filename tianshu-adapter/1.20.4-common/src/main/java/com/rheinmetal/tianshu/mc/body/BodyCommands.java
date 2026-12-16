@@ -18,7 +18,6 @@ import net.minecraft.server.level.ServerPlayer;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Collectors;
 
 /**
  * {@code /tianshu body spawn|despawn|list}: the operator switch for agent bodies.
@@ -242,8 +241,8 @@ public final class BodyCommands {
         }
         // Every body reports where it is: "spawned" without a position left the
         // operator guessing whether the body even exists.
-        for (EntityActor body : bodies) {
-            String line = describe(body);
+        for (int i = 0; i < bodies.size(); i++) {
+            String line = (i + 1) + " " + describe(bodies.get(i));
             source.sendSuccess(() -> Component.literal(line), false);
         }
         return bodies.size();
@@ -277,20 +276,20 @@ public final class BodyCommands {
             source.sendFailure(Component.literal("no body reference given"));
             return null;
         }
-        String trimmed = token.trim();
-        String indexText = trimmed.startsWith("#") ? trimmed.substring(1) : trimmed;
-        if (indexText.chars().allMatch(Character::isDigit) && !indexText.isEmpty()) {
-            int index = Integer.parseInt(indexText);
-            if (index >= 1 && index <= bodies.size()) {
+        String reference = token.trim();
+        String numericReference = reference.startsWith("#") ? reference.substring(1) : reference;
+        if (numericReference.chars().allMatch(Character::isDigit)) {
+            Integer index = com.google.common.primitives.Ints.tryParse(numericReference);
+            if (index != null && index >= 1 && index <= bodies.size()) {
                 return bodies.get(index - 1).id();
             }
-            source.sendFailure(Component.literal("no body #" + index + "; there are " + bodies.size()));
+            source.sendFailure(Component.literal("no body #" + numericReference + "; there are " + bodies.size()));
             return null;
         }
-        String needle = indexText.replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        String needle = numericReference.replace("-", "").toLowerCase(java.util.Locale.ROOT);
         List<String> matches = bodies.stream()
                 .map(EntityActor::id)
-                .filter(id -> id.replace("-", "").toLowerCase(java.util.Locale.ROOT).startsWith(needle))
+                .filter(id -> !needle.isEmpty() && id.replace("-", "").toLowerCase(java.util.Locale.ROOT).startsWith(needle))
                 .toList();
         if (matches.size() == 1) {
             return matches.get(0);
@@ -308,7 +307,7 @@ public final class BodyCommands {
         List<EntityActor> bodies = BodyRuntime.require().all();
         int index = 1;
         for (EntityActor body : bodies) {
-            builder.suggest("#" + index, Component.literal(body.id()));
+            builder.suggest(index, Component.literal(body.id()));
             index++;
         }
         return builder.buildFuture();

@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 
@@ -28,62 +29,73 @@ public final class ContainerStore implements ItemStore {
     }
 
     @Override
-    public boolean canPlace(int slot, ItemStack stack) {
-        return slot >= 0 && slot < size() && container.canPlaceItem(slot, stack);
-    }
-
-    @Override
-    public int slotLimit(int slot, ItemStack stack) {
-        if (!canPlace(slot, stack)) {
+    public int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered) {
+        if (container == inventory && request.containerSlot() == request.playerSlot()) {
             return 0;
         }
-        ItemStack existing = container.getItem(slot);
-        int limit = Math.min(stack.getMaxStackSize(), container.getMaxStackSize());
-        if (existing.isEmpty()) {
-            return limit;
+        try (Slot block = new Slot(container, request.containerSlot());
+             Slot actor = new Slot(inventory, request.playerSlot())) {
+            Slot source = request.toPlayer() ? block : actor;
+            Slot target = request.toPlayer() ? actor : block;
+            int amount = Math.min(offered.getCount(), target.spaceFor(offered));
+            if (amount <= 0 || !source.container.canTakeItem(target.container, source.index, source.before.copy())) {
+                return 0;
+            }
+
+            ItemStack removed = source.container.removeItem(source.index, amount);
+            int moved = removed.getCount();
+            if (moved <= 0 || moved > amount || !ItemStack.isSameItemSameTags(removed, offered)) {
+                return 0;
+            }
+            ItemStack updated = offered.copyWithCount(target.before.getCount() + moved);
+            target.container.setItem(target.index, updated.copy());
+            source.container.setChanged();
+            target.container.setChanged();
+
+            // Modded containers can silently clamp or refuse a write. Check both slots after notifications.
+            if (!source.matches(source.before.copyWithCount(source.before.getCount() - moved))
+                    || !target.matches(updated)) {
+                return 0;
+            }
+            source.committed = true;
+            target.committed = true;
+            return moved;
         }
-        if (!ItemStack.isSameItemSameTags(existing, stack)) {
-            return 0;
-        }
-        return Math.max(0, limit - existing.getCount());
     }
 
-    @Override
-    public int insert(int slot, ItemStack stack) {
-        int moved = Math.min(stack.getCount(), slotLimit(slot, stack));
-        if (moved <= 0) {
-            return 0;
-        }
-        ItemStack existing = container.getItem(slot);
-        if (existing.isEmpty()) {
-            ItemStack placed = stack.copy();
-            placed.setCount(moved);
-            container.setItem(slot, placed);
-        } else {
-            existing.grow(moved);
-            container.setItem(slot, existing);
-        }
-        return moved;
-    }
+    /** Vanilla containers lack transactions. Keep a snapshot of each touched slot until both writes agree. */
+    private static final class Slot implements AutoCloseable {
+        private final Container container;
+        private final int index;
+        private final ItemStack before;
+        private boolean committed;
 
-    @Override
-    public int extract(int slot, int amount) {
-        ItemStack existing = stackIn(slot);
-        if (existing.isEmpty() || amount <= 0) {
-            return 0;
+        Slot(Container container, int index) {
+            this.container = container;
+            this.index = index;
+            this.before = container.getItem(index).copy();
         }
-        int moved = Math.min(amount, existing.getCount());
-        existing.shrink(moved);
-        if (existing.isEmpty()) {
-            container.setItem(slot, ItemStack.EMPTY);
-        } else {
-            container.setItem(slot, existing);
-        }
-        return moved;
-    }
 
-    @Override
-    public void changed() {
-        container.setChanged();
+        int spaceFor(ItemStack stack) {
+            if (!container.canPlaceItem(index, stack)) {
+                return 0;
+            }
+            return Math.min(container.getMaxStackSize(), stack.getMaxStackSize()) - before.getCount();
+        }
+
+        boolean matches(ItemStack expected) {
+            return ItemStack.matches(container.getItem(index), expected);
+        }
+
+        @Override
+        public void close() {
+            if (!committed && !matches(before)) {
+                container.setItem(index, before.copy());
+                container.setChanged();
+                if (!matches(before)) {
+                    throw new IllegalStateException("container refused to restore slot " + index);
+                }
+            }
+        }
     }
 }

@@ -82,7 +82,7 @@ public final class BlockPlaceSource implements BlockPlacePort {
                     ? "the agent body is not present"
                     : "the player is not online");
         }
-        try {
+        try (context) {
             // A block is placed with what the hand holds, and a hand only ever holds a hotbar slot. A stack that
             // arrived in the main inventory - a pickup lands wherever the inventory finds room - is moved into the
             // body's own hotbar and selected, which is exactly what a player does before placing; otherwise vanilla
@@ -113,14 +113,12 @@ public final class BlockPlaceSource implements BlockPlacePort {
             ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
             return new BlockPlaceResult(id == null ? "" : id.toString(),
                     placed.getX(), placed.getY(), placed.getZ(), true, "placed");
-        } finally {
-            context.close();
         }
     }
 
     /** The slot the stack has to be in for vanilla to see it in the main hand: a hotbar slot, selected. */
     private static int intoHand(ActionContext context, int slot) {
-        Container inventory = context.inventory();
+        var inventory = context.inventory();
         int hotbar = slot;
         if (slot >= HOTBAR_SLOTS) {
             hotbar = 0;
@@ -129,9 +127,7 @@ public final class BlockPlaceSource implements BlockPlacePort {
             inventory.setItem(hotbar, moved);
             inventory.setItem(slot, displaced);
         }
-        if (context.player().getInventory() == inventory) {
-            context.player().getInventory().selected = hotbar;
-        }
+        inventory.selected = hotbar;
         return hotbar;
     }
 

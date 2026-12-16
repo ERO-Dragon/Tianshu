@@ -14,6 +14,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 
@@ -118,10 +119,11 @@ public final class WorldLocateSource implements WorldLocatePort, AutoCloseable {
             if (biome) {
                 var key = ResourceKey.create(Registries.BIOME, id);
                 if (server.registryAccess().registryOrThrow(Registries.BIOME).containsKey(id)) {
-                    if (request.scope() == LocateRequest.Scope.GENERATED) {
-                        return GeneratedChunkSearch.biome(actor.level(), from, key, request.radiusBlocks());
-                    }
-                    return biomeSearch(actor.level(), from, key, request.radiusBlocks());
+                    ServerLevel level = actor.level();
+                    BlockPos sample = from.atY(Mth.clamp(from.getY(), level.getMinBuildHeight(), level.getMaxBuildHeight() - 1));
+                    return request.scope() == LocateRequest.Scope.GENERATED
+                            ? GeneratedChunkSearch.biome(level, sample, key, request.radiusBlocks())
+                            : biomeSearch(level, sample, key, request.radiusBlocks());
                 }
             } else {
                 var structure = server.registryAccess().registryOrThrow(Registries.STRUCTURE)
