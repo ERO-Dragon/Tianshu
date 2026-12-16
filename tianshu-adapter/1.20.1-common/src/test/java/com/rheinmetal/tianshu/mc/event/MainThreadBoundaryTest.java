@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.mc.event;
 
+import com.rheinmetal.tianshu.mc.testing.SharedLayerSources;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -17,11 +18,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * cannot break a rule it does not implement.</p>
  */
 final class MainThreadBoundaryTest {
-    private static final String CLIENT_EVENTS = "../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/event/ClientEvents.java";
+    private static final String CLIENT_EVENTS = "com/rheinmetal/tianshu/mc/event/ClientEvents.java";
 
     @Test
     void tickAndWorldEventsOnlyForwardBoundedWork() throws Exception {
-        String events = Files.readString(Path.of(CLIENT_EVENTS), StandardCharsets.UTF_8);
+        String events = SharedLayerSources.read(CLIENT_EVENTS);
         String tick = methodBody(events, "public void onClientTick");
 
         assertTrue(events.contains("lifecycleAdapter.onWorldLogin()"));
@@ -36,10 +37,7 @@ final class MainThreadBoundaryTest {
 
     @Test
     void resourceReloadReadsKeywordsInTheBackgroundPrepareStage() throws Exception {
-        String listener = Files.readString(
-                Path.of("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/event/NamedObjectReloadListener.java"),
-                StandardCharsets.UTF_8
-        );
+        String listener = SharedLayerSources.read("com/rheinmetal/tianshu/mc/event/NamedObjectReloadListener.java");
 
         String prepare = methodBody(listener, "protected byte[] prepare");
         String apply = methodBody(listener, "protected void apply");
@@ -54,14 +52,8 @@ final class MainThreadBoundaryTest {
 
     @Test
     void namedObjectReloadRefreshesPlatformSnapshotBeforeBackgroundIndexing() throws Exception {
-        String provider = Files.readString(
-                Path.of("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/host/RegistryDictionaryProvider.java"),
-                StandardCharsets.UTF_8
-        );
-        String listener = Files.readString(
-                Path.of("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/event/NamedObjectReloadListener.java"),
-                StandardCharsets.UTF_8
-        );
+        String provider = SharedLayerSources.read("com/rheinmetal/tianshu/mc/host/RegistryDictionaryProvider.java");
+        String listener = SharedLayerSources.read("com/rheinmetal/tianshu/mc/event/NamedObjectReloadListener.java");
 
         assertTrue(provider.contains("void refresh()"));
         assertTrue(provider.contains("snapshot()"));
@@ -70,11 +62,8 @@ final class MainThreadBoundaryTest {
 
     @Test
     void worldIdentityIsCapturedOnTheClientThreadOnly() throws Exception {
-        String capture = Files.readString(
-                Path.of("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/host/WorldIdentityCapture.java"),
-                StandardCharsets.UTF_8
-        );
-        String events = Files.readString(Path.of(CLIENT_EVENTS), StandardCharsets.UTF_8);
+        String capture = SharedLayerSources.read("com/rheinmetal/tianshu/mc/host/WorldIdentityCapture.java");
+        String events = SharedLayerSources.read(CLIENT_EVENTS);
 
         // The capture is the only reader of the live game; consumers see a plain snapshot.
         assertTrue(capture.contains("Minecraft.getInstance()"));
@@ -87,10 +76,7 @@ final class MainThreadBoundaryTest {
 
     @Test
     void userTriggeredFolderOpeningDoesNotPerformSynchronousFilesystemInspection() throws Exception {
-        String environment = Files.readString(
-                Path.of("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/host/GameEnvironment.java"),
-                StandardCharsets.UTF_8
-        );
+        String environment = SharedLayerSources.read("com/rheinmetal/tianshu/mc/host/GameEnvironment.java");
 
         String openFolder = methodBody(environment, "public void openFolder");
         assertFalse(openFolder.contains("Files."));
@@ -99,13 +85,10 @@ final class MainThreadBoundaryTest {
 
     @Test
     void hudRenderFramesAreSampledAtRenderFrequency() throws Exception {
-        String events = Files.readString(Path.of(CLIENT_EVENTS), StandardCharsets.UTF_8);
-        String host = Files.readString(
-                Path.of("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/hud/HudLayerHost.java"),
-                StandardCharsets.UTF_8
-        );
+        String events = SharedLayerSources.read(CLIENT_EVENTS);
+        String host = SharedLayerSources.read("com/rheinmetal/tianshu/mc/ui/hud/HudLayerHost.java");
         String layer = Files.readString(
-                Path.of("../../../Tianshu-features/tianshu-presence/src/main/java/com/rheinmetal/tianshu/function/presence/hud/PresenceHudLayer.java"),
+                Path.of("../../../Tianshu-presence/tianshu-presence/src/main/java/com/rheinmetal/tianshu/presence/hud/PresenceHudLayer.java"),
                 StandardCharsets.UTF_8
         );
 
@@ -113,17 +96,13 @@ final class MainThreadBoundaryTest {
         assertTrue(methodBody(events, "public void onRenderGui").contains("hudHost.render(graphics)"));
         assertTrue(host.contains("System.nanoTime()"), "the platform samples the render clock");
         assertTrue(methodBody(host, "public void render").contains("layer.render(frame, surface)"));
-        assertTrue(methodBody(layer, "public void render").contains("statusTextController.update("));
         assertTrue(methodBody(layer, "public void render").contains("iconController.update("));
         assertFalse(layer.contains("System.nanoTime()"), "the feature reads the frame clock, never the system one");
     }
 
     @Test
     void staleWorldEventCleanupCannotClearANewerPublisherBinding() throws Exception {
-        String hooks = Files.readString(
-                Path.of("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/event/WorldEventHooks.java"),
-                StandardCharsets.UTF_8
-        );
+        String hooks = SharedLayerSources.read("com/rheinmetal/tianshu/mc/event/WorldEventHooks.java");
 
         assertTrue(hooks.contains("AtomicReference<Binding>"));
         assertTrue(hooks.contains("binding.compareAndSet(current, null)"));

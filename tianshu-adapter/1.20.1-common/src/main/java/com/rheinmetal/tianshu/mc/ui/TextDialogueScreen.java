@@ -50,6 +50,7 @@ public final class TextDialogueScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        // This generation's background pass takes the graphics alone; the pointer and partial tick arrived in 1.20.2.
         renderBackground(graphics);
         super.render(graphics, mouseX, mouseY, partialTick);
     }

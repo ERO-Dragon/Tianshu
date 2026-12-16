@@ -9,6 +9,7 @@ import com.rheinmetal.tianshu.client.settings.layout.SettingsViewport;
 import com.rheinmetal.tianshu.client.settings.model.SettingsTemplateModel;
 import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsScreen;
 import com.rheinmetal.tianshu.client.api.text.UiText;
+import com.rheinmetal.tianshu.api.assembly.SignalFailures;
 
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -29,7 +30,6 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
-    private static final int ITEM_ACTION_WIDTH = 54;
     /**
      * Longest text a single-line entry may hold.
      *
@@ -41,9 +41,8 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     private static final int ROW_LABEL_MIN_WIDTH = 88;
     private static final ControlSizing SWITCH_CONTROL = new ControlSizing(48, 56, 60);
     private static final ControlSizing SELECT_CONTROL = new ControlSizing(72, 96, 112);
-    private static final ControlSizing SLIDER_CONTROL = new ControlSizing(88, 112, 128);
+    private static final ControlSizing SLIDER_CONTROL = new ControlSizing(88, 136, 152);
     private static final int COMPACT_OPTION_MIN_WIDTH = 58;
-    private static final int COMPACT_OPTION_MAX_WIDTH = 92;
     private static final int SECTION_BACKGROUND = 0x22000000;
     private static final int SECTION_BORDER_LIGHT = 0x33808080;
     private static final int SECTION_BORDER_DARK = 0x66000000;
@@ -61,6 +60,8 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     private final List<SettingsDecoration> decorations = new ArrayList<>();
     private final List<SettingsScrollRegion> scrollRegions = new ArrayList<>();
     private List<AbstractWidget> activeScrollRegionWidgets;
+    /** One diagnostic per page for enable predicates that throw; see {@link #enabled(BooleanSupplier)}. */
+    private boolean predicateFailureReported;
 
     @Override
     public SettingsRenderResult render(TianshuSettingsScreen screen, Font font, int x, int y, int width, SettingsViewport viewport, List<SettingsTemplateModel> templates) {
@@ -85,10 +86,8 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         if (!safeBoolean(template.visible(), true)) {
             return;
         }
-        // Java 17 (the 1.20.1 line) has no pattern switch — it is still a preview feature there — so the closed
-        // template set is dispatched with instanceof patterns. The sealed interface keeps the list exhaustive: adding
-        // a variant still fails this method's compile on the newer lines, and the final else below keeps the older
-        // compiler honest about an unknown shape.
+        // Written as an instanceof chain rather than a pattern switch: this tree is also compiled for the 1.20.1 and
+        // 1.20.4 lines, whose game runs on Java 17, where a pattern switch is not a language feature yet.
         if (template instanceof SettingsTemplateModel.Enable enable) {
             renderEnable(enable);
         } else if (template instanceof SettingsTemplateModel.ToggleGroup group) {
@@ -109,13 +108,13 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             renderColumns(columns);
         } else if (template instanceof SettingsTemplateModel.TextBlock text) {
             renderTextBlock(text);
-        } else if (template instanceof SettingsTemplateModel.Separator) {
+        } else if (template instanceof SettingsTemplateModel.Separator ignored) {
             layout.groupGap();
         }
     }
 
     private void renderEnable(SettingsTemplateModel.Enable enable) {
-        boolean active = safeBoolean(enable.enabled(), true);
+        boolean active = enabled(enable.enabled());
         renderSection(active, () -> {
                 renderControlRow(safeComponent(enable.label(), Component.empty()), active, SWITCH_CONTROL, item -> {
                     CycleButton<Boolean> button = booleanToggleBuilder(safeBoolean(enable.getter(), false))
@@ -129,27 +128,28 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderToggleGroup(SettingsTemplateModel.ToggleGroup group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             for (SettingsTemplateModel.ToggleEntry entry : safeList(group.entries())) {
                 if (entry == null || !safeBoolean(entry.visible(), true)) {
                     continue;
                 }
-                renderControlRow(safeComponent(entry.label(), Component.empty()), groupActive && safeBoolean(entry.enabled(), true), SWITCH_CONTROL, item -> {
+                boolean active = groupActive && enabled(entry.enabled());
+                renderControlRow(safeComponent(entry.label(), Component.empty()), active, SWITCH_CONTROL, item -> {
                     CycleButton<Boolean> button = booleanToggleBuilder(safeBoolean(entry.getter(), false))
                             .create(item.controlX(), item.screenY(), item.controlWidth(), SettingsLayoutMetrics.CONTROL_HEIGHT, Component.empty(), (btn, selected) -> {
                                 entry.setter().accept(selected);
                                 requestSettingsRebuild();
                             });
-                    addIfVisible(button, item.row(), groupActive && safeBoolean(entry.enabled(), true));
+                    addIfVisible(button, item.row(), active);
                 });
             }
         });
     }
 
     private void renderOptionGroup(SettingsTemplateModel.OptionGroup group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderOptionEntries(group.entries(), groupActive, false);
@@ -168,8 +168,8 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
                 if (entry == null || !safeBoolean(entry.visible(), true)) {
                     continue;
                 }
-                boolean active = groupActive && safeBoolean(entry.enabled(), true);
-                // Java 17 has no pattern switch; the closed option-entry set is dispatched with instanceof patterns.
+                boolean active = groupActive && enabled(entry.enabled());
+                // An instanceof chain for the same reason renderTemplate uses one: Java 17 lines compile this tree.
                 if (entry instanceof SettingsTemplateModel.SelectEntry<?> select) {
                     renderSelect(select, active);
                 } else if (entry instanceof SettingsTemplateModel.TextEntry text) {
@@ -196,11 +196,17 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         }
         int buttonX = contentX();
         SettingsLayoutItem item = layout.row();
-        int visibleCount = visibleEntries.size();
-        int buttonWidth = Math.max(1, (contentWidth() - SettingsLayoutMetrics.GAP * Math.max(0, visibleCount - 1)) / visibleCount);
-        for (SettingsTemplateModel.OptionEntry entry : visibleEntries) {
-            boolean active = groupActive && safeBoolean(entry.enabled(), true);
-            // Java 17 has no pattern switch; the closed option-entry set is dispatched with instanceof patterns.
+        int columns = Math.min(visibleEntries.size(), Math.max(1, (contentWidth() + SettingsLayoutMetrics.GAP)
+                / (COMPACT_OPTION_MIN_WIDTH + SettingsLayoutMetrics.GAP)));
+        int buttonWidth = gridCellWidth(columns);
+        for (int i = 0; i < visibleEntries.size(); i++) {
+            if (i > 0 && i % columns == 0) {
+                layout.gap();
+                item = layout.row();
+                buttonX = contentX();
+            }
+            var entry = visibleEntries.get(i);
+            boolean active = groupActive && enabled(entry.enabled());
             if (entry instanceof SettingsTemplateModel.SelectEntry<?> select) {
                 renderCompactSelect(select, active, item, buttonX, buttonWidth);
             } else if (entry instanceof SettingsTemplateModel.TextEntry text) {
@@ -321,8 +327,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         KeyMapping mapping = keyMapping(binding.keyMappingName());
         renderControlRow(safeComponent(binding.label(), Component.empty()), active, SELECT_CONTROL, item -> {
             if (mapping == null) {
-                addIfVisible(new SettingsTextWidget(item.controlX(), item.screenY(), item.controlWidth(),
-                        SettingsLayoutMetrics.ROW_HEIGHT,
+                addIfVisible(new SettingsTextWidget(item.controlX(), item.screenY(), item.controlWidth(), SettingsLayoutMetrics.ROW_HEIGHT,
                         Component.translatable("tianshu.gui.settings.option.no_available",
                                 safeComponent(binding.label(), Component.empty())),
                         active ? 0xA0A0A0 : 0x606060), item.row(), false);
@@ -337,8 +342,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
                                          SettingsLayoutItem item, int buttonX, int buttonWidth) {
         KeyMapping mapping = keyMapping(binding.keyMappingName());
         if (mapping == null) {
-            addIfVisible(new SettingsTextWidget(buttonX, item.screenY(), buttonWidth,
-                    SettingsLayoutMetrics.ROW_HEIGHT,
+            addIfVisible(new SettingsTextWidget(buttonX, item.screenY(), buttonWidth, SettingsLayoutMetrics.ROW_HEIGHT,
                     Component.translatable("tianshu.gui.settings.option.no_available",
                             safeComponent(binding.label(), Component.empty())),
                     active ? 0xA0A0A0 : 0x606060), item, false);
@@ -348,7 +352,6 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
                 SettingsLayoutMetrics.CONTROL_HEIGHT, mapping, screen).widget(), item, active);
     }
 
-    /** The key row names its mapping; only the platform may resolve that name to a {@code KeyMapping}. */
     private static KeyMapping keyMapping(String keyMappingName) {
         if (keyMappingName == null || keyMappingName.isBlank()) {
             return null;
@@ -366,7 +369,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderStatusGroup(SettingsTemplateModel.StatusGroup group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderStatusEntries(group.entries(), groupActive);
@@ -374,45 +377,50 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderActionGroup(SettingsTemplateModel.ActionGroup group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
-            renderActionEntries(group.entries(), groupActive);
+            renderActionEntries(group.entries(), group.enabled());
         });
     }
 
     private void renderCompoundGroup(SettingsTemplateModel.CompoundGroup group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderOptionEntries(group.options(), groupActive, false);
-            renderActionEntries(group.actions(), groupActive);
+            renderActionEntries(group.actions(), group.enabled());
             renderStatusEntries(group.statuses(), groupActive);
         });
     }
 
-    private void renderActionEntries(List<SettingsTemplateModel.ActionEntry> entries, boolean groupActive) {
+    private void renderActionEntries(List<SettingsTemplateModel.ActionEntry> entries, BooleanSupplier groupEnabled) {
         int buttonX = contentX();
-        SettingsLayoutItem item = layout.row();
-        int buttonWidth = 96;
-        boolean hasVisibleEntry = false;
+        SettingsLayoutItem item = null;
+        int buttonWidth = Math.min(96, contentWidth());
         for (SettingsTemplateModel.ActionEntry entry : safeList(entries)) {
             if (entry == null || !safeBoolean(entry.visible(), true)) {
                 continue;
             }
-            hasVisibleEntry = true;
-            if (buttonX + buttonWidth > contentX() + contentWidth()) {
+            if (item == null || buttonX + buttonWidth > contentX() + contentWidth()) {
                 item = layout.row();
                 buttonX = contentX();
             }
-            Button button = Button.builder(safeComponent(entry.label(), Component.empty()), clicked -> runActionAndRefresh(entry.action()))
-                    .pos(buttonX, item.screenY())
-                    .size(buttonWidth, SettingsLayoutMetrics.CONTROL_HEIGHT)
-                    .build();
-            addIfVisible(button, item, groupActive && safeBoolean(entry.enabled(), true));
+            if (item.visible()) {
+                BooleanSupplier enabled = () -> enabled(groupEnabled) && enabled(entry.enabled());
+                Button button = Button.builder(safeComponent(entry.label(), Component.empty()), clicked -> {
+                            if (enabled.getAsBoolean()) {
+                                runActionAndRefresh(entry.action());
+                            }
+                        })
+                        .pos(buttonX, item.screenY())
+                        .size(buttonWidth, SettingsLayoutMetrics.CONTROL_HEIGHT)
+                        .build();
+                screen.addActionButton(button, enabled);
+            }
             buttonX += buttonWidth + SettingsLayoutMetrics.GAP;
         }
-        if (hasVisibleEntry) {
+        if (item != null) {
             layout.gap();
         }
     }
@@ -422,20 +430,18 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             if (entry == null || !safeBoolean(entry.visible(), true)) {
                 continue;
             }
-            boolean active = groupActive && safeBoolean(entry.enabled(), true);
+            boolean active = groupActive && enabled(entry.enabled());
             SettingsLayoutItem item = nextGridItem();
             addIfVisible(new SettingsTextWidget(itemX(item), item.screenY(), itemWidth(item), SettingsLayoutMetrics.ROW_HEIGHT, Component.translatable("tianshu.gui.settings.status.row", safeComponent(entry.label(), Component.empty()), safeComponent(safeGet(entry.value(), UiText.literal("")), Component.empty())), active ? 0xD0D0D0 : 0x606060), item, active);
         }
     }
 
     private <T> void renderListGroup(SettingsTemplateModel.ListGroup<T> group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
-            renderListItems(group, groupActive, false);
-            if (!group.footerActions().isEmpty()) {
-                renderActionEntries(group.footerActions(), groupActive);
-            }
+            renderListItems(group, groupActive, false, contentWidth());
+            renderActionEntries(group.footerActions(), group.enabled());
         });
     }
 
@@ -444,21 +450,22 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             renderScrollableCatalogGroup(group);
             return;
         }
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderOptionEntries(group.controls(), groupActive, true);
-            renderListItems(group.list(), groupActive, false);
+            renderListItems(group.list(), groupActive, false, contentWidth());
         });
     }
 
     private <T> void renderScrollableCatalogGroup(SettingsTemplateModel.CatalogGroup<T> group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
+        int sectionTop = layout.cursorY();
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderOptionEntries(group.controls(), groupActive, true);
             finishGridRow();
-            SettingsLayoutItem listSlot = layout.nextIntersecting(scrollableCatalogHeight());
+            SettingsLayoutItem listSlot = layout.catalogSlot(sectionTop, columnBottomTargetY);
             if (!listSlot.visible()) {
                 return;
             }
@@ -468,37 +475,47 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             int listX = contentX();
             int listWidth = contentWidth();
             int scrollOffset = screen == null ? 0 : screen.scrollOffsetFor(group.id());
-            SettingsViewport listViewport = new SettingsViewport(listSlot.screenY(), listSlot.screenY() + listSlot.height(), scrollOffset);
-            this.layout = new SettingsLayout(listSlot.screenY(), listViewport);
-            this.viewport = listViewport;
             this.x = listX;
             this.width = listWidth;
             this.gridColumn = 0;
             List<AbstractWidget> previousRegionWidgets = activeScrollRegionWidgets;
             activeScrollRegionWidgets = new ArrayList<>();
             try {
-                renderListItems(group.list(), groupActive, true);
-                int contentHeight = layout.contentHeight();
+                int contentHeight = renderCatalogRows(group.list(), groupActive, listSlot, scrollOffset);
+                if (screen != null) {
+                    int clamped = screen.registerScrollRegion(group.id(), contentHeight, listSlot.height());
+                    if (clamped != scrollOffset) {
+                        activeScrollRegionWidgets.clear();
+                        renderCatalogRows(group.list(), groupActive, listSlot, clamped);
+                    }
+                }
                 List<SettingsDecoration> regionDecorations = List.copyOf(decorations);
                 List<AbstractWidget> regionWidgets = List.copyOf(activeScrollRegionWidgets);
+                scrollRegions.add(new SettingsScrollRegion(group.id(), listX, listSlot.screenY(), listWidth, listSlot.height(), contentHeight, listSlot.height(), regionDecorations, regionWidgets));
+            } finally {
+                activeScrollRegionWidgets = previousRegionWidgets;
                 decorations.clear();
                 decorations.addAll(outerDecorations);
                 restoreState(outerState);
-                scrollRegions.add(new SettingsScrollRegion(group.id(), listX, listSlot.screenY(), listWidth, listSlot.height(), contentHeight, listSlot.height(), regionDecorations, regionWidgets));
-                if (screen != null) {
-                    screen.registerScrollRegion(group.id(), contentHeight, listSlot.height());
-                }
-            } finally {
-                activeScrollRegionWidgets = previousRegionWidgets;
             }
         });
     }
 
-    private <T> void renderListItems(SettingsTemplateModel.ListGroup<T> group, boolean groupActive, boolean allowPartialVisibility) {
+    private <T> int renderCatalogRows(SettingsTemplateModel.ListGroup<T> list, boolean active,
+                                       SettingsLayoutItem slot, int offset) {
+        viewport = new SettingsViewport(slot.screenY(), slot.screenY() + slot.height(), offset);
+        layout = new SettingsLayout(slot.screenY(), viewport);
+        // Reserve the track before measuring cards so its appearance cannot change wrapping or scroll height.
+        int rowWidth = Math.max(1, SettingsScrollbar.contentRightBeforeTrack(x + width) - contentX());
+        renderListItems(list, active, true, rowWidth);
+        return layout.contentHeight();
+    }
+
+    private <T> void renderListItems(SettingsTemplateModel.ListGroup<T> group, boolean groupActive, boolean allowPartialVisibility, int rowWidth) {
         List<T> items = safeList(safeGet(group.items(), List.of()));
         if (items.isEmpty()) {
             SettingsLayoutItem item = layout.row();
-            addIfVisible(new SettingsTextWidget(contentX(), item.screenY(), contentWidth(), SettingsLayoutMetrics.ROW_HEIGHT, safeComponent(group.emptyText(), Component.translatable("tianshu.gui.common.no_available_items")), groupActive ? 0xA0A0A0 : 0x606060), item, groupActive);
+            addIfVisible(new SettingsTextWidget(contentX(), item.screenY(), rowWidth, SettingsLayoutMetrics.ROW_HEIGHT, safeComponent(group.emptyText(), Component.translatable("tianshu.gui.common.no_available_items")), groupActive ? 0xA0A0A0 : 0x606060), item, groupActive);
             return;
         }
         T selected = safeGet(group.selected(), null);
@@ -506,9 +523,8 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             boolean active = value == selected || value != null && value.equals(selected);
             List<SettingsTemplateModel.ItemActionEntry<T>> actions = visibleItemActions(group, value);
             int rowX = contentX();
-            int rowWidth = contentWidth();
-            int actionWidth = actions.isEmpty() ? 0 : actions.size() * ITEM_ACTION_WIDTH + Math.max(0, actions.size() - 1) * SettingsLayoutMetrics.GAP;
-            int bodyWidth = Math.max(80, rowWidth - actionWidth - (actions.isEmpty() ? 0 : SettingsLayoutMetrics.GAP));
+            SettingsListRowLayout row = SettingsListRowLayout.fit(rowWidth, actions.size());
+            int bodyWidth = row.bodyWidth();
             SettingsLayoutItem item;
             if (group.carder() != null) {
                 SettingsListCard card = safeApply(group.carder(), value, SettingsListCard.text(UiText.literal("")));
@@ -528,24 +544,31 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
                     addIfVisible(new SettingsListItemWidget(rowX, item.screenY(), bodyWidth, itemHeight, label, groupActive ? 0xD0D0D0 : 0x606060, () -> runActionAndRefresh(() -> safeAccept(group.onSelect(), value))), item, groupActive);
                 }
             }
-            if (item.visible()) {
-                int buttonX = rowX + bodyWidth + SettingsLayoutMetrics.GAP;
-                int buttonY = item.screenY() + Math.max(0, (item.height() - SettingsLayoutMetrics.CONTROL_HEIGHT) / 2);
-                for (SettingsTemplateModel.ItemActionEntry<T> action : actions) {
+            int buttonX = rowX + bodyWidth + SettingsLayoutMetrics.GAP;
+            for (int i = 0; i < actions.size(); i++) {
+                if (row.stacked() && i % row.buttonsPerLine() == 0) {
+                    layout.gap();
+                    item = allowPartialVisibility ? layout.nextIntersecting(SettingsLayoutMetrics.CONTROL_HEIGHT)
+                            : layout.next(SettingsLayoutMetrics.CONTROL_HEIGHT);
+                    buttonX = rowX;
+                }
+                if (item.visible()) {
+                    var action = actions.get(i);
+                    int buttonY = item.screenY() + (item.height() - SettingsLayoutMetrics.CONTROL_HEIGHT) / 2;
                     Button button = Button.builder(safeComponent(action.label(), Component.empty()), clicked -> runActionAndRefresh(() -> safeAccept(action.action(), value)))
                             .pos(buttonX, buttonY)
-                            .size(ITEM_ACTION_WIDTH, SettingsLayoutMetrics.CONTROL_HEIGHT)
+                            .size(row.buttonWidth(), SettingsLayoutMetrics.CONTROL_HEIGHT)
                             .build();
                     addIfVisible(button, item, groupActive);
-                    buttonX += ITEM_ACTION_WIDTH + SettingsLayoutMetrics.GAP;
                 }
+                buttonX += row.buttonWidth() + SettingsLayoutMetrics.GAP;
             }
             layout.gap();
         }
     }
 
     private void renderTextBlock(SettingsTemplateModel.TextBlock text) {
-        boolean active = safeBoolean(text.enabled(), true);
+        boolean active = enabled(text.enabled());
         int color = switch (text.level()) {
             case INFO -> active ? 0xD0D0D0 : 0x606060;
             case WARNING -> active ? 0xFFFF66 : 0x606060;
@@ -559,7 +582,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderColumns(SettingsTemplateModel.Columns columns) {
-        if (!safeBoolean(columns.enabled(), true)) {
+        if (!enabled(columns.enabled())) {
             return;
         }
         List<Double> weights = safeList(columns.weights());
@@ -586,7 +609,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             double weight = weights.get(i) == null || weights.get(i) <= 0.0D ? 1.0D : weights.get(i);
             int columnWidth = i == count - 1 ? remainingWidth : Math.max(1, (int) Math.round(remainingWidth * (weight / remainingWeight)));
             restoreForColumn(state, columnX, columnWidth, startY);
-            columnBottomTargetY = maxEndY > startY ? Math.max(startY, maxEndY - SettingsLayoutMetrics.GROUP_GAP) : -1;
+            columnBottomTargetY = maxEndY > startY ? Math.max(startY, maxEndY - SettingsLayoutMetrics.SECTION_GAP) : -1;
             for (SettingsTemplateModel template : safeList(columnTemplates.get(i))) {
                 if (template != null) {
                     renderTemplate(template);
@@ -726,14 +749,6 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         }
     }
 
-    private int scrollableCatalogHeight() {
-        int viewportBottomContentY = viewport.bottomContentY() - SettingsLayoutMetrics.SECTION_PADDING;
-        int columnBottomContentY = columnBottomTargetY > layout.cursorY() ? columnBottomTargetY : viewportBottomContentY;
-        int targetBottom = Math.min(columnBottomContentY, viewportBottomContentY);
-        int reservedBottomPadding = columnBottomTargetY > layout.cursorY() ? SettingsLayoutMetrics.SECTION_PADDING : 0;
-        return Math.max(1, targetBottom - layout.cursorY() - reservedBottomPadding);
-    }
-
     private RendererState saveState() {
         return new RendererState(layout, viewport, x, width, gridColumn, columnBottomTargetY);
     }
@@ -759,7 +774,8 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     private <T> List<SettingsTemplateModel.ItemActionEntry<T>> visibleItemActions(SettingsTemplateModel.ListGroup<T> group, T item) {
         List<SettingsTemplateModel.ItemActionEntry<T>> entries = safeList(safeApply(group.itemActions(), item, List.of()));
         return entries.stream()
-                .filter(entry -> entry != null && safeTest(entry.visible(), item, true) && safeTest(entry.enabled(), item, true))
+                .filter(action -> action != null && visible(action.visible(), item)
+                        && enabled(() -> action.enabled() == null || action.enabled().test(item)))
                 .toList();
     }
 
@@ -804,11 +820,11 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         }
     }
 
-    private <T> boolean safeTest(Predicate<T> predicate, T value, boolean fallback) {
+    private <T> boolean visible(Predicate<T> predicate, T value) {
         try {
-            return predicate == null ? fallback : predicate.test(value);
+            return predicate == null || predicate.test(value);
         } catch (RuntimeException ignored) {
-            return fallback;
+            return true;
         }
     }
 
@@ -818,6 +834,33 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             return result == null ? fallback : result;
         } catch (RuntimeException ignored) {
             return fallback;
+        }
+    }
+
+    /**
+     * Enable state of one control.
+     *
+     * <p>A predicate that cannot answer must not claim its control is usable. The page outlives the module it
+     * describes for a moment: at logout the services are unregistered before the screen closes, a predicate that
+     * calls {@code requireService} throws, and treating that as "enabled" lit buttons whose action had nothing
+     * left to act on. Visibility is the opposite question and keeps failing open, so a row whose visibility cannot
+     * be read is still shown.</p>
+     *
+     * <p>The failure is reported once per page: one line names the defect, a stream of identical lines would only
+     * bury it.</p>
+     */
+    private boolean enabled(BooleanSupplier supplier) {
+        if (supplier == null) {
+            return true;
+        }
+        try {
+            return supplier.getAsBoolean();
+        } catch (RuntimeException failure) {
+            if (!predicateFailureReported) {
+                predicateFailureReported = true;
+                SignalFailures.report("settings", "enabled predicate", failure);
+            }
+            return false;
         }
     }
 

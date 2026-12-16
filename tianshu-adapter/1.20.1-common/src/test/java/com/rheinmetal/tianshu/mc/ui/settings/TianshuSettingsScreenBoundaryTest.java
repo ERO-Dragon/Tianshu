@@ -1,10 +1,7 @@
 package com.rheinmetal.tianshu.mc.ui.settings;
 
+import com.rheinmetal.tianshu.mc.testing.SharedLayerSources;
 import org.junit.jupiter.api.Test;
-
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class TianshuSettingsScreenBoundaryTest {
     @Test
     void everyScreenOwnsFreshSettingsSessions() throws Exception {
-        String module = read("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsModule.java");
+        String module = read("com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsModule.java");
         String createScreen = methodBody(module, "public Screen createScreen(Screen returnScreen)");
 
         assertTrue(createScreen.contains("new SettingsSessionRegistry(logs)"));
@@ -24,7 +21,7 @@ final class TianshuSettingsScreenBoundaryTest {
 
     @Test
     void globalDebugToggleLivesInTheFixedBottomActionArea() throws Exception {
-        String screen = read("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
+        String screen = read("com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
         String actions = methodBody(screen, "private void addBottomActions");
 
         assertTrue(actions.contains("debugSession.toggle()"));
@@ -35,7 +32,7 @@ final class TianshuSettingsScreenBoundaryTest {
 
     @Test
     void asynchronousRefreshReturnsThroughMinecraftSchedulerAndCoalesces() throws Exception {
-        String screen = read("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
+        String screen = read("com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
         String refresh = methodBody(screen, "public void requestRebuildCurrentPage()");
 
         assertTrue(refresh.contains("if (rebuildQueued)"));
@@ -47,7 +44,7 @@ final class TianshuSettingsScreenBoundaryTest {
 
     @Test
     void selectionPanelConsumesBackgroundKeyboardInput() throws Exception {
-        String screen = read("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
+        String screen = read("com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
         String keyPressed = methodBody(screen, "public boolean keyPressed");
         String charTyped = methodBody(screen, "public boolean charTyped");
 
@@ -59,11 +56,12 @@ final class TianshuSettingsScreenBoundaryTest {
 
     @Test
     void selectionPanelAndNestedScrollRegionsOwnPointerInput() throws Exception {
-        String screen = read("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
+        String screen = read("com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
         String mouseClicked = methodBody(screen, "public boolean mouseClicked");
         String mouseScrolled = methodBody(screen, "public boolean mouseScrolled");
 
-        assertTrue(mouseClicked.contains("selectionPanel != null && selectionPanel.mouseClicked"));
+        assertTrue(mouseClicked.contains("button == GLFW.GLFW_MOUSE_BUTTON_LEFT"));
+        assertTrue(mouseClicked.indexOf("selectionPanel.mouseClicked") < mouseClicked.indexOf("super.mouseClicked"));
         assertTrue(mouseScrolled.contains("if (selectionPanel != null)"));
         assertTrue(mouseScrolled.contains("rightPanelScrollRegions"));
         assertTrue(mouseScrolled.indexOf("rightPanelScrollRegions") < mouseScrolled.indexOf("rightPanelScroll.canScroll()"));
@@ -75,8 +73,8 @@ final class TianshuSettingsScreenBoundaryTest {
 
     @Test
     void screenAndRendererDoNotPerformBlockingOrFileWork() throws Exception {
-        String screen = read("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
-        String renderer = read("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/VanillaModuleSettingsRenderer.java");
+        String screen = read("com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
+        String renderer = read("com/rheinmetal/tianshu/mc/ui/settings/VanillaModuleSettingsRenderer.java");
 
         for (String source : java.util.List.of(screen, renderer)) {
             assertFalse(source.contains("Files."));
@@ -87,8 +85,31 @@ final class TianshuSettingsScreenBoundaryTest {
         assertTrue(screen.contains("tianshu.gui.settings.status.module_unavailable"));
     }
 
+    /**
+     * A control whose enable predicate throws must be disabled, not enabled.
+     *
+     * <p>The page outlives the module for a moment — at logout the services go before the screen — and a predicate
+     * that asks one of them throws. Failing open there lit buttons whose action had nothing left to act on.</p>
+     */
+    @Test
+    void aControlWhoseEnablePredicateThrowsIsDisabledAndReported() throws Exception {
+        String renderer = read("com/rheinmetal/tianshu/mc/ui/settings/VanillaModuleSettingsRenderer.java");
+        String enabled = methodBody(renderer, "private boolean enabled(BooleanSupplier supplier)");
+
+        int caught = enabled.indexOf("catch (RuntimeException");
+        assertTrue(caught > 0, "the enable helper must contain the predicate failure");
+        assertTrue(enabled.substring(caught).contains("return false;"), "a predicate that threw leaves the control off");
+        assertFalse(enabled.substring(caught).contains("return true;"), "a predicate that threw must not enable the control");
+        assertTrue(enabled.contains("predicateFailureReported"), "the failure is reported once per page");
+        assertTrue(enabled.contains("SignalFailures.report("), "the failure reaches the diagnostics");
+
+        // Every enable question goes through the helper; the fail-open helper stays for visibility only.
+        assertFalse(renderer.contains(".enabled(), true)"), "enable predicates must not fall back to true");
+        assertTrue(renderer.contains("enabled(() -> action.enabled()"), "list buttons must use the same enable check");
+        assertTrue(renderer.contains(".visible(), true)"), "an unreadable visibility still shows the row");
+    }
     private static String read(String path) throws Exception {
-        return Files.readString(Path.of(path), StandardCharsets.UTF_8);
+        return SharedLayerSources.read(path);
     }
 
     private static String methodBody(String source, String signature) {

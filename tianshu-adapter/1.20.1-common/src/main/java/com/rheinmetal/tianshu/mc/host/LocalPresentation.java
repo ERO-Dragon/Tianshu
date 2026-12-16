@@ -43,6 +43,7 @@ public final class LocalPresentation implements ClientPresentationPort {
         }
         Component body = description == null ? Component.empty() : UiTexts.toComponent(description);
         minecraft.getToasts().addToast(new SystemToast(
+                // Plural in this generation: the nested enum is SystemToastIds.
                 SystemToast.SystemToastIds.PERIODIC_NOTIFICATION,
                 UiTexts.toComponent(title),
                 body

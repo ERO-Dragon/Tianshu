@@ -14,7 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/** Server-side recipe lookup for the legacy recipe manager (1.20.1–1.20.4). */
+/** Server-side recipe lookup by output item. */
 public final class ServerRecipeQuerySource implements RecipeQueryPort {
 
     private final MinecraftServer server;
@@ -25,15 +25,7 @@ public final class ServerRecipeQuerySource implements RecipeQueryPort {
 
     @Override
     public CompletableFuture<List<RecipeInfo>> query(RecipeQuery query) {
-        CompletableFuture<List<RecipeInfo>> result = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(lookup(query));
-            } catch (RuntimeException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        return CompletableFuture.supplyAsync(() -> lookup(query), server);
     }
 
     private List<RecipeInfo> lookup(RecipeQuery query) {

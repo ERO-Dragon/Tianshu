@@ -1,10 +1,7 @@
 package com.rheinmetal.tianshu.mc.host;
 
+import com.rheinmetal.tianshu.mc.testing.SharedLayerSources;
 import org.junit.jupiter.api.Test;
-
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,9 +16,7 @@ final class GameEnvironmentBoundaryTest {
 
     @Test
     void theBoundLogSinkIsReachableThroughTheEnvironmentAccessor() throws Exception {
-        String environment = Files.readString(
-                Path.of("../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/host/GameEnvironment.java"),
-                StandardCharsets.UTF_8);
+        String environment = SharedLayerSources.read("com/rheinmetal/tianshu/mc/host/GameEnvironment.java");
 
         assertTrue(environment.contains("public void bindLogs(LogSink logSink)"));
         assertTrue(environment.contains("public LogSink logs()"));

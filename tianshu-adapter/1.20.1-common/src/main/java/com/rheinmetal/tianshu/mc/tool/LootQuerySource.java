@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import java.util.concurrent.CompletableFuture;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.game.LootQuery;
@@ -12,7 +14,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.storage.loot.LootTable;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,9 +21,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 
-/** The 1.20.1 loot source: the datapack JSON of the block's or entity's loot table. */
+/**
+ * The 1.20.4 loot source: reads the datapack JSON of the block's or entity's loot table.
+ *
+ * <p>The game's loot table object does not expose its entries, so the datapack resource is the honest source; the
+ * server passes the resource manager in when it starts, and every read happens on the server thread.</p>
+ *
+ * <p>The directory is {@code loot_tables}: 1.21 renamed the datapack folder to the singular {@code loot_table}, and
+ * a resources lookup with the other spelling simply finds nothing and looks like an empty loot table. Loot tables are
+ * not registry entries on this version either, so a table is named by its plain id and not by a registry key.</p>
+ */
 public final class LootQuerySource implements LootQueryPort {
 
     private final MinecraftServer server;
@@ -33,23 +42,15 @@ public final class LootQuerySource implements LootQueryPort {
 
     @Override
     public CompletableFuture<LootQueryResult> query(LootQuery query) {
-        CompletableFuture<LootQueryResult> result = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                result.complete(lookup(query));
-            } catch (RuntimeException failure) {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result;
+        return CompletableFuture.supplyAsync(() -> lookup(query), server);
     }
 
     private LootQueryResult lookup(LootQuery query) {
-        ResourceLocation tableKey = tableOf(query);
-        if (tableKey == null) {
+        ResourceLocation tableId = tableOf(query);
+        if (tableId == null) {
             return new LootQueryResult(List.of());
         }
-        JsonElement table = read(tableKey);
+        JsonElement table = read(tableId);
         if (table == null) {
             return new LootQueryResult(List.of());
         }
@@ -79,7 +80,7 @@ public final class LootQuerySource implements LootQueryPort {
 
     private JsonElement read(ResourceLocation tableId) {
         ResourceLocation file = new ResourceLocation(tableId.getNamespace(),
-                "loot_table/" + tableId.getPath() + ".json");
+                "loot_tables/" + tableId.getPath() + ".json");
         Optional<Resource> resource = server.getResourceManager().getResource(file);
         if (resource.isEmpty()) {
             return null;

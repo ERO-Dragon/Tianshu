@@ -1,10 +1,8 @@
 package com.rheinmetal.tianshu.mc.ui.settings;
 
+import com.rheinmetal.tianshu.mc.testing.SharedLayerSources;
 import org.junit.jupiter.api.Test;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -18,9 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * test locks down. The page's dimming and the panel are drawn here; the page itself is not.
  */
 final class SettingsLayerBoundaryTest {
-    private static final String HOST = "../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/SettingsLayerScreen.java";
+    private static final String HOST = "com/rheinmetal/tianshu/mc/ui/settings/SettingsLayerScreen.java";
     private static final String RENDERER =
-            "../1.20.1-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/VanillaSettingsLayerRenderer.java";
+            "com/rheinmetal/tianshu/mc/ui/settings/VanillaSettingsLayerRenderer.java";
 
     /**
      * The page below is drawn here only when the loader has no layer stack to draw it.
@@ -31,6 +29,12 @@ final class SettingsLayerBoundaryTest {
         assertTrue(host.contains("if (drawParent)"), "the decision is a flag, not two render paths");
         assertTrue(methodBody(host, "public void render(GuiGraphics").contains("parent.render("),
                 "the flag's branch is what draws the page");
+
+        String render = methodBody(host, "public void render(GuiGraphics");
+        assertTrue(render.contains("parent.render(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE"));
+        assertTrue(render.indexOf("graphics.flush()") > render.indexOf("parent.render("));
+        assertTrue(render.indexOf("GL_DEPTH_BUFFER_BIT") > render.indexOf("graphics.flush()"));
+        assertTrue(render.indexOf("GL_DEPTH_BUFFER_BIT") < render.indexOf("graphics.fill("));
 
         for (String path : List.of(RENDERER)) {
             String source = read(path);
@@ -58,11 +62,11 @@ final class SettingsLayerBoundaryTest {
     }
 
     @Test
-    void layerClosesThroughTheGuiLayerStackOnly() throws Exception {
+    void closingRestoresTheReplacedPageOrPopsTheLayerStack() throws Exception {
         String source = read(HOST);
 
         assertTrue(source.contains("super.onClose()"), "closing pops the layer instead of replacing screens");
-        assertFalse(source.contains("setScreen("), "a layer never swaps the screen itself");
+        assertTrue(source.contains("minecraft.setScreen(parent)"), "Fabric must restore the settings page");
         assertTrue(source.contains("requestRebuildCurrentPage()"), "the page is rebuilt after the layer goes");
         assertTrue(source.contains("layer.onClosed().run()"), "the description's close hook runs");
     }
@@ -77,7 +81,7 @@ final class SettingsLayerBoundaryTest {
     }
 
     private static String read(String path) throws Exception {
-        return Files.readString(Path.of(path), StandardCharsets.UTF_8);
+        return SharedLayerSources.read(path);
     }
 
     private static String methodBody(String source, String signature) {

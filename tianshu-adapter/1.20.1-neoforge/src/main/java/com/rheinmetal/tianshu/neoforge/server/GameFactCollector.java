@@ -1,10 +1,13 @@
 package com.rheinmetal.tianshu.neoforge.server;
 
+import com.rheinmetal.tianshu.mc.event.PlayerFacts;
 import com.rheinmetal.tianshu.mc.network.GameFact;
 import com.rheinmetal.tianshu.mc.network.GameFactBatch;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
+import com.rheinmetal.tianshu.neoforge.network.PlayerChannels;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
@@ -13,16 +16,17 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.event.entity.EntityMountEvent;
 import net.minecraftforge.event.entity.living.AnimalTameEvent;
-import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.MobEffectEvent;
-import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.ItemFishedEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerXpEvent;
 import net.minecraftforge.event.entity.player.TradeWithVillagerEvent;
 import net.minecraftforge.event.level.BlockEvent;
-import com.rheinmetal.tianshu.neoforge.network.TianshuNetwork;
+import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.server.ServerStartingEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -47,6 +51,8 @@ import java.util.Objects;
  */
 public final class GameFactCollector {
 
+    private final PlayerFacts.Sink playerFactSink = this::send;
+
     /**
      * Facts produced during the current server tick, per receiving player.
      *
@@ -54,10 +60,33 @@ public final class GameFactCollector {
      * list order is the production order; the receiver replays it as-is. All access is on the server thread.</p>
      */
     private final Map<ServerPlayer, List<GameFact>> pendingByPlayer = new LinkedHashMap<>();
+    private final Map<ServerPlayer, Boolean> sleepingOld = new java.util.HashMap<>();
+    private final Map<ServerLevel, String> weatherOld = new java.util.HashMap<>();
 
     /** Subscribing is the whole registration; {@link #send} is the only network path. */
     public void register(IEventBus gameBus) {
-        gameBus.addListener(this::onServerTick);
+        gameBus.addListener((ServerStartingEvent event) -> PlayerFacts.bind(playerFactSink));
+        gameBus.addListener((LevelEvent.Unload event) -> {
+            if (event.getLevel() instanceof ServerLevel level) {
+                weatherOld.remove(level);
+            }
+        });
+        gameBus.addListener((PlayerEvent.Clone event) -> {
+            if (event.getOriginal() instanceof ServerPlayer player) {
+                forgetPlayer(player);
+            }
+        });
+        gameBus.addListener((ServerStoppedEvent event) -> {
+            PlayerFacts.unbind(playerFactSink);
+            pendingByPlayer.clear();
+            sleepingOld.clear();
+            weatherOld.clear();
+        });
+        gameBus.addListener((TickEvent.ServerTickEvent event) -> {
+            if (event.phase == TickEvent.Phase.END) {
+                onServerTick(event);
+            }
+        });
         gameBus.addListener(this::onLivingDeath);
         gameBus.addListener(this::onItemCrafted);
         gameBus.addListener(this::onItemFished);
@@ -70,38 +99,36 @@ public final class GameFactCollector {
         gameBus.addListener(this::onXpLevelChange);
         gameBus.addListener(this::onPlayerJoin);
         gameBus.addListener(this::onPlayerLeave);
-        gameBus.addListener(this::onLivingDamage);
         gameBus.addListener(this::onItemPickup);
         gameBus.addListener(this::onTrade);
+        gameBus.addListener(this::onRespawn);
     }
 
-    public void onLivingDamage(LivingDamageEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || event.getAmount() <= 0.0F) {
-            return;
-        }
-        Map<String, String> values = new HashMap<>();
-        values.put(WorldEventTypes.VALUE_AMOUNT, Integer.toString(Math.round(event.getAmount())));
-        send(player, WorldEventTypes.EVENT_DAMAGE_TAKEN, values);
+    private void forgetPlayer(ServerPlayer player) {
+        pendingByPlayer.remove(player);
+        sleepingOld.remove(player);
     }
 
     public void onItemPickup(PlayerEvent.ItemPickupEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
-        // The event reports the stack *left on the ground*, not the one that was picked up. A whole stack leaves
-        // nothing behind, which is the common case, so the amount has to be the difference; using the remainder
-        // directly would report every full pickup as "nothing happened".
-        ItemStack original = event.getStack();
-        ItemStack remaining = event.getOriginalEntity() == null ? ItemStack.EMPTY : event.getOriginalEntity().getItem();
-        int originalCount = original == null ? 0 : original.getCount();
-        int remainingCount = remaining == null ? 0 : remaining.getCount();
-        int pickedCount = originalCount - remainingCount;
-        if (original == null || original.isEmpty() || pickedCount <= 0) {
+        // This era's event already reports the stack that was picked up, instead of the remainder left on the ground,
+        // so there is no difference to take.
+        ItemStack picked = event.getStack();
+        if (picked == null || picked.isEmpty()) {
             return;
         }
-        Map<String, String> values = itemValues(original);
-        values.put(WorldEventTypes.VALUE_COUNT, Integer.toString(pickedCount));
-        send(player, WorldEventTypes.EVENT_ITEM_PICKUP, values);
+        Map<String, String> values = itemValues(picked);
+        // A rare find is its own event: it is worth a sentence even when the player picks up ten of something else,
+        // and reporting it as a plain pickup would put it through the "frequent, weakened" policy row.
+        send(player, rare(picked) ? WorldEventTypes.EVENT_RARE_ITEM : WorldEventTypes.EVENT_ITEM_PICKUP, values);
+    }
+
+    /** The game's own rarity, rare and above: no curated list to keep in sync with mods. */
+    private static boolean rare(net.minecraft.world.item.ItemStack stack) {
+        net.minecraft.world.item.Rarity rarity = stack.getRarity();
+        return rarity == net.minecraft.world.item.Rarity.RARE || rarity == net.minecraft.world.item.Rarity.EPIC;
     }
 
     public void onTrade(TradeWithVillagerEvent event) {
@@ -151,11 +178,13 @@ public final class GameFactCollector {
     }
 
     public void onPlayerLeave(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer leaving) || leaving.getServer() == null) {
+        if (!(event.getEntity() instanceof ServerPlayer leaving)) {
             return;
         }
-        // The connection is already going away; buffered facts cannot be delivered and must not leak.
-        pendingByPlayer.remove(leaving);
+        forgetPlayer(leaving);
+        if (leaving.getServer() == null) {
+            return;
+        }
         String name = leaving.getGameProfile().getName();
         for (ServerPlayer other : leaving.getServer().getPlayerList().getPlayers()) {
             if (other != leaving) {
@@ -262,20 +291,65 @@ public final class GameFactCollector {
 
     /** The one place that talks to the network; a client without the channel simply gets nothing. */
     private void send(ServerPlayer player, String factId, Map<String, String> values) {
-        if (player == null || player.connection == null) {
-            return;
-        }
-        if (!TianshuNetwork.canSend(player)) {
+        if (player == null) return;
+        var fact = new GameFact(factId, dimensionId(player.level()), System.currentTimeMillis(), values);
+        fact.notifyServer(player.getStringUUID());
+        enqueue(player, fact);
+    }
+
+    void enqueue(ServerPlayer player, GameFact fact) {
+        if (!PlayerChannels.canReceive(player)) {
             return;
         }
         pendingByPlayer
                 .computeIfAbsent(player, ignored -> new ArrayList<>())
-                .add(new GameFact(factId, dimensionId(player.level()), System.currentTimeMillis(), values));
+                .add(fact);
     }
 
     /** End of the server tick: every buffered fact goes out in order, split into bounded packets. */
-    public void onServerTick(net.minecraftforge.event.TickEvent.ServerTickEvent event) {
+    public void onServerTick(TickEvent.ServerTickEvent event) {
+        for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
+            sampleSleeping(player);
+        }
+        for (ServerLevel level : event.getServer().getAllLevels()) {
+            sampleWeather(level);
+        }
         flush();
+    }
+
+    /** Sleeping on and off, per player: `sleep` is the moment they lay down. */
+    private void sampleSleeping(ServerPlayer player) {
+        boolean sleeping = player.isSleeping();
+        Boolean was = sleepingOld.put(player, sleeping);
+        if (was == null || was == sleeping) {
+            return;
+        }
+        if (sleeping) {
+            send(player, WorldEventTypes.EVENT_SLEEP, Map.of());
+        }
+    }
+
+    /** Weather is world state: the transition is what the line reports, and the token names the new state. */
+    private void sampleWeather(ServerLevel level) {
+        String state = level.isThundering() ? "thunder" : level.isRaining() ? "rain" : "clear";
+        String before = weatherOld.put(level, state);
+        if (before == null || before.equals(state)) {
+            return;
+        }
+        for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
+            if (player.level() == level) {
+                send(player, WorldEventTypes.EVENT_WEATHER_CHANGE, Map.of(WorldEventTypes.VALUE_TYPE, state));
+            }
+        }
+    }
+
+    /** Coming back is its own moment: death is the fact, respawn is when play continues. */
+    public void onRespawn(net.minecraftforge.event.entity.player.PlayerEvent.PlayerRespawnEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        send(player, WorldEventTypes.EVENT_RESPAWN,
+                Map.of(WorldEventTypes.VALUE_DIMENSION, dimensionId(player.level())));
     }
 
     /**
@@ -287,12 +361,13 @@ public final class GameFactCollector {
             return;
         }
         pendingByPlayer.forEach((player, facts) -> {
-            if (player.connection == null || !TianshuNetwork.canSend(player)) {
+            if (!PlayerChannels.canReceive(player)) {
                 return;
             }
             new GameFactBatch(facts)
                     .split(GameFactBatch.MAX_FACTS)
-                    .forEach(batch -> TianshuNetwork.sendToPlayer(player, new GameFactBatchPacket(batch)));
+                    .forEach(batch -> com.rheinmetal.tianshu.neoforge.network.NeoForgeChannel.sendToPlayer(
+                            player, new GameFactBatchPacket(batch)));
         });
         pendingByPlayer.clear();
     }

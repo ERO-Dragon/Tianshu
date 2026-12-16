@@ -16,6 +16,7 @@ out/
 build/
 bin/
 run/
+run-server/
 *.class
 *.hprof
 .factorypath
@@ -32,6 +33,7 @@ crash-reports/
 
 # === NeoForge / Minecraft ===
 runs/
+run-gametest/
 src/generated/
 
 # === 误提交的 Minecraft 源码 ===

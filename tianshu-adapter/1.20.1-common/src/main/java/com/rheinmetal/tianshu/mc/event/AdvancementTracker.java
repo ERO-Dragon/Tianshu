@@ -106,21 +106,23 @@ public final class AdvancementTracker {
             ResourceLocation advancementId,
             AdvancementProgress progress
     ) {
-        Advancement advancement = resolveAdvancement(minecraft, packet, advancementId);
+        Advancement advancement = find(minecraft, packet, advancementId);
         if (advancement == null) {
             return Optional.empty();
         }
-        Optional<DisplayInfo> display = Optional.ofNullable(advancement.getDisplay());
-        if (display.isEmpty() || !playerFacing(display.get())) {
+        // This generation keeps the display on the advancement itself and reports the frame by name, rather than
+        // handing out an Optional display with an advancement type enum.
+        DisplayInfo display = advancement.getDisplay();
+        if (display == null || !playerFacing(display)) {
             return Optional.empty();
         }
 
         Map<String, String> values = new HashMap<>();
         values.put(WorldEventTypes.VALUE_ADVANCEMENT_ID, advancementId.toString());
-        values.put(WorldEventTypes.VALUE_TITLE, display.get().getTitle().getString());
-        values.put(WorldEventTypes.VALUE_DESCRIPTION, display.get().getDescription().getString());
-        values.put(WorldEventTypes.VALUE_TYPE, display.get().getFrame().getName());
-        values.put(WorldEventTypes.VALUE_ICON_ITEM_ID, itemId(display.get().getIcon()));
+        values.put(WorldEventTypes.VALUE_TITLE, display.getTitle().getString());
+        values.put(WorldEventTypes.VALUE_DESCRIPTION, display.getDescription().getString());
+        values.put(WorldEventTypes.VALUE_TYPE, display.getFrame().getName());
+        values.put(WorldEventTypes.VALUE_ICON_ITEM_ID, itemId(display.getIcon()));
 
         WorldEventPayload payload = new WorldEventPayload(
                 WorldEventTypes.EVENT_ADVANCEMENT_UNLOCKED,
@@ -136,19 +138,20 @@ public final class AdvancementTracker {
         return display.shouldShowToast() || display.shouldAnnounceChat();
     }
 
-    private Advancement resolveAdvancement(Minecraft minecraft, ClientboundUpdateAdvancementsPacket packet, ResourceLocation advancementId) {
+    private Advancement find(Minecraft minecraft, ClientboundUpdateAdvancementsPacket packet, ResourceLocation advancementId) {
         try {
             ClientPacketListener connection = minecraft.getConnection();
             if (connection != null) {
-                Advancement known = connection.getAdvancements().getAdvancements().get(advancementId);
-                if (known != null) {
-                    return known;
+                Advancement registered = connection.getAdvancements().getAdvancements().get(advancementId);
+                if (registered != null) {
+                    return registered;
                 }
             }
-            // 1.20.1 announces additions as id -> builder; the builder still has to become an advancement.
-            Advancement.Builder builder = packet.getAdded().get(advancementId);
-            if (builder != null) {
-                return builder.build(advancementId);
+            // The packet's own additions are builders on this line, so the one named by the progress entry is built
+            // locally when the client registry has not caught up yet.
+            Advancement.Builder added = packet.getAdded().get(advancementId);
+            if (added != null) {
+                return added.build(advancementId);
             }
         } catch (RuntimeException exception) {
             logSink.warn("neoforge.world_event.advancement_resolve_failed advancementId=" + advancementId
