@@ -66,14 +66,19 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
      * A fresh client has no model on disk, so an empty selection is a normal state: the module stays
      * idle and the engine reports "not configured". What must not pass is a named model that is gone.
      */
-    static SettingsValidationResult validateModelSelection(boolean enabled, String selectedModelName, AsrModelInfo selected, boolean installed) {
+    static SettingsValidationResult validateModelSelection(boolean enabled, String selectedModelName, AsrModelInfo selected,
+                                                           boolean availabilityKnown, boolean installed) {
         if (!enabled || selectedModelName == null || selectedModelName.isBlank()) {
             return SettingsValidationResult.successful();
         }
         if (selected == null) {
             return SettingsValidationResult.failure(asr("validation.invalid_model"));
         }
-        if (!installed) {
+        // "Not installed" is a claim only a finished scan can make. The page is rebuilt when a download asks the
+        // module to refresh, and the rebuilt page starts before its own scan lands, so rejecting on the empty
+        // snapshot refused a model the player had just downloaded. Unknown state is left to the runtime, which
+        // reports the model as missing when it really is.
+        if (availabilityKnown && !installed) {
             return SettingsValidationResult.failure(asr("validation.model_not_installed"));
         }
         return SettingsValidationResult.successful();
@@ -430,6 +435,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                     enabled.get(),
                     selectedModelName.get(),
                     selectedModelName.valid() ? selected : null,
+                    availabilitySnapshot.ready(),
                     selected != null && isDownloaded(selected)
             );
         }
@@ -643,6 +649,11 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             });
         }
 
+        /** Republishes the installed set after an IO scan, on the client thread. */
+        private void publishAvailability() {
+            availabilitySnapshot = modelService().modelAvailability();
+            refreshSettingsScreen();
+        }
         private void stopPreview() {
             previewCancelled = true;
             modelService().stopPreview();
@@ -662,7 +673,10 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
 
                 @Override
                 public void onComplete() {
-                    runOnClient(() -> {
+                    // The installed set comes from the IO scan, not from the last published snapshot: reading the
+                    // snapshot here published the state from before the download finished, and the page then kept
+                    // saying "not installed" about a model that was already on disk.
+                    modelService().refreshModelAvailabilityAsync(() -> runOnClient(() -> {
                         availabilitySnapshot = modelService().modelAvailability();
                         context.showStatus(asr("message.download_complete"), 3000);
                         // The speech lane reads its model once per runtime preparation. Without this refresh
@@ -670,7 +684,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                         // the world, while the key press still explained "not installed".
                         services.requestRefresh(RuntimeRefreshReason.RESOURCE_CHANGED);
                         queueDownloadRefresh();
-                    });
+                    }));
                 }
 
                 @Override
@@ -756,7 +770,9 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 } else {
                     context.showStatus(asr("message.delete_failed"), 3000);
                 }
-                availabilitySnapshot = modelService().modelAvailability();
+                // Same rule as a finished download: the installed set is whatever the scan says now, not the
+                // snapshot from before the directory was removed.
+                modelService().refreshModelAvailabilityAsync(() -> runOnClient(this::publishAvailability));
                 queueDownloadRefresh();
             }));
         }
