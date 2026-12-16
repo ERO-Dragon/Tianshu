@@ -17,7 +17,7 @@ public abstract class PlayerListMixin implements PlayerLoginCache {
     @Shadow @Final private Map<UUID, PlayerAdvancements> advancements;
 
     @Override
-    public void tianshu$discardPendingLogin(UUID id) {
+    public void tianshu$discardUnregisteredPlayer(UUID id) {
         // PlayerList.remove saves the player and only clears these maps for a registered login.
         if (((PlayerList) (Object) this).getPlayer(id) != null) {
             return;

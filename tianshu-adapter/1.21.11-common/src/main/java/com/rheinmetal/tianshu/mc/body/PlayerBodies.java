@@ -158,11 +158,11 @@ public final class PlayerBodies {
 
     private static void rollbackLogin(PlayerList players, UUID id, BodyPlayer player, SilentConnection connection) {
         if (player != null && players.getPlayer(id) == player) {
-            release(player);
+            release(players, id);
             return;
         }
         try {
-            ((PlayerLoginCache) players).tianshu$discardPendingLogin(id);
+            ((PlayerLoginCache) players).tianshu$discardUnregisteredPlayer(id);
         } finally {
             connection.carrier.finishAndReleaseAll();
         }
@@ -172,7 +172,15 @@ public final class PlayerBodies {
     static void release(ServerPlayer player) {
         player.connection.disconnect(Component.empty());
     }
-
+    static void release(PlayerList players, UUID id) {
+        if (!(players.getPlayer(id) instanceof BodyPlayer player)) {
+            return;
+        }
+        release(player);
+        if (players.getPlayer(id) == player) {
+            throw new IllegalStateException("body player still registered after disconnect: " + id);
+        }
+    }
     /** Notify the owning registry when this login ends. */
     private static final class BodyPlayer extends ServerPlayer {
         private final BodyRegistry bodies;
