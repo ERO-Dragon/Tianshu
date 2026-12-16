@@ -9,6 +9,7 @@ import com.rheinmetal.tianshu.client.settings.layout.SettingsViewport;
 import com.rheinmetal.tianshu.client.settings.model.SettingsTemplateModel;
 import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsScreen;
 import com.rheinmetal.tianshu.client.api.text.UiText;
+import com.rheinmetal.tianshu.api.assembly.SignalFailures;
 
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -59,6 +60,8 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     private final List<SettingsDecoration> decorations = new ArrayList<>();
     private final List<SettingsScrollRegion> scrollRegions = new ArrayList<>();
     private List<AbstractWidget> activeScrollRegionWidgets;
+    /** One diagnostic per page for enable predicates that throw; see {@link #enabled(BooleanSupplier)}. */
+    private boolean predicateFailureReported;
 
     @Override
     public SettingsRenderResult render(TianshuSettingsScreen screen, Font font, int x, int y, int width, SettingsViewport viewport, List<SettingsTemplateModel> templates) {
@@ -111,7 +114,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderEnable(SettingsTemplateModel.Enable enable) {
-        boolean active = safeBoolean(enable.enabled(), true);
+        boolean active = enabled(enable.enabled());
         renderSection(active, () -> {
                 renderControlRow(safeComponent(enable.label(), Component.empty()), active, SWITCH_CONTROL, item -> {
                     CycleButton<Boolean> button = booleanToggleBuilder(safeBoolean(enable.getter(), false))
@@ -125,27 +128,27 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderToggleGroup(SettingsTemplateModel.ToggleGroup group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             for (SettingsTemplateModel.ToggleEntry entry : safeList(group.entries())) {
                 if (entry == null || !safeBoolean(entry.visible(), true)) {
                     continue;
                 }
-                renderControlRow(safeComponent(entry.label(), Component.empty()), groupActive && safeBoolean(entry.enabled(), true), SWITCH_CONTROL, item -> {
+                renderControlRow(safeComponent(entry.label(), Component.empty()), groupActive && enabled(entry.enabled()), SWITCH_CONTROL, item -> {
                     CycleButton<Boolean> button = booleanToggleBuilder(safeBoolean(entry.getter(), false))
                             .create(item.controlX(), item.screenY(), item.controlWidth(), SettingsLayoutMetrics.CONTROL_HEIGHT, Component.empty(), (btn, selected) -> {
                                 entry.setter().accept(selected);
                                 requestSettingsRebuild();
                             });
-                    addIfVisible(button, item.row(), groupActive && safeBoolean(entry.enabled(), true));
+                    addIfVisible(button, item.row(), groupActive && enabled(entry.enabled()));
                 });
             }
         });
     }
 
     private void renderOptionGroup(SettingsTemplateModel.OptionGroup group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderOptionEntries(group.entries(), groupActive, false);
@@ -164,7 +167,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
                 if (entry == null || !safeBoolean(entry.visible(), true)) {
                     continue;
                 }
-                boolean active = groupActive && safeBoolean(entry.enabled(), true);
+                boolean active = groupActive && enabled(entry.enabled());
                 // An instanceof chain for the same reason renderTemplate uses one: Java 17 lines compile this tree.
                 if (entry instanceof SettingsTemplateModel.SelectEntry<?> select) {
                     renderSelect(select, active);
@@ -202,7 +205,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
                 buttonX = contentX();
             }
             var entry = visibleEntries.get(i);
-            boolean active = groupActive && safeBoolean(entry.enabled(), true);
+            boolean active = groupActive && enabled(entry.enabled());
             if (entry instanceof SettingsTemplateModel.SelectEntry<?> select) {
                 renderCompactSelect(select, active, item, buttonX, buttonWidth);
             } else if (entry instanceof SettingsTemplateModel.TextEntry text) {
@@ -365,7 +368,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderStatusGroup(SettingsTemplateModel.StatusGroup group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderStatusEntries(group.entries(), groupActive);
@@ -373,7 +376,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderActionGroup(SettingsTemplateModel.ActionGroup group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderActionEntries(group.entries(), group.enabled());
@@ -381,7 +384,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderCompoundGroup(SettingsTemplateModel.CompoundGroup group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderOptionEntries(group.options(), groupActive, false);
@@ -403,7 +406,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
                 buttonX = contentX();
             }
             if (item.visible()) {
-                BooleanSupplier enabled = () -> safeBoolean(groupEnabled, true) && safeBoolean(entry.enabled(), true);
+                BooleanSupplier enabled = () -> enabled(groupEnabled) && enabled(entry.enabled());
                 Button button = Button.builder(safeComponent(entry.label(), Component.empty()), clicked -> {
                             if (enabled.getAsBoolean()) {
                                 runActionAndRefresh(entry.action());
@@ -426,14 +429,14 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             if (entry == null || !safeBoolean(entry.visible(), true)) {
                 continue;
             }
-            boolean active = groupActive && safeBoolean(entry.enabled(), true);
+            boolean active = groupActive && enabled(entry.enabled());
             SettingsLayoutItem item = nextGridItem();
             addIfVisible(new SettingsTextWidget(itemX(item), item.screenY(), itemWidth(item), SettingsLayoutMetrics.ROW_HEIGHT, Component.translatable("tianshu.gui.settings.status.row", safeComponent(entry.label(), Component.empty()), safeComponent(safeGet(entry.value(), UiText.literal("")), Component.empty())), active ? 0xD0D0D0 : 0x606060), item, active);
         }
     }
 
     private <T> void renderListGroup(SettingsTemplateModel.ListGroup<T> group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderListItems(group, groupActive, false, contentWidth());
@@ -446,7 +449,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             renderScrollableCatalogGroup(group);
             return;
         }
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderOptionEntries(group.controls(), groupActive, true);
@@ -455,7 +458,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private <T> void renderScrollableCatalogGroup(SettingsTemplateModel.CatalogGroup<T> group) {
-        boolean groupActive = safeBoolean(group.enabled(), true);
+        boolean groupActive = enabled(group.enabled());
         int sectionTop = layout.cursorY();
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
@@ -564,7 +567,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderTextBlock(SettingsTemplateModel.TextBlock text) {
-        boolean active = safeBoolean(text.enabled(), true);
+        boolean active = enabled(text.enabled());
         int color = switch (text.level()) {
             case INFO -> active ? 0xD0D0D0 : 0x606060;
             case WARNING -> active ? 0xFFFF66 : 0x606060;
@@ -578,7 +581,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
     }
 
     private void renderColumns(SettingsTemplateModel.Columns columns) {
-        if (!safeBoolean(columns.enabled(), true)) {
+        if (!enabled(columns.enabled())) {
             return;
         }
         List<Double> weights = safeList(columns.weights());
@@ -829,6 +832,33 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             return result == null ? fallback : result;
         } catch (RuntimeException ignored) {
             return fallback;
+        }
+    }
+
+    /**
+     * Enable state of one control.
+     *
+     * <p>A predicate that cannot answer must not claim its control is usable. The page outlives the module it
+     * describes for a moment: at logout the services are unregistered before the screen closes, a predicate that
+     * calls {@code requireService} throws, and treating that as "enabled" lit buttons whose action had nothing
+     * left to act on. Visibility is the opposite question and keeps failing open, so a row whose visibility cannot
+     * be read is still shown.</p>
+     *
+     * <p>The failure is reported once per page: one line names the defect, a stream of identical lines would only
+     * bury it.</p>
+     */
+    private boolean enabled(BooleanSupplier supplier) {
+        if (supplier == null) {
+            return true;
+        }
+        try {
+            return supplier.getAsBoolean();
+        } catch (RuntimeException failure) {
+            if (!predicateFailureReported) {
+                predicateFailureReported = true;
+                SignalFailures.report("settings", "enabled predicate", failure);
+            }
+            return false;
         }
     }
 

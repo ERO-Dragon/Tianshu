@@ -25,10 +25,13 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The 1.21.1 loot source: reads the datapack JSON of the block's or entity's loot table.
+ * The 1.20.6 loot source: reads the datapack JSON of the block's or entity's loot table.
  *
  * <p>The game's loot table object does not expose its entries, so the datapack resource is the honest source; the
  * server passes the resource manager in when it starts, and every read happens on the server thread.</p>
+ *
+ * <p>The directory is {@code loot_tables}: 1.21 renamed the datapack folder to the singular {@code loot_table}, and
+ * a resources lookup with the other spelling simply finds nothing and looks like an empty loot table.</p>
  */
 public final class LootQuerySource implements LootQueryPort {
 
@@ -78,7 +81,7 @@ public final class LootQuerySource implements LootQueryPort {
 
     private JsonElement read(ResourceLocation tableId) {
         ResourceLocation file = new ResourceLocation(tableId.getNamespace(),
-                "loot_table/" + tableId.getPath() + ".json");
+                "loot_tables/" + tableId.getPath() + ".json");
         Optional<Resource> resource = server.getResourceManager().getResource(file);
         if (resource.isEmpty()) {
             return null;

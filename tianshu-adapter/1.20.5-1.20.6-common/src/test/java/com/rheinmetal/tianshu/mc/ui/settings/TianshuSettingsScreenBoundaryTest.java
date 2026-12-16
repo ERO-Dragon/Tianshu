@@ -88,6 +88,28 @@ final class TianshuSettingsScreenBoundaryTest {
         assertTrue(screen.contains("tianshu.gui.settings.status.module_unavailable"));
     }
 
+    /**
+     * A control whose enable predicate throws must be disabled, not enabled.
+     *
+     * <p>The page outlives the module for a moment — at logout the services go before the screen — and a predicate
+     * that asks one of them throws. Failing open there lit buttons whose action had nothing left to act on.</p>
+     */
+    @Test
+    void aControlWhoseEnablePredicateThrowsIsDisabledAndReported() throws Exception {
+        String renderer = read("../1.20.5-1.20.6-common/src/main/java/com/rheinmetal/tianshu/mc/ui/settings/VanillaModuleSettingsRenderer.java");
+        String enabled = methodBody(renderer, "private boolean enabled(BooleanSupplier supplier)");
+
+        int caught = enabled.indexOf("catch (RuntimeException");
+        assertTrue(caught > 0, "the enable helper must contain the predicate failure");
+        assertTrue(enabled.substring(caught).contains("return false;"), "a predicate that threw leaves the control off");
+        assertFalse(enabled.substring(caught).contains("return true;"), "a predicate that threw must not enable the control");
+        assertTrue(enabled.contains("predicateFailureReported"), "the failure is reported once per page");
+        assertTrue(enabled.contains("SignalFailures.report("), "the failure reaches the diagnostics");
+
+        // Every enable question goes through the helper; the fail-open helper stays for visibility only.
+        assertFalse(renderer.contains(".enabled(), true)"), "enable predicates must not fall back to true");
+        assertTrue(renderer.contains(".visible(), true)"), "an unreadable visibility still shows the row");
+    }
     private static String read(String path) throws Exception {
         return Files.readString(Path.of(path), StandardCharsets.UTF_8);
     }
