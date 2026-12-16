@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -30,27 +32,8 @@ public interface ItemStore {
         }
 
         @Override
-        public boolean canPlace(int slot, ItemStack stack) {
-            return false;
-        }
-
-        @Override
-        public int slotLimit(int slot, ItemStack stack) {
+        public int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered) {
             return 0;
-        }
-
-        @Override
-        public int insert(int slot, ItemStack stack) {
-            return 0;
-        }
-
-        @Override
-        public int extract(int slot, int amount) {
-            return 0;
-        }
-
-        @Override
-        public void changed() {
         }
     };
 
@@ -59,21 +42,10 @@ public interface ItemStore {
     /** The stack in a slot; {@link ItemStack#EMPTY} for an empty slot or an index outside the store. */
     ItemStack stackIn(int slot);
 
-    /** Whether this store would accept the item here at all. */
-    boolean canPlace(int slot, ItemStack stack);
-
-    /** The most of this stack that fits in the slot as it is now. */
-    int slotLimit(int slot, ItemStack stack);
-
     /**
-     * Puts as much of {@code stack} into the slot as fits, leaving the caller's stack untouched, and reports how much
-     * went in. Zero means nothing fit.
+     * Moves up to the offered count between the two validated slots. The block store owns the whole
+     * operation so it can enlist the actor inventory in the same transaction. Returns the count
+     * committed on both sides, or zero when the transfer was refused.
      */
-    int insert(int slot, ItemStack stack);
-
-    /** Removes up to {@code amount} from the slot and reports how much went. */
-    int extract(int slot, int amount);
-
-    /** Tells the store its contents changed, where the store needs telling. */
-    void changed();
+    int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered);
 }

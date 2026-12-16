@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.neoforge.gametest;
 import java.util.function.Consumer;
 
 import com.mojang.serialization.MapCodec;
+import com.rheinmetal.tianshu.mc.tool.ItemStoreTransferGameTests;
 import com.rheinmetal.tianshu.mc.body.BodyPersistenceGameTests;
 import com.rheinmetal.tianshu.mc.tool.RecipeOutputsGameTests;
 import net.minecraft.core.Holder;
@@ -68,6 +69,9 @@ public final class TianshuTestFunctions {
         add(event, bench, "status_follows_the_providers_live_entity", 200, EXTERNAL::statusFollowsTheProvidersLiveEntity);
         add(event, bench, "placing_a_block_puts_it_in_the_world", 200, PLAYER::placingABlockPutsItInTheWorld);
         add(event, bench, "transferring_from_a_container_moves_the_stack", 200, PLAYER::transferringFromAContainerMovesTheStack);
+        add(event, bench, "partial_transfers_preserve_both_slots", 100, ItemStoreTransferGameTests::partialTransfersPreserveBothSlots);
+        add(event, bench, "failed_container_writes_restore_both_slots", 100, ItemStoreTransferGameTests::failedContainerWritesRestoreBothSlots);
+        add(event, bench, "machine_transfers_commit_only_matching_amounts", 100, ItemStoreTransferGameTests::machineTransfersCommitOnlyMatchingAmounts);
         add(event, bench, "crafting_at_a_table_consumes_the_ingredients", 200, PLAYER::craftingAtATableConsumesTheIngredients);
         add(event, bench, "a_furnace_burns_fuel_into_output", 600, PLAYER::aFurnaceBurnsFuelIntoOutput);
         add(event, bench, "interacting_with_a_block_toggles_it", 200, PLAYER::interactingWithABlockTogglesIt);
@@ -80,6 +84,9 @@ public final class TianshuTestFunctions {
         add(event, bench, "listing_what_the_body_could_craft_matches_its_inventory", 200, PLAYER::listingWhatTheBodyCouldCraftMatchesItsInventory);
         add(event, bench, "reading_an_entity_and_a_stack_reports_what_decisions_need", 200, PLAYER::readingAnEntityAndAStackReportsWhatDecisionsNeed);
         add(event, bench, "a_command_runs_only_after_an_operator_approves_that_exact_line", 200, PLAYER::aCommandRunsOnlyAfterAnOperatorApprovesThatExactLine);
+        add(event, bench, "world_queries_respect_the_build_ceiling", 100, PLAYER::worldQueriesRespectTheBuildCeiling);
+        add(event, bench, "set_time_from_the_nether_updates_shared_time", 100, PLAYER::setTimeFromTheNetherUpdatesSharedTime);
+        add(event, bench, "approved_commands_report_the_dispatch_result", 100, PLAYER::approvedCommandsReportTheDispatchResult);
     }
 
     private static void add(RegisterGameTestsEvent event, Holder<TestEnvironmentDefinition> environment,

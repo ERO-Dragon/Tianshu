@@ -14,10 +14,12 @@ import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -126,12 +128,7 @@ public final class AgentItemSource implements EntityItemPort {
         if (stack.isEmpty()) {
             throw new ToolException(ToolError.INVALID_ARGS, "that inventory slot is empty");
         }
-        int dropped = count <= 0 ? stack.getCount() : Math.min(count, stack.getCount());
-        ItemStack out = stack.copyWithCount(dropped);
-        stack.shrink(dropped);
-        inventory.setChanged();
-        spawnDrop(state.level(), state.position(), out);
-        return new DropResult(itemId(stack), dropped);
+        return transferToGround(inventory, stack, count, state.level(), state.position());
     }
 
     @Override
@@ -154,12 +151,7 @@ public final class AgentItemSource implements EntityItemPort {
             throw new ToolException(ToolError.INVALID_ARGS, "that inventory slot is empty");
         }
         net.minecraft.world.entity.Entity receiver = receiver(state, target);
-        int dropped = count <= 0 ? stack.getCount() : Math.min(count, stack.getCount());
-        ItemStack out = stack.copyWithCount(dropped);
-        stack.shrink(dropped);
-        inventory.setChanged();
-        spawnDrop(state.level(), receiver.position(), out);
-        return new DropResult(itemId(stack), dropped);
+        return transferToGround(inventory, stack, count, state.level(), receiver.position());
     }
 
     /** The player or entity a hand-over is aimed at, refused when absent or out of the body's reach. */
@@ -186,9 +178,38 @@ public final class AgentItemSource implements EntityItemPort {
         return found;
     }
 
-    private static void spawnDrop(net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.Vec3 at,
-                                  ItemStack stack) {
-        level.addFreshEntity(new ItemEntity(level, at.x, at.y + 0.5D, at.z, stack));
+    private static DropResult transferToGround(Container inventory, ItemStack source, int count,
+                                               ServerLevel level, Vec3 position) {
+        int moved = count <= 0 ? source.getCount() : Math.min(count, source.getCount());
+        String itemId = itemId(source);
+        ItemStack dropped = source.copyWithCount(moved);
+        ItemEntity entity = new ItemEntity(level, position.x, position.y + 0.5D, position.z, dropped);
+
+        source.shrink(moved);
+        try {
+            inventory.setChanged();
+            if (!level.addFreshEntity(entity)) {
+                throw new ToolException(ToolError.FAILED, "the dropped item could not be added to the world");
+            }
+        } catch (RuntimeException | Error failure) {
+            try {
+                entity.discard();
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            source.grow(moved);
+            try {
+                inventory.setChanged();
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
+        }
+        return new DropResult(itemId, moved);
     }
 
     @Override

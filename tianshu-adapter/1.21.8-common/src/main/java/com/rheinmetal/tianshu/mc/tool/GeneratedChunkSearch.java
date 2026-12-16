@@ -15,7 +15,6 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
@@ -50,9 +49,9 @@ final class GeneratedChunkSearch {
         var plains = registry.get(Biomes.PLAINS.location()).orElseThrow();
         Codec<PalettedContainerRO<Holder<Biome>>> codec = PalettedContainer.codecRO(registry.asHolderIdMap(),
                 registry.holderByNameCodec(), PalettedContainer.Strategy.SECTION_BIOMES, plains);
-        int y = Mth.clamp(from.getY(), level.getMinY(), level.getMaxY() - 1);
+        int y = from.getY();
         int quartY = QuartPos.fromBlock(y);
-        return new LocateGridSearch(from.getX(), from.getY(), from.getZ(), from.getX(), from.getZ(), radius, "biome",
+        return new LocateGridSearch(from.getX(), y, from.getZ(), from.getX(), from.getZ(), radius, "biome",
                 target.location().toString(), (x, z) -> {
                     int quartX = QuartPos.fromBlock(x);
                     int quartZ = QuartPos.fromBlock(z);

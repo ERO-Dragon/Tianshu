@@ -9,37 +9,34 @@ import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import com.rheinmetal.tianshu.mc.host.ServerTicks;
 import com.rheinmetal.tianshu.mc.network.GameFact;
+import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
+import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 
-import java.util.LinkedHashSet;
-import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * Pairs adapter registrations, tick callbacks and body state with the server that owns them, and owns the one moment
- * a player's catalogue starts flowing.
- *
- * <p>A player's client announces its channels some time after it joins, and every loader puts that boundary in a
- * different place. Joining therefore only records the player; {@link #tick()} keeps asking the loader's
- * {@link ServerCatalogueChannel} until it says the client can take a catalogue, then registers the change-driven push
- * and stops asking. Players that leave before their channel arrives are forgotten, so a failed join costs nothing.</p>
+ * Owns registrations, tick callbacks, body state and catalogue subscriptions for one server session.
+ * Loaders report login and channel changes. Only an active tool channel needs a subscription.
  */
 public final class ServerToolSession {
-    /** The approval gate for server actions: the level an operator has. */
     private static final int OPERATOR_PERMISSION_LEVEL = 2;
 
     private MinecraftServer server;
 
     private ServerCatalogueChannel catalogue;
 
-    private final Set<UUID> awaitingCatalogue = new LinkedHashSet<>();
+    /** Identity distinguishes a fresh subscription from queued pushes for a previous one. */
+    private record CatalogueSubscription(ServerGamePacketListenerImpl connection) { }
 
-    private final Set<UUID> catalogued = new LinkedHashSet<>();
+    private final Map<UUID, CatalogueSubscription> subscriptions = new HashMap<>();
 
     private ServerRegistrations registrations;
 
@@ -73,28 +70,80 @@ public final class ServerToolSession {
         }
     }
 
-    /**
-     * A player joined. Their catalogue is delivered as soon as the client admits the channel, not necessarily now.
-     *
-     * <p>Safe to call again for the same player: a loader that also listens for late channel announcements (Fabric
-     * reports them after JOIN) reaches here twice, and the second call finds the player already catalogued.</p>
-     */
-    public void onPlayerJoin(ServerPlayer player) {
-        if (catalogue == null || !ServerCatalogueChannel.hasClient(player) || catalogued.contains(player.getUUID())) {
-            return;
-        }
-        awaitingCatalogue.add(player.getUUID());
-        deliverCatalogue(player);
-    }
-
-    /** A player left: forget the pending delivery and the push subscription keyed by them. */
-    public void onPlayerLogout(ServerPlayer player) {
-        if (player == null) {
+    /** Reconcile a login or channel change on the server thread. A respawn keeps the connection. */
+    public void syncCatalogue(ServerPlayer player) {
+        if (player == null || player.connection == null || catalogue == null || server == null) {
             return;
         }
         UUID id = player.getUUID();
-        awaitingCatalogue.remove(id);
-        catalogued.remove(id);
+        var connection = player.connection;
+        if (server.getPlayerList().getPlayer(id) != player) {
+            return;
+        }
+        if (!ServerCatalogueChannel.hasClient(player) || !catalogue.ready(player)) {
+            if (subscriptions.remove(id) != null) {
+                ToolCatalogPushRegistry.unregister(id.toString());
+            }
+            return;
+        }
+        CatalogueSubscription previousSubscription = subscriptions.get(id);
+        if (previousSubscription != null && previousSubscription.connection() == connection) {
+            return;
+        }
+        CatalogueSubscription subscription = new CatalogueSubscription(connection);
+        subscriptions.put(id, subscription);
+        MinecraftServer owner = server;
+        // Refreshes run off-thread. Resolve the current player and permissions only when sending.
+        ToolCatalogPushRegistry.register(id.toString(), views -> withPlayer(owner, connection, current -> {
+            if (subscriptions.get(id) == subscription && catalogue.ready(current)) {
+                boolean operator = current.hasPermissions(OPERATOR_PERMISSION_LEVEL);
+                catalogue.send(current, views.forPlayer(operator));
+            }
+        }));
+    }
+
+    /** Dispatch on the server thread and answer only the connection that made this request. */
+    public void respond(ServerPlayer player, ToolCallRequestPacket packet,
+                        BiConsumer<ServerPlayer, ToolCallResultPacket> send) {
+        MinecraftServer owner = server;
+        if (owner == null || !ServerCatalogueChannel.hasClient(player)
+                || owner.getPlayerList().getPlayer(player.getUUID()) != player) {
+            return;
+        }
+        var connection = player.connection;
+        var caller = ToolRequestCaller.of(packet, player, OPERATOR_PERMISSION_LEVEL);
+        // Dispatch returns a reply for tool failures. Disconnecting cancels the future without a reply.
+        ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
+                .thenAccept(reply -> withPlayer(owner, connection, current ->
+                        send.accept(current, new ToolCallResultPacket(reply.requestId(), reply.ok(),
+                                reply.valueJson(), reply.errorCode(), reply.message()))));
+    }
+
+    /** Respawning replaces the player object. Reconnecting replaces the listener as well. */
+    private void withPlayer(MinecraftServer owner, ServerGamePacketListenerImpl connection,
+                            Consumer<ServerPlayer> deliver) {
+        owner.execute(() -> {
+            if (server != owner || !connection.isAcceptingMessages()) {
+                return;
+            }
+            ServerPlayer current = connection.getPlayer();
+            if (current.connection == connection && owner.getPlayerList().getPlayer(current.getUUID()) == current) {
+                deliver.accept(current);
+            }
+        });
+    }
+
+    /** A delayed disconnect may arrive after the same player has reconnected. */
+    public void onPlayerLogout(ServerPlayer player) {
+        if (player == null || server == null) {
+            return;
+        }
+        UUID id = player.getUUID();
+        ServerPlayer current = server.getPlayerList().getPlayer(id);
+        if (current != null && current.connection != player.connection) {
+            return;
+        }
+        subscriptions.remove(id);
         ServerToolDispatch.disconnected(id.toString());
         ToolCatalogPushRegistry.unregister(id.toString());
         // The throttle is keyed by (tool, caller); without this every player who ever called a tool keeps a bucket
@@ -107,7 +156,6 @@ public final class ServerToolSession {
         if (locate != null) {
             locate.tick();
         }
-        deliverPendingCatalogues();
     }
 
     public void stop(MinecraftServer server) {
@@ -118,48 +166,8 @@ public final class ServerToolSession {
         }
     }
 
-    private void deliverPendingCatalogues() {
-        if (awaitingCatalogue.isEmpty() || server == null) {
-            return;
-        }
-        for (UUID id : List.copyOf(awaitingCatalogue)) {
-            ServerPlayer player = server.getPlayerList().getPlayer(id);
-            if (player == null) {
-                awaitingCatalogue.remove(id);
-                continue;
-            }
-            deliverCatalogue(player);
-        }
-    }
-
-    private void deliverCatalogue(ServerPlayer player) {
-        if (catalogue == null) {
-            return;
-        }
-        if (!catalogue.ready(player) || server.getPlayerList().getPlayer(player.getUUID()) != player) {
-            return;
-        }
-        UUID id = player.getUUID();
-        MinecraftServer owner = server;
-        var connection = player.connection;
-        boolean operator = player.hasPermissions(OPERATOR_PERMISSION_LEVEL);
-        // Refreshes run off-thread. A respawn keeps the connection but replaces the player, a reconnect replaces both.
-        ToolCatalogPushRegistry.register(id.toString(), operator, (ignored, tools) -> owner.execute(() -> {
-            if (server != owner || !connection.isAcceptingMessages()) {
-                return;
-            }
-            ServerPlayer current = owner.getPlayerList().getPlayer(id);
-            if (current != null && current.connection == connection && catalogue.ready(current)) {
-                catalogue.send(current, tools);
-            }
-        }));
-        awaitingCatalogue.remove(id);
-        catalogued.add(id);
-    }
-
     private void release() {
-        awaitingCatalogue.clear();
-        catalogued.clear();
+        subscriptions.clear();
         server = null;
         catalogue = null;
         if (registrations != null) {
