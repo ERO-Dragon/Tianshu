@@ -38,7 +38,7 @@ public abstract class PlayerListMixin implements PlayerLoginCache {
     }
 
     @Override
-    public void tianshu$discardPendingLogin(UUID id) {
+    public void tianshu$discardUnregisteredPlayer(UUID id) {
         PlayerList players = (PlayerList) (Object) this;
         if (players.getPlayer(id) != null) {
             return;

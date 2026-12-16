@@ -26,17 +26,11 @@ import com.rheinmetal.tianshu.api.game.WorldInfoPort;
 import com.rheinmetal.tianshu.api.tool.ServerAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.ServerBodyAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
-import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
-import com.rheinmetal.tianshu.api.tool.ToolCaller;
-import com.rheinmetal.tianshu.mc.tool.ToolRequestCaller;
 import com.rheinmetal.tianshu.api.server.ServerActionExecutionPort;
 import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
 import com.rheinmetal.tianshu.neoforge.config.ServerActionConfig;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
-import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
-import com.rheinmetal.tianshu.mc.network.ToolCatalogPacket;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
@@ -83,8 +77,6 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-import java.util.List;
-
 /**
  * The server half of the tool channel: announces which server-side tools exist and answers calls.
  *
@@ -93,8 +85,6 @@ import java.util.List;
  * the player has.</p>
  */
 public final class ServerToolHandler {
-
-    private static final int OPERATOR_PERMISSION_LEVEL = 2;
 
     /** What the current server start installed, so the stop can take exactly that back. */
     private static final ServerToolSession SESSION = new ServerToolSession();
@@ -205,7 +195,6 @@ public final class ServerToolHandler {
         }
     }
 
-
     /**
      * Reports declarations that cannot work, once modules have published what they publish.
      *
@@ -244,7 +233,6 @@ public final class ServerToolHandler {
         }
     }
 
-
     private static void onServerTick(ServerTickEvent.Post event) {
         SESSION.tick();
         BodyRuntime.current().ifPresent(registry -> {
@@ -261,34 +249,10 @@ public final class ServerToolHandler {
                 com.rheinmetal.tianshu.api.game.CommandApprovals.shared());
     }
 
-    /**
-     * Sends an appearance payload to one player, if that player's client can take it.
-     *
-     * <p>NeoForge refuses a payload on a connection that never negotiated the channel — a vanilla client, or one of
-     * our own players whose handshake has not finished. Asking first keeps that a "this client keeps the default
-     * look" instead of an exception thrown inside the server tick.</p>
-     */
-    private static void sendToPlayer(ServerPlayer player,
-                                     net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
-        var server = player.level().getServer();
-        if (server == null) {
-            return;
-        }
-        server.execute(() -> {
-            if (com.rheinmetal.tianshu.neoforge.network.PlayerChannels.canReceive(player, payload.type())) {
-                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, payload);
-            }
-        });
-    }
-
     private static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            // The client may still be announcing its channels; the session keeps asking and sends the catalogue the
-            // moment the channel is usable, instead of dropping the player for joining "too early".
-            SESSION.onPlayerJoin(player);
-            // A player arriving after the bodies were bound was not there for the broadcast: tell them what is on show.
-            // No appearance push here: a client asks for the look of a body it cannot draw yet, so a joining player
-        // receives only the bodies it actually sees.
+            // NeoForge negotiates the play channels during configuration, before adding the player.
+            SESSION.syncCatalogue(player);
         }
     }
 
@@ -298,41 +262,11 @@ public final class ServerToolHandler {
         }
     }
 
-/** Called on the network thread for one request; the work is moved to the server thread. */
+    /** Called on the network thread for one request; the work is moved to the server thread. */
     public static void handle(ToolCallRequestPacket packet, IPayloadContext context) {
         if (!(context.player() instanceof ServerPlayer player)) {
             return;
         }
-        context.enqueueWork(() -> respond(player, packet));
-    }
-    private static void respond(ServerPlayer player, ToolCallRequestPacket packet) {
-        if (player == null) {
-            return;
-        }
-        ToolCaller caller = ToolRequestCaller.of(packet, player, OPERATOR_PERMISSION_LEVEL);
-        ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
-                .whenComplete((reply, failure) -> {
-                    if (reply != null) {
-                        send(player, new ToolCallResultPacket(reply.requestId(), reply.ok(),
-                                reply.valueJson(), reply.errorCode(), reply.message()));
-                    } else if (failure != null) {
-                        // Answer instead of staying silent: a dropped reply arrives at the client as a timeout,
-                        // which blames the network for a server-side failure.
-                        send(player, new ToolCallResultPacket(packet.requestId(), false, "",
-                                com.rheinmetal.tianshu.api.tool.ToolError.FAILED.name(),
-                                "the server failed to run the tool"));
-                    }
-                });
-    }
-    private static void send(ServerPlayer player, ToolCallResultPacket result) {
-        MinecraftServer server = player.level().getServer();
-        if (server == null) {
-            return;
-        }
-        server.execute(() -> {
-            if (player.connection != null) {
-                PacketDistributor.sendToPlayer(player, result);
-            }
-        });
+        context.enqueueWork(() -> SESSION.respond(player, packet, PacketDistributor::sendToPlayer));
     }
 }
