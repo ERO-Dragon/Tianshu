@@ -63,7 +63,8 @@ final class TianshuSettingsScreenBoundaryTest {
         String mouseClicked = methodBody(screen, "public boolean mouseClicked");
         String mouseScrolled = methodBody(screen, "public boolean mouseScrolled");
 
-        assertTrue(mouseClicked.contains("selectionPanel != null && selectionPanel.mouseClicked"));
+        assertTrue(mouseClicked.contains("button == GLFW.GLFW_MOUSE_BUTTON_LEFT"));
+        assertTrue(mouseClicked.indexOf("selectionPanel.mouseClicked") < mouseClicked.indexOf("super.mouseClicked"));
         assertTrue(mouseScrolled.contains("if (selectionPanel != null)"));
         assertTrue(mouseScrolled.contains("rightPanelScrollRegions"));
         assertTrue(mouseScrolled.indexOf("rightPanelScrollRegions") < mouseScrolled.indexOf("rightPanelScroll.canScroll()"));

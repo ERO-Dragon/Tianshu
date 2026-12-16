@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.fabric;
 
+import com.rheinmetal.tianshu.mc.event.PlayerFoodConsumption;
 import com.rheinmetal.tianshu.mc.network.GameFact;
 import com.rheinmetal.tianshu.mc.network.GameFactBatch;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
@@ -70,7 +71,13 @@ public final class FabricGameFactCollector {
     /** Last vehicle seen per player: mount and dismount are state changes, not events in this loader's API. */
     private final Map<ServerPlayer, net.minecraft.world.entity.Entity> lastVehicles = new LinkedHashMap<>();
 
+    /** Previous sleeping state per player. */
+
+    /** Weather is world state; the transition is the fact, and the token names the new state. */
+    private final Map<net.minecraft.server.level.ServerLevel, String> weatherOld = new LinkedHashMap<>();
+
     public void register() {
+        PlayerFoodConsumption.bind((player, values) -> send(player, WorldEventTypes.EVENT_EAT_FOOD, values));
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (player instanceof ServerPlayer serverPlayer
                     && hand == net.minecraft.world.InteractionHand.MAIN_HAND) {
@@ -85,25 +92,50 @@ public final class FabricGameFactCollector {
             if (++inventoryTick % 4 == 0) {
                 publishPickups(server);
             }
+            publishWeather(server);
             flush();
+        });
+        // Fabric reports the exact moment an entity starts sleeping, so the fact no longer comes from comparing
+        // isSleeping() once a tick for every player.
+        net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents.START_SLEEPING.register((entity, bedPos) -> {
+            if (entity instanceof net.minecraft.server.level.ServerPlayer player) {
+                send(player, WorldEventTypes.EVENT_SLEEP, Map.of());
+            }
         });
         ServerLivingEntityEvents.ALLOW_DAMAGE.register(this::onAllowDamage);
         ServerLivingEntityEvents.AFTER_DEATH.register(this::onDeath);
         PlayerBlockBreakEvents.AFTER.register(this::onBlockBroken);
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> onPlayerJoin(handler.getPlayer()));
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> onPlayerLeave(handler.getPlayer()));
+        net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) ->
+                send(newPlayer, WorldEventTypes.EVENT_RESPAWN,
+                        Map.of(WorldEventTypes.VALUE_DIMENSION, dimensionId(newPlayer.level()))));
     }
 
-    /**
-     * 1.20.1's Fabric API has no after-damage callback (that arrived later), so the damage fact is produced from
-     * the pre-damage hook: the amount is what the hit is about to deal, before armour and enchantment mitigation.
-     * The listener always allows the hit — observing is not deciding.
-     */
+    /** Weather changes once per world, not per player; each player in that world gets the line. */
+    private void publishWeather(MinecraftServer server) {
+        for (net.minecraft.server.level.ServerLevel level : server.getAllLevels()) {
+            String state = level.isThundering() ? "thunder" : level.isRaining() ? "rain" : "clear";
+            String before = weatherOld.put(level, state);
+            if (before == null || before.equals(state)) {
+                continue;
+            }
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                if (player.level() == level) {
+                    send(player, WorldEventTypes.EVENT_WEATHER_CHANGE, Map.of(WorldEventTypes.VALUE_TYPE, state));
+                }
+            }
+        }
+    }
+
     private boolean onAllowDamage(LivingEntity entity, DamageSource source, float amount) {
         if (entity instanceof ServerPlayer player && amount > 0.0F) {
             Map<String, String> values = new HashMap<>();
             values.put(WorldEventTypes.VALUE_AMOUNT, Integer.toString(Math.round(amount)));
-            send(player, WorldEventTypes.EVENT_DAMAGE_TAKEN, values);
+            // Falling gets its own line here too; see the NeoForge collector for why the message id is the test.
+            send(player, source != null && "fall".equals(source.getMsgId())
+                    ? WorldEventTypes.EVENT_FALL_DAMAGE
+                    : WorldEventTypes.EVENT_DAMAGE_TAKEN, values);
         }
         return true;
     }
@@ -155,6 +187,11 @@ public final class FabricGameFactCollector {
         }
         // The connection is already going away; buffered facts cannot be delivered and must not leak.
         pendingByPlayer.remove(leaving);
+        // The per-player transition memories belong to that player alone; keeping them would carry a stale
+        // "was sleeping / was eating / held this stack" into the next session of the same account.
+        lastVehicles.remove(leaving);
+        lastInventory.remove(leaving);
+        pendingPlacements.remove(leaving);
         String name = leaving.getGameProfile().getName();
         for (ServerPlayer other : server.getPlayerList().getPlayers()) {
             if (other != leaving) {
@@ -166,11 +203,17 @@ public final class FabricGameFactCollector {
     /**
      * The one place that talks to the network.
      *
-     * <p>A client that did not register the payload type gets nothing: {@code canSend} is asked rather than assumed,
-     * so a vanilla client on a modded server is not spammed with payloads it cannot read.</p>
+     * <p>Only send facts once the client has announced its play receiver.</p>
      */
     private void send(ServerPlayer player, String factId, Map<String, String> values) {
-        if (player == null || player.connection == null) {
+        if (player == null) return;
+        var fact = new GameFact(factId, dimensionId(player.level()), System.currentTimeMillis(), values);
+        fact.notifyServer(player.getStringUUID());
+        enqueue(player, fact);
+    }
+
+    void enqueue(ServerPlayer player, GameFact fact) {
+        if (player.connection == null) {
             return;
         }
         if (!ServerPlayNetworking.canSend(player, GameFactBatchPacket.TYPE)) {
@@ -178,7 +221,7 @@ public final class FabricGameFactCollector {
         }
         pendingByPlayer
                 .computeIfAbsent(player, ignored -> new ArrayList<>())
-                .add(new GameFact(factId, dimensionId(player.level()), System.currentTimeMillis(), values));
+                .add(fact);
     }
 
     /** Sends everything buffered so far and clears the buffer; the batch size cap is why a tick can cost two packets. */
@@ -258,12 +301,48 @@ public final class FabricGameFactCollector {
                 if (count <= before) {
                     return;
                 }
+                // Rare and above is a find, not noise; the stack is also where the name comes from, so both
+                // facts are read in the same pass instead of reporting a bare registry id.
+                net.minecraft.world.item.ItemStack stack = stackIn(player, itemId);
                 Map<String, String> values = new HashMap<>();
                 values.put(WorldEventTypes.VALUE_ITEM_ID, itemId);
                 values.put(WorldEventTypes.VALUE_COUNT, Integer.toString(count - before));
-                send(player, WorldEventTypes.EVENT_ITEM_PICKUP, values);
+                if (stack != null) {
+                    values.put(WorldEventTypes.VALUE_ITEM_NAME, stack.getHoverName().getString());
+                }
+                send(player, rare(stack)
+                        ? WorldEventTypes.EVENT_RARE_ITEM
+                        : WorldEventTypes.EVENT_ITEM_PICKUP, values);
             });
         }
+    }
+
+    /**
+     * The picked-up stack behind {@code itemId}, or {@code null} when it is no longer in the inventory.
+     *
+     * <p>The sampling loop only carries the id, so rarity and the display name are read off the stack that produced
+     * it. "The game calls it rare" is the definition that keeps working with modded content.</p>
+     */
+    private static net.minecraft.world.item.ItemStack stackIn(ServerPlayer player, String itemId) {
+        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
+            net.minecraft.world.item.ItemStack stack = player.getInventory().getItem(slot);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            if (net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(itemId)) {
+                return stack;
+            }
+        }
+        return null;
+    }
+
+    /** The game's own rarity, rare and above. */
+    private static boolean rare(net.minecraft.world.item.ItemStack stack) {
+        if (stack == null) {
+            return false;
+        }
+        net.minecraft.world.item.Rarity rarity = stack.getRarity();
+        return rarity == net.minecraft.world.item.Rarity.RARE || rarity == net.minecraft.world.item.Rarity.EPIC;
     }
     private void flush() {
         if (pendingByPlayer.isEmpty()) {

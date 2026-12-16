@@ -23,16 +23,16 @@ final class NeoForgeAdapterBoundaryTest {
     void backgroundModuleConfigurationOnlyReadsTheCapturedLanguageSnapshot() throws Exception {
         String bootstrap = Files.readString(Path.of(BOOTSTRAP), StandardCharsets.UTF_8);
         String config = Files.readString(
-                Path.of("../../../Tianshu-features/tianshu-weaving/src/main/java/com/rheinmetal/tianshu/function/weaving/settings/WeavingConfig.java"),
+                Path.of("../../../Tianshu-weaving/tianshu-weaving/src/main/java/com/rheinmetal/tianshu/weaving/settings/WeavingConfig.java"),
                 StandardCharsets.UTF_8
         );
 
         // The mapping from a platform locale to a prompt language moved into the module that owns it.
-        assertFalse(bootstrap.contains("AXPromptLanguageProvider"));
+        assertFalse(bootstrap.contains("DubhePromptLanguageProvider"));
         assertTrue(Files.readString(
-                Path.of("../../../Tianshu-features/tianshu-auxilium/src/main/java/com/rheinmetal/tianshu/function/auxilium/AuxiliumModuleProvider.java"),
+                Path.of("../../../Tianshu-dubhe/tianshu-dubhe/src/main/java/com/rheinmetal/tianshu/dubhe/DubheModuleProvider.java"),
                 StandardCharsets.UTF_8
-        ).contains("AXPromptLanguageProvider.ofCode(ports.texts()::currentLanguage)"));
+        ).contains("DubhePromptLanguageProvider.ofCode(ports.texts()::currentLanguage)"));
         assertFalse(bootstrap.contains("ClientLanguagePolicy::currentPromptLanguage"));
         assertFalse(methodBody(config, "public String getLlmEmbeddingModelName").contains("Minecraft.getInstance()"));
     }

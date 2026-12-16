@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The packet that carries a {@link GameFactBatch}.
+ * The Minecraft payload that carries a {@link GameFactBatch}.
  *
  * <p>There is exactly one packet shape: the server buffers the facts produced during a server tick and flushes them
  * once at the end of that tick, so a burst costs one packet instead of one per fact. The list order is the
@@ -22,15 +22,11 @@ import java.util.Map;
  *
  * <p>Only facts about the receiving player are ever sent on this channel; the server decides that (see
  * {@code GameFactCollector}), not the client.</p>
- *
- * <p>1.20.5 turned custom payloads into typed payloads: the packet declares a {@link Type} and a {@link StreamCodec}
- * instead of a bare channel id, and both loaders register that pair rather than a channel and two buffer callbacks.</p>
  */
 public record GameFactBatchPacket(GameFactBatch batch) implements CustomPacketPayload {
 
-    /** The wire identity every loader registers this payload under. */
-    public static final Type<GameFactBatchPacket> TYPE =
-            new Type<>(new ResourceLocation(ModIdentity.MOD_ID, "game_facts"));
+    public static final Type<GameFactBatchPacket> TYPE = new Type<>(
+            new ResourceLocation(ModIdentity.MOD_ID, "game_facts"));
 
     public static final StreamCodec<RegistryFriendlyByteBuf, GameFactBatchPacket> STREAM_CODEC =
             StreamCodec.ofMember(GameFactBatchPacket::encode, GameFactBatchPacket::decode);
@@ -90,7 +86,7 @@ public record GameFactBatchPacket(GameFactBatch batch) implements CustomPacketPa
      * <p>Turning a packet into local events is the loader's job: it owns the thread hop, so it owns the moment
      * the batch becomes visible. Handing back a list keeps that decision out of the wire format.</p>
      */
-    public List<WorldEventPayload> toEvents() {
-        return batch.toWorldEvents();
+    public List<WorldEventPayload> toEvents(String playerId) {
+        return batch.toWorldEvents(playerId);
     }
 }
