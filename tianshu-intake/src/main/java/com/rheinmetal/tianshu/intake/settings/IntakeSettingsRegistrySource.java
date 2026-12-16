@@ -448,7 +448,9 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 settingsApplier().apply(before, after);
             }
             saveDefaultOwner();
-            return SettingsSaveResult.success(asr("message.saved"), false, runtimePage);
+            // Applying a runtime change already asks the module host to refresh itself; nothing here waits for a
+            // game restart or for the player to reload the runtime by hand.
+            return SettingsSaveResult.success(asr("message.saved"), true, false, false);
         }
 
         @Override
