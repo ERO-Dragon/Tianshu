@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.echo.synthesis.TtsResolvedModel;
 import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisEngine;
 import com.rheinmetal.tianshu.model.NativeModelLoadQueue;
 import com.rheinmetal.tianshu.protocol.runtime.ProtocolExecutorManager;
+import com.rheinmetal.tianshu.testkit.FakeGameEnvironment;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -182,6 +183,45 @@ class TtsModelLifecycleCoordinatorTest {
         assertTrue(answered.await(2L, TimeUnit.SECONDS), "shutdown must answer the in-flight prepare, not drop it");
         assertEquals(1, outcomes.size(), "exactly one outcome per waiting caller");
         assertFalse(outcomes.get(0), "a prepare that never ran did not initialize the engine");
+    }
+
+    @Test
+    void stoppingAParkedPreviewSkipsTheModelSwitch() throws Exception {
+        var queue = gateHeldElsewhere();
+        var engine = new ThreadRecordingEngine();
+        var runtime = new TtsRuntime(new FakeGameEnvironment(), executors, engine, new LoopbackAudioBridge(),
+                null, null, null, null, queue);
+        runtime.start();
+        var failure = new java.util.concurrent.CompletableFuture<TtsFailure>();
+        var request = new TtsRequest("preview", null, null, null, "hello", TtsRequestSource.PREVIEW,
+                TtsPlaybackPolicy.REPLACE_CURRENT, null, null);
+        assertTrue(runtime.previewWithSelection(previewOf("preview-model"), request, null, failure::complete).accepted());
+        assertTrue(runtime.previewActive());
+        assertEquals(1, runtime.stopSource(TtsRequestSource.PREVIEW, "stop").affectedSessions());
+        assertFalse(runtime.previewActive());
+        queue.release("seed");
+        assertEquals(TtsFailureCode.CANCELLED, failure.get(2, TimeUnit.SECONDS).code());
+        assertFalse(engine.isInitialized());
+        assertTrue(runtime.canBeginPreview());
+        runtime.stop();
+    }
+
+    @Test
+    void stoppingDuringTheModelSwitchRestoresWithoutSubmittingSpeech() throws Exception {
+        var engine = new BlockingSwitchEngine();
+        var coordinator = new TtsModelLifecycleCoordinator(executors, engine, ignored -> { });
+        var failure = new java.util.concurrent.CompletableFuture<TtsFailure>();
+        var submitted = new AtomicBoolean();
+        assertTrue(coordinator.beginExclusivePreview("preview", previewOf("preview-model"), null, () -> {
+            submitted.set(true);
+            return TtsOperationResult.accepted("preview");
+        }, failure::complete).accepted());
+        assertTrue(engine.firstSwitchStarted.await(2, TimeUnit.SECONDS));
+        assertTrue(coordinator.cancelPreparingPreview());
+        engine.releaseFirstSwitch.countDown();
+        assertEquals(TtsFailureCode.CANCELLED, failure.get(2, TimeUnit.SECONDS).code());
+        assertFalse(submitted.get());
+        assertTrue(coordinator.canBeginPreview());
     }
 
     @Test

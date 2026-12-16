@@ -26,6 +26,7 @@ import com.rheinmetal.tianshu.echo.synthesis.TtsBackendSelection;
 import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisEngine;
 import com.rheinmetal.tianshu.echo.TtsModelService;
 import com.rheinmetal.tianshu.echo.TtsVoiceLibraryService;
+import com.rheinmetal.tianshu.model.ModelAvailabilitySnapshot;
 import com.rheinmetal.tianshu.protocol.runtime.ProtocolExecutorManager;
 import com.rheinmetal.tianshu.protocol.status.ModuleStatus;
 import com.rheinmetal.tianshu.protocol.status.ModuleStatusQuery;
@@ -137,6 +138,50 @@ class EchoSettingsSaveTest {
             model.setter().accept("vits-melo-tts-zh_en");
             assertFalse(voice.visible().getAsBoolean());
             assertTrue(main.actions().stream().anyMatch(action -> action.id().equals("tts.voice.folder") && action.enabled().getAsBoolean()));
+        }
+    }
+
+    @Test
+    void aDraftTracksAvailabilityPublishedByAnotherDownloadWithoutItsOwnCallback(@TempDir Path dir) {
+        var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP),
+                EchoStorage.dataDirectory(dir));
+        config.setTtsEnabled(true);
+        config.setTtsPreviewText("preview");
+        var context = new ModuleSettingsContext() {
+            final SettingsCoordinator coordinator = new SettingsCoordinator();
+            public SettingsCoordinator settingsCoordinator() { return coordinator; }
+            public void showStatus(UiText message, long durationMillis) {}
+        };
+        var scheduler = new ClientScheduler() {
+            public void execute(Runnable repaint) {}
+            public boolean isOnMainThread() { return true; }
+        };
+        var env = new FakeGameEnvironment();
+        try (var executors = new ProtocolExecutorManager(Runnable::run)) {
+            var models = new TtsModelService(env, config, executors) {
+                ModelAvailabilitySnapshot published = ModelAvailabilitySnapshot.empty();
+                @Override public ModelAvailabilitySnapshot modelAvailability() { return published; }
+            };
+            String name = models.catalog().getFirst().name;
+            config.setCustomTtsName(name);
+            var registry = new TianshuSettingsRegistry();
+            var services = new Services(Map.of(TtsModelService.class, models, TtsModuleService.class, new TtsModuleService(),
+                    TtsVoiceLibraryService.class, new TtsVoiceLibraryService(env, config, executors)));
+            new EchoSettingsRegistrySource(services, config, scheduler, null, null, ClientTextProvider.NOOP)
+                    .contribute(registry, context);
+            var draft = context.settingsSessions().sessions().getFirst();
+            assertTrue(draft.validate().success(), "An unscanned model has unknown availability");
+            models.published = new ModelAvailabilitySnapshot(Map.of(name, new ModelAvailabilitySnapshot.Entry(false, 0)), true, 1);
+            assertFalse(draft.validate().success());
+            models.published = new ModelAvailabilitySnapshot(Map.of(name, new ModelAvailabilitySnapshot.Entry(true, 1)), true, 2);
+            assertTrue(draft.validate().success());
+
+            var panel = new ModuleSettingsPanelModel();
+            registry.categories().getFirst().panelFactory().build(panel, context);
+            var layout = (SettingsTemplateModel.Columns) panel.templates().getLast();
+            var main = (SettingsTemplateModel.CompoundGroup) layout.columns().getFirst().getFirst();
+            var selected = (SettingsTemplateModel.SelectEntry<?>) main.options().getFirst();
+            assertTrue(selected.values().contains(name));
         }
     }
 

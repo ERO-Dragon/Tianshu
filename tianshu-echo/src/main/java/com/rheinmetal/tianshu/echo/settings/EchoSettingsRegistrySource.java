@@ -105,7 +105,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         }
         panel.columns("tts.layout", 0.42D, 0.58D, columns -> columns
                 .column(0, left -> buildSettingsColumn(left, context, draft))
-                .column(1, right -> buildDownloadColumn(right, context, draft)));
+                .column(1, right -> buildDownloadColumn(right, draft)));
     }
 
     /** The cloud panel is the whole page in cloud mode: the local model sections would not describe it. */
@@ -143,11 +143,11 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                 status -> status.row("tts.voice.selected", tts("row.voice_selected"), draft::selectedVoiceStatus));
     }
 
-    private void buildDownloadColumn(ModuleSettingsPanel panel, ModuleSettingsContext context, TtsSettingsDraft draft) {
+    private void buildDownloadColumn(ModuleSettingsPanel panel, TtsSettingsDraft draft) {
         panel.<TtsModelInfo>catalog("tts.download.catalog", tts("section.download_models"), controls -> { }, list -> list
                         .items(draft::models)
                         .card(draft::downloadModelCard)
-                        .itemActions((model, actions) -> draft.buildDownloadItemActions(context, model, actions))
+                        .itemActions((model, actions) -> draft.buildDownloadItemActions(actions))
                         .emptyText(tts("download.empty")));
     }
 
@@ -175,7 +175,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         private long previewSequence;
         private boolean previewRequested;
         private final AtomicBoolean downloadRefreshQueued = new AtomicBoolean(false);
-        private volatile ModelAvailabilitySnapshot availabilitySnapshot;
         private volatile List<String> voiceSamples;
         private volatile long lastDownloadRefreshMillis;
         private volatile UiText previewStatus = tts("status.idle");
@@ -195,7 +194,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             TtsModelService modelService = services.findService(TtsModelService.class).orElse(null);
             TtsVoiceLibraryService library = services.findService(TtsVoiceLibraryService.class).orElse(null);
             this.runtimePage = modelService != null && library != null && services.findService(TtsModuleService.class).isPresent();
-            this.availabilitySnapshot = !runtimePage ? ModelAvailabilitySnapshot.empty() : modelService.modelAvailability();
             this.voiceSamples = List.of();
             this.catalog = (!runtimePage ? TtsModelInfo.loadCatalog() : modelService.catalog()).stream()
                     .filter(Objects::nonNull)
@@ -214,10 +212,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             this.savedValues = List.of(enabled, selectedModelName, previewText, speed,
                     selectedVoiceSample, backendMode, cloudProvider, cloudVoice);
             if (runtimePage) {
-                modelService.refreshModelAvailabilityAsync(() -> runOnClient(() -> {
-                    availabilitySnapshot = modelService.modelAvailability();
-                    refreshSettingsScreen();
-                }));
+                modelService.refreshModelAvailabilityAsync(() -> runOnClient(this::refreshSettingsScreen));
                 voiceSamples = library.voiceSamples();
                 library.refreshVoiceSamplesAsync(() -> runOnClient(() -> {
                     voiceSamples = library.voiceSamples();
@@ -294,9 +289,8 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             if (enabled.get() && selectedModelName.get() != null && !selectedModelName.get().isBlank() && (!selectedModelName.valid() || selected == null)) {
                 return SettingsValidationResult.failure(tts("validation.invalid_model"));
             }
-            // Only a finished scan may claim "not installed": a page rebuilt by a download's refresh starts before
-            // its own scan lands, and refusing there rejected a model the player had just downloaded.
-            if (runtimePage && enabled.get() && selected != null && availabilitySnapshot.ready() && !isDownloaded(selected)) {
+            ModelAvailabilitySnapshot availability = modelAvailability();
+            if (enabled.get() && selected != null && availability.ready() && !isDownloaded(availability, selected)) {
                 return SettingsValidationResult.failure(tts("validation.model_not_installed"));
             }
             if (enabled.get() && !previewText.valid()) {
@@ -337,8 +331,9 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         }
 
         private List<String> modelNames() {
+            ModelAvailabilitySnapshot availability = modelAvailability();
             List<String> downloaded = catalog.stream()
-                    .filter(model -> !runtimePage || isDownloaded(model))
+                    .filter(model -> !runtimePage || isDownloaded(availability, model))
                     .map(info -> info.name)
                     .filter(name -> name != null && !name.isBlank())
                     .distinct()
@@ -424,7 +419,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                 return cloudProviderEntry().filter(provider -> provider.acceptsVoiceOverride(cloudVoice.get())).isPresent();
             }
             TtsModelInfo model = resolveModel(selectedModelName.get());
-            return model != null && isDownloaded(model);
+            return model != null && isDownloaded(modelAvailability(), model);
         }
 
         private boolean previewRunning() {
@@ -557,15 +552,15 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             return status != null && status.downloading() ? progressLabel(status.progress()) : tts("status.idle");
         }
 
-        private void buildDownloadItemActions(ModuleSettingsContext context, TtsModelInfo info, com.rheinmetal.tianshu.client.api.settings.ItemActionTemplate<TtsModelInfo> actions) {
-            actions.button("tts.download.item.start", tts("action.download"), SettingsButtonStyle.PRIMARY, model -> startDownload(context, model), model -> cardState(model).canStartDownload())
+        private void buildDownloadItemActions(com.rheinmetal.tianshu.client.api.settings.ItemActionTemplate<TtsModelInfo> actions) {
+            actions.button("tts.download.item.start", tts("action.download"), SettingsButtonStyle.PRIMARY, this::startDownload, model -> cardState(model).canStartDownload())
                     .button("tts.download.item.pause", tts("action.pause"), this::pauseDownload, model -> cardState(model).canPauseDownload())
                     .button("tts.download.item.resume", tts("action.resume"), this::resumeDownload, model -> cardState(model).canResumeDownload())
                     .button("tts.download.item.cancel", tts("action.cancel"), SettingsButtonStyle.DANGER, this::cancelDownload, model -> cardState(model).canCancelDownload())
-                    .button("tts.download.item.delete", tts("action.delete"), SettingsButtonStyle.DANGER, model -> deleteModel(context, model), model -> cardState(model).canDeleteModel());
+                    .button("tts.download.item.delete", tts("action.delete"), SettingsButtonStyle.DANGER, this::deleteModel, model -> cardState(model).canDeleteModel());
         }
 
-        private void startDownload(ModuleSettingsContext context, TtsModelInfo info) {
+        private void startDownload(TtsModelInfo info) {
             if (info == null || !cardState(info).canStartDownload()) {
                 return;
             }
@@ -578,10 +573,9 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                 @Override
                 public void onComplete() {
                     runOnClient(() -> {
-                        availabilitySnapshot = modelService().modelAvailability();
-                        context.showStatus(tts("message.download_complete"), 3000);
-                        services.requestRefresh(RuntimeRefreshReason.RESOURCE_CHANGED);
+                        uiHost.showStatus(tts("message.download_complete"), 3000);
                         refreshSettingsScreen();
+                        services.requestRefresh(RuntimeRefreshReason.RESOURCE_CHANGED);
                     });
                 }
 
@@ -589,7 +583,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                 public void onError(String message) {
                     runOnClient(() -> {
                         UiText downloadLabel = localizedKey(message, "status.download_failed");
-                        context.showStatus(downloadLabel, 4000);
+                        uiHost.showStatus(downloadLabel, 4000);
                         refreshSettingsScreen();
                     });
                 }
@@ -597,7 +591,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                 @Override
                 public void onCancelled() {
                     runOnClient(() -> {
-                        context.showStatus(tts("status.cancelled"), 1500);
+                        uiHost.showStatus(tts("status.cancelled"), 1500);
                         refreshSettingsScreen();
                     });
                 }
@@ -654,8 +648,9 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             boolean activeDownload = downloading && info != null && sameModel(info, resolveModel(status.activeModelName()));
             boolean paused = activeDownload && status.paused();
             boolean cancelling = activeDownload && status.cancelling();
-            boolean known = availabilityEntry(info) != null;
-            boolean installed = info != null && isDownloaded(info);
+            ModelAvailabilitySnapshot.Entry entry = info == null ? null : modelAvailability().entry(info.name);
+            boolean known = entry != null;
+            boolean installed = known && entry.installed();
             // A half-deleted or otherwise incomplete directory is not installed, but it still occupies the
             // model name; only "a directory exists" keeps its delete button usable.
             boolean hasDirectory = modelService().hasModelDirectory(info);
@@ -663,7 +658,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             return new TtsModelCardState(info, known, installed, hasDirectory, operationActive, activeDownload, paused, cancelling);
         }
 
-        private void deleteModel(ModuleSettingsContext context, TtsModelInfo info) {
+        private void deleteModel(TtsModelInfo info) {
             if (info == null || downloadInProgress() || modelService().isDeleting()) {
                 return;
             }
@@ -674,22 +669,29 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                     if (!deletedModelName.isBlank() && deletedModelName.equalsIgnoreCase(selectedModelName.get())) {
                         selectModel("");
                     }
-                    context.showStatus(tts("message.deleted", displayName), 3000);
-                    services.requestRefresh(RuntimeRefreshReason.RESOURCE_CHANGED);
+                    uiHost.showStatus(tts("message.deleted", displayName), 3000);
                 } else {
-                    context.showStatus(tts("message.delete_failed"), 3000);
+                    uiHost.showStatus(tts("message.delete_failed"), 3000);
                 }
-                availabilitySnapshot = modelService().modelAvailability();
                 refreshSettingsScreen();
+                if (deleted) {
+                    services.requestRefresh(RuntimeRefreshReason.RESOURCE_CHANGED);
+                }
             }));
         }
 
-        private ModelAvailabilitySnapshot.Entry availabilityEntry(TtsModelInfo info) {
-            return info == null ? null : availabilitySnapshot.entry(info.name);
+        // A download may finish after its original screen closes. Every draft reads the service's publication.
+        private ModelAvailabilitySnapshot modelAvailability() {
+            if (!runtimePage) {
+                return ModelAvailabilitySnapshot.empty();
+            }
+            return services.findService(TtsModelService.class)
+                    .map(TtsModelService::modelAvailability)
+                    .orElseGet(ModelAvailabilitySnapshot::empty);
         }
 
-        private boolean isDownloaded(TtsModelInfo info) {
-            ModelAvailabilitySnapshot.Entry entry = availabilityEntry(info);
+        private static boolean isDownloaded(ModelAvailabilitySnapshot availability, TtsModelInfo info) {
+            ModelAvailabilitySnapshot.Entry entry = availability.entry(info.name);
             return entry != null && entry.installed();
         }
 

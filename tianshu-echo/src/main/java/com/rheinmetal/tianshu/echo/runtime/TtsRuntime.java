@@ -181,6 +181,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
 
     public void stop() {
         running.set(false);
+        modelLifecycleCoordinator.cancelPreparingPreview();
         speechInputAssembler.clear();
         speechSessionCoordinator.clear();
         publishSpeechTerminations();
@@ -388,6 +389,11 @@ public final class TtsRuntime implements TtsPlaybackListener {
             }
             if (admission.state() == TtsSpeechSessionCoordinator.AdmissionState.ACCEPTED) {
                 speechContexts.put(key, new SpeechContext(request, onComplete, onFailure));
+                if (TtsRequestSource.PREVIEW.equals(request.source())
+                        && !modelLifecycleCoordinator.admitPreview(request.requestId())) {
+                    cancelSpeechSession(key, "preview cancelled");
+                    return TtsOperationResult.accepted(request.requestId());
+                }
                 publishRequestStatus(key, request, TtsRequestStatus.QUEUED, "");
             }
             cancelSentenceWork(admission.cancelledWork(), "interrupted by " + request.requestId());
@@ -508,6 +514,12 @@ public final class TtsRuntime implements TtsPlaybackListener {
     }
 
     public TtsControlResult stopAll(String reason) {
+        boolean cancelledPreview = modelLifecycleCoordinator.cancelPreparingPreview();
+        int stopped = stopPlayback(reason);
+        return TtsControlResult.accepted(TtsControlAction.STOP_ALL, stopped + (cancelledPreview ? 1 : 0));
+    }
+
+    private int stopPlayback(String reason) {
         int synthesisTasks = synthesisTaskCoordinator.cancelAll(reason);
         int speechSessions = speechContexts.size();
         // Cancel through the per-session path so every caller gets its terminal status and an open
@@ -532,7 +544,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
         playbackController.stopAll(reason);
         playbackBufferTracker.clear();
         publishPlaybackState();
-        return TtsControlResult.accepted(TtsControlAction.STOP_ALL, speechSessions + synthesisTasks);
+        return speechSessions + synthesisTasks;
     }
 
     private void markStreamDropped(TtsSpeechSessionKey key) {
@@ -636,13 +648,16 @@ public final class TtsRuntime implements TtsPlaybackListener {
             lastFailure.set(failure);
             return TtsControlResult.rejected(TtsControlAction.STOP_SOURCE, failure);
         }
+        boolean cancelledPreview = TtsRequestSource.PREVIEW.equals(source)
+                && modelLifecycleCoordinator.cancelPreparingPreview();
         List<TtsSpeechSessionKey> matching = speechContexts.entrySet().stream()
                 .filter(entry -> entry.getValue().request.source().equals(source))
                 .map(Map.Entry::getKey)
                 .toList();
         matching.forEach(key -> cancelSpeechSession(key, reason));
         int synthesisTasks = synthesisTaskCoordinator.stopSource(source, reason);
-        return TtsControlResult.accepted(TtsControlAction.STOP_SOURCE, matching.size() + synthesisTasks);
+        int affected = cancelledPreview && matching.isEmpty() ? 1 : matching.size();
+        return TtsControlResult.accepted(TtsControlAction.STOP_SOURCE, affected + synthesisTasks);
     }
 
     public TtsControlResult reloadModel() {
@@ -678,10 +693,9 @@ public final class TtsRuntime implements TtsPlaybackListener {
     }
 
     public boolean previewActive() {
-        // A stopped runtime holds no session worth stopping: stop() clears the sessions after it drops this flag, and a
-        // page still on screen during that window would otherwise offer "stop preview" for a preview that never ran.
-        return running.get() && sessionManager.active().filter(session -> !session.isTerminal()
-                && TtsRequestSource.PREVIEW.equals(session.request().source())).isPresent();
+        return running.get() && (modelLifecycleCoordinator.previewActive()
+                || sessionManager.active().filter(session -> !session.isTerminal()
+                && TtsRequestSource.PREVIEW.equals(session.request().source())).isPresent());
     }
 
     public TtsOperationResult previewWithModel(
@@ -728,7 +742,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
         return modelLifecycleCoordinator.beginExclusivePreview(
                 request.requestId(),
                 previewSelection,
-                () -> stopAll("model preview"),
+                () -> stopPlayback("model preview"),
                 () -> submit(
                         request,
                         () -> modelLifecycleCoordinator.finishExclusivePreview(request.requestId(), completeOnce, failOnce),

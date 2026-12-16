@@ -35,7 +35,7 @@ final class TtsModelLifecycleCoordinator {
     private LifecycleState state = LifecycleState.IDLE;
     private String previewRequestId = "";
     private TtsBackendSelection previewRestoreSelection;
-    private boolean previewRestoreScheduled;
+    private PreviewStage previewStage;
     /** Terminal failure callback of the preview in flight; no-op when there is no preview. */
     private Consumer<TtsFailure> pendingPreviewFailure = ignored -> { };
     private final List<Consumer<Boolean>> prepareCompletions = new ArrayList<>();
@@ -154,6 +154,31 @@ final class TtsModelLifecycleCoordinator {
         return state == LifecycleState.IDLE;
     }
 
+    synchronized boolean previewActive() {
+        return previewStage == PreviewStage.PREPARING || previewStage == PreviewStage.PLAYING;
+    }
+
+    synchronized boolean cancelPreparingPreview() {
+        if (previewStage != PreviewStage.PREPARING) {
+            return false;
+        }
+        previewStage = PreviewStage.CANCELLED;
+        return true;
+    }
+
+    // Called after the runtime publishes the speech context. A stop before this handoff cancels
+    // preparation, and a stop after it can always find the speech session.
+    synchronized boolean admitPreview(String requestId) {
+        if (state != LifecycleState.PREVIEW || !previewRequestId.equals(requestId)) {
+            return state == LifecycleState.IDLE;
+        }
+        if (previewStage != PreviewStage.PREPARING) {
+            return false;
+        }
+        previewStage = PreviewStage.PLAYING;
+        return true;
+    }
+
     synchronized TtsOperationResult beginExclusivePreview(
             String requestId,
             TtsBackendSelection previewSelection,
@@ -167,7 +192,7 @@ final class TtsModelLifecycleCoordinator {
         setStateLocked(LifecycleState.PREVIEW);
         previewRequestId = requestId == null ? "" : requestId;
         previewRestoreSelection = synthesisEngine.activeSelection().orElse(null);
-        previewRestoreScheduled = false;
+        previewStage = PreviewStage.PREPARING;
         // Held for the whole preview, because the switch may still be parked in the gate when the module
         // shuts down; shutdown answers this consumer instead of dropping it.
         pendingPreviewFailure = failure == null ? ignored -> { } : failure;
@@ -184,10 +209,10 @@ final class TtsModelLifecycleCoordinator {
     }
 
     synchronized void finishExclusivePreview(String requestId, Runnable onRestored, Consumer<TtsFailure> failure) {
-        if (state != LifecycleState.PREVIEW || previewRestoreScheduled || !previewRequestId.equals(requestId == null ? "" : requestId)) {
+        if (state != LifecycleState.PREVIEW || previewStage == PreviewStage.RESTORING || !previewRequestId.equals(requestId == null ? "" : requestId)) {
             return;
         }
-        previewRestoreScheduled = true;
+        previewStage = PreviewStage.RESTORING;
         TtsBackendSelection restoreSelection = previewRestoreSelection;
         if (failure != null) {
             // The restore is the last stage of the same preview, so a shutdown that lands while it is parked
@@ -235,7 +260,7 @@ final class TtsModelLifecycleCoordinator {
             pendingPreviewFailure = ignored -> { };
             previewRequestId = "";
             previewRestoreSelection = null;
-            previewRestoreScheduled = false;
+            previewStage = null;
             // A prepare or a switch still parked in the native-load gate never reaches its own release, so the
             // "loading" signal has to be dropped here or the HUD would wait for a load that will not happen.
             publishLoading(false);
@@ -638,17 +663,18 @@ final class TtsModelLifecycleCoordinator {
             Supplier<TtsOperationResult> submitPreview,
             Consumer<TtsFailure> failure
     ) {
-        synchronized (this) {
-            if (state != LifecycleState.PREVIEW) {
-                // Stopped while the switch was parked: nothing may be loaded for a dead preview.
-                return;
-            }
+        if (previewStopped(false)) {
+            return;
         }
         try {
             if (beforeSwitch != null) {
                 beforeSwitch.run();
             }
-            if (!synthesisEngine.useSelection(previewSelection)) {
+            boolean switched = synthesisEngine.useSelection(previewSelection);
+            if (previewStopped(true)) {
+                return;
+            }
+            if (!switched) {
                 restorePreviewSafely();
                 failPreview(TtsFailure.of(TtsFailureCode.SYNTHESIS_ENGINE_UNAVAILABLE, "TTS preview model reload failed"), failure);
                 return;
@@ -666,6 +692,32 @@ final class TtsModelLifecycleCoordinator {
             restorePreviewSafely();
             failPreview(previewFailure, failure);
         }
+    }
+
+    private boolean previewStopped(boolean restore) {
+        synchronized (this) {
+            if (state != LifecycleState.PREVIEW) {
+                return true;
+            }
+            if (previewStage != PreviewStage.CANCELLED) {
+                return false;
+            }
+        }
+        // A native switch already in progress runs to completion on its lane. Restore there too,
+        // so the client thread never waits for model I/O.
+        if (restore) {
+            restorePreviewSafely();
+        }
+        Consumer<TtsFailure> cancelled;
+        synchronized (this) {
+            if (state != LifecycleState.PREVIEW) {
+                return true;
+            }
+            cancelled = pendingPreviewFailure;
+            clearPreviewState();
+        }
+        notifyFailure(cancelled, TtsFailure.of(TtsFailureCode.CANCELLED, "TTS preview cancelled"));
+        return true;
     }
 
     private void runPreviewRestore(TtsBackendSelection restoreSelection, Runnable onRestored, Consumer<TtsFailure> failure) {
@@ -764,7 +816,7 @@ final class TtsModelLifecycleCoordinator {
         setStateLocked(LifecycleState.IDLE);
         previewRequestId = "";
         previewRestoreSelection = null;
-        previewRestoreScheduled = false;
+        previewStage = null;
         // The preview is over: a later shutdown must not answer a consumer that was already answered.
         pendingPreviewFailure = ignored -> { };
     }
@@ -785,6 +837,10 @@ final class TtsModelLifecycleCoordinator {
         if (failure != null) {
             failure.accept(value);
         }
+    }
+
+    private enum PreviewStage {
+        PREPARING, CANCELLED, PLAYING, RESTORING
     }
 
     private enum LifecycleState {
