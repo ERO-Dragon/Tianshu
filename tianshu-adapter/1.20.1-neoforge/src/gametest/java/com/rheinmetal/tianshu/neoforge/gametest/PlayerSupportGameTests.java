@@ -50,7 +50,9 @@ import com.rheinmetal.tianshu.api.game.WorldInfo;
 import com.rheinmetal.tianshu.api.game.WorldInfoPort;
 import com.rheinmetal.tianshu.api.game.WorldLocatePort;
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
+import com.rheinmetal.tianshu.api.server.ServerActionResult;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
+import com.rheinmetal.tianshu.mc.ServerActions;
 import com.rheinmetal.tianshu.mc.body.GameTestPlayer;
 import com.rheinmetal.tianshu.mc.command.CommandExecutionSource;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventPayload;
@@ -69,17 +71,20 @@ import net.minecraft.world.entity.projectile.Snowball;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.phys.AABB;
+import net.minecraftforge.common.util.FakePlayerFactory;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -898,6 +903,57 @@ public final class PlayerSupportGameTests {
                     && "3".equals(facts.get(1).values().get(WorldEventTypes.VALUE_AMOUNT)), "wrong damage: " + facts);
         } finally {
             subscriptions.forEach(Runnable::run);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = PLAYERS, template = PLAZA, timeoutTicks = 200)
+    public void worldQueriesRespectTheBuildCeiling(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        ServerLevel level = helper.getLevel();
+        int top = level.getMaxBuildHeight() - 1;
+        player.setNoGravity(true);
+        player.moveTo(player.getX(), top + 2, player.getZ(), 0, 0);
+        var actor = ActorRef.player(player.getUUID().toString(), true);
+        int x = player.getBlockX();
+        int z = player.getBlockZ();
+        var inspect = port(BlockInspectPort.class, helper);
+        var inside = inspect.inspect(actor, new BlockInspectRequest(x, top, z));
+        var outside = inspect.inspect(actor, new BlockInspectRequest(x, top + 1, z));
+
+        var locate = port(WorldLocatePort.class, helper);
+        var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        String stored = chunk.getNoiseBiome(x >> 2, top >> 2, z >> 2).unwrapKey().orElseThrow().location().toString();
+        String world = level.getBiome(player.blockPosition().atY(top)).unwrapKey().orElseThrow().location().toString();
+        var known = locate.locate(actor, new LocateRequest("", stored, 1, LocateRequest.Scope.GENERATED));
+        var predicted = locate.locate(actor, new LocateRequest("", world, 1, LocateRequest.Scope.WORLD));
+        helper.startSequence()
+                .thenWaitUntil(await(() -> inside.isDone() && outside.isDone() && known.isDone() && predicted.isDone(),
+                        "queries at the build ceiling"))
+                .thenExecute(() -> {
+                    helper.assertTrue(inside.join().inspected() && !outside.join().inspected(),
+                            "the top block is the last valid position");
+                    for (LocateResult result : List.of(known.join(), predicted.join())) {
+                        helper.assertTrue(result.found() && result.y() == top,
+                                "a biome match should report the sampled height: " + result);
+                    }
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(batch = PLAYERS, template = PLAZA, timeoutTicks = 200)
+    public void setTimeFromTheNetherUpdatesSharedTime(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var overworld = server.overworld();
+        var player = FakePlayerFactory.getMinecraft(server.getLevel(Level.NETHER));
+        long before = overworld.getDayTime();
+        try {
+            long target = before == 0 ? 1 : 0;
+            var result = new ServerActions().execute(player, "set_time", Map.of("time", "ticks:" + target));
+            helper.assertTrue(result.status() == ServerActionResult.Status.OK && overworld.getDayTime() == target,
+                    "time set from the Nether should change the shared day time");
+        } finally {
+            overworld.setDayTime(before);
         }
         helper.succeed();
     }

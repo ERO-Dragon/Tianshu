@@ -102,12 +102,10 @@ public final class BlockInteractSource implements BlockInteractPort {
         if (context == null) {
             return new BlockInteractResult("", false, "the agent body is not present");
         }
-        try {
+        try (context) {
             InteractionResult outcome = state.use(level, context.player(), InteractionHand.MAIN_HAND, hit);
             context.commit();
             return result(state, outcome);
-        } finally {
-            context.close();
         }
     }
 

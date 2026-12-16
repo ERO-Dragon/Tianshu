@@ -7,17 +7,14 @@ import com.rheinmetal.tianshu.api.game.ContainerTransferResult;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The 1.21.1 container transfer: one block-side slot and one actor slot, as the requesting actor.
- *
- * <p>Both sides are {@link ItemStore}s. That is what makes a vanilla chest and a modded machine's item handler the same
- * operation: before the store existed, the block side was read through {@code Container} only, so a machine exposing
- * nothing but a loader item handler could not be moved into at all — it was refused as "not a container".</p>
+ * Transfers items between one block-side slot and one actor slot, as the requesting actor.
  *
  * <p>Slot numbers are the ones {@code container.inspect} reports, because both sides resolve the block through
  * {@link ItemStores}: two resolutions that disagreed would let a caller move items into a slot it was never shown.</p>
@@ -27,7 +24,6 @@ import java.util.concurrent.CompletableFuture;
 public final class ContainerTransferSource implements ContainerTransferPort {
 
     private static final double MAX_DISTANCE_SQUARED = 36.0;
-    private static final int MAIN_INVENTORY_SIZE = 36;
 
     private final MinecraftServer server;
     private final BlockStorageProbe probe;
@@ -67,57 +63,38 @@ public final class ContainerTransferSource implements ContainerTransferPort {
             return failure("the container is out of reach");
         }
         ItemStore block = ItemStores.of(holder.level(), pos, probe);
+        return move(inventory, block, request);
+    }
+
+    static ContainerTransferResult move(Container inventory, ItemStore block, ContainerTransferRequest request) {
         if (block.size() <= 0) {
             return failure("that block is not a container");
         }
         if (request.containerSlot() < 0 || request.containerSlot() >= block.size()
-                || request.playerSlot() < 0 || request.playerSlot() >= MAIN_INVENTORY_SIZE) {
+                || request.playerSlot() < 0 || request.playerSlot() >= Inventory.INVENTORY_SIZE
+                || request.playerSlot() >= inventory.getContainerSize()) {
             return failure("that slot does not exist");
         }
-        ItemStore actorStore = new ContainerStore(inventory);
-        return request.toPlayer()
-                ? blockToActor(actorStore, block, request)
-                : actorToBlock(actorStore, block, request);
-    }
-
-    private static ContainerTransferResult blockToActor(ItemStore actor, ItemStore block,
-                                                        ContainerTransferRequest request) {
-        ItemStack source = block.stackIn(request.containerSlot());
+        ItemStack actorStack = inventory.getItem(request.playerSlot());
+        ItemStack blockStack = block.stackIn(request.containerSlot());
+        ItemStack source = request.toPlayer() ? blockStack : actorStack;
+        ItemStack target = request.toPlayer() ? actorStack : blockStack;
         if (source.isEmpty()) {
-            return failure("the container slot is empty");
+            return failure(request.toPlayer() ? "the container slot is empty" : "the actor slot is empty");
         }
-        ItemStack moving = source.copy();
-        moving.setCount(Math.min(request.count(), source.getCount()));
-        int moved = actor.insert(request.playerSlot(), moving);
-        if (moved <= 0) {
-            return failure("the actor slot cannot accept that item");
-        }
-        block.extract(request.containerSlot(), moved);
-        block.changed();
-        actor.changed();
-        return success(moving, moved);
-    }
-
-    private static ContainerTransferResult actorToBlock(ItemStore actor, ItemStore block,
-                                                        ContainerTransferRequest request) {
-        ItemStack source = actor.stackIn(request.playerSlot());
-        if (source.isEmpty()) {
-            return failure("the actor slot is empty");
-        }
-        ItemStack target = block.stackIn(request.containerSlot());
         if (!target.isEmpty() && !ItemStack.isSameItemSameTags(target, source)) {
-            return failure("the container slot holds a different item");
+            return failure(request.toPlayer()
+                    ? "the actor slot cannot accept that item"
+                    : "the container slot holds a different item");
         }
-        ItemStack moving = source.copy();
-        moving.setCount(Math.min(request.count(), source.getCount()));
-        int moved = block.insert(request.containerSlot(), moving);
-        if (moved <= 0) {
-            return failure("the container slot is full");
+        if (request.count() > 0) {
+            ItemStack offered = source.copyWithCount(Math.min(request.count(), source.getCount()));
+            int moved = block.transfer(inventory, request, offered);
+            if (moved > 0) {
+                return success(offered, moved);
+            }
         }
-        actor.extract(request.playerSlot(), moved);
-        actor.changed();
-        block.changed();
-        return success(moving, moved);
+        return failure("a storage operation refused the transfer");
     }
 
     private static double distanceSquared(Vec3 from, BlockPos pos) {

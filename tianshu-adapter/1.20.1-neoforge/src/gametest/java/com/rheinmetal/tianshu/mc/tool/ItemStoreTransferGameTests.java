@@ -1,0 +1,120 @@
+package com.rheinmetal.tianshu.mc.tool;
+
+import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
+import com.rheinmetal.tianshu.neoforge.TianshuNeoForge;
+import com.rheinmetal.tianshu.neoforge.integration.NeoForgeItemStore;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import net.minecraftforge.items.ItemStackHandler;
+
+/** Exercises the same slot addressing and settlement used by the server port, with real item components. */
+@GameTestHolder(TianshuNeoForge.MOD_ID)
+@PrefixGameTestTemplate(false)
+public final class ItemStoreTransferGameTests {
+    private static final String PLAZA = "plaza";
+    private static final ContainerTransferRequest TAKE = new ContainerTransferRequest(0, 0, 0, 1, 2, 5, true);
+    private static final ContainerTransferRequest PUT = new ContainerTransferRequest(0, 0, 0, 1, 2, 5, false);
+
+    @GameTest(template = PLAZA, timeoutTicks = 100)
+    public void partialTransfersPreserveBothSlots(GameTestHelper helper) {
+        SimpleContainer actor = new SimpleContainer(3);
+        SimpleContainer chest = new SimpleContainer(2);
+        ItemStore store = new ContainerStore(chest);
+        actor.setItem(2, new ItemStack(Items.DIAMOND, 63));
+        chest.setItem(1, new ItemStack(Items.DIAMOND, 5));
+
+        helper.assertTrue(ContainerTransferSource.move(actor, store, TAKE).moved() == 1, "partial take");
+        helper.assertTrue(actor.getItem(2).getCount() == 64, "actor after taking");
+        helper.assertTrue(chest.getItem(1).getCount() == 4, "chest after taking");
+
+        actor.setItem(2, new ItemStack(Items.DIAMOND, 5));
+        chest.setItem(1, new ItemStack(Items.DIAMOND, 63));
+        helper.assertTrue(ContainerTransferSource.move(actor, store, PUT).moved() == 1, "partial deposit");
+        helper.assertTrue(actor.getItem(2).getCount() == 4, "actor after depositing");
+        helper.assertTrue(chest.getItem(1).getCount() == 64, "chest after depositing");
+        helper.succeed();
+    }
+
+    @GameTest(template = PLAZA, timeoutTicks = 100)
+    public void failedContainerWritesRestoreBothSlots(GameTestHelper helper) {
+        SimpleContainer actor = new SimpleContainer(3);
+        actor.setItem(2, new ItemStack(Items.DIAMOND, 5));
+        IllegalStateException failure = new IllegalStateException("test write failed");
+        SimpleContainer chest = new SimpleContainer(2) {
+            @Override
+            public void setChanged() {
+                if (getItem(1).getCount() > 2) {
+                    throw failure;
+                }
+                super.setChanged();
+            }
+        };
+        chest.setItem(1, new ItemStack(Items.DIAMOND, 2));
+        try {
+            ContainerTransferSource.move(actor, new ContainerStore(chest), PUT);
+            helper.fail("the target write should have failed");
+            return;
+        } catch (IllegalStateException expected) {
+            helper.assertTrue(expected == failure, "original write failure");
+        }
+        helper.assertTrue(actor.getItem(2).getCount() == 5, "source restored");
+        helper.assertTrue(chest.getItem(1).getCount() == 2, "target restored");
+
+        SimpleContainer limited = new SimpleContainer(2) {
+            @Override
+            public void setItem(int slot, ItemStack stack) {
+                super.setItem(slot, stack.copyWithCount(Math.min(2, stack.getCount())));
+            }
+        };
+        helper.assertTrue(ContainerTransferSource.move(actor, new ContainerStore(limited), PUT).moved() == 0, "silently clamped write");
+        helper.assertTrue(actor.getItem(2).getCount() == 5, "source after clamped write");
+        helper.assertTrue(limited.getItem(1).isEmpty(), "target after clamped write");
+        helper.succeed();
+    }
+
+    @GameTest(template = PLAZA, timeoutTicks = 100)
+    public void machineTransfersCommitOnlyMatchingAmounts(GameTestHelper helper) {
+        SimpleContainer actor = new SimpleContainer(3);
+        actor.setItem(2, new ItemStack(Items.DIAMOND, 63));
+        ItemStackHandler machine = new ItemStackHandler(2) {
+            @Override
+            public ItemStack extractItem(int slot, int amount, boolean simulate) {
+                // Actual extraction refuses single items and gives at most one pair.
+                if (simulate) {
+                    return super.extractItem(slot, amount, true);
+                }
+                return amount < 2 ? ItemStack.EMPTY : super.extractItem(slot, 2, false);
+            }
+
+            @Override
+            public ItemStack insertItem(int slot, ItemStack stack, boolean simulate) {
+                if (simulate) {
+                    return super.insertItem(slot, stack, true);
+                }
+                ItemStack remaining = stack.copy();
+                super.insertItem(slot, remaining.split(1), false);
+                return remaining;
+            }
+        };
+        ItemStore store = new NeoForgeItemStore(machine);
+        machine.setStackInSlot(1, new ItemStack(Items.DIAMOND, 5));
+        helper.assertTrue(ContainerTransferSource.move(actor, store, TAKE).moved() == 0, "refused debit");
+        helper.assertTrue(actor.getItem(2).getCount() == 63, "no credit after refusal");
+        helper.assertTrue(machine.getStackInSlot(1).getCount() == 5, "machine unchanged");
+
+        actor.setItem(2, new ItemStack(Items.DIAMOND, 60));
+        helper.assertTrue(ContainerTransferSource.move(actor, store, TAKE).moved() == 2, "limited extraction");
+        helper.assertTrue(actor.getItem(2).getCount() == 62, "only extracted items credited");
+        helper.assertTrue(machine.getStackInSlot(1).getCount() == 3, "machine debited");
+
+        helper.assertTrue(ContainerTransferSource.move(actor, store, PUT).moved() == 1, "limited insertion");
+        helper.assertTrue(actor.getItem(2).getCount() == 61, "only accepted items debited");
+        helper.assertTrue(machine.getStackInSlot(1).getCount() == 4, "machine credited");
+        helper.succeed();
+    }
+}

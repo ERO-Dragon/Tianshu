@@ -2,8 +2,8 @@ package com.rheinmetal.tianshu.neoforge.server;
 
 import com.rheinmetal.tianshu.mc.event.PlayerFacts;
 import com.rheinmetal.tianshu.mc.network.GameFact;
-import com.rheinmetal.tianshu.mc.network.GameFactBatch;
-import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
+import com.rheinmetal.tianshu.mc.network.GameFactDelivery;
+import com.rheinmetal.tianshu.neoforge.network.NeoForgeChannel;
 import com.rheinmetal.tianshu.neoforge.network.PlayerChannels;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -28,9 +28,7 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -53,13 +51,8 @@ public final class GameFactCollector {
 
     private final PlayerFacts.Sink playerFactSink = this::send;
 
-    /**
-     * Facts produced during the current server tick, per receiving player.
-     *
-     * <p>Flushing happens once at the end of the tick, so a burst costs one packet instead of one per fact. The
-     * list order is the production order; the receiver replays it as-is. All access is on the server thread.</p>
-     */
-    private final Map<ServerPlayer, List<GameFact>> pendingByPlayer = new LinkedHashMap<>();
+    private final GameFactDelivery delivery = new GameFactDelivery(
+            PlayerChannels::canReceive, NeoForgeChannel::sendToPlayer);
     private final Map<ServerPlayer, Boolean> sleepingOld = new java.util.HashMap<>();
     private final Map<ServerLevel, String> weatherOld = new java.util.HashMap<>();
 
@@ -73,12 +66,12 @@ public final class GameFactCollector {
         });
         gameBus.addListener((PlayerEvent.Clone event) -> {
             if (event.getOriginal() instanceof ServerPlayer player) {
-                forgetPlayer(player);
+                sleepingOld.remove(player);
             }
         });
         gameBus.addListener((ServerStoppedEvent event) -> {
             PlayerFacts.unbind(playerFactSink);
-            pendingByPlayer.clear();
+            delivery.clear();
             sleepingOld.clear();
             weatherOld.clear();
         });
@@ -102,11 +95,6 @@ public final class GameFactCollector {
         gameBus.addListener(this::onItemPickup);
         gameBus.addListener(this::onTrade);
         gameBus.addListener(this::onRespawn);
-    }
-
-    private void forgetPlayer(ServerPlayer player) {
-        pendingByPlayer.remove(player);
-        sleepingOld.remove(player);
     }
 
     public void onItemPickup(PlayerEvent.ItemPickupEvent event) {
@@ -181,7 +169,8 @@ public final class GameFactCollector {
         if (!(event.getEntity() instanceof ServerPlayer leaving)) {
             return;
         }
-        forgetPlayer(leaving);
+        delivery.disconnect(leaving.getUUID());
+        sleepingOld.remove(leaving);
         if (leaving.getServer() == null) {
             return;
         }
@@ -298,12 +287,7 @@ public final class GameFactCollector {
     }
 
     void enqueue(ServerPlayer player, GameFact fact) {
-        if (!PlayerChannels.canReceive(player)) {
-            return;
-        }
-        pendingByPlayer
-                .computeIfAbsent(player, ignored -> new ArrayList<>())
-                .add(fact);
+        delivery.enqueue(player, fact);
     }
 
     /** End of the server tick: every buffered fact goes out in order, split into bounded packets. */
@@ -314,7 +298,7 @@ public final class GameFactCollector {
         for (ServerLevel level : event.getServer().getAllLevels()) {
             sampleWeather(level);
         }
-        flush();
+        delivery.flush(event.getServer());
     }
 
     /** Sleeping on and off, per player: `sleep` is the moment they lay down. */
@@ -350,26 +334,6 @@ public final class GameFactCollector {
         }
         send(player, WorldEventTypes.EVENT_RESPAWN,
                 Map.of(WorldEventTypes.VALUE_DIMENSION, dimensionId(player.level())));
-    }
-
-    /**
-     * Sends everything buffered so far and clears the buffer; the batch size cap is the only reason a tick's facts
-     * become more than one packet.
-     */
-    public void flush() {
-        if (pendingByPlayer.isEmpty()) {
-            return;
-        }
-        pendingByPlayer.forEach((player, facts) -> {
-            if (!PlayerChannels.canReceive(player)) {
-                return;
-            }
-            new GameFactBatch(facts)
-                    .split(GameFactBatch.MAX_FACTS)
-                    .forEach(batch -> com.rheinmetal.tianshu.neoforge.network.NeoForgeChannel.sendToPlayer(
-                            player, new GameFactBatchPacket(batch)));
-        });
-        pendingByPlayer.clear();
     }
 
     private static Map<String, String> itemValues(ItemStack stack) {

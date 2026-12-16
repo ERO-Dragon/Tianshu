@@ -22,7 +22,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionResultHolder;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.phys.BlockHitResult;
@@ -60,7 +60,7 @@ public final class AgentItemUseSource implements EntityItemUsePort {
 
     private void start(ActorRef actor, ItemUseTarget target, int holdTicks, TickAction<ActionResult> result) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
+        if (body == null || !body.loaded()) {
             result.complete(ActionResult.rejected("the agent body is not present"));
             return;
         }
@@ -101,7 +101,7 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                 }
             }
         });
-        Player player = context.player();
+        var player = context.player();
         ItemStack hand = player.getMainHandItem();
         String itemId = itemId(hand);
         if (block != null) {
@@ -124,16 +124,21 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                     : new ActionResult(ActionOutcome.NO_EFFECT, "nothing happened"));
             return;
         }
-        startHeldUse(level, player, context, itemId, holdTicks, result, actor.id());
+        startHeldUse(body, context, slot, itemId, holdTicks, result);
     }
 
-    private void startHeldUse(ServerLevel level, Player player, ActionContext context, String itemId,
-                              int holdTicks, TickAction<ActionResult> result, String actorId) {
+    private void startHeldUse(BodyRegistry.BodyState body, ActionContext context, int slot, String itemId,
+                              int holdTicks, TickAction<ActionResult> result) {
+        var player = context.player();
+        ServerLevel level = body.level();
+        Entity carrier = body.entity();
+        String actorId = body.id().toString();
         ServerTickPort ticks = TianshuRuntimePorts.find(ServerTickPort.class).orElse(null);
         if (ticks == null) {
             result.complete(ActionResult.rejected("the server does not offer a tick source"));
             return;
         }
+        ItemStack equipped = body.inventory().getItem(slot).copy();
         ItemStack before = player.getUseItem().copy();
         int duration = player.getUseItem().getUseDuration();
         if (duration <= 0) {
@@ -149,6 +154,14 @@ public final class AgentItemUseSource implements EntityItemUsePort {
 
             @Override
             public void run() {
+                if (!body.loaded() || body.entity() != carrier || carrier.level() != level) {
+                    result.complete(ActionResult.rejected("the body disappeared"));
+                    return;
+                }
+                if (bodies.activeSlot(actorId) != slot || !ItemStack.matches(body.inventory().getItem(slot), equipped)) {
+                    result.complete(ActionResult.rejected("the equipped item changed"));
+                    return;
+                }
                 if (com.rheinmetal.tianshu.client.tool.BodyOperations.cancelled(actorId)) {
                     finish(ActionOutcome.REJECTED, "the call was cancelled");
                     return;

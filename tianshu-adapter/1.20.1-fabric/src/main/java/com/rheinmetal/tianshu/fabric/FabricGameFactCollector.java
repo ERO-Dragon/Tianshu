@@ -2,8 +2,9 @@ package com.rheinmetal.tianshu.fabric;
 
 import com.rheinmetal.tianshu.mc.event.PlayerFacts;
 import com.rheinmetal.tianshu.mc.network.GameFact;
-import com.rheinmetal.tianshu.mc.network.GameFactBatch;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
+import com.rheinmetal.tianshu.mc.network.GameFactDelivery;
+import com.rheinmetal.tianshu.mc.network.Wire;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -25,10 +26,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -53,13 +52,9 @@ public final class FabricGameFactCollector {
 
     private final PlayerFacts.Sink playerFactSink = this::send;
 
-    /**
-     * Facts produced during the current server tick, per receiving player.
-     *
-     * <p>Flushing happens once at the end of the tick; the list order is the production order, which is what a
-     * receiver replays. All access is on the server thread.</p>
-     */
-    private final Map<ServerPlayer, List<GameFact>> pendingByPlayer = new LinkedHashMap<>();
+    private final GameFactDelivery delivery = new GameFactDelivery(
+            player -> ServerPlayNetworking.canSend(player, GameFactBatchPacket.ID),
+            (player, packet) -> ServerPlayNetworking.send(player, GameFactBatchPacket.ID, Wire.buffer(packet)));
 
     /** Last experience level seen per player, so only real changes are published. */
     private final Map<ServerPlayer, Integer> lastLevels = new LinkedHashMap<>();
@@ -84,7 +79,7 @@ public final class FabricGameFactCollector {
         ServerWorldEvents.UNLOAD.register((server, level) -> weatherOld.remove(level));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             PlayerFacts.unbind(playerFactSink);
-            pendingByPlayer.clear();
+            delivery.clear();
             lastLevels.clear();
             lastInventory.clear();
             lastVehicles.clear();
@@ -107,7 +102,7 @@ public final class FabricGameFactCollector {
                 publishPickups(server);
             }
             publishWeather(server);
-            flush();
+            delivery.flush(server);
         });
         // Fabric reports the exact moment an entity starts sleeping, so the fact no longer comes from comparing
         // isSleeping() once a tick for every player.
@@ -183,7 +178,6 @@ public final class FabricGameFactCollector {
     }
 
     private void forgetPlayer(ServerPlayer player) {
-        pendingByPlayer.remove(player);
         lastLevels.remove(player);
         lastVehicles.remove(player);
         lastInventory.remove(player);
@@ -191,6 +185,7 @@ public final class FabricGameFactCollector {
     }
 
     private void onPlayerLeave(ServerPlayer leaving) {
+        delivery.disconnect(leaving.getUUID());
         forgetPlayer(leaving);
         MinecraftServer server = leaving.getServer();
         if (server == null) {
@@ -217,15 +212,7 @@ public final class FabricGameFactCollector {
     }
 
     void enqueue(ServerPlayer player, GameFact fact) {
-        if (player.connection == null) {
-            return;
-        }
-        if (!ServerPlayNetworking.canSend(player, GameFactBatchPacket.ID)) {
-            return;
-        }
-        pendingByPlayer
-                .computeIfAbsent(player, ignored -> new ArrayList<>())
-                .add(fact);
+        delivery.enqueue(player, fact);
     }
 
     /** Experience-level changes are not an event in this loader's API, so the level is compared once per tick. */
@@ -262,6 +249,7 @@ public final class FabricGameFactCollector {
             send(entry.getKey(), WorldEventTypes.EVENT_BLOCK_PLACED, values);
         }
     }
+
     private void publishMountChanges(MinecraftServer server) {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             net.minecraft.world.entity.Entity vehicle = player.getVehicle();
@@ -282,6 +270,7 @@ public final class FabricGameFactCollector {
         values.put(WorldEventTypes.VALUE_ENTITY_NAME, entity.getName().getString());
         return values;
     }
+
     private void publishPickups(MinecraftServer server) {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             Map<String, Integer> current = new HashMap<>();
@@ -344,21 +333,6 @@ public final class FabricGameFactCollector {
         }
         net.minecraft.world.item.Rarity rarity = stack.getRarity();
         return rarity == net.minecraft.world.item.Rarity.RARE || rarity == net.minecraft.world.item.Rarity.EPIC;
-    }
-    private void flush() {
-        if (pendingByPlayer.isEmpty()) {
-            return;
-        }
-        pendingByPlayer.forEach((player, facts) -> {
-            if (player.connection == null || !ServerPlayNetworking.canSend(player, GameFactBatchPacket.ID)) {
-                return;
-            }
-            new GameFactBatch(facts)
-                    .split(GameFactBatch.MAX_FACTS)
-                    .forEach(batch -> ServerPlayNetworking.send(player, GameFactBatchPacket.ID,
-                        com.rheinmetal.tianshu.mc.network.Wire.buffer(new GameFactBatchPacket(batch))));
-        });
-        pendingByPlayer.clear();
     }
 
     private static Map<String, String> blockValues(BlockState state) {

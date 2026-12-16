@@ -33,7 +33,10 @@ public final class ServerToolSession {
 
     private ServerCatalogueChannel catalogue;
 
-    private final Map<UUID, ServerGamePacketListenerImpl> subscriptions = new HashMap<>();
+    /** Identity distinguishes a fresh subscription from queued pushes for a previous one. */
+    private record CatalogueSubscription(ServerGamePacketListenerImpl connection) { }
+
+    private final Map<UUID, CatalogueSubscription> subscriptions = new HashMap<>();
 
     private ServerRegistrations registrations;
 
@@ -69,7 +72,7 @@ public final class ServerToolSession {
 
     /** Reconcile a login or channel change on the server thread. A respawn keeps the connection. */
     public void syncCatalogue(ServerPlayer player) {
-        if (catalogue == null || !ServerCatalogueChannel.hasClient(player)) {
+        if (player == null || player.connection == null || catalogue == null || server == null) {
             return;
         }
         UUID id = player.getUUID();
@@ -77,20 +80,22 @@ public final class ServerToolSession {
         if (server.getPlayerList().getPlayer(id) != player) {
             return;
         }
-        if (!catalogue.ready(player)) {
+        if (!ServerCatalogueChannel.hasClient(player) || !catalogue.ready(player)) {
             if (subscriptions.remove(id) != null) {
                 ToolCatalogPushRegistry.unregister(id.toString());
             }
             return;
         }
-        if (subscriptions.get(id) == connection) {
+        CatalogueSubscription previousSubscription = subscriptions.get(id);
+        if (previousSubscription != null && previousSubscription.connection() == connection) {
             return;
         }
-        subscriptions.put(id, connection);
+        CatalogueSubscription subscription = new CatalogueSubscription(connection);
+        subscriptions.put(id, subscription);
         MinecraftServer owner = server;
         // Refreshes run off-thread. Resolve the current player and permissions only when sending.
         ToolCatalogPushRegistry.register(id.toString(), views -> withPlayer(owner, connection, current -> {
-            if (subscriptions.get(id) == connection && catalogue.ready(current)) {
+            if (subscriptions.get(id) == subscription && catalogue.ready(current)) {
                 boolean operator = current.hasPermissions(OPERATOR_PERMISSION_LEVEL);
                 catalogue.send(current, views.forPlayer(operator));
             }
