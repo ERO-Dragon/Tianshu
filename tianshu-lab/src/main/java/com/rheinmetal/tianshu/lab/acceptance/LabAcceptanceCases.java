@@ -1584,7 +1584,7 @@ public final class LabAcceptanceCases {
             }
             try {
                 var motion = EntityActors.actions(ActorRef.body(actor.id(), ToolCaller.mod(LabModuleRegistration.MOD_ID)));
-                ActorPosition start = AcceptanceEnvironment.readServer(actor::position);
+                ActorPosition start = AcceptanceEnvironment.awaitLanding(actor.id());
                 ActorPosition target = new ActorPosition(start.dimension(),
                         start.x() + 2.0D, start.y(), start.z());
                 MoveResult moved;

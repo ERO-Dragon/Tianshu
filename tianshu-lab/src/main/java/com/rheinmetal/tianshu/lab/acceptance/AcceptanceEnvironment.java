@@ -2,12 +2,16 @@ package com.rheinmetal.tianshu.lab.acceptance;
 
 import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.api.entity.ActorPosition;
+import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.game.ActorStatusPort;
+import com.rheinmetal.tianshu.api.tool.ToolCaller;
+import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.client.host.ClientScheduler;
 import com.rheinmetal.tianshu.client.host.game.ClientGameContextPort;
 import com.rheinmetal.tianshu.lab.LabHostTrace;
+import com.rheinmetal.tianshu.lab.LabModuleRegistration;
 import com.rheinmetal.tianshu.protocol.runtime.ModuleRuntimeAccess;
-
-import com.rheinmetal.tianshu.api.tool.ToolSide;
 
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -101,6 +105,23 @@ public final class AcceptanceEnvironment {
             task.cancel(false);
             cancel.run();
         }
+    }
+
+    /** A flying player can put the spawn point above the floor. Anchor ground fixtures to the landing tick. */
+    static ActorPosition awaitLanding(String bodyId) throws Exception {
+        var statuses = TianshuRuntimePorts.find(ActorStatusPort.class).orElseThrow();
+        var actor = ActorRef.body(bodyId, ToolCaller.mod(LabModuleRegistration.MOD_ID));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(THREAD_DISPATCH_TIMEOUT_SECONDS);
+        do {
+            var status = readServer(() -> statuses.status(actor)).get(THREAD_DISPATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            if (!status.read() || !status.alive()) {
+                throw new IllegalStateException("fixture body unavailable during landing: " + status);
+            }
+            if (status.motion().onGround()) {
+                return new ActorPosition(status.dimension(), status.x(), status.y(), status.z());
+            }
+        } while (System.nanoTime() < deadline);
+        throw new IllegalStateException("fixture body did not land: " + bodyId);
     }
 
     private record Binding(ModuleRuntimeAccess runtime, ClientGameContextPort gameContext,

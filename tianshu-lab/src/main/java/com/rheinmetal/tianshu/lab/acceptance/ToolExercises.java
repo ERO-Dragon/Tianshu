@@ -301,17 +301,17 @@ final class ToolExercises {
             if (playerId == null || playerId.isBlank()) {
                 return null;
             }
-            GamePlayerPose standing = settledPose(pose, playerId);
-            int playerX = (int) Math.floor(standing.x());
-            int feetX = playerX + 1;
-            int feetY = (int) Math.floor(standing.y());
-            int feetZ = (int) Math.floor(standing.z());
+            int playerX = (int) Math.floor(pose.x());
             EntityActor body = fixtures.spawn(spawn, "custom",
-                    new ActorPosition(standing.dimensionId(), feetX + 0.5D, feetY, feetZ + 0.5D));
+                    new ActorPosition(pose.dimensionId(), playerX + 1.5D, pose.y() + 1.0D, Math.floor(pose.z()) + 0.5D));
             require(body.capabilities().contains(EntityCapability.INVENTORY),
                     "the custom fixture carrier must declare an inventory");
+            ActorPosition standing = AcceptanceEnvironment.awaitLanding(body.id());
+            int feetX = (int) Math.floor(standing.x());
+            int feetY = (int) Math.floor(standing.y());
+            int feetZ = (int) Math.floor(standing.z());
             EntityActor spare = fixtures.spawn(spawn, "marker",
-                    new ActorPosition(standing.dimensionId(), feetX + 1.5D, feetY, feetZ + 0.5D));
+                    new ActorPosition(standing.dimension(), feetX + 1.5D, feetY, feetZ + 0.5D));
             // Read as the module, not as the player: the player-side bucket is a ten-per-second token bucket for a
             // hostile client, and a fixture that hammers it starves the very example it is preparing.
             ToolCaller reader = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.FULL);
@@ -350,7 +350,7 @@ final class ToolExercises {
                     .orElseThrow(() -> new IllegalStateException("no action port on this side"));
             for (Solid target : taken) {
                 var mined = await(AcceptanceEnvironment.readServer(() -> actions.mine(actor,
-                        new BlockTarget(standing.dimensionId(), target.x(), target.y(), target.z()))), "mining " + target);
+                        new BlockTarget(standing.dimension(), target.x(), target.y(), target.z()))), "mining " + target);
                 require(mined.outcome() == ActionOutcome.DONE, "fixture mining failed: " + mined);
             }
             settle();
@@ -389,7 +389,7 @@ final class ToolExercises {
                     break;
                 }
             }
-            Stage stage = new Stage(fixtures, body.id(), spare.id(), playerId, standing.dimensionId(), feetX, feetY, feetZ,
+            Stage stage = new Stage(fixtures, body.id(), spare.id(), playerId, standing.dimension(), feetX, feetY, feetZ,
                     taken, mine, mineSoft, carried, first == null ? mine.id() : first.id());
             stage.stock();
             return stage;
@@ -1346,54 +1346,6 @@ final class ToolExercises {
     }
 
     /**
-     * Stabilizes the player's position before using it as the fixture origin.
-     *
-     * <p>Every coordinate the scene uses is derived from this pose, so a pose read while the client is still settling
-     * moves the whole scene: a player reported one or two blocks into the ground pushes the holes and the mine below
-     * the world floor, where nothing can be inspected or mined and the failures read as unrelated tools misbehaving.</p>
-     */
-    private static GamePlayerPose settledPose(GamePlayerPose pose, String playerId) throws Exception {
-        ToolCaller operator = ToolCaller.player(playerId, true);
-        JsonObject lifted;
-        try {
-            lifted = call(tool("server.teleport"),
-                    args("x", (int) Math.floor(pose.x()), "y", (int) Math.floor(pose.y()) + 2,
-                            "z", (int) Math.floor(pose.z())), operator, ToolSide.SERVER);
-        } catch (Exception | AssertionError refused) {
-            lifted = null;
-        }
-        if (lifted == null || !okOf(lifted)) {
-            // Lifting the player is a convenience, not a requirement: `server.teleport` is a cheat-tier tool and a
-            // suite may switch it off. The scene then runs on the pose the client reports, which is what this file
-            // did before the lift existed.
-            return pose;
-        }
-
-        GamePlayerPose previous = null;
-        boolean observedTeleport = false;
-        for (int attempt = 0; attempt < 20; attempt++) {
-            Thread.sleep(150L);
-            GamePlayerPose now = AcceptanceEnvironment.readGame(ClientGameContextPort::capturePlayerPose);
-            if (now == null || !pose.dimensionId().equals(now.dimensionId())) {
-                throw new IllegalStateException("player world changed while preparing the acceptance position");
-            }
-            observedTeleport |= !samePose(pose, now);
-            if (observedTeleport && previous != null && samePose(previous, now)) {
-                return now;
-            }
-            previous = now;
-        }
-        throw new IllegalStateException("player position did not settle after the acceptance teleport");
-    }
-
-    private static boolean samePose(GamePlayerPose first, GamePlayerPose second) {
-        return first.dimensionId().equals(second.dimensionId())
-                && Math.abs(first.x() - second.x()) < 1.0E-3D
-                && Math.abs(first.y() - second.y()) < 1.0E-3D
-                && Math.abs(first.z() - second.z()) < 1.0E-3D;
-    }
-
-    /**
      * The player identity the cheat-grade actions run as, with operator rights and on the authoritative side.
      *
      * <p>Two things force this shape. The action executes for a player, so the caller has to be that player and not a
@@ -1599,10 +1551,9 @@ final class ToolExercises {
     }
 
     private static JsonObject harvestOak(Stage stage, ToolCaller caller, ToolSide side) throws Exception {
-        // Beside the other fixtures and on the bench's own floor: a plot two blocks higher would need a two-block
-        // climb, which no walking carrier can make, and that failure would surface later as "the block is out of
-        // reach" instead of where it belongs. Every coordinate we modify must start empty.
-        int x = stage.feetX(), y = stage.feetY(), z = stage.feetZ() + 4;
+        // Build the whole strip above existing terrain. The walker starts on the strip, and the far
+        // corner of the canopy stays within the inspecting body's reach during setup and cleanup.
+        int x = stage.feetX(), y = stage.feetY() + 1, z = stage.feetZ() + 3;
         String log = "minecraft:oak_log", sapling = "minecraft:oak_sapling", air = "minecraft:air";
         ToolCaller operator = operatorCaller(stage);
         for (int dx = -2; dx <= 1; dx++) {
