@@ -2,7 +2,10 @@ package com.rheinmetal.tianshu.intake.settings;
 
 import com.rheinmetal.tianshu.intake.model.AsrModelInfo;
 import com.rheinmetal.tianshu.intake.model.AsrModelManager;
+import com.rheinmetal.tianshu.model.ModelAvailabilitySnapshot;
 import org.junit.jupiter.api.Test;
+
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,30 +13,37 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AsrModelSelectionValidationTest {
     @Test
     void enabledAsrMayStayUnselectedUntilAModelIsDownloaded() {
-        assertTrue(IntakeSettingsRegistrySource.validateModelSelection(true, "", null, true, false).success());
+        assertTrue(IntakeSettingsRegistrySource.validateModelSelection(true, "", null, ModelAvailabilitySnapshot.empty()).success());
     }
 
     @Test
     void enabledAsrRequiresTheSelectedModelToBeInstalled() {
         AsrModelInfo model = AsrModelManager.getAllModels().get(0);
 
-        assertFalse(IntakeSettingsRegistrySource.validateModelSelection(true, model.localKey(), model, true, false).success());
+        ModelAvailabilitySnapshot scan = new ModelAvailabilitySnapshot(
+                Map.of(model.localKey(), new ModelAvailabilitySnapshot.Entry(false, 0)), true, 1);
+        assertFalse(IntakeSettingsRegistrySource.validateModelSelection(true, model.localKey(), model, scan).success());
     }
 
-    /**
-     * A download asks the module to refresh, the settings page is rebuilt, and the rebuilt page's own scan lands a
-     * moment later. Until it does, nobody knows whether the model is installed, and refusing the save there told the
-     * player "not installed" about a model that had just finished downloading.
-     */
     @Test
     void anUnfinishedScanDoesNotRejectAModelTheCatalogKnows() {
         AsrModelInfo model = AsrModelManager.getAllModels().get(0);
 
-        assertTrue(IntakeSettingsRegistrySource.validateModelSelection(true, model.localKey(), model, false, false).success());
+        assertTrue(IntakeSettingsRegistrySource.validateModelSelection(
+                true, model.localKey(), model, ModelAvailabilitySnapshot.empty()).success());
+    }
+
+    @Test
+    void aCompletedScanAcceptsTheInstalledModel() {
+        AsrModelInfo model = AsrModelManager.getAllModels().get(0);
+        ModelAvailabilitySnapshot scan = new ModelAvailabilitySnapshot(
+                Map.of(model.localKey(), new ModelAvailabilitySnapshot.Entry(true, 0)), true, 1);
+
+        assertTrue(IntakeSettingsRegistrySource.validateModelSelection(true, model.localKey(), model, scan).success());
     }
 
     @Test
     void disabledAsrMayKeepNoModelSelected() {
-        assertTrue(IntakeSettingsRegistrySource.validateModelSelection(false, "", null, true, false).success());
+        assertTrue(IntakeSettingsRegistrySource.validateModelSelection(false, "", null, ModelAvailabilitySnapshot.empty()).success());
     }
 }

@@ -67,21 +67,23 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
      * idle and the engine reports "not configured". What must not pass is a named model that is gone.
      */
     static SettingsValidationResult validateModelSelection(boolean enabled, String selectedModelName, AsrModelInfo selected,
-                                                           boolean availabilityKnown, boolean installed) {
+                                                           ModelAvailabilitySnapshot availability) {
         if (!enabled || selectedModelName == null || selectedModelName.isBlank()) {
             return SettingsValidationResult.successful();
         }
         if (selected == null) {
             return SettingsValidationResult.failure(asr("validation.invalid_model"));
         }
-        // "Not installed" is a claim only a finished scan can make. The page is rebuilt when a download asks the
-        // module to refresh, and the rebuilt page starts before its own scan lands, so rejecting on the empty
-        // snapshot refused a model the player had just downloaded. Unknown state is left to the runtime, which
-        // reports the model as missing when it really is.
-        if (availabilityKnown && !installed) {
+        // A fresh runtime may still be scanning a model that the previous runtime just installed.
+        if (availability.ready() && !isDownloaded(availability, selected)) {
             return SettingsValidationResult.failure(asr("validation.model_not_installed"));
         }
         return SettingsValidationResult.successful();
+    }
+
+    private static boolean isDownloaded(ModelAvailabilitySnapshot availability, AsrModelInfo info) {
+        ModelAvailabilitySnapshot.Entry entry = availability.entry(info.localKey());
+        return entry != null && entry.installed();
     }
 
     private final ModuleRuntimeServices services;
@@ -139,7 +141,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             return;
         }
         AsrSettingsDraft draft = new AsrSettingsDraft(
-                config, audioBridge, services, context, scheduler, uiHost, textProvider, audioDeviceCatalog,
+                config, audioBridge, services, scheduler, uiHost, textProvider, audioDeviceCatalog,
                 defaultOwnerConfig, debugEnabled
         );
         context.settingsSessions().registerOrReplace(draft);
@@ -158,7 +160,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         }
         panel.columns("asr.layout", 0.42D, 0.58D, columns -> columns
                 .column(0, left -> buildSettingsColumn(left, context, draft))
-                .column(1, right -> buildLocalModelResourceColumn(right, context, draft)));
+                .column(1, right -> buildLocalModelResourceColumn(right, draft)));
     }
 
     private void buildSettingsColumn(ModuleSettingsPanel panel, ModuleSettingsContext context, AsrSettingsDraft draft) {
@@ -190,11 +192,11 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                         status -> status.row("asr.debug.inject.status", asr("row.debug_inject"), draft::injectStatus));
     }
 
-    private void buildLocalModelResourceColumn(ModuleSettingsPanel panel, ModuleSettingsContext context, AsrSettingsDraft draft) {
+    private void buildLocalModelResourceColumn(ModuleSettingsPanel panel, AsrSettingsDraft draft) {
         panel.<AsrModelInfo>catalog("asr.download.catalog", asr("section.download_models"), controls -> { }, list -> list
                         .items(draft::models)
                         .card(draft::modelCard)
-                        .itemActions((model, actions) -> draft.buildDownloadItemActions(context, model, actions))
+                        .itemActions((model, actions) -> draft.buildDownloadItemActions(actions))
                         .emptyText(asr("download.empty")));
     }
 
@@ -206,7 +208,6 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         private final IntakeSettingsAccess config;
         private final IAudioBridge audioBridge;
         private final ModuleRuntimeServices services;
-        private final ModuleSettingsContext context;
         private final ClientScheduler scheduler;
         private final ClientUiHost uiHost;
         private final ClientTextProvider textProvider;
@@ -230,16 +231,14 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         private volatile UiText injectStatusText = common("dash");
 
         private final ClientAudioDeviceCatalog audioDeviceCatalog;
-        private volatile ModelAvailabilitySnapshot availabilitySnapshot;
 
-        private AsrSettingsDraft(IntakeSettingsAccess config, IAudioBridge audioBridge, ModuleRuntimeServices services, ModuleSettingsContext context,
+        private AsrSettingsDraft(IntakeSettingsAccess config, IAudioBridge audioBridge, ModuleRuntimeServices services,
                                  ClientScheduler scheduler, ClientUiHost uiHost, ClientTextProvider textProvider,
                                  ClientAudioDeviceCatalog audioDeviceCatalog,
                                  IaDefaultOwnerConfig defaultOwnerConfig, BooleanSupplier debugEnabled) {
             this.config = config;
             this.audioBridge = audioBridge;
             this.services = services;
-            this.context = context;
             this.scheduler = scheduler;
             this.uiHost = uiHost;
             this.textProvider = textProvider;
@@ -247,20 +246,14 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             this.defaultOwnerConfig = defaultOwnerConfig;
             this.debugEnabled = debugEnabled == null ? () -> false : debugEnabled;
             this.catalog = AsrModelManager.getAllModels();
-            AsrModelService modelService = services.findService(AsrModelService.class).orElse(null);
-            this.runtimePage = modelService != null;
-            this.availabilitySnapshot = !runtimePage ? ModelAvailabilitySnapshot.empty() : modelService.modelAvailability();
+            Optional<AsrModelService> models = modelService();
+            this.runtimePage = models.isPresent();
             this.enabled = new MutableSettingsValue<>(config::isAsrEnabled, config::setAsrEnabled);
             this.selectedMic = new MutableSettingsValue<>(this::currentMicName, ignored -> {}, Objects::nonNull);
             this.selectedModelName = new MutableSettingsValue<>(this::currentModelName, ignored -> {}, Objects::nonNull);
             this.highPassFilterEnabled = new MutableSettingsValue<>(config::isAsrHighPassFilterEnabled, config::setAsrHighPassFilterEnabled);
             this.defaultOwner = new MutableSettingsValue<>(this::effectiveDefaultOwner, ignored -> {}, Objects::nonNull);
-            if (runtimePage) {
-                modelService.refreshModelAvailabilityAsync(() -> runOnClient(() -> {
-                    availabilitySnapshot = modelService.modelAvailability();
-                    refreshSettingsScreen();
-                }));
-            }
+            models.ifPresent(service -> service.refreshModelAvailabilityAsync(() -> runOnClient(this::refreshSettingsScreen)));
         }
 
         private void buildMainOptions(com.rheinmetal.tianshu.client.api.settings.OptionTemplate options) {
@@ -401,12 +394,12 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             return services == null ? Optional.empty() : services.findService(IaModuleService.class);
         }
 
-        private void buildDownloadItemActions(ModuleSettingsContext context, AsrModelInfo info, com.rheinmetal.tianshu.client.api.settings.ItemActionTemplate<AsrModelInfo> actions) {
-            actions.button("asr.download.item.start", asr("action.download"), SettingsButtonStyle.PRIMARY, model -> startDownload(context, model), model -> cardState(model).canStartDownload())
+        private void buildDownloadItemActions(com.rheinmetal.tianshu.client.api.settings.ItemActionTemplate<AsrModelInfo> actions) {
+            actions.button("asr.download.item.start", asr("action.download"), SettingsButtonStyle.PRIMARY, this::startDownload, model -> cardState(model).canStartDownload())
                     .button("asr.download.item.pause", asr("action.pause"), this::pauseDownload, model -> cardState(model).canPauseDownload())
                     .button("asr.download.item.resume", asr("action.resume"), this::resumeDownload, model -> cardState(model).canResumeDownload())
                     .button("asr.download.item.cancel", asr("action.cancel"), SettingsButtonStyle.DANGER, this::cancelDownload, model -> cardState(model).canCancelDownload())
-                    .button("asr.download.item.delete", asr("action.delete"), SettingsButtonStyle.DANGER, model -> deleteModel(context, model), model -> cardState(model).canDeleteModel());
+                    .button("asr.download.item.delete", asr("action.delete"), SettingsButtonStyle.DANGER, this::deleteModel, model -> cardState(model).canDeleteModel());
         }
 
         @Override
@@ -435,8 +428,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                     enabled.get(),
                     selectedModelName.get(),
                     selectedModelName.valid() ? selected : null,
-                    availabilitySnapshot.ready(),
-                    selected != null && isDownloaded(selected)
+                    availability()
             );
         }
 
@@ -519,8 +511,9 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         }
 
         private List<String> modelNames() {
+            ModelAvailabilitySnapshot snapshot = availability();
             List<String> downloaded = catalog.stream()
-                    .filter(model -> !runtimePage || isDownloaded(model))
+                    .filter(model -> !runtimePage || isDownloaded(snapshot, model))
                     .sorted(Comparator.comparing(AsrModelInfo::getDisplayName, String.CASE_INSENSITIVE_ORDER))
                     .map(AsrModelInfo::localKey)
                     .filter(name -> name != null && !name.isBlank())
@@ -556,13 +549,13 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             if (info == null) {
                 return common("not_selected");
             }
-            ModelAvailabilitySnapshot.Entry entry = availabilityEntry(info);
+            ModelAvailabilitySnapshot.Entry entry = availability().entry(info.localKey());
             String status = entry == null ? "unknown" : (entry.installed() ? "downloaded" : "not_downloaded");
             return asr("model.selected", info.getDisplayName(), common(status));
         }
 
         private UiText downloadStatus() {
-            AsrModelService.DownloadStatus status = modelService().downloadStatus();
+            AsrModelService.DownloadStatus status = modelService().map(AsrModelService::downloadStatus).orElse(null);
             if (status != null && status.downloading()) {
                 UiText label = status.cancelling()
                         ? asr("status.cancelling")
@@ -584,11 +577,11 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
 
         private boolean canPreview() {
             AsrModelInfo info = resolveModel(selectedModelName.get());
-            return info != null && isDownloaded(info) && !previewRunning.get();
+            return info != null && isDownloaded(availability(), info) && !previewRunning.get();
         }
 
         private boolean previewRunning() {
-            return previewRunning.get() || modelService().isPreviewRunning();
+            return previewRunning.get() || modelService().map(AsrModelService::isPreviewRunning).orElse(false);
         }
 
         private void startPreview(ModuleSettingsContext context) {
@@ -597,7 +590,11 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 context.showStatus(asr("validation.invalid_model"), 3000);
                 return;
             }
-            if (!isDownloaded(info)) {
+            AsrModelService service = modelService().orElse(null);
+            if (service == null) {
+                return;
+            }
+            if (!isDownloaded(service.modelAvailability(), info)) {
                 context.showStatus(asr("message.model_not_downloaded"), 3000);
                 return;
             }
@@ -606,7 +603,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             previewRunning.set(true);
             previewCancelled = false;
             refreshSettingsScreen();
-            modelService().preview(info, new AsrModelService.PreviewCallback() {
+            service.preview(info, new AsrModelService.PreviewCallback() {
                 @Override
                 public void onRecordingProgress(long remainingSeconds) {
                     runOnClient(() -> {
@@ -649,23 +646,19 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             });
         }
 
-        /** Republishes the installed set after an IO scan, on the client thread. */
-        private void publishAvailability() {
-            availabilitySnapshot = modelService().modelAvailability();
-            refreshSettingsScreen();
-        }
         private void stopPreview() {
             previewCancelled = true;
-            modelService().stopPreview();
+            modelService().ifPresent(AsrModelService::stopPreview);
             previewStateText = asr("status.stopped");
             refreshSettingsScreen();
         }
 
-        private void startDownload(ModuleSettingsContext context, AsrModelInfo info) {
-            if (info == null || !cardState(info).canStartDownload()) {
+        private void startDownload(AsrModelInfo info) {
+            AsrModelService service = modelService().orElse(null);
+            if (service == null || !cardState(service, info).canStartDownload()) {
                 return;
             }
-            modelService().downloadModel(info, new ModelDownloadCallback() {
+            service.downloadModel(info, new ModelDownloadCallback() {
                 @Override
                 public void onProgress(ModelDownloadProgress progress) {
                     queueDownloadRefresh();
@@ -673,34 +666,23 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
 
                 @Override
                 public void onComplete() {
-                    // The installed set comes from the IO scan, not from the last published snapshot: reading the
-                    // snapshot here published the state from before the download finished, and the page then kept
-                    // saying "not installed" about a model that was already on disk.
-                    modelService().refreshModelAvailabilityAsync(() -> runOnClient(() -> {
-                        availabilitySnapshot = modelService().modelAvailability();
-                        context.showStatus(asr("message.download_complete"), 3000);
-                        // The speech lane reads its model once per runtime preparation. Without this refresh
-                        // the model the player just downloaded would only become usable after re-entering
-                        // the world, while the key press still explained "not installed".
-                        services.requestRefresh(RuntimeRefreshReason.RESOURCE_CHANGED);
-                        queueDownloadRefresh();
-                    }));
+                    runOnClient(() -> modelFilesChanged(asr("message.download_complete")));
                 }
 
                 @Override
                 public void onError(String message) {
                     runOnClient(() -> {
                         UiText error = localizedKey(message, "status.download_failed");
-                        context.showStatus(error, 4000);
-                        queueDownloadRefresh();
+                        uiHost.showStatus(error, 4000);
+                        refreshSettingsScreen();
                     });
                 }
 
                 @Override
                 public void onCancelled() {
                     runOnClient(() -> {
-                        context.showStatus(asr("status.idle"), 1500);
-                        queueDownloadRefresh();
+                        uiHost.showStatus(asr("status.idle"), 1500);
+                        refreshSettingsScreen();
                     });
                 }
             });
@@ -711,7 +693,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 return;
             }
             String modelKey = info.localKey();
-            modelService().pauseDownload(modelKey);
+            modelService().ifPresent(service -> service.pauseDownload(modelKey));
             queueDownloadRefresh();
         }
 
@@ -720,7 +702,7 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 return;
             }
             String modelKey = info.localKey();
-            modelService().resumeDownload(modelKey);
+            modelService().ifPresent(service -> service.resumeDownload(modelKey));
             queueDownloadRefresh();
         }
 
@@ -729,13 +711,8 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
                 return;
             }
             String modelKey = info.localKey();
-            modelService().cancelDownload(modelKey);
+            modelService().ifPresent(service -> service.cancelDownload(modelKey));
             queueDownloadRefresh();
-        }
-
-        private boolean downloadInProgress() {
-            AsrModelService.DownloadStatus status = modelService().downloadStatus();
-            return status != null && status.downloading();
         }
 
         private UiText progressLabel(ModelDownloadProgress progress) {
@@ -754,37 +731,32 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             return asr(fallbackSuffix);
         }
 
-        private void deleteModel(ModuleSettingsContext context, AsrModelInfo info) {
-            if (info == null || downloadInProgress() || modelService().isDeleting()) {
+        private void deleteModel(AsrModelInfo info) {
+            AsrModelService service = modelService().orElse(null);
+            if (service == null || !cardState(service, info).canDeleteModel()) {
                 return;
             }
             String deletedKey = info.localKey();
             UiText displayName = UiText.literal(info.getDisplayName());
-            modelService().deleteModelAsync(info, deleted -> runOnClient(() -> {
+            service.deleteModelAsync(info, deleted -> runOnClient(() -> {
                 if (deleted) {
                     if (deletedKey.equalsIgnoreCase(selectedModelName.get())) {
                         selectedModelName.set("");
                     }
-                    context.showStatus(asr("message.deleted", displayName), 3000);
-                    services.requestRefresh(RuntimeRefreshReason.RESOURCE_CHANGED);
+                    modelFilesChanged(asr("message.deleted", displayName));
                 } else {
-                    context.showStatus(asr("message.delete_failed"), 3000);
+                    uiHost.showStatus(asr("message.delete_failed"), 3000);
+                    refreshSettingsScreen();
                 }
-                // Same rule as a finished download: the installed set is whatever the scan says now, not the
-                // snapshot from before the directory was removed.
-                modelService().refreshModelAvailabilityAsync(() -> runOnClient(this::publishAvailability));
-                queueDownloadRefresh();
             }));
         }
 
-        private boolean sameModel(AsrModelInfo left, AsrModelInfo right) {
-            if (left == right) {
-                return true;
-            }
-            if (left == null || right == null) {
-                return false;
-            }
-            return left.localKey().equalsIgnoreCase(right.localKey());
+        private void modelFilesChanged(UiText message) {
+            // Both operations publish a new snapshot before completion. Rebuild the screen that is open
+            // now, then ask the runtime to prepare the speech engine with the new files.
+            uiHost.showStatus(message, 3000);
+            refreshSettingsScreen();
+            services.requestRefresh(RuntimeRefreshReason.RESOURCE_CHANGED);
         }
 
         /** The catalog exactly as it ships: the list is curated, so it needs no client-side ordering. */
@@ -844,25 +816,22 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             return UiText.key("tianshu.gui.settings.badge.score", label, score);
         }
 
-        private ModelAvailabilitySnapshot.Entry availabilityEntry(AsrModelInfo info) {
-            return info == null ? null : availabilitySnapshot.entry(info.localKey());
-        }
-
-        private boolean isDownloaded(AsrModelInfo info) {
-            ModelAvailabilitySnapshot.Entry entry = availabilityEntry(info);
-            return entry != null && entry.installed();
+        private ModelAvailabilitySnapshot availability() {
+            return modelService().map(AsrModelService::modelAvailability).orElseGet(ModelAvailabilitySnapshot::empty);
         }
 
         private AsrModelCardState cardState(AsrModelInfo info) {
-            AsrModelService.DownloadStatus status = modelService().downloadStatus();
-            boolean downloading = status != null && status.downloading();
-            boolean activeDownload = downloading && info != null && sameModel(info, resolveModel(status.activeModelKey()));
-            boolean paused = activeDownload && status.paused();
-            boolean cancelling = activeDownload && status.cancelling();
-            boolean known = availabilityEntry(info) != null;
-            boolean installed = info != null && isDownloaded(info);
-            boolean operationActive = downloading || modelService().isDeleting();
-            return new AsrModelCardState(info, known, installed, operationActive, activeDownload, paused, cancelling);
+            return cardState(modelService().orElse(null), info);
+        }
+
+        private AsrModelCardState cardState(AsrModelService service, AsrModelInfo info) {
+            if (service == null || info == null) {
+                return AsrModelCardState.UNAVAILABLE;
+            }
+            AsrModelService.DownloadStatus status = service.downloadStatus();
+            boolean activeDownload = status.downloading() && AsrModelManager.localKeysEqual(info.localKey(), status.activeModelKey());
+            ModelAvailabilitySnapshot.Entry entry = service.modelAvailability().entry(info.localKey());
+            return new AsrModelCardState(entry, status.downloading() || service.isDeleting(), activeDownload ? status : null);
         }
 
         private List<String> languageTags(AsrModelInfo info) {
@@ -929,8 +898,8 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
             return builder.isEmpty() ? tag : builder.toString();
         }
 
-        private AsrModelService modelService() {
-            return services.requireService(AsrModelService.class);
+        private Optional<AsrModelService> modelService() {
+            return services.findService(AsrModelService.class);
         }
 
         private IntakeSettingsApplier settingsApplier() {
@@ -971,35 +940,38 @@ public final class IntakeSettingsRegistrySource implements TianshuSettingsRegist
         }
     }
 
-    private record AsrModelCardState(AsrModelInfo info, boolean known, boolean installed, boolean anyOperationActive, boolean activeDownload, boolean paused, boolean cancelling) {
+    private record AsrModelCardState(ModelAvailabilitySnapshot.Entry entry, boolean anyOperationActive,
+                                     AsrModelService.DownloadStatus download) {
+        private static final AsrModelCardState UNAVAILABLE = new AsrModelCardState(null, false, null);
+
         private boolean canStartDownload() {
-            return info != null && known && !installed && !anyOperationActive;
+            return entry != null && !entry.installed() && !anyOperationActive;
         }
 
         private boolean canPauseDownload() {
-            return activeDownload && !paused && !cancelling;
+            return download != null && !download.paused() && !download.cancelling();
         }
 
         private boolean canResumeDownload() {
-            return activeDownload && paused && !cancelling;
+            return download != null && download.paused() && !download.cancelling();
         }
 
         private boolean canCancelDownload() {
-            return activeDownload && !cancelling;
+            return download != null && !download.cancelling();
         }
 
         private boolean canDeleteModel() {
-            return info != null && known && installed && !anyOperationActive;
+            return entry != null && entry.installed() && !anyOperationActive;
         }
 
         private UiText statusLabel() {
-            if (activeDownload) {
-                if (cancelling) {
+            if (download != null) {
+                if (download.cancelling()) {
                     return asr("status.cancelling");
                 }
-                return paused ? asr("status.paused") : asr("status.downloading");
+                return download.paused() ? asr("status.paused") : asr("status.downloading");
             }
-            return common(!known ? "unknown" : (installed ? "downloaded" : "not_downloaded"));
+            return common(entry == null ? "unknown" : (entry.installed() ? "downloaded" : "not_downloaded"));
         }
     }
 

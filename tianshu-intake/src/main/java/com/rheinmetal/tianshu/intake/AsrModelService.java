@@ -92,7 +92,8 @@ public class AsrModelService {
                 executorManager,
                 AsrPreviewCoordinator.DEFAULT_RECORDING_WINDOW
         );
-        refreshAvailabilityAsync();
+        // A settings page opened during startup can join this first scan.
+        availabilityRefresher.refreshAsync(null);
     }
 
     public Path resolveModelDir(AsrModelInfo info) {
@@ -102,25 +103,6 @@ public class AsrModelService {
 
     private Path modelBasePath() {
         return config.getAsrBasePath().resolve("model");
-    }
-
-    /**
-     * Publishes one availability snapshot without blocking the caller that constructed the service.
-     *
-     * <p>This is a read of the model directory, so it belongs to the IO lane; the settings page reads the
-     * last snapshot and refreshes it again when it opens.
-     */
-    private void refreshAvailabilityAsync() {
-        executorManager.submit(
-                ProtocolTaskSpec.builder()
-                        .moduleId(AsrProtocolAdapter.MODULE_ID)
-                        .lane(ExecutionLane.IO)
-                        .concurrencyKey("module.intake:model.availability")
-                        .maxConcurrency(1)
-                        .queueCapacity(1)
-                        .build(),
-                availabilityRefresher::refreshNow
-        );
     }
 
     public ModelAvailabilitySnapshot modelAvailability() {
