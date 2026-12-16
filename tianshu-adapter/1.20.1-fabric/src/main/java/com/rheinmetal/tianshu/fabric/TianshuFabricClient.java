@@ -14,6 +14,7 @@ import com.rheinmetal.tianshu.mc.network.ToolCatalogPacket;
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.mc.ui.VanillaKeyBindings;
+import com.rheinmetal.tianshu.mc.host.BodyWalkerRenderer;
 import com.rheinmetal.tianshu.mc.host.ClientPlayerIdentity;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -51,7 +52,7 @@ public final class TianshuFabricClient implements ClientModInitializer {
     public void onInitializeClient() {
         bootstrap = new FabricClientBootstrap();
         for (var type : com.rheinmetal.tianshu.mc.body.BodyCarriers.types()) {
-            net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(type, FabricBodyWalkerRenderer::new);
+            net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(type, BodyWalkerRenderer.provider());
         }
         registerClientReceivers();
         // A module's settings row may want to send the player to the controls screen; the binding is a Minecraft

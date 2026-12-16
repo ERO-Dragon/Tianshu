@@ -16,7 +16,7 @@ import com.rheinmetal.tianshu.api.assembly.KeyBindings;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.mc.body.BodyCarriers;
 import com.rheinmetal.tianshu.mc.body.WalkerBody;
-import com.rheinmetal.tianshu.neoforge.body.BodyWalkerRenderer;
+import com.rheinmetal.tianshu.mc.host.BodyWalkerRenderer;
 import com.rheinmetal.tianshu.neoforge.bootstrap.NeoForgeClientBootstrap;
 import com.rheinmetal.tianshu.neoforge.config.ClientConfig;
 import com.rheinmetal.tianshu.neoforge.event.NeoForgeBossEventWatch;
@@ -177,7 +177,7 @@ public final class TianshuNeoForge {
                         com.rheinmetal.tianshu.mc.host.ClientAppearances.clear();
                     });
             modEventBus.addListener((net.minecraftforge.client.event.EntityRenderersEvent.RegisterRenderers event) ->
-                    BodyCarriers.types().forEach(type -> event.registerEntityRenderer(type, BodyWalkerRenderer::new)));
+                    BodyCarriers.types().forEach(type -> event.registerEntityRenderer(type, BodyWalkerRenderer.provider())));
             clientBootstrap = new NeoForgeClientBootstrap();
             // A module's settings row may want to send the player to the controls screen; the binding is a
             // Minecraft object, so opening that screen is a platform job offered through a port.
