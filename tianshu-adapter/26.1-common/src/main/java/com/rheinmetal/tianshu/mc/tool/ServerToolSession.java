@@ -9,6 +9,8 @@ import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import com.rheinmetal.tianshu.mc.host.ServerTicks;
 import com.rheinmetal.tianshu.mc.network.GameFact;
+import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
+import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -30,7 +32,10 @@ public final class ServerToolSession {
 
     private ServerCatalogueChannel catalogue;
 
-    private final Map<UUID, ServerGamePacketListenerImpl> subscriptions = new HashMap<>();
+    /** Identity distinguishes a fresh subscription from queued pushes for a previous one. */
+    private record CatalogueSubscription(ServerGamePacketListenerImpl connection) { }
+
+    private final Map<UUID, CatalogueSubscription> subscriptions = new HashMap<>();
 
     private ServerRegistrations registrations;
 
@@ -66,36 +71,65 @@ public final class ServerToolSession {
 
     /** Reconcile a login or channel change on the server thread. A respawn keeps the connection. */
     public void syncCatalogue(ServerPlayer player) {
-        if (catalogue == null || !ServerCatalogueChannel.hasClient(player)) {
+        if (player == null || player.connection == null || catalogue == null || server == null) {
             return;
         }
         UUID id = player.getUUID();
         var connection = player.connection;
-        if (server.getPlayerList().getPlayer(id) != player || !connection.isAcceptingMessages()) {
+        if (server.getPlayerList().getPlayer(id) != player) {
             return;
         }
-        if (!catalogue.ready(player)) {
+        if (!ServerCatalogueChannel.hasClient(player) || !catalogue.ready(player)) {
             if (subscriptions.remove(id) != null) {
                 ToolCatalogPushRegistry.unregister(id.toString());
             }
             return;
         }
-        if (subscriptions.get(id) == connection) {
+        CatalogueSubscription previousSubscription = subscriptions.get(id);
+        if (previousSubscription != null && previousSubscription.connection() == connection) {
             return;
         }
+        CatalogueSubscription subscription = new CatalogueSubscription(connection);
+        subscriptions.put(id, subscription);
         MinecraftServer owner = server;
         // Refreshes run off-thread. Resolve the current player and permissions only when sending.
-        ToolCatalogPushRegistry.register(id.toString(), views -> owner.execute(() -> {
-            if (server != owner || !connection.isAcceptingMessages()) {
-                return;
-            }
-            ServerPlayer current = owner.getPlayerList().getPlayer(id);
-            if (current != null && current.connection == connection && catalogue.ready(current)) {
+        ToolCatalogPushRegistry.register(id.toString(), views -> withPlayer(owner, connection, current -> {
+            if (subscriptions.get(id) == subscription && catalogue.ready(current)) {
                 boolean operator = current.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
                 catalogue.send(current, views.forPlayer(operator));
             }
         }));
-        subscriptions.put(id, connection);
+    }
+
+    /** Dispatch on the server thread and answer only the connection that made this request. */
+    public void respond(ServerPlayer player, ToolCallRequestPacket packet,
+                        BiConsumer<ServerPlayer, ToolCallResultPacket> send) {
+        MinecraftServer owner = server;
+        if (owner == null || !ServerCatalogueChannel.hasClient(player)
+                || owner.getPlayerList().getPlayer(player.getUUID()) != player) {
+            return;
+        }
+        var connection = player.connection;
+        var caller = ToolRequestCaller.of(packet, player);
+        // Dispatch returns a reply for tool failures. Disconnecting cancels the future without a reply.
+        ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
+                .thenAccept(reply -> withPlayer(owner, connection, current ->
+                        send.accept(current, new ToolCallResultPacket(reply.requestId(), reply.ok(),
+                                reply.valueJson(), reply.errorCode(), reply.message()))));
+    }
+
+    /** Respawning replaces the player object. Reconnecting replaces the listener as well. */
+    private void withPlayer(MinecraftServer owner, ServerGamePacketListenerImpl connection,
+                            Consumer<ServerPlayer> deliver) {
+        owner.execute(() -> {
+            if (server != owner || !connection.isAcceptingMessages()) {
+                return;
+            }
+            ServerPlayer current = connection.getPlayer();
+            if (current.connection == connection && owner.getPlayerList().getPlayer(current.getUUID()) == current) {
+                deliver.accept(current);
+            }
+        });
     }
 
     /** A delayed disconnect may arrive after the same player has reconnected. */

@@ -26,17 +26,12 @@ import com.rheinmetal.tianshu.api.game.WorldInfoPort;
 import com.rheinmetal.tianshu.api.tool.ServerAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.ServerBodyAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
-import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
-import com.rheinmetal.tianshu.api.tool.ToolCaller;
-import com.rheinmetal.tianshu.mc.tool.ToolRequestCaller;
 import com.rheinmetal.tianshu.api.server.ServerActionExecutionPort;
 import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
 import com.rheinmetal.tianshu.neoforge.config.ServerActionConfig;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
-import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
 import com.rheinmetal.tianshu.mc.ServerActionExecution;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
@@ -201,7 +196,6 @@ public final class ServerToolHandler {
         }
     }
 
-
     /**
      * Reports declarations that cannot work, once modules have published what they publish.
      *
@@ -237,7 +231,6 @@ public final class ServerToolHandler {
         }
     }
 
-
     private static void onServerTick(ServerTickEvent.Post event) {
         SESSION.tick();
         BodyRuntime.current().ifPresent(registry -> {
@@ -272,36 +265,6 @@ public final class ServerToolHandler {
         if (!(context.player() instanceof ServerPlayer player)) {
             return;
         }
-        context.enqueueWork(() -> respond(player, packet));
-    }
-    private static void respond(ServerPlayer player, ToolCallRequestPacket packet) {
-        if (player == null) {
-            return;
-        }
-        ToolCaller caller = ToolRequestCaller.of(packet, player);
-        ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
-                .whenComplete((reply, failure) -> {
-                    if (reply != null) {
-                        send(player, new ToolCallResultPacket(reply.requestId(), reply.ok(),
-                                reply.valueJson(), reply.errorCode(), reply.message()));
-                    } else if (failure != null) {
-                        // Answer instead of staying silent: a dropped reply arrives at the client as a timeout,
-                        // which blames the network for a server-side failure.
-                        send(player, new ToolCallResultPacket(packet.requestId(), false, "",
-                                com.rheinmetal.tianshu.api.tool.ToolError.FAILED.name(),
-                                "the server failed to run the tool"));
-                    }
-                });
-    }
-    private static void send(ServerPlayer player, ToolCallResultPacket result) {
-        MinecraftServer server = player.level().getServer();
-        if (server == null) {
-            return;
-        }
-        server.execute(() -> {
-            if (player.connection != null) {
-                PacketDistributor.sendToPlayer(player, result);
-            }
-        });
+        context.enqueueWork(() -> SESSION.respond(player, packet, PacketDistributor::sendToPlayer));
     }
 }

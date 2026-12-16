@@ -158,7 +158,7 @@ public final class PlayerBodies {
 
     private static void rollbackLogin(PlayerList players, UUID id, BodyPlayer player, SilentConnection connection) {
         if (player != null && players.getPlayer(id) == player) {
-            release(player);
+            release(players, id);
             return;
         }
         try {
@@ -168,9 +168,15 @@ public final class PlayerBodies {
         }
     }
 
-    /** Close the connection through the same listener that handles a kick and saves the player. */
-    static void release(ServerPlayer player) {
+    /** A logout hook can fail after the body detaches but before vanilla removes the player. */
+    static void release(PlayerList players, UUID id) {
+        if (!(players.getPlayer(id) instanceof BodyPlayer player)) {
+            return;
+        }
         player.connection.disconnect(Component.empty());
+        if (players.getPlayer(id) == player) {
+            throw new IllegalStateException("body player still registered after disconnect: " + id);
+        }
     }
 
     /** Notify the owning registry when this login ends. */
