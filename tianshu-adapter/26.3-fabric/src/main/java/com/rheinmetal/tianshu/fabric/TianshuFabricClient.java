@@ -6,6 +6,7 @@ import com.rheinmetal.tianshu.api.assembly.KeyBindings;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.mc.event.NamedObjectReloadListener;
 import com.rheinmetal.tianshu.mc.ui.VanillaKeyBindings;
+import com.rheinmetal.tianshu.mc.host.BodyWalkerRenderer;
 import com.rheinmetal.tianshu.mc.host.ClientPlayerIdentity;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -39,7 +40,7 @@ public final class TianshuFabricClient implements ClientModInitializer {
         // Before the game builds its HUD: that is when the layered registration event fires.
         FabricClientEvents.registerLayeredHud();
         for (var type : com.rheinmetal.tianshu.mc.body.BodyCarriers.types()) {
-            net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(type, FabricBodyWalkerRenderer::new);
+            net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(type, BodyWalkerRenderer.provider());
         }
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             if (TianshuFabric.toolClient() != null) {
