@@ -1,6 +1,8 @@
 package com.rheinmetal.tianshu.lab;
 
+import com.rheinmetal.tianshu.fabric.ClientConnectionAccess;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
 
 /**
  * The client half of the bench handshake.
@@ -16,10 +18,23 @@ import net.fabricmc.api.ClientModInitializer;
  * mapped accessor, and this listener closes it before displaying the reason.</p>
  */
 public final class LabFabricClient implements ClientModInitializer {
+    private static volatile boolean serverHasBench;
+
     @Override
     public void onInitializeClient() {
         LabModuleRegistration.announce();
-        // The channel spelling belongs to the line, so the generated helper carries the client half too.
-        LabChannelRegistry.installClient();
+        ClientConfigurationConnectionEvents.INIT.register((handler, client) -> serverHasBench = false);
+        LabChannelRegistry.registerClient(() -> serverHasBench = true);
+        ClientConfigurationConnectionEvents.READY.register((handler, client) -> {
+            if (serverHasBench) {
+                return;
+            }
+            if (!(handler instanceof ClientConnectionAccess access)) {
+                throw new IllegalStateException("Fabric client connection accessor was not applied");
+            }
+            var reason = LabFabricMod.requiredPeer();
+            access.tianshu$getConnection().disconnect(reason);
+            LabDisconnect.report(handler, reason);
+        });
     }
 }

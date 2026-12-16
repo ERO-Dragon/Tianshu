@@ -29,7 +29,9 @@ import com.rheinmetal.tianshu.client.host.game.GamePlayerPose;
 import com.rheinmetal.tianshu.lab.LabModuleRegistration;
 import com.rheinmetal.tianshu.lab.LabWorkflow;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -92,7 +94,7 @@ final class ToolExercises {
 
     /** Releases each acquired fixture, including after partial preparation. */
     static final class Fixtures implements AutoCloseable {
-        private final List<AutoCloseable> acquired = new ArrayList<>();
+        private final Deque<AutoCloseable> acquired = new ArrayDeque<>();
 
         EntityActor spawn(EntitySpawnPort port, String kind, ActorPosition at) throws Exception {
             EntityActor body = await(AcceptanceEnvironment.readServer(() ->
@@ -102,7 +104,7 @@ final class ToolExercises {
         }
 
         void own(AutoCloseable fixture) {
-            acquired.add(fixture);
+            acquired.addLast(fixture);
         }
 
         void ownBody(EntitySpawnPort port, String id) {
@@ -343,7 +345,7 @@ final class ToolExercises {
                 }
             }
             List<Solid> taken = supported;
-            Solid first = taken.isEmpty() ? null : taken.getFirst();
+            Solid first = taken.isEmpty() ? null : taken.get(0);
             Solid second = taken.size() < 2 ? null : taken.get(1);
             ActorRef actor = ActorRef.body(body.id(), ToolCaller.mod(LabModuleRegistration.MOD_ID));
             EntityActionPort actions = TianshuRuntimePorts.find(EntityActionPort.class)

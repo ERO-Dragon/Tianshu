@@ -56,9 +56,9 @@ record LabControlsSettingsSource(ModuleConfigStore store, SettingsLayerHost laye
                     value -> store.setBoolean("controls.enabled", value));
             details = new MutableSettingsValue<>(() -> store.getBoolean("controls.details", true),
                     value -> store.setBoolean("controls.details", value));
-            name = new MutableSettingsValue<>(() -> store.getString("controls.name", SAMPLES.getFirst()),
+            name = new MutableSettingsValue<>(() -> store.getString("controls.name", SAMPLES.get(0)),
                     value -> store.setString("controls.name", value), value -> !value.isBlank());
-            sample = new MutableSettingsValue<>(() -> store.getString("controls.sample", SAMPLES.getFirst()),
+            sample = new MutableSettingsValue<>(() -> store.getString("controls.sample", SAMPLES.get(0)),
                     value -> store.setString("controls.sample", value));
             weight = new MutableSettingsValue<>(() -> store.getDouble("controls.weight", 0.5),
                     value -> store.setDouble("controls.weight", value));
@@ -87,7 +87,7 @@ record LabControlsSettingsSource(ModuleConfigStore store, SettingsLayerHost laye
                     .text("invalid", label("required"), TextBlockLevel.ERROR, () -> true, () -> !name.valid())
                     .separator("samples")
                     .<String>list("shortcuts", label("shortcuts"), list -> list
-                            .items(() -> List.of(SAMPLES.getFirst(), SAMPLES.get(15), SAMPLES.getLast()))
+                            .items(() -> List.of(SAMPLES.get(0), SAMPLES.get(15), SAMPLES.get(SAMPLES.size() - 1)))
                             .label(UiText::literal).selected(sample::get).onSelect(sample::set)
                             .footerActions(actions -> actions.button("edit_selected", label("open"),
                                     () -> open(sample.get()), () -> true)))

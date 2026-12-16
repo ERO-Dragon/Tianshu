@@ -104,7 +104,7 @@ final class WeavingSessionAcceptance {
         var additions = List.of(MessageItemPayload.user("ask"));
         try {
             try (var turn = service.sessions().begin(owner, id, additions)) {
-                require(turn.tools().equals(tools) && turn.messages().equals(List.of(MessageItemPayload.system("sys"), additions.getFirst())), "Turn history/tools");
+                require(turn.tools().equals(tools) && turn.messages().equals(List.of(MessageItemPayload.system("sys"), additions.get(0))), "Turn history/tools");
                 require(service.manageSession(owner, read).messages().equals(created.messages()), "Uncommitted history");
                 for (Action action : List.of(Action.CLOSE, Action.DELETE)) {
                     try {
@@ -253,7 +253,11 @@ final class WeavingSessionAcceptance {
                     history.add(user);
                     history.add(result.assistantMessage());
                 }
-                for (var tool : result.toolCalls().reversed()) history.add(MessageItemPayload.toolResult(tool.id(), tool.name()));
+                var calls = result.toolCalls();
+                for (int index = calls.size() - 1; index >= 0; index--) {
+                    var tool = calls.get(index);
+                    history.add(MessageItemPayload.toolResult(tool.id(), tool.name()));
+                }
                 var next = new LLMPromptRequestPayload("responses-next-" + managed, history, managed ? List.of() : tools,
                         "none", false, false, 256, null, null, id);
                 var second = managed ? probe.sessionPrompt(next, 30_000) : probe.advancedPrompt(next, 30_000);
@@ -290,9 +294,9 @@ final class WeavingSessionAcceptance {
         }
         var saved = java.nio.file.Files.readAllLines(mark);
         require(saved.size() == 2 && !saved.get(1).equals(Long.toString(ProcessHandle.current().pid())), "Requires a different game process");
-        var id = saved.getFirst();
+        var id = saved.get(0);
         var read = p.session(new LLMSessionPayload(Action.READ, id, null), 30_000);
-        require(read.messages().size() == 2 && item.equals(read.messages().getFirst()), "Restored media differs");
+        require(read.messages().size() == 2 && item.equals(read.messages().get(0)), "Restored media differs");
         require(read.messages().equals(p.session(new LLMSessionPayload(Action.RESUME, id, null), 30_000).messages()), "Resume changed media");
         var req = new LLMPromptRequestPayload("media-check", List.of(MessageItemPayload.user("W-CNT-06/check")),
                 List.of(), null, false, false, 256, null, null, id);

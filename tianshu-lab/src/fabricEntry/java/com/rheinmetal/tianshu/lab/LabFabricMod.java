@@ -1,6 +1,8 @@
 package com.rheinmetal.tianshu.lab;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
 import net.minecraft.network.chat.Component;
 
 /**
@@ -33,8 +35,13 @@ public final class LabFabricMod implements ModInitializer {
     @Override
     public void onInitialize() {
         com.rheinmetal.tianshu.lab.tool.LabTools.register();
-        // The channel spelling (payload type and codec, or a bare channel id) belongs to the line, so the generated
-        // helper carries it; this shell only says that the server half exists.
-        LabChannelRegistry.installServer();
+        LabChannelRegistry.registerServer();
+        ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
+            if (!ServerConfigurationNetworking.canSend(handler, LabFabricHello.TYPE)) {
+                handler.disconnect(requiredClient());
+                return;
+            }
+            LabChannelRegistry.sendHello(handler);
+        });
     }
 }

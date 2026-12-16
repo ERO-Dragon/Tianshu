@@ -911,16 +911,15 @@ public final class WeavingAcceptanceCases {
                         }
                         if (stream) {
                             var end = call.terminalChunk();
-                            long finished = call.orderedChunks().stream()
-                                    .filter(LLMPromptStreamChunkPayload::finished).count();
                             var chunks = call.orderedChunks();
+                            long finished = chunks.stream().filter(LLMPromptStreamChunkPayload::finished).count();
                             var text = new StringBuilder();
                             var thought = new StringBuilder();
                             for (var chunk : chunks) {
                                 text.append(chunk.text());
                                 thought.append(chunk.thinkingContent());
                             }
-                            if (end == null || finished != 1 || !end.equals(chunks.getLast()) || !end.text().isEmpty()
+                            if (end == null || finished != 1 || !end.equals(chunks.get(chunks.size() - 1)) || !end.text().isEmpty()
                                     || !end.thinkingContent().isEmpty()
                                     || !result.status().equals(end.finishType())
                                     || !end.usage().equals(result.usage()) || !result.text().contentEquals(text)

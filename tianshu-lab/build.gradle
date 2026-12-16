@@ -5,7 +5,29 @@ plugins {
 version = mod_version
 group = mod_group_id
 
-java.toolchain.languageVersion = JavaLanguageVersion.of((findProperty('java_version') ?: '21') as int)
+// The bench and its loader entries belong to the same Minecraft line, even when older checkouts
+// leave other adapter directories on disk.
+def adapters = project(':tianshu-adapter').childProjects
+def adapterProperties = adapters.collectEntries { name, adapter ->
+    def values = new Properties()
+    adapter.file('adapter.properties').withInputStream { values.load(it) }
+    [(name): values]
+}
+// Older adapter branches do not publish their development selection to Lab.
+def candidates = rootProject.ext.has('devAdapterNames') ? rootProject.ext.devAdapterNames : adapters.keySet().findAll { name ->
+    def adapter = providers.gradleProperty('adapter').orNull
+    def loader = providers.gradleProperty('loader').orNull
+    (adapter == null || name == adapter) && (loader == null || name.endsWith("-${loader}"))
+}
+def lines = candidates.collect { it.substring(0, it.lastIndexOf('-')) }.unique()
+def benchLine = lines.size() == 1 ? lines.first() : null
+def buildJava = (findProperty('java_version') ?: '21') as int
+def benchJava = benchLine == null ? buildJava :
+        (adapterProperties[candidates.first()].getProperty('java_version') ?: buildJava) as int
+java.toolchain.languageVersion = JavaLanguageVersion.of(Math.max(buildJava, benchJava))
+compileJava {
+    options.release = benchJava
+}
 
 repositories {
     mavenCentral()
@@ -67,6 +89,7 @@ def tianshuHostRangeFabric = providers.gradleProperty('tianshu_ferry_version_ran
 def tianshuModName = providers.gradleProperty('mod_name').get()
 
 processResources {
+    inputs.property('benchJava', benchJava)
     inputs.property('tianshuModVersion', tianshuModVersion)
     inputs.property('tianshuMcRange', tianshuMcRange)
     inputs.property('tianshuMcRangeFabric', tianshuMcRangeFabric)
@@ -78,6 +101,7 @@ processResources {
     // META-INF/mods.toml (1.20.2-1.20.4), and it carries the same placeholders as the modern one.
     filesMatching(['META-INF/neoforge.mods.toml', 'META-INF/mods.toml', 'fabric.mod.json']) {
         expand(
+                java_version              : benchJava,
                 tianshu_host_version_range : tianshuHostRange,
                 tianshu_host_version_range_fabric: tianshuHostRangeFabric,
                 mod_version               : tianshuModVersion,
@@ -96,9 +120,6 @@ jar {
 // ---------------------------------------------------------------- loader entrypoint
 // Two thin shells (NeoForge @Mod, Fabric ModInitializer) over one loader-neutral bench; both are development-only.
 // Each adapter compiles Lab's loader entry against its mapped Minecraft API.
-//
-// Both entry shells must come from the same included Minecraft line. Old checkouts can leave other trees on disk.
-def adapters = project(':tianshu-adapter').childProjects
 
 // Each loader compiles the same hello against its own mappings. The two classes coexist in the Lab jar,
 // with only the Fabric class remapped to intermediary. Minecraft renamed ResourceLocation in 1.21.11.
@@ -121,9 +142,7 @@ adapters.each { name, adapter ->
     def payload = [fabric: 'LabFabricHello', neoforge: 'LabNeoForgeHello'][loader]
     if (payload == null) return
 
-    def properties = new Properties()
-    adapter.file('adapter.properties').withInputStream { properties.load(it) }
-    def version = Runtime.Version.parse(properties.getProperty('minecraft_version'))
+    def version = Runtime.Version.parse(adapterProperties[name].getProperty('minecraft_version'))
     def identifier = version >= Runtime.Version.parse('1.21.11') ? 'Identifier' : 'ResourceLocation'
     // Among the supported NeoForge lines, 21.5 has a shared handler and 21.8 accepts one per direction.
     def splitHandlers = version >= Runtime.Version.parse('1.21.8')
@@ -181,14 +200,6 @@ adapters.each { name, adapter ->
     }
 }
 
-// Older adapter branches do not publish their development selection to Lab.
-def candidates = rootProject.ext.has('devAdapterNames') ? rootProject.ext.devAdapterNames : adapters.keySet().findAll { name ->
-    def adapter = providers.gradleProperty('adapter').orNull
-    def loader = providers.gradleProperty('loader').orNull
-    (adapter == null || name == adapter) && (loader == null || name.endsWith("-${loader}"))
-}
-def lines = candidates.collect { it.substring(0, it.lastIndexOf('-')) }.unique()
-def benchLine = lines.size() == 1 ? lines.first() : null
 // Checking the matrix and compiling the neutral bench do not require a line. Fail only for a task that needs one.
 def requireBenchLine = {
     throw new GradleException("Select one Lab version with -Padapter=<name> from ${adapters.keySet()}")
