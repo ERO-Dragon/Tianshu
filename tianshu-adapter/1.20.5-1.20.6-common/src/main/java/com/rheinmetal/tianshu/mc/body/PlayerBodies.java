@@ -66,7 +66,7 @@ public final class PlayerBodies {
         return name != null && AGENT_NAME.matcher(name).matches();
     }
 
-    static boolean isBody(Entity entity) {
+    public static boolean isBody(Entity entity) {
         return entity instanceof BodyPlayer;
     }
 
