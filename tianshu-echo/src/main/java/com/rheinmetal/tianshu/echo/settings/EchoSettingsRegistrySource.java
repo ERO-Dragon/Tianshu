@@ -294,7 +294,9 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             if (enabled.get() && selectedModelName.get() != null && !selectedModelName.get().isBlank() && (!selectedModelName.valid() || selected == null)) {
                 return SettingsValidationResult.failure(tts("validation.invalid_model"));
             }
-            if (runtimePage && enabled.get() && selected != null && !isDownloaded(selected)) {
+            // Only a finished scan may claim "not installed": a page rebuilt by a download's refresh starts before
+            // its own scan lands, and refusing there rejected a model the player had just downloaded.
+            if (runtimePage && enabled.get() && selected != null && availabilitySnapshot.ready() && !isDownloaded(selected)) {
                 return SettingsValidationResult.failure(tts("validation.model_not_installed"));
             }
             if (enabled.get() && !previewText.valid()) {

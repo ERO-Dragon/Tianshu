@@ -678,7 +678,9 @@ public final class TtsRuntime implements TtsPlaybackListener {
     }
 
     public boolean previewActive() {
-        return sessionManager.active().filter(session -> !session.isTerminal()
+        // A stopped runtime holds no session worth stopping: stop() clears the sessions after it drops this flag, and a
+        // page still on screen during that window would otherwise offer "stop preview" for a preview that never ran.
+        return running.get() && sessionManager.active().filter(session -> !session.isTerminal()
                 && TtsRequestSource.PREVIEW.equals(session.request().source())).isPresent();
     }
 
