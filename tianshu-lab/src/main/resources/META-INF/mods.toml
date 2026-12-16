@@ -1,7 +1,4 @@
-# The bench is development-only, so it ships the legacy-named manifest as well: the 1.20.4 line's FML reads
-# META-INF/mods.toml and never opens neoforge.mods.toml, and a jar it cannot find a manifest in is a jar it drops.
-# Content mirrors neoforge.mods.toml, which stays the copy that 1.20.5+ lines read; the two are kept identical by
-# the same reasoning the feature modules use (one edge, both vocabularies).
+# Forge 47 and NeoForge 20.4 discover the bench through this manifest.
 
 modLoader="javafml"
 loaderVersion="[1,)"
@@ -17,16 +14,9 @@ Development-only dialogue participants for exercising Intake's arbitration.
 '''
 
 [[dependencies.tianshu_lab]]
-    modId="neoforge"
-    type="required"
-    versionRange="[1,)"
-    ordering="NONE"
-    side="BOTH"
-
-[[dependencies.tianshu_lab]]
     modId="minecraft"
     type="required"
-    versionRange="${minecraft_version_range}"
+    versionRange="${minecraft_version_range_legacy}"
     ordering="NONE"
     side="BOTH"
 

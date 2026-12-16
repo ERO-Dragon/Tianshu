@@ -88,6 +88,8 @@ def tianshuHostRange = providers.gradleProperty('tianshu_ferry_version_range').g
 def tianshuHostRangeFabric = providers.gradleProperty('tianshu_ferry_version_range_fabric').get()
 def tianshuModName = providers.gradleProperty('mod_name').get()
 
+apply from: project(':tianshu-api').file('../gradle/legacy-mod-metadata.gradle')
+
 processResources {
     inputs.property('benchJava', benchJava)
     inputs.property('tianshuModVersion', tianshuModVersion)
@@ -97,9 +99,7 @@ processResources {
     inputs.property('tianshuModName', tianshuModName)
     inputs.property('tianshuHostRange', tianshuHostRange)
     inputs.property('tianshuHostRangeFabric', tianshuHostRangeFabric)
-    // Both NeoForge manifests are expanded: the legacy-named one serves the lines whose FML still reads
-    // META-INF/mods.toml (1.20.2-1.20.4), and it carries the same placeholders as the modern one.
-    filesMatching(['META-INF/neoforge.mods.toml', 'META-INF/mods.toml', 'fabric.mod.json']) {
+    filesMatching(['META-INF/neoforge.mods.toml', 'fabric.mod.json']) {
         expand(
                 java_version              : benchJava,
                 tianshu_host_version_range : tianshuHostRange,
@@ -143,6 +143,10 @@ adapters.each { name, adapter ->
     if (payload == null) return
 
     def version = Runtime.Version.parse(adapterProperties[name].getProperty('minecraft_version'))
+    // The login-phase Fabric and Forge 47 entries register channels directly.
+    if (version < Runtime.Version.parse('1.20.2')) {
+        return
+    }
     def identifier = version >= Runtime.Version.parse('1.21.11') ? 'Identifier' : 'ResourceLocation'
     // Among the supported NeoForge lines, 21.5 has a shared handler and 21.8 accepts one per direction.
     def splitHandlers = version >= Runtime.Version.parse('1.21.8')
@@ -211,6 +215,7 @@ jar {
     }
     def neoForgeAdapter = adapters["${benchLine}-neoforge"]
     def fabricAdapter = adapters["${benchLine}-fabric"]
+    // Adapter tasks are registered after this project is evaluated. Resolve the task paths lazily.
     if (neoForgeAdapter != null) {
         dependsOn "${neoForgeAdapter.path}:labEntryClasses"
         from neoForgeAdapter.layout.buildDirectory.dir('classes/java/labEntry')
