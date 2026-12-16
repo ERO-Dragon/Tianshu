@@ -78,8 +78,10 @@ public final class ServerActions {
         if (ticks == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "time must be day/noon/night/midnight/ticks:<n>");
         }
-        ServerLevel level = player.serverLevel();
-        level.setDayTime(ticks);
+        // Vanilla /time set updates every level. Derived level data ignores direct writes.
+        for (ServerLevel level : player.serverLevel().getServer().getAllLevels()) {
+            level.setDayTime(ticks);
+        }
         return ServerActionResult.ok("time set to " + ticks);
     }
 

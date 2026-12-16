@@ -1,7 +1,7 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.server.level.ServerPlayer;
 import com.mojang.authlib.GameProfile;
 
 /**
@@ -14,5 +14,5 @@ import com.mojang.authlib.GameProfile;
 @FunctionalInterface
 public interface ActionPlayerFactory {
 
-    Player create(ServerLevel level, GameProfile profile);
+    ServerPlayer create(ServerLevel level, GameProfile profile);
 }

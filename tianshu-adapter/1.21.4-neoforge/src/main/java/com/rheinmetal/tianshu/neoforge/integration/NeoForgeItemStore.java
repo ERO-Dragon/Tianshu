@@ -1,8 +1,12 @@
 package com.rheinmetal.tianshu.neoforge.integration;
 
+import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
 import com.rheinmetal.tianshu.mc.tool.ItemStore;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.items.IItemHandlerModifiable;
+import net.neoforged.neoforge.items.wrapper.InvWrapper;
 
 /**
  * A NeoForge {@link IItemHandler} seen as an {@link ItemStore}.
@@ -30,47 +34,97 @@ public final class NeoForgeItemStore implements ItemStore {
     }
 
     @Override
-    public boolean canPlace(int slot, ItemStack stack) {
-        return slot >= 0 && slot < size() && handler.isItemValid(slot, stack);
+    public int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered) {
+        // The legacy handler API has no transaction. Reserve the reversible actor slot first so a
+        // one-way machine never has to undo a normal refusal or a smaller-than-simulated transfer.
+        try (Slot actor = new Slot(new InvWrapper(inventory), request.playerSlot(), request.toPlayer());
+             Slot machine = new Slot(handler, request.containerSlot(), !request.toPlayer())) {
+            int capacity = actor.move(offered, true);
+            int planned = machine.move(offered.copyWithCount(capacity), true);
+            if (planned == 0 || actor.move(offered.copyWithCount(planned), false) != planned
+                    || !actor.matches(offered, planned)) {
+                return 0;
+            }
+
+            int moved = machine.move(offered.copyWithCount(planned), false);
+            if (moved == 0) {
+                return 0;
+            }
+            if (moved < planned) {
+                inventory.setItem(request.playerSlot(), actor.expected(offered, moved));
+                inventory.setChanged();
+            }
+            if (!actor.matches(offered, moved) || !machine.matches(offered, moved)) {
+                return 0;
+            }
+            actor.committed = true;
+            machine.committed = true;
+            return moved;
+        }
     }
 
-    @Override
-    public int slotLimit(int slot, ItemStack stack) {
-        if (!canPlace(slot, stack)) {
-            return 0;
-        }
-        ItemStack existing = stackIn(slot);
-        int limit = Math.min(stack.getMaxStackSize(), handler.getSlotLimit(slot));
-        if (existing.isEmpty()) {
-            return limit;
-        }
-        if (!ItemStack.isSameItemSameComponents(existing, stack)) {
-            return 0;
-        }
-        return Math.max(0, limit - existing.getCount());
-    }
+    private static final class Slot implements AutoCloseable {
+        private final IItemHandler handler;
+        private final int index;
+        private final boolean inserting;
+        private final ItemStack before;
+        private boolean committed;
 
-    @Override
-    public int insert(int slot, ItemStack stack) {
-        if (slot < 0 || slot >= size() || stack.isEmpty()) {
-            return 0;
+        Slot(IItemHandler handler, int index, boolean inserting) {
+            this.handler = handler;
+            this.index = index;
+            this.inserting = inserting;
+            this.before = handler.getStackInSlot(index).copy();
         }
-        // The handler decides what it takes; the remainder says how much it did not.
-        ItemStack remainder = handler.insertItem(slot, stack, false);
-        return stack.getCount() - (remainder == null ? 0 : remainder.getCount());
-    }
 
-    @Override
-    public int extract(int slot, int amount) {
-        if (slot < 0 || slot >= size() || amount <= 0) {
-            return 0;
+        int move(ItemStack stack, boolean simulate) {
+            if (stack.isEmpty()) {
+                return 0;
+            }
+            int count = stack.getCount();
+            ItemStack result = inserting
+                    ? handler.insertItem(index, stack.copy(), simulate)
+                    : handler.extractItem(index, count, simulate);
+            if (result == null || result.getCount() > count
+                    || !result.isEmpty() && !ItemStack.isSameItemSameComponents(result, stack)) {
+                return 0;
+            }
+            return inserting ? count - result.getCount() : result.getCount();
         }
-        ItemStack taken = handler.extractItem(slot, amount, false);
-        return taken == null ? 0 : taken.getCount();
-    }
 
-    @Override
-    public void changed() {
-        // The handler notifies its own block entity on insert and extract; there is nothing to tell it here.
+        ItemStack expected(ItemStack stack, int amount) {
+            return stack.copyWithCount(before.getCount() + (inserting ? amount : -amount));
+        }
+
+        boolean matches(ItemStack stack, int amount) {
+            return ItemStack.matches(handler.getStackInSlot(index), expected(stack, amount));
+        }
+
+        @Override
+        public void close() {
+            if (committed) {
+                return;
+            }
+            ItemStack current = handler.getStackInSlot(index);
+            if (ItemStack.matches(current, before)) {
+                return;
+            }
+            if (handler instanceof IItemHandlerModifiable writable) {
+                writable.setStackInSlot(index, before.copy());
+                if (handler instanceof InvWrapper inventory) {
+                    inventory.getInv().setChanged();
+                }
+            } else if (before.isEmpty() || current.isEmpty() || ItemStack.isSameItemSameComponents(current, before)) {
+                int missing = before.getCount() - current.getCount();
+                if (missing > 0) {
+                    handler.insertItem(index, before.copyWithCount(missing), false);
+                } else if (missing < 0) {
+                    handler.extractItem(index, -missing, false);
+                }
+            }
+            if (!ItemStack.matches(handler.getStackInSlot(index), before)) {
+                throw new IllegalStateException("item handler refused to restore slot " + index);
+            }
+        }
     }
 }
