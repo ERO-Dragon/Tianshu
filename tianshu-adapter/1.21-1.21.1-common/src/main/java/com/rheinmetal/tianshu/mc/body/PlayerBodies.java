@@ -1,6 +1,9 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import com.mojang.authlib.GameProfile;
+import com.rheinmetal.tianshu.api.entity.BodyFailure;
+import com.rheinmetal.tianshu.mc.host.PlayerLoginCache;
+import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.chat.Component;
@@ -11,12 +14,18 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 
 import java.util.UUID;
 
 /**
- * The durable player behind a {@code player} body.
+ * The durable player behind a {@code human} body.
  *
  * <p>Different from {@link ActionPlayerFactory} in what the player <em>is</em>: that one is a call context built for one
  * vanilla API and thrown away, while this one is an identity — it joins the player list, owns a {@code playerdata}
@@ -37,7 +46,7 @@ public final class PlayerBodies {
      * <p>Derived rather than stored: the same body id yields the same login name in every session, so no second record
      * has to be kept in step with the first, and two bodies cannot collide.</p>
      */
-    static GameProfile profile(UUID bodyId) {
+    private static GameProfile profile(UUID bodyId) {
         return new GameProfile(bodyId, name(bodyId));
     }
 
@@ -62,30 +71,93 @@ public final class PlayerBodies {
         return name != null && AGENT_NAME.matcher(name).matches();
     }
 
-    /** A player that has not joined yet, so the caller can position it before the server announces it. */
-    static ServerPlayer create(MinecraftServer server, ServerLevel level, GameProfile profile) {
-        return new ServerPlayer(server, level, profile, ClientInformation.createDefault());
+    public static boolean isBody(Entity entity) {
+        return entity instanceof BodyPlayer;
     }
 
-    /**
-     * Adds the player to the server: the player list owns the entity from here, which also means the level already has
-     * it — adding the entity a second time would duplicate it.
-     */
-    static void join(MinecraftServer server, ServerPlayer player) {
-        // Vanilla logs a real player out when a second player joins under the same name. A body must never take a
-        // live player's session away, so a taken name is a refusal, not a kick.
-        String name = player.getGameProfile().getName();
-        if (server.getPlayerList().getPlayerByName(name) != null) {
-            throw com.rheinmetal.tianshu.api.entity.BodyFailure.SPAWN_FAILED
-                    .exception("profile name already in use: " + name);
+    static ServerPlayer spawn(BodyRegistry bodies, ServerLevel level, Vec3 at, float yaw, float pitch) {
+        return join(bodies, UUID.randomUUID(), level, at, yaw, pitch, false);
+    }
+
+    static ServerPlayer restore(BodyRegistry bodies, UUID id, ServerLevel level, Vec3 at) {
+        return join(bodies, id, level, at, 0, 0, true);
+    }
+
+    /** Inspect the data vanilla already read before it registers the login or writes a new save. */
+    public static void validateLogin(ServerPlayer player, CompoundTag data) {
+        if (!(player instanceof BodyPlayer body)) {
+            return;
         }
-        server.getPlayerList().placeNewPlayer(new SilentConnection(), player,
-                new CommonListenerCookie(player.getGameProfile(), 0, ClientInformation.createDefault(), false));
+        if (body.restoring != (data != null)) {
+            throw BodyFailure.SPAWN_FAILED.exception();
+        }
+        UUID expected = body.getGameProfile().getId();
+        if (data != null && (!data.hasUUID("UUID") || !expected.equals(data.getUUID("UUID")))) {
+            throw BodyFailure.SPAWN_FAILED.exception();
+        }
     }
 
-    /** Removes a body the way a logout does: the player leaves the list and writes its save, instead of being lifted out. */
+    private static ServerPlayer join(BodyRegistry bodies, UUID id, ServerLevel level, Vec3 at,
+                                     float yaw, float pitch, boolean restoring) {
+        MinecraftServer server = bodies.server();
+        if (!server.isSameThread()) {
+            throw new IllegalStateException("a body must join on the server thread");
+        }
+        GameProfile profile = profile(id);
+        PlayerList players = server.getPlayerList();
+        if (players.getPlayer(id) != null || players.getPlayerByName(profile.getName()) != null) {
+            throw BodyFailure.SPAWN_FAILED.exception("profile already in use: " + profile.getName());
+        }
+        BodyPlayer player;
+        try {
+            player = new BodyPlayer(bodies, level, profile, restoring);
+            player.moveTo(at.x, at.y, at.z, yaw, pitch);
+        } catch (RuntimeException | Error failure) {
+            try {
+                ((PlayerLoginCache) players).tianshu$discardUnregisteredPlayer(id);
+            } catch (RuntimeException | Error cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
+        var connection = new SilentConnection();
+        try {
+            players.placeNewPlayer(connection, player,
+                    new CommonListenerCookie(player.getGameProfile(), 0, ClientInformation.createDefault(), false));
+            requireRegistered(players, player, player.serverLevel());
+            if (!restoring && player.serverLevel() != level) {
+                player.teleportTo(level, player.getX(), player.getY(), player.getZ(),
+                        player.getYRot(), player.getXRot());
+                requireRegistered(players, player, level);
+            }
+            return player;
+        } catch (RuntimeException | Error failure) {
+            try {
+                if (players.getPlayer(id) == player) {
+                    release(players, id);
+                } else {
+                    connection.carrier.finishAndReleaseAll();
+                    ((PlayerLoginCache) players).tianshu$discardUnregisteredPlayer(id);
+                }
+            } catch (RuntimeException | Error cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
+    }
+
+    /** A login or dimension change can be cancelled by another mod. */
+    private static void requireRegistered(PlayerList players, ServerPlayer player, ServerLevel level) {
+        UUID id = player.getUUID();
+        if (players.getPlayer(id) != player || player.isRemoved()
+                || player.serverLevel() != level || level.getEntity(id) != player) {
+            throw BodyFailure.SPAWN_FAILED.exception();
+        }
+    }
+
+    /** Removes a body the way a disconnect does, so the player writes its own save instead of vanishing. */
     static void release(PlayerList players, UUID id) {
-        if (!(players.getPlayer(id) instanceof ServerPlayer player)) {
+        if (!(players.getPlayer(id) instanceof BodyPlayer player)) {
             return;
         }
         player.connection.disconnect(Component.empty());
@@ -94,48 +166,44 @@ public final class PlayerBodies {
         }
     }
 
-    /**
-     * Brings a body's player back where it stopped.
-     *
-     * <p>A player body is not held by a chunk — it leaves the world whenever it leaves the player list, whether that was
-     * a kick, an operator removing it or a restart. One path puts it back, so "offline" means the same thing however it
-     * happened.</p>
-     */
-    static ServerPlayer respawn(MinecraftServer server, UUID bodyId, ServerLevel level,
-                                net.minecraft.world.phys.Vec3 position) {
-        ServerPlayer player = create(server, level, profile(bodyId));
-        player.moveTo(position.x, position.y, position.z, player.getYRot(), player.getXRot());
-        join(server, player);
-        return player;
-    }
+    private static final class BodyPlayer extends ServerPlayer {
+        private final BodyRegistry bodies;
+        private final boolean restoring;
 
-
-    /** A one-way socket: the body has no client, so outbound packets are dropped here and nowhere else. */
-    private static final class SilentConnection extends Connection {
-
-        /**
-         * Kept so the connection has a channel at all.
-         *
-         * <p>Every vanilla send path dereferences {@code Connection.channel}, and a connection built without one dies
-         * there — the player list closes the connection before the body exists. An embedded channel is a real channel
-         * that carries no traffic, which is exactly what a body with nobody behind it needs.</p>
-         */
-        private final io.netty.channel.embedded.EmbeddedChannel carrier;
-
-        SilentConnection() {
-            super(PacketFlow.SERVERBOUND);
-            this.carrier = new io.netty.channel.embedded.EmbeddedChannel(this);
+        BodyPlayer(BodyRegistry bodies, ServerLevel level, GameProfile profile, boolean restoring) {
+            super(bodies.server(), level, profile, ClientInformation.createDefault());
+            this.bodies = bodies;
+            this.restoring = restoring;
         }
 
         @Override
-        public void send(Packet<?> packet) {
-            // No client: dropping is the whole behaviour.
+        public void disconnect() {
+            super.disconnect();
+            bodies.disconnected(this);
+        }
+    }
+
+    /** Vanilla closes the connection in the write callback, then handles logout on the server thread. */
+    private static final class SilentConnection extends Connection {
+        private final EmbeddedChannel carrier;
+
+        SilentConnection() {
+            super(PacketFlow.SERVERBOUND);
+            carrier = new EmbeddedChannel(this);
+            carrier.closeFuture().addListener(ignored -> carrier.releaseOutbound());
         }
 
         @Override
         public void send(Packet<?> packet, PacketSendListener listener, boolean flush) {
-            // Nothing leaves, but the write itself succeeds: vanilla finishes a kick in this listener, and dropping the
-            // listener would leave the logout half-done — the body would stay in the player list.
+            // Vanilla ends dimension-change invulnerability when the client accepts the pending teleport.
+            if (packet instanceof ClientboundPlayerPositionPacket position
+                    && getPacketListener() instanceof ServerGamePacketListenerImpl game) {
+                game.player.serverLevel().getServer().execute(() -> {
+                    if (isConnected() && getPacketListener() == game) {
+                        game.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(position.getId()));
+                    }
+                });
+            }
             if (listener != null) {
                 listener.onSuccess();
             }
