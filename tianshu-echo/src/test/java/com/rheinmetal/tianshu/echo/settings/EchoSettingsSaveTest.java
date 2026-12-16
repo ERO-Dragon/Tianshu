@@ -329,6 +329,11 @@ class EchoSettingsSaveTest {
                     assertEquals(Optional.of(original), engine.activeSelection());
                     assertEquals("tianshu.gui.tts.status.preview_complete", status.value().get().value());
                 }
+                // The settings box is the whole input: nothing from the model catalog, the model name or a
+                // default sentence may join it, so a wrong-sounding preview can only come from the text that
+                // was actually typed (or from the voice the model was given).
+                assertEquals(List.of("preview", "preview"), List.copyOf(engine.spokenTexts),
+                        "the preview must speak exactly what the text box holds");
             } finally {
                 runtime.stop();
             }
@@ -337,6 +342,8 @@ class EchoSettingsSaveTest {
 
     private static final class PreviewEngine implements TtsSynthesisEngine {
         private final TtsModelService models;
+        /** Every text this engine was asked to speak, in order: the preview must hand over the box text alone. */
+        private final List<String> spokenTexts = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         private volatile TtsBackendSelection active;
 
         PreviewEngine(TtsModelService models) {
@@ -358,7 +365,10 @@ class EchoSettingsSaveTest {
             active = selection;
             return true;
         }
-        public void synthesize(TtsRequest request, TtsAudioSink sink) { sink.accept(new byte[sampleRate() * Short.BYTES * 2]); }
+        public void synthesize(TtsRequest request, TtsAudioSink sink) {
+            spokenTexts.add(request.text());
+            sink.accept(new byte[sampleRate() * Short.BYTES * 2]);
+        }
         public void interrupt() {}
         public void shutdown() {}
     }
