@@ -196,7 +196,6 @@ public final class AgentActionSource implements EntityActionPort {
             }
 
             private void finish(ActionOutcome outcome, String detail) {
-                context.commit();
                 result.complete(new ActionResult(outcome, detail));
             }
         };

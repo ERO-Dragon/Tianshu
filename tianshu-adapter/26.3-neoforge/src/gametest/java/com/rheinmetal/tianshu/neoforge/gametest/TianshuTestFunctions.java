@@ -100,6 +100,8 @@ public final class TianshuTestFunctions {
         add(event, bench, "listing_what_the_body_could_craft_matches_its_inventory", 200, PLAYER::listingWhatTheBodyCouldCraftMatchesItsInventory);
         add(event, bench, "reading_an_entity_and_a_stack_reports_what_decisions_need", 200, PLAYER::readingAnEntityAndAStackReportsWhatDecisionsNeed);
         add(event, bench, "a_command_runs_only_after_an_operator_approves_that_exact_line", 200, PLAYER::aCommandRunsOnlyAfterAnOperatorApprovesThatExactLine);
+        add(event, bench, "world_queries_respect_the_build_ceiling", 100, PLAYER::worldQueriesRespectTheBuildCeiling);
+        add(event, bench, "approved_commands_report_the_dispatch_result", 100, PLAYER::approvedCommandsReportTheDispatchResult);
         add(event, bench, "tool_requests_respect_combined_permissions", 100, BASE::toolRequestsRespectCombinedPermissions);
     }
 
