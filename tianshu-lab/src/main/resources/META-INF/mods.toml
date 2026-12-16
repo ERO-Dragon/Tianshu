@@ -1,0 +1,63 @@
+# The bench is development-only, so it ships the legacy-named manifest as well: the 1.20.4 line's FML reads
+# META-INF/mods.toml and never opens neoforge.mods.toml, and a jar it cannot find a manifest in is a jar it drops.
+# Content mirrors neoforge.mods.toml, which stays the copy that 1.20.5+ lines read; the two are kept identical by
+# the same reasoning the feature modules use (one edge, both vocabularies).
+
+modLoader="javafml"
+loaderVersion="[1,)"
+license="LGPL-3.0"
+
+[[mods]]
+modId="tianshu_lab"
+version="${mod_version}"
+displayName="${mod_name} - Lab"
+iconFile="icon.png"
+description='''
+Development-only dialogue participants for exercising Intake's arbitration.
+'''
+
+[[dependencies.tianshu_lab]]
+    modId="neoforge"
+    type="required"
+    versionRange="[1,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.tianshu_lab]]
+    modId="minecraft"
+    type="required"
+    versionRange="${minecraft_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.tianshu_lab]]
+    modId="tianshu_ferry"
+    type="required"
+    versionRange="${tianshu_host_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.tianshu_lab]]
+    modId="tianshu_intake"
+    # Optional on purpose: the bench can be launched alone (kernel + bench), and the dialogue participants it
+    # registers only exist when Intake's arbitration is installed to receive them.
+    type="optional"
+    versionRange="${tianshu_host_version_range}"
+    ordering="AFTER"
+    side="CLIENT"
+
+[[dependencies.tianshu_lab]]
+    modId="tianshu_weaving"
+    # Optional for the same reason as intake: without it the W-* acceptance rows skip instead of
+    # taking the bench down.
+    type="optional"
+    versionRange="${tianshu_host_version_range}"
+    ordering="AFTER"
+    side="CLIENT"
+
+[[dependencies.tianshu_lab]]
+    modId="tianshu_foundry"
+    type="required"
+    versionRange="${tianshu_foundry_version_range}"
+    ordering="AFTER"
+    side="CLIENT"

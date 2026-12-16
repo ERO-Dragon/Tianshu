@@ -1,0 +1,18 @@
+package com.rheinmetal.tianshu.lab;
+
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlerEvent;
+
+/** The bench's required configuration channel on this line: an id, a reader, and one handler per direction. */
+final class LabConfigurationChannel {
+
+    static void register(RegisterPayloadHandlerEvent event) {
+        // Required, not optional: a peer without the bench fails the channel comparison during configuration, which is
+        // how NeoForge expresses "this module has to be on both sides".
+        event.registrar(LabModuleRegistration.MOD_ID)
+                .configuration(LabNeoForgeHello.TYPE, buffer -> new LabNeoForgeHello(),
+                        builder -> builder.client((payload, context) -> { }).server((payload, context) -> { }));
+    }
+
+    private LabConfigurationChannel() {
+    }
+}

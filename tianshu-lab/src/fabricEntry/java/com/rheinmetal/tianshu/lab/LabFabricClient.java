@@ -1,9 +1,6 @@
 package com.rheinmetal.tianshu.lab;
 
-import com.rheinmetal.tianshu.fabric.ClientConnectionAccess;
 import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
 
 /**
  * The client half of the bench handshake.
@@ -19,32 +16,10 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworkin
  * mapped accessor, and this listener closes it before displaying the reason.</p>
  */
 public final class LabFabricClient implements ClientModInitializer {
-
-    /** Set by the configuration receiver; reset at the start of every configuration phase. */
-    private static volatile boolean serverHasBench;
-
     @Override
     public void onInitializeClient() {
         LabModuleRegistration.announce();
-        ClientConfigurationConnectionEvents.START.register((handler, client) -> {
-            serverHasBench = false;
-            // Sent whether or not the server advertises the payload: a bench server takes it, and a server without
-            // the bench has no idea what it is.
-            ClientConfigurationNetworking.send(new LabFabricHello());
-        });
-        ClientConfigurationNetworking.registerGlobalReceiver(LabFabricHello.TYPE, (payload, context) ->
-                serverHasBench = true);
-        ClientConfigurationConnectionEvents.READY.register((handler, client) -> {
-            if (serverHasBench) {
-                return;
-            }
-            // Close first, then show the reason: the screen is only the visible half, and a disconnect that does not
-            // close leaves the server writing a join for a player who is looking at a refusal.
-            if (!(handler instanceof ClientConnectionAccess access)) {
-                throw new IllegalStateException("Fabric client connection accessor was not applied");
-            }
-            access.tianshu$getConnection().disconnect(LabFabricMod.requiredPeer());
-            LabDisconnect.report(handler, LabFabricMod.requiredPeer());
-        });
+        // The channel spelling belongs to the line, so the generated helper carries the client half too.
+        LabChannelRegistry.installClient();
     }
 }

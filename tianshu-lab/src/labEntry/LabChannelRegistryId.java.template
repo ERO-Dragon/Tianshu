@@ -1,0 +1,77 @@
+package com.rheinmetal.tianshu.lab;
+
+import com.rheinmetal.tianshu.fabric.ClientConnectionAccess;
+import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
+
+/**
+ * Lab's configuration-phase channel on Fabric before the payload rework.
+ *
+ * <p>This line has no payload registry to add a codec to: a channel is an id and a raw buffer, and registering the
+ * receiver is what registers the channel. The hello therefore carries no body: the id is the whole message, and the bench
+ * asks exactly the question it asks on newer lines: a peer that never announced this channel cannot accept the
+ * packet, so the connection is refused before the world is entered instead of failing later on content the other side
+ * does not have.</p>
+ *
+ * <p>Both halves of the handshake live here rather than in the entry shells: the shell is one source shared by every
+ * line, and the payload spelling is exactly what changes between them.</p>
+ */
+final class LabChannelRegistry {
+
+    /** Set by the configuration receiver; reset at the start of every configuration phase. */
+    private static volatile boolean serverHasBench;
+
+    /** Registers the channel, takes the client's hello, and offers our own. */
+    static void installServer() {
+        // A bench server takes the client's hello and needs nothing else from it; the packet carries identity only.
+        ServerConfigurationNetworking.registerGlobalReceiver(LabFabricHello.TYPE,
+                (server, handler, buffer, sender) -> { });
+        ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
+            // The peer's answer to "can you take this packet" is the whole check: it is asked after the client has
+            // announced its channels, so a client carrying the bench always passes.
+            if (!ServerConfigurationNetworking.canSend(handler, LabFabricHello.TYPE)) {
+                handler.disconnect(LabFabricMod.requiredClient());
+                return;
+            }
+            // The body is empty, and this buffer is the API's shared empty instance: the packet copies it when it is
+            // encoded and never releases it, so handing over a singleton keeps that a non-issue.
+            ServerConfigurationNetworking.send(handler, LabFabricHello.TYPE, PacketByteBufs.empty());
+        });
+    }
+
+    /**
+     * Says hello, remembers whether the server said it back, and refuses the connection when it did not.
+     *
+     * <p>Showing the screen is not enough: at {@code READY} the play listener is already under construction, so
+     * {@code onDisconnect} leaves the handshake running. The Fabric adapter exposes the active connection through a
+     * mapped accessor, and this listener closes it before displaying the reason.</p>
+     */
+    static void installClient() {
+        ClientConfigurationConnectionEvents.INIT.register((handler, client) -> {
+            serverHasBench = false;
+            // Sent whether or not the server advertises the channel: a bench server takes it, and a server without the
+            // bench has no idea what it is.
+            ClientConfigurationNetworking.send(LabFabricHello.TYPE, PacketByteBufs.empty());
+        });
+        ClientConfigurationNetworking.registerGlobalReceiver(LabFabricHello.TYPE,
+                (client, handler, buffer, sender) -> serverHasBench = true);
+        ClientConfigurationConnectionEvents.READY.register((handler, client) -> {
+            if (serverHasBench) {
+                return;
+            }
+            // Close first, then show the reason: the screen is only the visible half, and a disconnect that does not
+            // close leaves the server writing a join for a player who is looking at a refusal.
+            if (!(handler instanceof ClientConnectionAccess access)) {
+                throw new IllegalStateException("Fabric client connection accessor was not applied");
+            }
+            access.tianshu$getConnection().disconnect(LabFabricMod.requiredPeer());
+            LabDisconnect.report(handler, LabFabricMod.requiredPeer());
+        });
+    }
+
+    private LabChannelRegistry() {
+    }
+}

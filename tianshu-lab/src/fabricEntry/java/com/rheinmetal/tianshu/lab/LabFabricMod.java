@@ -1,8 +1,6 @@
 package com.rheinmetal.tianshu.lab;
 
 import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
 import net.minecraft.network.chat.Component;
 
 /**
@@ -35,18 +33,8 @@ public final class LabFabricMod implements ModInitializer {
     @Override
     public void onInitialize() {
         com.rheinmetal.tianshu.lab.tool.LabTools.register();
-        // The two registry accessors were renamed on the 26.x line; the generated helper carries this adapter's names.
-        LabChannelRegistry.registerConfiguration(LabFabricHello.TYPE, LabFabricHello.CODEC);
-        // A bench server takes the client's hello and needs nothing else from it; the packet carries identity only.
-        ServerConfigurationNetworking.registerGlobalReceiver(LabFabricHello.TYPE, (payload, context) -> {});
-        ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
-            // The peer's answer to "can you take this payload" is the whole check: it is asked after the client has
-            // sent its own payload registrations, so a client carrying the bench always passes.
-            if (!ServerConfigurationNetworking.canSend(handler, LabFabricHello.TYPE)) {
-                handler.disconnect(requiredClient());
-                return;
-            }
-            ServerConfigurationNetworking.send(handler, new LabFabricHello());
-        });
+        // The channel spelling (payload type and codec, or a bare channel id) belongs to the line, so the generated
+        // helper carries it; this shell only says that the server half exists.
+        LabChannelRegistry.installServer();
     }
 }

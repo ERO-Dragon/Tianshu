@@ -1,0 +1,29 @@
+package com.rheinmetal.tianshu.lab;
+
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.${identifier};
+
+import java.util.Objects;
+
+/**
+ * The bench's hello before 1.20.5: a payload is an id and a body, and there is no codec type to declare.
+ *
+ * <p>Vanilla only introduced {@code CustomPacketPayload.Type} and {@code StreamCodec} in 1.20.5, so this line names the
+ * channel with a plain {@link ${identifier}} and the body stays empty: the id is the whole message.</p>
+ */
+final class ${payload} implements CustomPacketPayload {
+
+    static final ${identifier} TYPE =
+            Objects.requireNonNull(${identifier}.tryBuild(LabModuleRegistration.MOD_ID, "hello"));
+
+    @Override
+    public ${identifier} id() {
+        return TYPE;
+    }
+
+    @Override
+    public void write(FriendlyByteBuf buffer) {
+        // Nothing to say: the channel id is the whole message.
+    }
+}

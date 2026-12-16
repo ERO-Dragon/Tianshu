@@ -169,7 +169,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
         adapter.registerFeedTopic();
         adapter.subscribeFeed(this::handleFeed);
         peerAdapter.subscribeFeed(this::handleFeedPeer);
-        // A capability id belongs to one module, so this must be refused 鈥?and the refusal must name what it collided
+        // A capability id belongs to one module, so this must be refused — and the refusal must name what it collided
         // with. Caught here on purpose: the bench is checking the rule, not failing to install.
         try {
             peerAdapter.registerShared(this::handleSharedPeer);
@@ -345,7 +345,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
      * <p>Triggered by the {@code tianshu.lab.acceptance} system property, which the development run sets from
      * {@code -PtianshuLabAcceptance=1}. Two things make this honest rather than convenient: the bench waits for the
      * tool registry to fill in (a run against an empty table would compare two empty views and call it a pass), and
-     * it reports whatever it finds 鈥?a boot that never registers anything produces a failing run, not a silent
+     * it reports whatever it finds — a boot that never registers anything produces a failing run, not a silent
      * no-op.</p>
      *
      * <p>Its evidence is the JSON report beside the run <em>and</em> the {@code acceptance.run} diagnostics event,

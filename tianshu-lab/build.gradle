@@ -74,7 +74,9 @@ processResources {
     inputs.property('tianshuModName', tianshuModName)
     inputs.property('tianshuHostRange', tianshuHostRange)
     inputs.property('tianshuHostRangeFabric', tianshuHostRangeFabric)
-    filesMatching(['META-INF/neoforge.mods.toml', 'fabric.mod.json']) {
+    // Both NeoForge manifests are expanded: the legacy-named one serves the lines whose FML still reads
+    // META-INF/mods.toml (1.20.2-1.20.4), and it carries the same placeholders as the modern one.
+    filesMatching(['META-INF/neoforge.mods.toml', 'META-INF/mods.toml', 'fabric.mod.json']) {
         expand(
                 tianshu_host_version_range : tianshuHostRange,
                 tianshu_host_version_range_fabric: tianshuHostRangeFabric,
@@ -107,6 +109,12 @@ def adapters = project(':tianshu-adapter').childProjects
 def helloTemplate = file('src/labEntry/LabHello.java.template')
 def channelTemplate = file('src/labEntry/LabChannelRegistry.java.template')
 def registrationTemplate = file('src/labEntry/LabConfigurationChannel.java.template')
+// Before 1.20.5 there is no payload type and no stream codec: a channel is an id and a raw buffer, on the loader side
+// as much as in the shared layer. Those lines get their own pair of templates rather than a third spelling inside the
+// ones above, because the difference is the whole shape of the registration, not one identifier.
+def helloIdTemplate = file('src/labEntry/LabHelloId.java.template')
+def channelIdTemplate = file('src/labEntry/LabChannelRegistryId.java.template')
+def registrationIdTemplate = file('src/labEntry/LabConfigurationChannelId.java.template')
 def disconnectTemplate = file('src/labEntry/LabDisconnect.java.template')
 adapters.each { name, adapter ->
     def loader = name.tokenize('-').last()
@@ -120,22 +128,28 @@ adapters.each { name, adapter ->
     // Among the supported NeoForge lines, 21.5 has a shared handler and 21.8 accepts one per direction.
     def splitHandlers = version >= Runtime.Version.parse('1.21.8')
     def disconnectDetails = version >= Runtime.Version.parse('1.21')
+    def payloadChannels = version >= Runtime.Version.parse('1.20.5')
     def directionRenamed = version >= Runtime.Version.parse('26')
     def configurationS2C = directionRenamed ? 'clientboundConfiguration' : 'configurationS2C'
     def configurationC2S = directionRenamed ? 'serverboundConfiguration' : 'configurationC2S'
     def generateHello = adapter.tasks.register('generateLabHello', Sync) {
         inputs.properties(payload: payload, identifier: identifier)
-        from(helloTemplate) {
+        inputs.property('payloadChannels', payloadChannels)
+        def helloSource = payloadChannels ? helloTemplate : helloIdTemplate
+        from(helloSource) {
             into 'com/rheinmetal/tianshu/lab'
             expand(payload: payload, identifier: identifier)
-            rename('LabHello.java.template', "${payload}.java")
+            rename(helloSource.name, "${payload}.java")
         }
         if (loader == 'neoforge') {
             inputs.property('splitHandlers', splitHandlers)
-            from(registrationTemplate) {
+            def registrationSource = payloadChannels ? registrationTemplate : registrationIdTemplate
+            from(registrationSource) {
                 into 'com/rheinmetal/tianshu/lab'
-                expand(splitHandlers: splitHandlers)
-                rename('LabConfigurationChannel.java.template', 'LabConfigurationChannel.java')
+                if (payloadChannels) {
+                    expand(splitHandlers: splitHandlers)
+                }
+                rename(registrationSource.name, 'LabConfigurationChannel.java')
             }
         }
         // Fabric only: the helper names a Fabric API type, and the NeoForge adapter's lab entry has no Fabric API on
@@ -143,10 +157,13 @@ adapters.each { name, adapter ->
         if (loader == 'fabric') {
             inputs.properties(disconnectDetails: disconnectDetails,
                     configurationS2C: configurationS2C, configurationC2S: configurationC2S)
-            from(channelTemplate) {
+            def channelSource = payloadChannels ? channelTemplate : channelIdTemplate
+            from(channelSource) {
                 into 'com/rheinmetal/tianshu/lab'
-                expand(configurationS2C: configurationS2C, configurationC2S: configurationC2S)
-                rename('LabChannelRegistry.java.template', 'LabChannelRegistry.java')
+                if (payloadChannels) {
+                    expand(configurationS2C: configurationS2C, configurationC2S: configurationC2S)
+                }
+                rename(channelSource.name, 'LabChannelRegistry.java')
             }
             from(disconnectTemplate) {
                 into 'com/rheinmetal/tianshu/lab'
