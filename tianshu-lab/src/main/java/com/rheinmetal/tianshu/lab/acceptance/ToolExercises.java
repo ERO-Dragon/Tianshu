@@ -147,6 +147,7 @@ final class ToolExercises {
         private final String bodyId;
         private final String spareBodyId;
         private final String playerId;
+        private final ActorPosition playerPosition;
         private final String dimension;
         private final int feetX;
         private final int feetY;
@@ -170,13 +171,15 @@ final class ToolExercises {
         private Kit kit;
         private WalkCourse walk;
 
-        private Stage(Fixtures fixtures, String bodyId, String spareBodyId, String playerId, String dimension,
+        private Stage(Fixtures fixtures, String bodyId, String spareBodyId, String playerId,
+                      ActorPosition playerPosition, String dimension,
                       int feetX, int feetY, int feetZ, List<Solid> taken, Solid mine, boolean mineSoft,
                       String carriedItem, String groundId) {
             this.fixtures = fixtures;
             this.bodyId = bodyId;
             this.spareBodyId = spareBodyId;
             this.playerId = playerId;
+            this.playerPosition = playerPosition;
             this.dimension = dimension;
             this.feetX = feetX;
             this.feetY = feetY;
@@ -210,6 +213,10 @@ final class ToolExercises {
 
         String playerId() {
             return playerId;
+        }
+
+        ActorPosition playerPosition() {
+            return playerPosition;
         }
 
         String dimension() {
@@ -304,8 +311,11 @@ final class ToolExercises {
                 return null;
             }
             int playerX = (int) Math.floor(pose.x());
+            // Put the carrier in the neighbouring block and preserve the player's fractional Z coordinate. The give
+            // example then uses the same stationary player as its receiver without placing the bodies in collision.
+            double adjacentX = pose.x() - playerX < 0.5D ? playerX + 1.5D : playerX - 0.5D;
             EntityActor body = fixtures.spawn(spawn, "custom",
-                    new ActorPosition(pose.dimensionId(), playerX + 1.5D, pose.y() + 1.0D, Math.floor(pose.z()) + 0.5D));
+                    new ActorPosition(pose.dimensionId(), adjacentX, pose.y() + 1.0D, pose.z()));
             require(body.capabilities().contains(EntityCapability.INVENTORY),
                     "the custom fixture carrier must declare an inventory");
             ActorPosition standing = AcceptanceEnvironment.awaitLanding(body.id());
@@ -391,8 +401,9 @@ final class ToolExercises {
                     break;
                 }
             }
-            Stage stage = new Stage(fixtures, body.id(), spare.id(), playerId, standing.dimension(), feetX, feetY, feetZ,
-                    taken, mine, mineSoft, carried, first == null ? mine.id() : first.id());
+            Stage stage = new Stage(fixtures, body.id(), spare.id(), playerId,
+                    new ActorPosition(pose.dimensionId(), pose.x(), pose.y(), pose.z()), standing.dimension(),
+                    feetX, feetY, feetZ, taken, mine, mineSoft, carried, first == null ? mine.id() : first.id());
             stage.stock();
             return stage;
         }
@@ -726,17 +737,50 @@ final class ToolExercises {
                     if (stage.carriedItem() == null) {
                         throw new NotApplicable("the ground here is " + stage.groundId() + ", so the body carries nothing to hand over");
                     }
+                    ActorPosition body;
+                    ActorPosition receiver;
+                    try {
+                        body = AcceptanceEnvironment.awaitLanding(stage.bodyId());
+                        receiver = AcceptanceEnvironment.awaitPlayerStanding(stage.playerId());
+                    } catch (AcceptanceEnvironment.ActorNotSettledException unsettled) {
+                        throw new NotApplicable("the hand-over fixture is not standing still: " + unsettled.getMessage());
+                    }
+                    ActorPosition expectedBody = new ActorPosition(stage.dimension(), stage.feetX() + 0.5D,
+                            stage.feetY(), stage.feetZ() + 0.5D);
+                    if (!sameBlock(body, expectedBody)) {
+                        throw new NotApplicable("the body moved away from the hand-over fixture");
+                    }
+                    if (!sameBlock(receiver, stage.playerPosition())) {
+                        throw new NotApplicable("the player receiver moved away from the fixture before hand-over");
+                    }
                     call(tool("entity.pickup"), args("body", stage.bodyId(), "radius", 5), caller, side);
+                    JsonObject before = Stage.bodyInventory(stage.bodyId(), caller);
+                    int slot = firstOccupiedSlot(before);
+                    JsonObject stack = inventorySlot(before, slot);
+                    String expectedItem = stack.get("itemId").getAsString();
+                    int expectedCount = stack.get("count").getAsInt();
                     JsonObject handed = call(tool("entity.give"),
-                            args("body", stage.bodyId(), "slot", firstOccupiedSlot(stage, caller, side),
+                            args("body", stage.bodyId(), "slot", slot,
                                     "count", 0, "target", stage.playerId()),
                             caller, side);
+                    if (!okOf(handed)) {
+                        return handed;
+                    }
+                    JsonObject receipt = result(handed);
+                    require(expectedItem.equals(receipt.get("itemId").getAsString())
+                                    && expectedCount == receipt.get("dropped").getAsInt(),
+                            "hand-over receipt did not match the transferred stack: expected "
+                                    + expectedCount + " of " + expectedItem + ", got " + receipt);
                     // What it handed over lands at the player's feet, inside the body's reach: take it back, so the
                     // hand-over costs the world nothing but the gesture.
                     call(tool("entity.pickup"), args("body", stage.bodyId(), "radius", 6), caller, side);
                     return handed;
                 },
-                (stage, envelope) -> require(result(envelope).size() > 0, "no hand-over answer")));
+                (stage, envelope) -> {
+                    JsonObject receipt = result(envelope);
+                    require(receipt.has("itemId") && receipt.has("dropped"),
+                            "hand-over returned no item receipt: " + receipt);
+                }));
     }
 
     /**
@@ -751,9 +795,12 @@ final class ToolExercises {
         if (!okOf(envelope)) {
             throw new IllegalStateException("the body's inventory could not be read: " + codeOf(envelope));
         }
-        JsonObject view = result(envelope);
+        return firstOccupiedSlot(result(envelope));
+    }
+
+    private static int firstOccupiedSlot(JsonObject view) {
         if (!view.has("slots") || !view.get("slots").isJsonArray()) {
-            throw new AssertionError("no slots array in " + shortEnvelope(envelope));
+            throw new AssertionError("no slots array in " + view);
         }
         for (JsonElement entry : view.getAsJsonArray("slots")) {
             if (!entry.isJsonObject()) {
@@ -766,6 +813,28 @@ final class ToolExercises {
             }
         }
         throw new NotApplicable("the body has nothing in its inventory to handle");
+    }
+
+    private static JsonObject inventorySlot(JsonObject inventory, int slotIndex) {
+        for (JsonElement entry : inventory.getAsJsonArray("slots")) {
+            if (entry.isJsonObject()) {
+                JsonObject slot = entry.getAsJsonObject();
+                if (slot.has("slot") && slot.get("slot").getAsInt() == slotIndex
+                        && slot.has("itemId") && !slot.get("itemId").isJsonNull()
+                        && slot.has("count") && !slot.get("count").isJsonNull()
+                        && slot.get("count").getAsInt() > 0) {
+                    return slot;
+                }
+            }
+        }
+        throw new AssertionError("inventory slot " + slotIndex + " is missing or empty: " + inventory);
+    }
+
+    private static boolean sameBlock(ActorPosition first, ActorPosition second) {
+        return first.dimension().equals(second.dimension())
+                && Math.floor(first.x()) == Math.floor(second.x())
+                && Math.floor(first.y()) == Math.floor(second.y())
+                && Math.floor(first.z()) == Math.floor(second.z());
     }
 
     /**

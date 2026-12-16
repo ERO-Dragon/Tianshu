@@ -188,6 +188,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
             this.diagnostics = context.diagnostics();
         }
         AcceptanceEnvironment.install(runtime, gameContext, scheduler, this);
+        com.rheinmetal.tianshu.lab.acceptance.DialogueAcceptanceCases.bind(texts);
         adapter.subscribeWorldEvents();
         PresenceAcceptanceCase.bind(texts, gameContext != null && TianshuRuntimePorts.find(InstalledMods.class)
                 .orElseGet(InstalledMods::none).isLoaded("tianshu_presence") ? new LabPresenceProbe(runtime) : null);
@@ -458,6 +459,7 @@ public final class LabModule implements TianshuManagedModule, LabModuleControl, 
     @Override
     public void destroy() {
         AcceptanceEnvironment.clear();
+        com.rheinmetal.tianshu.lab.acceptance.DialogueAcceptanceCases.bind(ClientTextProvider.NOOP);
         PresenceAcceptanceCase.bind(ClientTextProvider.NOOP, null);
         if (weavingBound) {
             com.rheinmetal.tianshu.lab.acceptance.WeavingAcceptanceCases.bind(null);

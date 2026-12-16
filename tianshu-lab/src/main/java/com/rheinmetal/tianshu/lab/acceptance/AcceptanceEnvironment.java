@@ -34,6 +34,12 @@ public final class AcceptanceEnvironment {
     private static final long THREAD_DISPATCH_TIMEOUT_SECONDS = 5L;
     private static volatile Binding binding = new Binding(null, null, null, null);
 
+    static final class ActorNotSettledException extends IllegalStateException {
+        ActorNotSettledException(String actorId) {
+            super("fixture actor did not settle on the ground: " + actorId);
+        }
+    }
+
     private AcceptanceEnvironment() {
     }
 
@@ -107,21 +113,47 @@ public final class AcceptanceEnvironment {
         }
     }
 
-    /** A flying player can put the spawn point above the floor. Anchor ground fixtures to the landing tick. */
+    /** A flying player can put the spawn point above the floor. Wait for two consecutive grounded samples. */
     static ActorPosition awaitLanding(String bodyId) throws Exception {
-        var statuses = TianshuRuntimePorts.find(ActorStatusPort.class).orElseThrow();
         var actor = ActorRef.body(bodyId, ToolCaller.mod(LabModuleRegistration.MOD_ID));
+        return awaitStableGroundPosition(actor);
+    }
+
+    /** Waits for a stationary player receiver so fixture interactions do not depend on mid-test movement. */
+    static ActorPosition awaitPlayerStanding(String playerId) throws Exception {
+        return awaitStableGroundPosition(ActorRef.player(playerId, true));
+    }
+
+    private static ActorPosition awaitStableGroundPosition(ActorRef actor) throws Exception {
+        var statuses = TianshuRuntimePorts.find(ActorStatusPort.class).orElseThrow();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(THREAD_DISPATCH_TIMEOUT_SECONDS);
+        ActorPosition previous = null;
         do {
             var status = readServer(() -> statuses.status(actor)).get(THREAD_DISPATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             if (!status.read() || !status.alive()) {
-                throw new IllegalStateException("fixture body unavailable during landing: " + status);
+                throw new IllegalStateException("fixture actor unavailable while settling: " + status);
             }
             if (status.motion().onGround()) {
-                return new ActorPosition(status.dimension(), status.x(), status.y(), status.z());
+                ActorPosition current = new ActorPosition(status.dimension(), status.x(), status.y(), status.z());
+                if (samePosition(previous, current)) {
+                    return current;
+                }
+                previous = current;
+            } else {
+                previous = null;
             }
         } while (System.nanoTime() < deadline);
-        throw new IllegalStateException("fixture body did not land: " + bodyId);
+        throw new ActorNotSettledException(actor.id());
+    }
+
+    private static boolean samePosition(ActorPosition first, ActorPosition second) {
+        if (first == null || !first.dimension().equals(second.dimension())) {
+            return false;
+        }
+        double dx = first.x() - second.x();
+        double dy = first.y() - second.y();
+        double dz = first.z() - second.z();
+        return dx * dx + dy * dy + dz * dz < 0.0001D;
     }
 
     private record Binding(ModuleRuntimeAccess runtime, ClientGameContextPort gameContext,

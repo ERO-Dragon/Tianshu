@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.lab.acceptance;
 
+import com.rheinmetal.tianshu.client.api.text.UiText;
+import com.rheinmetal.tianshu.client.host.ClientTextProvider;
 import com.rheinmetal.tianshu.client.host.game.ClientGameContextPort;
 import com.rheinmetal.tianshu.ia.contract.DialogueSessionEventPayload;
 import com.rheinmetal.tianshu.ia.contract.IrModuleMatch;
@@ -31,6 +33,8 @@ import java.util.List;
  */
 public final class DialogueAcceptanceCases {
 
+    private static volatile ClientTextProvider texts = ClientTextProvider.NOOP;
+
     /** The wake words the bench registers for gamma; spoken in the cases that need an utterance claim. */
     private static final String GAMMA_WORDS = "伽马,gamma";
     /** A held item no player carries, so the held-item participant stays registered but never claims. */
@@ -41,6 +45,10 @@ public final class DialogueAcceptanceCases {
     private static final long SESSION_TIMEOUT_MILLIS = 8_000L;
 
     private DialogueAcceptanceCases() {
+    }
+
+    public static void bind(ClientTextProvider provider) {
+        texts = provider == null ? ClientTextProvider.NOOP : provider;
     }
 
     public static List<AcceptanceCase> all() {
@@ -70,7 +78,9 @@ public final class DialogueAcceptanceCases {
             }
             LabDialogueProbe probe = setup.probe();
             long mark = probe.repairMark();
-            String utterance = "把钻石放进箱子";
+            String diamondName = localizedItemName("diamond");
+            String chestName = localizedItemName("chest");
+            String utterance = diamondName + " " + chestName;
             if (!probe.inject(utterance)) {
                 return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
             }
@@ -110,7 +120,7 @@ public final class DialogueAcceptanceCases {
             long mark = probe.repairMark();
             try {
                 useWakeWordOnly(control, DialogueHoldTier.NONE);
-                String utterance = "伽马打开箱子";
+                String utterance = "gamma " + localizedItemName("chest");
                 if (!probe.inject(utterance)) {
                     return AcceptanceOutcome.fail(id, title, "Intake refused the injected utterance");
                 }
@@ -542,5 +552,19 @@ public final class DialogueAcceptanceCases {
                 .map(IrObjectMatch::spokenWord)
                 .findFirst()
                 .orElse("");
+    }
+
+    private static String localizedItemName(String item) {
+        String itemKey = "item.minecraft." + item;
+        String blockKey = "block.minecraft." + item;
+        String name = AcceptanceEnvironment.readGame(context -> {
+            ClientTextProvider provider = texts;
+            String key = provider.hasKey(itemKey) ? itemKey : provider.hasKey(blockKey) ? blockKey : "";
+            return key.isEmpty() ? "" : provider.text(UiText.key(key));
+        });
+        if (name == null || name.isBlank() || itemKey.equals(name) || blockKey.equals(name)) {
+            throw new IllegalStateException("the current game language has no display name for minecraft:" + item);
+        }
+        return name.trim();
     }
 }
