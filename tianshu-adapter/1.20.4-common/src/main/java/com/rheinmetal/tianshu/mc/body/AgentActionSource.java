@@ -21,6 +21,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
@@ -157,11 +158,7 @@ public final class AgentActionSource implements EntityActionPort {
                 }
                 progress += added;
                 if (progress >= 1.0F) {
-                    boolean broken = level.destroyBlock(pos, true, carrier);
-                    if (broken) {
-                        player.getMainHandItem().mineBlock(level, current, pos, player);
-                        context.commit();
-                    }
+                    boolean broken = breakBlock(current);
                     finish(broken ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT,
                             broken
                                     ? "broke " + blockId + " at " + dimension + " " + pos.getX() + " "
@@ -175,6 +172,25 @@ public final class AgentActionSource implements EntityActionPort {
                     level.destroyBlockProgress(carrier.getId(), pos, stage);
                 }
                 result.next(ticks, this);
+            }
+
+            private boolean breakBlock(BlockState state) {
+                // Level.destroyBlock's built-in drops use an empty tool, which loses silk touch, fortune and the
+                // tool restriction. Take the loot context before removal and drop with the real tool so the block
+                // still respects enchantments even when this break consumes the tool's last durability.
+                boolean harvest = player.hasCorrectToolForDrops(state);
+                ItemStack tool = player.getMainHandItem();
+                ItemStack lootTool = harvest ? tool.copy() : ItemStack.EMPTY;
+                var blockEntity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
+                if (!level.destroyBlock(pos, false, carrier)) {
+                    return false;
+                }
+                tool.mineBlock(level, state, pos, player);
+                context.commit();
+                if (harvest) {
+                    Block.dropResources(state, level, pos, blockEntity, carrier, lootTool);
+                }
+                return true;
             }
 
             private void finish(ActionOutcome outcome, String detail) {
