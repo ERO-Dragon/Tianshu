@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.lab.acceptance;
 import com.rheinmetal.tianshu.api.entity.BodyToolException;
 import com.rheinmetal.tianshu.api.capability.CapabilitySharing;
 import com.rheinmetal.tianshu.lab.LabModuleRegistration;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.agent.AgentSession;
@@ -156,6 +157,7 @@ public final class LabAcceptanceCases {
         cases.add(anActionWithBadArgumentsIsRefusedByTheServerSideValidation());
         cases.add(everyToolAnswersAnEnvelope());
         cases.add(ToolExercises.everyToolDoesItsJob());
+        cases.add(bodyMiningDropsFollowTheHeldTool());
         cases.add(eachActionAnswersToItsOwnSwitch());
         cases.add(aBodyComesBackAfterTheWorldReloads());
         cases.add(aBodyCreatedOnTheServerIsVisibleToTheClient());
@@ -3294,6 +3296,660 @@ public final class LabAcceptanceCases {
                 unregister.run();
             }
         });
+    }
+
+    // ---------------------------------------------------------------- ACC-MINE-1: drops follow the held tool
+
+    /** A break is timed in server ticks and a hand-over waits on the authoritative side; neither fits a query budget. */
+    private static final long MINE_CALL_TIMEOUT_SECONDS = 25L;
+
+    /** A break with the wrong tool is slow on purpose (vanilla divides progress), so it gets its own budget. */
+    private static final long MINE_BREAK_TIMEOUT_SECONDS = 90L;
+
+    /**
+     * The radius the body sweeps before and after a break.
+     *
+     * <p>Before, so whatever an earlier case left lying around is out of the way; after, so what goes into the
+     * inventory can only be this break's drop. A case that skipped the sweep would be reporting the world's litter as
+     * its evidence.</p>
+     */
+    private static final int MINE_SWEEP_RADIUS = 4;
+
+    /**
+     * Air positions searched for the block this case breaks, nearest first: feet level before head level.
+     *
+     * <p>Nothing goes under the body. A hole it dug itself is a hole the next run trips over, and a block beside it
+     * proves the same property without changing the floor.</p>
+     */
+    private static final int[][] MINE_SPOT_OFFSETS = {
+            {1, 0, 0}, {0, 0, 1}, {-1, 0, 0}, {0, 0, -1},
+            {1, 1, 0}, {0, 1, 1}, {-1, 1, 0}, {0, 1, -1},
+            {2, 0, 0}, {-2, 0, 0}, {0, 0, 2}, {0, 0, -2}};
+
+    /**
+     * Air positions searched for the chest a tool travels through, around the player.
+     *
+     * <p>Two blocks out at least: the fixture body stands beside the player, and a chest placed inside a body is a
+     * suffocation, not a fixture.</p>
+     */
+    private static final int[][] CHEST_SPOT_OFFSETS = {
+            {2, 0, 0}, {-2, 0, 0}, {0, 0, 2}, {0, 0, -2},
+            {2, 0, 1}, {-2, 0, 1}, {2, 0, -1}, {-2, 0, -1},
+            {0, 1, 2}, {0, 1, -2}, {2, 1, 0}, {-2, 1, 0}};
+
+    /**
+     * A body's mining drop is rolled from the tool in its hand, not from an empty one.
+     *
+     * <p>Breaking a block through the vanilla drop path rolls that block's loot table with a tool stack, and rolling
+     * it with an <em>empty</em> stack silently throws away everything the tool carries: Silk Touch yields cobblestone
+     * instead of stone, Fortune does nothing, and a sword harvests a block it has no business harvesting. The defect
+     * is invisible to every query-level case — the block does break, and the block id is right — so it takes a body,
+     * a real tool and a real drop to see it.</p>
+     *
+     * <p>Both tools are the honest article. The pickaxe is a {@code diamond_pickaxe} carrying
+     * {@code minecraft:silk_touch}, enchanted through {@code server.enchant} while the player holds it, and the stone
+     * is a block this case places and then breaks. The block is placed rather than found because a world cannot be
+     * asked for stone within reach without depending on where the player happens to be standing.</p>
+     *
+     * <p>Each half can fail on its own and both are reported: the silk half on "the drop was cobblestone", the sword
+     * half on "the sword still dropped something".</p>
+     */
+    private static AcceptanceCase bodyMiningDropsFollowTheHeldTool() {
+        final String id = "ACC-MINE-1";
+        final String title = "a body's mining drops follow the tool it holds: a silk-touch pickaxe yields stone"
+                + " and a sword yields nothing";
+        return AcceptanceCase.of(id, title, () -> {
+            String playerId = localPlayerId();
+            if (playerId == null) {
+                return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is no body to mine with");
+            }
+            if (!TianshuTools.serverAvailable()) {
+                return AcceptanceOutcome.skip(id, title,
+                        "the body tools act on the authoritative side, and this client has no server behind it");
+            }
+            EntitySpawnPort spawn = TianshuRuntimePorts.find(EntitySpawnPort.class).orElse(null);
+            if (spawn == null) {
+                return AcceptanceOutcome.skip(id, title,
+                        "no spawn port on this side: the port belongs to the authoritative side of a session");
+            }
+            for (ToolId needed : List.of(tool("entity.mine"), tool("entity.inventory"), tool("entity.item.inspect"),
+                    tool("entity.equip"), tool("entity.transfer"), tool("entity.pickup"), tool("entity.block.inspect"),
+                    tool("container.transfer"), tool("inventory.inspect"), tool("server.setblock"),
+                    tool("server.give"), tool("server.enchant"))) {
+                if (!offered(needed)) {
+                    return notOfferedHere(id, title, needed);
+                }
+            }
+            GamePlayerPose pose = AcceptanceEnvironment.readGame(ClientGameContextPort::capturePlayerPose);
+            if (pose == null || pose.dimensionId().isBlank()) {
+                return AcceptanceOutcome.skip(id, title, "the client is in no dimension the bench can read");
+            }
+            ToolCaller operator = ToolCaller.player(playerId, true);
+            ToolCaller agent = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.FULL);
+            EntityActor body;
+            try {
+                body = AcceptanceEnvironment.readServer(() -> spawn.spawn(LabModuleRegistration.MOD_ID, "custom",
+                                new ActorPosition(pose.dimensionId(), Math.floor(pose.x()) + 1.5D, pose.y() + 1.0D,
+                                        Math.floor(pose.z()) + 0.5D)))
+                        .get(MINE_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            } catch (Exception refused) {
+                return AcceptanceOutcome.skip(id, title, "the bench could not spawn a body here: " + reasonOf(refused));
+            }
+            int[] stone = null;
+            int[] chest = null;
+            try {
+                ActorPosition standing;
+                try {
+                    standing = AcceptanceEnvironment.awaitLanding(body.id());
+                } catch (Exception notLanding) {
+                    return AcceptanceOutcome.skip(id, title,
+                            "the fixture body never landed, so nothing is within its reach: " + reasonOf(notLanding));
+                }
+                int feetX = (int) Math.floor(standing.x());
+                int feetY = (int) Math.floor(standing.y());
+                int feetZ = (int) Math.floor(standing.z());
+                stone = airSpotAround(body.id(), agent, feetX, feetY, feetZ, MINE_SPOT_OFFSETS, null, pose);
+                if (stone == null) {
+                    return AcceptanceOutcome.skip(id, title,
+                            "every position within the body's reach is occupied, so the bench cannot place its stone");
+                }
+                int[] nearPlayer = airSpotAround(body.id(), agent, (int) Math.floor(pose.x()),
+                        (int) Math.floor(pose.y()), (int) Math.floor(pose.z()), CHEST_SPOT_OFFSETS, stone, null);
+                if (nearPlayer == null) {
+                    return AcceptanceOutcome.skip(id, title,
+                            "no free position near the player for the chest a tool is handed through");
+                }
+                chest = nearPlayer;
+                placeBlock(operator, chest, "minecraft:chest");
+
+                // ---- half one: a silk-touch pickaxe must drop the block itself
+                int silkSlot = stockTool(playerId, body.id(), operator, agent, chest,
+                        "minecraft:diamond_pickaxe", "minecraft:silk_touch");
+                JsonObject silkItem = bodyItem(body.id(), silkSlot, agent);
+                if (!"minecraft:diamond_pickaxe".equals(stringOf(silkItem, "itemId"))
+                        || !enchantedWith(silkItem, "minecraft:silk_touch")) {
+                    throw new BenchRefusal("the body did not end up holding a silk-touch pickaxe: " + silkItem);
+                }
+                placeStone(operator, body.id(), agent, stone);
+                pickup(body.id(), agent, MINE_SWEEP_RADIUS);
+                int stoneBefore = countOf(bodyInventoryView(body.id(), agent), "minecraft:stone");
+                int cobbleBefore = countOf(bodyInventoryView(body.id(), agent), "minecraft:cobblestone");
+                JsonObject silkMine = breakBlockWith(body.id(), agent, stone);
+                settle();
+                List<String> silkDrops = pickedStacks(pickup(body.id(), agent, MINE_SWEEP_RADIUS));
+                JsonObject silkInventory = bodyInventoryView(body.id(), agent);
+                int stoneAfter = countOf(silkInventory, "minecraft:stone");
+                int cobbleAfter = countOf(silkInventory, "minecraft:cobblestone");
+                if (!silkDrops.equals(List.of("minecraft:stone x1"))
+                        || stoneAfter != stoneBefore + 1 || cobbleAfter != cobbleBefore) {
+                    return AcceptanceOutcome.fail(id, title,
+                            "a silk-touch pickaxe broke " + describe(stone) + " and the drop was not the block itself:"
+                                    + " picked=" + silkDrops
+                                    + " stone=" + stoneBefore + "->" + stoneAfter
+                                    + " cobblestone=" + cobbleBefore + "->" + cobbleAfter
+                                    + " (mine=" + shortEnvelope(silkMine) + ")");
+                }
+
+                // ---- half two: a sword is not the tool for stone, so it must drop nothing at all
+                int swordSlot = stockTool(playerId, body.id(), operator, agent, chest,
+                        "minecraft:iron_sword", null);
+                JsonObject swordItem = bodyItem(body.id(), swordSlot, agent);
+                if (!"minecraft:iron_sword".equals(stringOf(swordItem, "itemId"))) {
+                    throw new BenchRefusal("the body did not end up holding a sword: " + swordItem);
+                }
+                placeStone(operator, body.id(), agent, stone);
+                pickup(body.id(), agent, MINE_SWEEP_RADIUS);
+                int stoneBeforeSword = countOf(bodyInventoryView(body.id(), agent), "minecraft:stone");
+                int cobbleBeforeSword = countOf(bodyInventoryView(body.id(), agent), "minecraft:cobblestone");
+                JsonObject swordMine = breakBlockWith(body.id(), agent, stone);
+                settle();
+                List<String> swordDrops = pickedStacks(pickup(body.id(), agent, MINE_SWEEP_RADIUS));
+                JsonObject swordInventory = bodyInventoryView(body.id(), agent);
+                int stoneAfterSword = countOf(swordInventory, "minecraft:stone");
+                int cobbleAfterSword = countOf(swordInventory, "minecraft:cobblestone");
+                if (!swordDrops.isEmpty()
+                        || stoneAfterSword != stoneBeforeSword || cobbleAfterSword != cobbleBeforeSword) {
+                    return AcceptanceOutcome.fail(id, title,
+                            "a sword broke " + describe(stone) + " and the world still dropped something:"
+                                    + " picked=" + swordDrops
+                                    + " stone=" + stoneBeforeSword + "->" + stoneAfterSword
+                                    + " cobblestone=" + cobbleBeforeSword + "->" + cobbleAfterSword
+                                    + " (mine=" + shortEnvelope(swordMine) + ")");
+                }
+                return AcceptanceOutcome.pass(id, title,
+                        "silk-touch pickaxe on " + describe(stone) + " dropped " + silkDrops
+                                + "; a sword on the same block dropped " + swordDrops);
+            } catch (BenchRefusal notBuildable) {
+                return AcceptanceOutcome.skip(id, title, notBuildable.getMessage());
+            } finally {
+                // The bench puts the world back the way it found it, in the order the fixtures depend on each other.
+                if (chest != null) {
+                    drainChestQuietly(playerId, operator, chest);
+                }
+                releaseBodyQuietly(spawn, body.id());
+                if (stone != null) {
+                    setBlockQuietly(operator, stone, "minecraft:air");
+                }
+                if (chest != null) {
+                    setBlockQuietly(operator, chest, "minecraft:air");
+                }
+            }
+        });
+    }
+
+    /**
+     * A precondition this bench could not build.
+     *
+     * <p>Thrown by the fixtures, never by an assertion: a session whose player has no main hand the bench can reach,
+     * or a container that refuses the hand-over, says nothing about whether the drop path is right. The case turns
+     * this into a skip with the reason, which is what the report needs to stay honest.</p>
+     */
+    private static final class BenchRefusal extends Exception {
+        BenchRefusal(String reason) {
+            super(reason);
+        }
+    }
+
+    /**
+     * Puts one item into a body's main hand through the chest route the tool examples already use.
+     *
+     * <p>No tool hands an item from a player to a body directly, so it goes player → chest → body, one slot pair at a
+     * time. The item is parked in the player's hotbar slot zero before it is enchanted, because
+     * {@code server.enchant} works on the main hand and no tool changes the selected slot: emptying slot zero and
+     * giving the item afterwards is how the hand comes to hold it. The body's copy is read from the authoritative
+     * side afterwards, so the check does not race the client's inventory sync.</p>
+     *
+     * @return the body slot now holding the tool, which is also its main hand
+     */
+    private static int stockTool(String playerId, String bodyId, ToolCaller operator, ToolCaller agent, int[] chest,
+                                 String itemId, String enchantment) throws Exception {
+        JsonObject given = callPaced(tool("server.give"), toolArgs("item", itemId, "count", 1), operator,
+                ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
+        if (!okOf(given)) {
+            throw new BenchRefusal("server.give could not hand the player a " + itemId + ": "
+                    + codeOf(given) + " " + detail(given));
+        }
+        int held = waitForPlayerSlot(playerId, itemId);
+        if (held < 0) {
+            throw new BenchRefusal("the player never received the " + itemId + " this case gave it");
+        }
+        if (held != 0) {
+            int evicted = countInSlot(playerInventoryView(playerId), 0);
+            if (evicted > 0) {
+                transferThroughChest(operator, chest, 1, 0, evicted, false);
+            }
+            transferThroughChest(operator, chest, 2, held, 1, false);
+            transferThroughChest(operator, chest, 2, 0, 1, true);
+        }
+        settle();
+        JsonObject atZero = playerInventoryView(playerId);
+        if (!itemId.equals(itemInSlot(atZero, 0))) {
+            throw new BenchRefusal("the player's hotbar slot zero holds '" + itemInSlot(atZero, 0)
+                    + "' instead of the " + itemId);
+        }
+        if (enchantment != null) {
+            JsonObject enchanted = callPaced(tool("server.enchant"), toolArgs("enchantment", enchantment, "level", 1),
+                    operator, ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
+            if (!okOf(enchanted)) {
+                throw new BenchRefusal("server.enchant could not take the " + itemId + " in the player's main hand: "
+                        + codeOf(enchanted) + " " + detail(enchanted));
+            }
+        }
+        transferThroughChest(operator, chest, 0, 0, 1, false);
+        int slot = freeSlotOf(bodyInventoryView(bodyId, agent));
+        if (slot < 0) {
+            throw new BenchRefusal("the body's inventory has no free slot for the " + itemId);
+        }
+        JsonObject received = callTool(tool("entity.transfer"), toolArgs("body", bodyId,
+                "x", chest[0], "y", chest[1], "z", chest[2], "containerSlot", 0, "playerSlot", slot,
+                "count", 1, "toPlayer", true), agent, ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
+        if (!okOf(received)) {
+            throw new BenchRefusal("the body refused the " + itemId + " from the chest: "
+                    + codeOf(received) + " " + detail(received));
+        }
+        JsonObject equipped = callTool(tool("entity.equip"), toolArgs("body", bodyId, "slot", slot), agent,
+                ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
+        if (!okOf(equipped)) {
+            throw new BenchRefusal("the body refused to take the " + itemId + " into its main hand: "
+                    + codeOf(equipped) + " " + detail(equipped));
+        }
+        return slot;
+    }
+
+    /** Whether the body really holds the item this case put there, read from the authoritative side. */
+    private static JsonObject bodyItem(String bodyId, int slot, ToolCaller agent) throws Exception {
+        JsonObject read = callTool(tool("entity.item.inspect"), toolArgs("body", bodyId, "slot", slot), agent,
+                ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
+        if (!okOf(read)) {
+            throw new BenchRefusal("the body's slot " + slot + " could not be read: "
+                    + codeOf(read) + " " + detail(read));
+        }
+        return resultOf(read);
+    }
+
+    /** Places the block the case breaks, and insists the world shows it afterwards. */
+    private static void placeStone(ToolCaller operator, String bodyId, ToolCaller agent, int[] spot) throws Exception {
+        placeBlock(operator, spot, "minecraft:stone");
+        for (int attempt = 0; attempt < 5; attempt++) {
+            if ("minecraft:stone".equals(bodyBlockAt(bodyId, agent, spot))) {
+                return;
+            }
+            settle();
+        }
+        throw new BenchRefusal("the stone this case placed at " + describe(spot) + " never read back as stone");
+    }
+
+    /** Breaks one block as the body and insists the break finished, naming the block when it did not. */
+    private static JsonObject breakBlockWith(String bodyId, ToolCaller agent, int[] spot) throws Exception {
+        JsonObject mined = callTool(tool("entity.mine"), toolArgs("body", bodyId,
+                "x", spot[0], "y", spot[1], "z", spot[2]), agent, ToolSide.SERVER, MINE_BREAK_TIMEOUT_SECONDS);
+        if (!okOf(mined)) {
+            throw new BenchRefusal("the body could not break " + describe(spot) + ": "
+                    + codeOf(mined) + " " + detail(mined));
+        }
+        String outcome = stringOf(resultOf(mined), "outcome");
+        if (!"DONE".equals(outcome)) {
+            throw new BenchRefusal("the break of " + describe(spot) + " answered " + outcome
+                    + ": " + shortEnvelope(mined));
+        }
+        return mined;
+    }
+
+    /** Collects whatever the body can reach, and returns what it actually took. */
+    private static JsonObject pickup(String bodyId, ToolCaller agent, int radius) throws Exception {
+        JsonObject collected = callTool(tool("entity.pickup"), toolArgs("body", bodyId, "radius", radius), agent,
+                ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
+        if (!okOf(collected)) {
+            throw new BenchRefusal("the body could not collect what it broke: "
+                    + codeOf(collected) + " " + detail(collected));
+        }
+        return collected;
+    }
+
+    /** The stacks a pickup collected, one {@code "id xN"} line each, which is exactly what the assertion quotes. */
+    private static List<String> pickedStacks(JsonObject pickup) {
+        List<String> stacks = new ArrayList<>();
+        JsonElement items = resultOf(pickup).get("items");
+        if (items == null || !items.isJsonArray()) {
+            return stacks;
+        }
+        for (JsonElement entry : items.getAsJsonArray()) {
+            if (!entry.isJsonObject()) {
+                continue;
+            }
+            JsonObject stack = entry.getAsJsonObject();
+            stacks.add(stringOf(stack, "itemId") + " x" + intOf(stack, "count"));
+        }
+        return stacks;
+    }
+
+    /** Places one block through the server action, which is the only path that needs no item in anyone's hand. */
+    private static void placeBlock(ToolCaller operator, int[] spot, String blockId) throws Exception {
+        JsonObject placed = callPaced(tool("server.setblock"), toolArgs("x", spot[0], "y", spot[1], "z", spot[2],
+                "block", blockId), operator, ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
+        if (!okOf(placed)) {
+            throw new BenchRefusal("server.setblock could not place " + blockId + " at " + describe(spot) + ": "
+                    + codeOf(placed) + " " + detail(placed));
+        }
+    }
+
+    /** The block at a position as the body sees it, or an empty string when the read itself is refused. */
+    private static String bodyBlockAt(String bodyId, ToolCaller agent, int[] spot) throws Exception {
+        JsonObject read = callTool(tool("entity.block.inspect"), toolArgs("body", bodyId,
+                "x", spot[0], "y", spot[1], "z", spot[2]), agent, ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
+        return okOf(read) ? stringOf(resultOf(read), "blockId") : "";
+    }
+
+    /**
+     * The first air position among {@code offsets} from a point, or {@code null} when they are all occupied.
+     *
+     * @param player when given, a position the player's own pickup radius can reach is refused: a drop the player
+     *               collects on the next tick is a drop this case can never read back from the body
+     */
+    private static int[] airSpotAround(String bodyId, ToolCaller agent, int x, int y, int z, int[][] offsets,
+                                       int[] avoid, GamePlayerPose player) throws Exception {
+        for (int[] offset : offsets) {
+            int[] candidate = {x + offset[0], y + offset[1], z + offset[2]};
+            if (avoid != null && candidate[0] == avoid[0] && candidate[1] == avoid[1] && candidate[2] == avoid[2]) {
+                continue;
+            }
+            if (player != null && !awayFromPlayer(candidate, player)) {
+                continue;
+            }
+            if ("minecraft:air".equals(bodyBlockAt(bodyId, agent, candidate))) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /** Whether a block sits far enough out that the player standing there cannot take its drop first. */
+    private static boolean awayFromPlayer(int[] spot, GamePlayerPose player) {
+        double dx = spot[0] + 0.5D - player.x();
+        double dz = spot[2] + 0.5D - player.z();
+        return dx * dx + dz * dz >= 2.6D * 2.6D;
+    }
+
+    /** One slot pair of the player-side transfer, which is how a tool reaches the chest and comes back out. */
+    private static JsonObject transferThroughChest(ToolCaller operator, int[] chest, int containerSlot, int playerSlot,
+                                                   int count, boolean toPlayer) throws Exception {
+        JsonObject moved = callPaced(tool("container.transfer"), toolArgs("x", chest[0], "y", chest[1], "z", chest[2],
+                        "containerSlot", containerSlot, "playerSlot", playerSlot, "count", count, "toPlayer", toPlayer),
+                operator, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS);
+        if (!okOf(moved)) {
+            throw new BenchRefusal("container.transfer (" + (toPlayer ? "chest to player" : "player to chest")
+                    + ", container slot " + containerSlot + ", player slot " + playerSlot + ") refused: "
+                    + codeOf(moved) + " " + detail(moved));
+        }
+        return moved;
+    }
+
+    /** The player's own inventory view; a body's inventory is a different read, taken on the server. */
+    private static JsonObject playerInventoryView(String playerId) throws Exception {
+        JsonObject envelope = callTool(tool("inventory.inspect"), new JsonObject(),
+                ToolCaller.player(playerId, true), ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS);
+        if (!okOf(envelope)) {
+            throw new BenchRefusal("the player's inventory could not be read: "
+                    + codeOf(envelope) + " " + detail(envelope));
+        }
+        return resultOf(envelope);
+    }
+
+    private static JsonObject bodyInventoryView(String bodyId, ToolCaller agent) throws Exception {
+        JsonObject envelope = callTool(tool("entity.inventory"), toolArgs("body", bodyId), agent,
+                ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
+        if (!okOf(envelope)) {
+            throw new BenchRefusal("the body's inventory could not be read: "
+                    + codeOf(envelope) + " " + detail(envelope));
+        }
+        return resultOf(envelope);
+    }
+
+    /** Waits for the client's copy of the player inventory to show the stack the server just gave. */
+    private static int waitForPlayerSlot(String playerId, String itemId) throws Exception {
+        for (int attempt = 0; attempt < 10; attempt++) {
+            int slot = slotOf(playerInventoryView(playerId), itemId);
+            if (slot >= 0) {
+                return slot;
+            }
+            settle();
+        }
+        return -1;
+    }
+
+    private static JsonArray slotsOf(JsonObject inventoryView) {
+        JsonElement slots = inventoryView.get("slots");
+        return slots != null && slots.isJsonArray() ? slots.getAsJsonArray() : new JsonArray();
+    }
+
+    /** The first slot holding {@code itemId}, or -1. */
+    private static int slotOf(JsonObject inventoryView, String itemId) {
+        for (JsonElement entry : slotsOf(inventoryView)) {
+            if (!entry.isJsonObject()) {
+                continue;
+            }
+            JsonObject slot = entry.getAsJsonObject();
+            if (itemId.equals(stringOf(slot, "itemId")) && intOf(slot, "count") > 0) {
+                return intOf(slot, "slot");
+            }
+        }
+        return -1;
+    }
+
+    /** What one slot holds, or an empty string when it is empty. */
+    private static String itemInSlot(JsonObject inventoryView, int wanted) {
+        for (JsonElement entry : slotsOf(inventoryView)) {
+            if (!entry.isJsonObject()) {
+                continue;
+            }
+            JsonObject slot = entry.getAsJsonObject();
+            if (intOf(slot, "slot") == wanted) {
+                return stringOf(slot, "itemId");
+            }
+        }
+        return "";
+    }
+
+    private static int countInSlot(JsonObject inventoryView, int wanted) {
+        for (JsonElement entry : slotsOf(inventoryView)) {
+            if (!entry.isJsonObject()) {
+                continue;
+            }
+            JsonObject slot = entry.getAsJsonObject();
+            if (intOf(slot, "slot") == wanted) {
+                return intOf(slot, "count");
+            }
+        }
+        return 0;
+    }
+
+    /** How many of {@code itemId} an inventory view holds in total. */
+    private static int countOf(JsonObject inventoryView, String itemId) {
+        int total = 0;
+        for (JsonElement entry : slotsOf(inventoryView)) {
+            if (!entry.isJsonObject()) {
+                continue;
+            }
+            JsonObject slot = entry.getAsJsonObject();
+            if (itemId.equals(stringOf(slot, "itemId"))) {
+                total += intOf(slot, "count");
+            }
+        }
+        return total;
+    }
+
+    /** The first inventory slot that holds nothing, in the range the tools address, or -1. */
+    private static int freeSlotOf(JsonObject inventoryView) {
+        Set<Integer> taken = new TreeSet<>();
+        for (JsonElement entry : slotsOf(inventoryView)) {
+            if (entry.isJsonObject()) {
+                taken.add(intOf(entry.getAsJsonObject(), "slot"));
+            }
+        }
+        for (int slot = 0; slot < 36; slot++) {
+            if (!taken.contains(slot)) {
+                return slot;
+            }
+        }
+        return -1;
+    }
+
+    /** Whether a stack read reports {@code enchantment}; the read spells each one as {@code "id level"}. */
+    private static boolean enchantedWith(JsonObject item, String enchantment) {
+        JsonElement list = item.get("enchantments");
+        if (list == null || !list.isJsonArray()) {
+            return false;
+        }
+        for (JsonElement one : list.getAsJsonArray()) {
+            if (one.isJsonPrimitive() && one.getAsString().startsWith(enchantment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Puts the chest's contents back in the player's inventory before the chest is taken out of the world. */
+    private static void drainChestQuietly(String playerId, ToolCaller operator, int[] chest) {
+        try {
+            // Only the slots this case ever fills: the ferry slots for the tool and the evicted hotbar stack.
+            for (int containerSlot = 0; containerSlot < 4; containerSlot++) {
+                int target = freeSlotOf(playerInventoryView(playerId));
+                if (target < 0) {
+                    return;
+                }
+                callPaced(tool("container.transfer"), toolArgs("x", chest[0], "y", chest[1], "z", chest[2],
+                                "containerSlot", containerSlot, "playerSlot", target, "count", 64, "toPlayer", true),
+                        operator, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS);
+            }
+        } catch (Exception ignored) {
+            // A chest that could not be emptied leaves with its contents; those are only what this case moved.
+        }
+    }
+
+    /** Best-effort world restore: a fixture that could not be put back must not turn the verdict into a crash. */
+    private static void setBlockQuietly(ToolCaller operator, int[] spot, String blockId) {
+        try {
+            callPaced(tool("server.setblock"), toolArgs("x", spot[0], "y", spot[1], "z", spot[2], "block", blockId),
+                    operator, ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
+        } catch (Exception ignored) {
+            // The next run's fixture does not depend on this block, and BenchBodies.sweep cleans the body up.
+        }
+    }
+
+    private static void releaseBodyQuietly(EntitySpawnPort spawn, String bodyId) {
+        try {
+            AcceptanceEnvironment.readServer(() -> spawn.release(LabModuleRegistration.MOD_ID, bodyId))
+                    .get(MINE_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+            // BenchBodies.sweep at the start of the next run exists for exactly this leftover.
+        }
+    }
+
+    /** A tool call on one side, with a budget the world work needs instead of the query budget. */
+    private static JsonObject callTool(ToolId id, JsonObject arguments, ToolCaller caller, ToolSide side, long seconds)
+            throws Exception {
+        CompletableFuture<JsonObject> future;
+        try {
+            future = AcceptanceEnvironment.onSide(side, () -> TianshuTools.callJson(id, arguments, caller, side));
+        } catch (java.util.concurrent.TimeoutException dispatchTimeout) {
+            throw new IllegalStateException("could not dispatch " + id + " to the " + side + " thread",
+                    dispatchTimeout);
+        }
+        if (future == null) {
+            throw new IllegalStateException("the tool dispatcher returned no future for " + id);
+        }
+        return future.get(seconds, TimeUnit.SECONDS);
+    }
+
+    /**
+     * A call that waits out the player's rate limit instead of failing on it.
+     *
+     * <p>The limiter is a real gate for player-driven calls — a couple of writes a second — and the fixture's
+     * hand-overs are exactly those writes. Waiting for the bucket is the honest answer; reporting the platform
+     * refusing its own bench is not.</p>
+     */
+    private static JsonObject callPaced(ToolId id, JsonObject arguments, ToolCaller caller, ToolSide side,
+                                        long seconds) throws Exception {
+        JsonObject answer = null;
+        for (int attempt = 0; attempt < 6; attempt++) {
+            answer = callTool(id, arguments, caller, side, seconds);
+            if (!"RATE_LIMITED".equals(codeOf(answer))) {
+                return answer;
+            }
+            Thread.sleep(700L);
+        }
+        return answer;
+    }
+
+    /** Lets the world catch up with an action before the bench reads it back; never asserts anything itself. */
+    private static void settle() {
+        try {
+            Thread.sleep(120L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static ToolId tool(String name) {
+        return ToolId.of("minecraft", name);
+    }
+
+    private static JsonObject toolArgs(Object... pairs) {
+        JsonObject arguments = new JsonObject();
+        for (int index = 0; index + 1 < pairs.length; index += 2) {
+            String name = String.valueOf(pairs[index]);
+            Object value = pairs[index + 1];
+            if (value instanceof Number number) {
+                arguments.addProperty(name, number);
+            } else if (value instanceof Boolean flag) {
+                arguments.addProperty(name, flag);
+            } else {
+                arguments.addProperty(name, String.valueOf(value));
+            }
+        }
+        return arguments;
+    }
+
+    private static JsonObject resultOf(JsonObject envelope) {
+        JsonElement result = envelope == null ? null : envelope.get("result");
+        if (result == null || !result.isJsonObject()) {
+            throw new IllegalStateException("no result object in " + shortEnvelope(envelope));
+        }
+        return result.getAsJsonObject();
+    }
+
+    private static String stringOf(JsonObject object, String field) {
+        JsonElement value = object.get(field);
+        return value != null && value.isJsonPrimitive() ? value.getAsString() : "";
+    }
+
+    private static int intOf(JsonObject object, String field) {
+        JsonElement value = object.get(field);
+        return value != null && value.isJsonPrimitive() ? value.getAsInt() : 0;
+    }
+
+    private static String describe(int[] spot) {
+        return spot[0] + "," + spot[1] + "," + spot[2];
     }
 
     /** Whether an envelope says the call succeeded; a missing flag is not a success. */
