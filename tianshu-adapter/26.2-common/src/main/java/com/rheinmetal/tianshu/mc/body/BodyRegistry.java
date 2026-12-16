@@ -406,14 +406,10 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (state == null) {
             return false;
         }
-        if (state.loaded()) {
-            if (state.entity() instanceof net.minecraft.server.level.ServerPlayer player) {
-                // A player body leaves through the player list, which is also what writes its save; discarding the
-                // entity instead would orphan the playerdata file.
-                PlayerBodies.release(player);
-            } else {
-                state.entity().discard();
-            }
+        if (state.kind() == BodyKind.HUMAN) {
+            PlayerBodies.release(server.getPlayerList(), id);
+        } else if (state.loaded()) {
+            state.entity().discard();
         }
         forget(state.id());
         return true;
@@ -1103,22 +1099,24 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 applyDeclaredHealth(state.entity(), spec.maxHealth(), true);
             }
         });
-        if (state.kind() == BodyKind.HUMAN && state.shouldBeOnline() && !state.loaded()) {
-            bringOnline(state);
+        if (state.kind() == BodyKind.HUMAN && state.shouldBeOnline() && !state.loaded()
+                && !bringOnline(state)) {
+            state.setShouldBeOnline(false);
         }
         bodies.put(state.id(), state);
         rememberPlayerBody(state);
         setActiveSlot(state.id().toString(), activeSlot);
     }
 
-    private void bringOnline(BodyState state) {
+    private boolean bringOnline(BodyState state) {
         ServerLevel level = levelOf(state);
         if (level == null) {
-            throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
+            return false;
         }
         ServerPlayer player = PlayerBodies.restore(this, state.id(), level, state.position());
         state.attach(player);
         state.setShouldBeOnline(true);
+        return true;
     }
 
     @Override
@@ -1135,7 +1133,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 throw BodyFailure.CONTROLLER_MISMATCH.exception();
             }
             if (!state.loaded()) {
-                bringOnline(state);
+                if (!bringOnline(state)) {
+                    throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
+                }
                 rememberPlayerBody(state);
                 if (state.appearance() != null) {
                     broadcastAppearance(state);

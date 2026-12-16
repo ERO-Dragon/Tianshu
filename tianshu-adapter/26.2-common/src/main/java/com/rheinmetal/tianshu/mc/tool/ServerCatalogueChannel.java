@@ -15,7 +15,8 @@ public interface ServerCatalogueChannel {
 
     /** Human bodies enter the player list but can never negotiate a channel. */
     static boolean hasClient(ServerPlayer player) {
-        return player != null && player.connection != null && !PlayerBodies.isBody(player);
+        return player != null && player.connection != null && !PlayerBodies.isBody(player)
+                && player.connection.isAcceptingMessages();
     }
 
     /** Only the in-process client can skip negotiation. LAN guests still use a network connection. */
