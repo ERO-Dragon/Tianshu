@@ -4,7 +4,9 @@ import com.rheinmetal.tianshu.api.assembly.ClientKeyBindings;
 import com.rheinmetal.tianshu.api.assembly.LocalPlayerIdentity;
 import com.rheinmetal.tianshu.api.assembly.KeyBindings;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.mc.body.BodyCarriers;
 import com.rheinmetal.tianshu.mc.event.NamedObjectReloadListener;
+import com.rheinmetal.tianshu.mc.host.BodyWalkerRenderer;
 import com.rheinmetal.tianshu.mc.ui.VanillaKeyBindings;
 import com.rheinmetal.tianshu.mc.host.ClientPlayerIdentity;
 
@@ -38,18 +40,15 @@ public final class TianshuFabricClient implements ClientModInitializer {
         bootstrap = new FabricClientBootstrap();
         // Before the game builds its HUD: that is when the layered registration event fires.
         FabricClientEvents.registerLayeredHud();
-        for (var type : com.rheinmetal.tianshu.mc.body.BodyCarriers.types()) {
+        for (var type : BodyCarriers.types()) {
             // 26.4 states entity renderers as a client registry whose keys are the entity type's own id, and Fabric's
             // registry wrapper is gone: the provider is registered where the game reads it from.
-            net.minecraft.resources.Identifier id =
-                    net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type);
-            net.minecraft.client.renderer.entity.EntityRendererProvider<com.rheinmetal.tianshu.mc.body.WalkerBody> renderer =
-                    FabricBodyWalkerRenderer.provider();
+            Identifier id = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type);
             net.minecraft.core.Registry.register(
                     net.minecraft.client.core.registries.BuiltInClientRegistries.ENTITY_RENDERER,
                     net.minecraft.resources.ResourceKey.create(
                             net.minecraft.client.core.registries.ClientRegistries.ENTITY_RENDERER, id),
-                    renderer);
+                    BodyWalkerRenderer.provider());
         }
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             if (TianshuFabric.toolClient() != null) {

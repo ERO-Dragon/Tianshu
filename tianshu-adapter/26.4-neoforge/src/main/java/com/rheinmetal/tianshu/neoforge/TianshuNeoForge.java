@@ -16,7 +16,7 @@ import com.rheinmetal.tianshu.api.assembly.KeyBindings;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.mc.body.BodyCarriers;
 import com.rheinmetal.tianshu.mc.body.WalkerBody;
-import com.rheinmetal.tianshu.neoforge.body.BodyWalkerRenderer;
+import com.rheinmetal.tianshu.mc.host.BodyWalkerRenderer;
 import com.rheinmetal.tianshu.neoforge.bootstrap.NeoForgeClientBootstrap;
 import com.rheinmetal.tianshu.neoforge.config.ClientConfig;
 import com.rheinmetal.tianshu.neoforge.event.NeoForgeBossEventWatch;
