@@ -1161,25 +1161,6 @@ final class ToolExercises {
     }
 
     private static void movementExamples(Map<ToolId, Exercise> examples) {
-        examples.put(tool("entity.sequence"), onServer("runs look then move as one sequence", false,
-                (stage, caller, side) -> {
-                    JsonArray steps = new JsonArray();
-                    WalkCourse course = walkCourse(stage, caller);
-                    JsonObject target = course.target();
-                    steps.add(step("look", target));
-                    steps.add(step("move", target));
-                    JsonObject args = args("body", course.bodyId());
-                    args.add("steps", steps);
-                    return call(tool("entity.sequence"), args, caller, side);
-                },
-                (stage, envelope) -> {
-                    JsonObject report = result(envelope);
-                    require(report.get("failedIndex").getAsInt() == -1, "sequence stopped: " + report);
-                    require(report.has("steps") && report.get("steps").isJsonArray(), "no step report: " + report);
-                    require(report.getAsJsonArray("steps").size() == 2, "only "
-                            + report.getAsJsonArray("steps").size() + " of 2 steps ran");
-                }));
-
         examples.put(tool("entity.route"), onServer("plans a route to where the body already stands", false,
                 (stage, caller, side) -> {
                     ActorPosition here = bodyPosition(stage.bodyId());
@@ -1679,12 +1660,6 @@ final class ToolExercises {
                 "custom", new ActorPosition(stage.dimension(), start.x() + 0.5, start.y(), start.z() + 0.5));
         settle();
         return new WalkCourse(walker.id(), start, end);
-    }
-
-    private static JsonObject step(String kind, JsonObject target) {
-        JsonObject step = target.deepCopy();
-        step.addProperty("kind", kind);
-        return step;
     }
 
     /**

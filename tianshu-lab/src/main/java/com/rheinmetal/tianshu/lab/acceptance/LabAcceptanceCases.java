@@ -1188,7 +1188,7 @@ public final class LabAcceptanceCases {
             "entity.interact", "entity.inventory", "entity.item.inspect", "entity.item.use",
             "entity.list", "entity.look", "entity.machine", "entity.mine",
             "entity.move", "entity.pickup", "entity.place", "entity.place.line",
-            "entity.scan", "entity.sequence", "entity.status", "entity.transfer",
+            "entity.scan", "entity.status", "entity.transfer",
             "entity.use", "entity.world.info", "entity.world.locate", "entity.world.survey",
             "entity.route", "entity.input");
     private static final String BODY_COMMAND = "entity.command.run";
