@@ -103,6 +103,15 @@ final class ToolExercises {
             return body;
         }
 
+        /** Release through the same tool channel and owner even if a later assertion fails. */
+        String spawnViaTool(ToolCaller caller, ToolSide side, JsonObject request, String dimension) throws Exception {
+            JsonObject spawned = callWhileLimited(tool("entity.spawn"), request, caller, side);
+            String id = spawnedId(spawned);
+            own(() -> releaseViaTool(id, caller, side));
+            checkSpawn(spawned, dimension);
+            return id;
+        }
+
         void own(AutoCloseable fixture) {
             acquired.addLast(fixture);
         }
@@ -170,6 +179,7 @@ final class ToolExercises {
         /** Furnace and chest the container and machine examples work with, once a session can place them. */
         private Kit kit;
         private WalkCourse walk;
+        private String markerId;
 
         private Stage(Fixtures fixtures, String bodyId, String spareBodyId, String playerId,
                       ActorPosition playerPosition, String dimension,
@@ -412,7 +422,7 @@ final class ToolExercises {
             JsonObject envelope = call(tool("entity.inventory"), args("body", id), reader, ToolSide.SERVER);
             require(okOf(envelope), "inventory read failed: " + shortEnvelope(envelope));
             JsonObject view = result(envelope);
-            require(view.has("slots") && view.get("slots").isJsonArray(), "invalid inventory: " + view);
+            require(view.has("hotbar") && view.has("backpack"), "invalid inventory: " + view);
             return view;
         }
 
@@ -466,14 +476,7 @@ final class ToolExercises {
         static final int PLANKS = 2 * PLANKS_PER_CRAFT + PLANKS_TO_STORE;
     }
 
-    /**
-     * A body tool, called the way a module's logic calls it: on the authoritative side.
-     *
-     * <p>The client-side path rewrites a caller to the local player, and a player who is not the body's owner is
-     * refused  - that refusal is the ownership rule working, not a tool failing. A module that owns the body reaches it
-     * through the server side, which is exactly what {@code ACC-ENT-4} and {@code ACC-XEN-2} pin from both directions.
-     * </p>
-     */
+    /** Module-owned bodies are driven on the server. ACC-XEN also exercises the client connection. */
     private static Exercise onServer(String effect, boolean needsOperator, Call call, Check check) {
         return new Exercise(effect, needsOperator, ToolSide.SERVER, call, check);
     }
@@ -547,9 +550,9 @@ final class ToolExercises {
                 (stage, caller, side) -> call(tool("entity.inventory"), args("body", stage.bodyId()), caller, side),
                 (stage, envelope) -> {
                     JsonObject view = result(envelope);
-                    require(view.has("slots") && view.get("slots").isJsonArray(), "no slots array: " + view);
+                    require(view.has("hotbar") && view.has("backpack"), "no carried slots: " + view);
                     if (stage.carriedItem() != null) {
-                        require(view.getAsJsonArray("slots").size() > 0,
+                        require(!carried(view).isEmpty(),
                                 "the body picked a drop up but its inventory is empty");
                     }
                 }));
@@ -799,27 +802,51 @@ final class ToolExercises {
     }
 
     private static int firstOccupiedSlot(JsonObject view) {
-        if (!view.has("slots") || !view.get("slots").isJsonArray()) {
-            throw new AssertionError("no slots array in " + view);
-        }
-        for (JsonElement entry : view.getAsJsonArray("slots")) {
+        for (JsonElement entry : carried(view)) {
             if (!entry.isJsonObject()) {
                 continue;
             }
             JsonObject slot = entry.getAsJsonObject();
             JsonElement count = slot.get("count");
-            if (count != null && count.getAsInt() > 0 && slot.has("slot")) {
-                return slot.get("slot").getAsInt();
+            if (count != null && count.getAsInt() > 0 && slotIndexOf(slot) >= 0) {
+                return slotIndexOf(slot);
             }
         }
         throw new NotApplicable("the body has nothing in its inventory to handle");
     }
 
+    /**
+     * The carried entries of an inventory view: hotbar first, then backpack.
+     *
+     * <p>Only these can be named by slot, which is what every fixture here needs. Worn items are reported by equipment
+     * position, so they never answer "which slot holds it".</p>
+     */
+    private static JsonArray carried(JsonObject view) {
+        JsonArray carried = new JsonArray();
+        for (String group : new String[] {"hotbar", "backpack"}) {
+            JsonElement entries = view == null ? null : view.get(group);
+            if (entries != null && entries.isJsonArray()) {
+                entries.getAsJsonArray().forEach(carried::add);
+            }
+        }
+        return carried;
+    }
+
+    /** The container slot an entry sits in, or -1 for a worn entry that has no index. */
+    private static int slotIndexOf(JsonObject entry) {
+        JsonElement at = entry == null ? null : entry.get("at");
+        if (at == null || !at.isJsonObject()) {
+            return -1;
+        }
+        JsonElement index = at.getAsJsonObject().get("index");
+        return index == null || index.isJsonNull() ? -1 : index.getAsInt();
+    }
+
     private static JsonObject inventorySlot(JsonObject inventory, int slotIndex) {
-        for (JsonElement entry : inventory.getAsJsonArray("slots")) {
+        for (JsonElement entry : carried(inventory)) {
             if (entry.isJsonObject()) {
                 JsonObject slot = entry.getAsJsonObject();
-                if (slot.has("slot") && slot.get("slot").getAsInt() == slotIndex
+                if (slotIndexOf(slot) == slotIndex
                         && slot.has("itemId") && !slot.get("itemId").isJsonNull()
                         && slot.has("count") && !slot.get("count").isJsonNull()
                         && slot.get("count").getAsInt() > 0) {
@@ -850,16 +877,14 @@ final class ToolExercises {
             throw new IllegalStateException("the player's inventory could not be read: " + codeOf(envelope));
         }
         JsonObject view = result(envelope);
-        if (view.has("slots") && view.get("slots").isJsonArray()) {
-            for (JsonElement entry : view.getAsJsonArray("slots")) {
-                if (!entry.isJsonObject()) {
-                    continue;
-                }
-                JsonObject slot = entry.getAsJsonObject();
-                JsonElement count = slot.get("count");
-                if (count != null && count.getAsInt() > 0 && slot.has("slot")) {
-                    return slot.get("slot").getAsInt();
-                }
+        for (JsonElement entry : carried(view)) {
+            if (!entry.isJsonObject()) {
+                continue;
+            }
+            JsonObject slot = entry.getAsJsonObject();
+            JsonElement count = slot.get("count");
+            if (count != null && count.getAsInt() > 0 && slotIndexOf(slot) >= 0) {
+                return slotIndexOf(slot);
             }
         }
         throw new NotApplicable("the player is carrying nothing, so there is no slot to read");
@@ -867,10 +892,7 @@ final class ToolExercises {
 
     /** Whether the inventory view holds {@code itemId} in any slot. */
     private static boolean holds(JsonObject inventoryView, String itemId) {
-        if (!inventoryView.has("slots") || !inventoryView.get("slots").isJsonArray()) {
-            return false;
-        }
-        for (JsonElement entry : inventoryView.getAsJsonArray("slots")) {
+        for (JsonElement entry : carried(inventoryView)) {
             if (!entry.isJsonObject()) {
                 continue;
             }
@@ -988,11 +1010,9 @@ final class ToolExercises {
         }
         java.util.Set<Integer> taken = new java.util.HashSet<>();
         JsonObject view = result(envelope);
-        if (view.has("slots") && view.get("slots").isJsonArray()) {
-            for (JsonElement entry : view.getAsJsonArray("slots")) {
-                if (entry.isJsonObject() && entry.getAsJsonObject().has("slot")) {
-                    taken.add(entry.getAsJsonObject().get("slot").getAsInt());
-                }
+        for (JsonElement entry : carried(view)) {
+            if (entry.isJsonObject() && slotIndexOf(entry.getAsJsonObject()) >= 0) {
+                taken.add(slotIndexOf(entry.getAsJsonObject()));
             }
         }
         for (int slot = 0; slot < 36; slot++) {
@@ -1040,17 +1060,15 @@ final class ToolExercises {
         }
         int total = 0;
         JsonObject view = result(envelope);
-        if (view.has("slots") && view.get("slots").isJsonArray()) {
-            for (JsonElement entry : view.getAsJsonArray("slots")) {
-                if (!entry.isJsonObject()) {
-                    continue;
-                }
-                JsonObject slot = entry.getAsJsonObject();
-                JsonElement id = slot.get("itemId");
-                JsonElement count = slot.get("count");
-                if (id != null && count != null && itemId.equals(id.getAsString())) {
-                    total += count.getAsInt();
-                }
+        for (JsonElement entry : carried(view)) {
+            if (!entry.isJsonObject()) {
+                continue;
+            }
+            JsonObject slot = entry.getAsJsonObject();
+            JsonElement id = slot.get("itemId");
+            JsonElement count = slot.get("count");
+            if (id != null && count != null && itemId.equals(id.getAsString())) {
+                total += count.getAsInt();
             }
         }
         return total;
@@ -1069,18 +1087,16 @@ final class ToolExercises {
             throw new IllegalStateException("the body's inventory could not be read: " + codeOf(envelope));
         }
         JsonObject view = result(envelope);
-        if (view.has("slots") && view.get("slots").isJsonArray()) {
-            for (JsonElement entry : view.getAsJsonArray("slots")) {
-                if (!entry.isJsonObject()) {
-                    continue;
-                }
-                JsonObject slot = entry.getAsJsonObject();
-                JsonElement count = slot.get("count");
-                JsonElement id = slot.get("itemId");
-                if (count != null && count.getAsInt() > 0 && id != null && itemId.equals(id.getAsString())
-                        && slot.has("slot")) {
-                    return slot.get("slot").getAsInt();
-                }
+        for (JsonElement entry : carried(view)) {
+            if (!entry.isJsonObject()) {
+                continue;
+            }
+            JsonObject slot = entry.getAsJsonObject();
+            JsonElement count = slot.get("count");
+            JsonElement id = slot.get("itemId");
+            if (count != null && count.getAsInt() > 0 && id != null && itemId.equals(id.getAsString())
+                    && slotIndexOf(slot) >= 0) {
+                return slotIndexOf(slot);
             }
         }
         throw new NotApplicable("the body carries no " + itemId);
@@ -1088,11 +1104,11 @@ final class ToolExercises {
     private static int playerSlotOf(String itemId, int needed, ToolCaller player) throws Exception {
         JsonObject envelope = call(tool("inventory.inspect"), new JsonObject(), player, ToolSide.CLIENT);
         require(okOf(envelope), "inventory read failed: " + shortEnvelope(envelope));
-        for (JsonElement entry : result(envelope).getAsJsonArray("slots")) {
+        for (JsonElement entry : carried(result(envelope))) {
             JsonObject slot = entry.getAsJsonObject();
             if (slot.has("itemId") && itemId.equals(slot.get("itemId").getAsString())
                     && slot.get("count").getAsInt() >= needed) {
-                return slot.get("slot").getAsInt();
+                return slotIndexOf(slot);
             }
         }
         throw new AssertionError("the stocked inventory has no stack of " + needed + " " + itemId);
@@ -1106,7 +1122,7 @@ final class ToolExercises {
 
         examples.put(tool("inventory.inspect"), onClient("reads the player's occupied slots", false,
                 (stage, caller, side) -> call(tool("inventory.inspect"), new JsonObject(), reader, side),
-                (stage, envelope) -> require(result(envelope).has("slots"), "no slots array")));
+                (stage, envelope) -> require(result(envelope).has("hotbar"), "no carried slots")));
 
         examples.put(tool("item.inspect"), onClient("reads one slot of the player's inventory", false,
                 (stage, caller, side) -> call(tool("item.inspect"), args("slot", occupiedPlayerSlot(reader, side)),
@@ -1484,31 +1500,55 @@ final class ToolExercises {
                 },
                 (stage, envelope) -> require(answered(envelope), "no item-use answer")));
 
-        examples.put(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"), onServer("brings a body into the world and returns its id", false,
-                (stage, caller, side) -> call(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"),
-                        args("dimension", stage.dimension(), "x", stage.feetX() + 2.0D,
-                                "y", stage.feetY(), "z", stage.feetZ(), "kind", "marker"), caller, side),
-                (stage, envelope) -> {
-                    JsonObject summoned = result(envelope);
-                    require(summoned.get("bodyId").getAsString().length() > 0, "no body id in " + summoned);
-                    stage.fixtures.ownBody(TianshuRuntimePorts.find(EntitySpawnPort.class).orElseThrow(),
-                            summoned.get("bodyId").getAsString());
-                }));
-
-        examples.put(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"), onServer("takes its own body out of the world again", false,
+        examples.put(tool("entity.spawn"), onServer("creates a marker owned by the calling agent", false,
                 (stage, caller, side) -> {
-                    JsonObject summoned = call(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"),
-                            args("dimension", stage.dimension(), "x", stage.feetX() + 2.0D,
-                                    "y", stage.feetY(), "z", stage.feetZ(), "kind", "marker"), caller, side);
-                    if (!okOf(summoned)) {
-                        throw new AssertionError("the spare body could not be created: " + codeOf(summoned));
-                    }
-                    String spare = result(summoned).get("bodyId").getAsString();
-                    stage.fixtures.ownBody(TianshuRuntimePorts.find(EntitySpawnPort.class).orElseThrow(), spare);
-                    return call(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"),
-                            args("bodyId", spare), caller, side);
+                    JsonObject spawned = callWhileLimited(tool("entity.spawn"),
+                            args("kind", "marker", "dimension", stage.dimension(), "x", stage.feetX() + 2.0D,
+                                    "y", stage.feetY(), "z", stage.feetZ()), caller, side);
+                    stage.markerId = spawnedId(spawned);
+                    stage.fixtures.own(() -> {
+                        if (stage.markerId != null) {
+                            releaseViaTool(stage.markerId, caller, side);
+                        }
+                    });
+                    return spawned;
                 },
-                (stage, envelope) -> require(answered(envelope), "no release answer")));
+                (stage, envelope) -> checkSpawn(envelope, stage.dimension())));
+
+        examples.put(tool("entity.release"), onServer("removes the marker created by entity.spawn", false,
+                (stage, caller, side) -> {
+                    if (stage.markerId == null) {
+                        throw new NotApplicable("entity.spawn did not provide a marker");
+                    }
+                    return releaseViaTool(stage.markerId, caller, side);
+                },
+                (stage, envelope) -> stage.markerId = null));
+    }
+
+    private static String spawnedId(JsonObject spawned) {
+        require(okOf(spawned), "entity.spawn failed: " + shortEnvelope(spawned));
+        JsonElement id = result(spawned).get("id");
+        require(id != null && id.isJsonPrimitive() && !id.getAsString().isBlank(),
+                "entity.spawn returned no body id: " + shortEnvelope(spawned));
+        return id.getAsString();
+    }
+
+    private static void checkSpawn(JsonObject spawned, String dimension) {
+        JsonObject view = result(spawned);
+        require(LabModuleRegistration.MOD_ID.equals(view.get("owner").getAsString()),
+                "wrong owner in " + view);
+        require(dimension.equals(view.get("dimension").getAsString()), "wrong dimension in " + view);
+        require(view.has("capabilities") && view.get("capabilities").isJsonArray(),
+                "no capabilities in " + view);
+    }
+
+    private static JsonObject releaseViaTool(String id, ToolCaller caller, ToolSide side) throws Exception {
+        JsonObject released = callWhileLimited(tool("entity.release"), args("body", id), caller, side);
+        require(okOf(released), "entity.release failed for " + id + ": " + shortEnvelope(released));
+        JsonObject receipt = result(released);
+        require(id.equals(receipt.get("body").getAsString()) && receipt.get("released").getAsBoolean(),
+                "entity.release did not confirm removal of " + id + ": " + receipt);
+        return released;
     }
 
     /**

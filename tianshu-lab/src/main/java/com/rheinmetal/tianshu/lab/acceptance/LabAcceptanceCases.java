@@ -166,6 +166,7 @@ public final class LabAcceptanceCases {
         cases.add(theSessionDescribesItself());
         cases.add(anItemCanBeReadBySlot());
         cases.add(theBodyReadsAnswerForAnOwnedBody());
+        cases.add(aCarrierOwnBagAnswersBothHalves());
         cases.add(theClientListsItsPacksAndSounds());
         cases.add(severalBodiesAtOnceAreAllReachable());
         cases.add(anAgentInAPlayersSessionDrivesABody());
@@ -183,7 +184,15 @@ public final class LabAcceptanceCases {
         cases.add(aSettingsSessionMustDeclareWhereItPersists());
         // Dialogue turns through Intake's injected path: repair evidence and arbitration ownership. Kept in its own
         // file because these cases talk to another module's topics and participants.
-        cases.addAll(DialogueAcceptanceCases.all());
+        if (installed.isLoaded("tianshu_intake")) {
+            cases.addAll(DialogueAcceptanceCases.all());
+        } else {
+            // The rows below reach into the intake classes by name; registering them without the jar turns a
+            // composition that simply lacks that module into a dozen NoClassDefFoundError failures.
+            cases.add(AcceptanceCase.of("DLG-ENV-01", "the dialogue acceptance rows need the intake jar",
+                    () -> AcceptanceOutcome.skip("DLG-ENV-01", "the dialogue acceptance rows need the intake jar",
+                            "tianshu_intake is not installed on this side")));
+        }
         cases.addAll(List.of(PresenceAcceptanceCase.values()));
         if (installed.isLoaded("tianshu_weaving")) {
             cases.addAll(WeavingAcceptanceCases.all());
@@ -1188,7 +1197,7 @@ public final class LabAcceptanceCases {
             "entity.interact", "entity.inventory", "entity.item.inspect", "entity.item.use",
             "entity.list", "entity.look", "entity.machine", "entity.mine",
             "entity.move", "entity.pickup", "entity.place", "entity.place.line",
-            "entity.scan", "entity.status", "entity.transfer",
+            "entity.release", "entity.scan", "entity.spawn", "entity.status", "entity.transfer",
             "entity.use", "entity.world.info", "entity.world.locate", "entity.world.survey",
             "entity.route", "entity.input");
     private static final String BODY_COMMAND = "entity.command.run";
@@ -1196,10 +1205,7 @@ public final class LabAcceptanceCases {
     /**
      * Every {@code minecraft:entity.*} tool is registered, documented, and answers with an envelope when called empty.
      *
-     * <p>Deliberately an envelope-level check: an empty argument object should be refused by the schema, and a refusal
-     * is the evidence wanted here — it proves the tool is registered, reachable from a client caller and wired to the
-     * validator. Asserting behaviour would need a live body in a loaded world, which is the separate fixture this
-     * bench does not have yet.</p>
+     * <p>An empty argument object reaches the validator. The live ACC-XEN fixtures exercise creation and release.</p>
      */
     private static AcceptanceCase everyBodyToolIsReachableAndAnswers() {
         final String id = "ACC-BDY-1";
@@ -1733,20 +1739,12 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is nowhere to walk");
             }
             ToolCaller owner = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.CONSERVATIVE);
-            JsonObject summonArgs = new JsonObject();
-            summonArgs.addProperty("dimension", pose.dimensionId());
-            summonArgs.addProperty("kind", "human");
-            summonArgs.addProperty("x", pose.x());
-            summonArgs.addProperty("y", pose.y());
-            summonArgs.addProperty("z", pose.z());
-            JsonObject summoned = callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"),
-                    summonArgs, owner);
-            if (!okOf(summoned)) {
-                return AcceptanceOutcome.fail(id, title, "the player body was refused: " + codeOf(summoned)
-                        + " " + detail(summoned));
+            if (TianshuRuntimePorts.find(EntitySpawnPort.class).isEmpty()) {
+                return AcceptanceOutcome.skip(id, title, "requires a local server with a body registry");
             }
-            String bodyId = summoned.getAsJsonObject("result").get("bodyId").getAsString();
-            try {
+            try (var fixtures = new ToolExercises.Fixtures()) {
+                String bodyId = fixtures.spawnViaTool(owner, ToolSide.SERVER,
+                        bodyAt("human", pose.dimensionId(), pose.x(), pose.y(), pose.z()), pose.dimensionId());
                 // Any direction will do; the first one the world allows is the one this case means to walk.
                 double[][] offsets = {{4, 0}, {-4, 0}, {0, 4}, {0, -4}, {4, 4}, {-4, -4}, {2, 0}, {-2, 0}, {0, 2}, {0, -2}};
                 JsonObject moved = null;
@@ -1788,21 +1786,16 @@ public final class LabAcceptanceCases {
                 if (left > 2.0D) {
                     return AcceptanceOutcome.fail(id, title, "the walk said DONE but the body is " + left
                             + " blocks short of the target");
-                }                return AcceptanceOutcome.pass(id, title, "planned and walked " + left + " short of the target, "
+                }
+                return AcceptanceOutcome.pass(id, title, "planned and walked " + left + " short of the target, "
                         + "driven only by platform input");
-            } finally {
-                JsonObject releaseArgs = new JsonObject();
-                releaseArgs.addProperty("bodyId", bodyId);
-                callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"), releaseArgs, owner);
             }
         });
     }
     /**
      * Another module cannot drive a body it does not own.
      *
-     * <p>Ownership is the rule that keeps one module's NPC out of another's hands: the caller runtime may drive bodies,
-     * but only the ones it asked for, or the ones belonging to a player it is acting for. This case states both halves
-     * — the owner can drive, an unrelated module is refused — so a regression in either direction shows up here.</p>
+     * <p>The owning module can drive its body. An unrelated module must be refused.</p>
      */
     private static AcceptanceCase anotherModuleCannotDriveABodyItDoesNotOwn() {
         final String id = "ACC-BDY-7";
@@ -1813,23 +1806,13 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is no body to place");
             }
             ToolCaller owner = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.CONSERVATIVE);
-            JsonObject summonArgs = new JsonObject();
-            summonArgs.addProperty("dimension", pose.dimensionId());
-            summonArgs.addProperty("x", pose.x());
-            summonArgs.addProperty("y", pose.y() + 1.0D);
-            summonArgs.addProperty("z", pose.z());
-            JsonObject summoned = callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"),
-                    summonArgs, owner);
-            if (!okOf(summoned)) {
-                if ("UNAVAILABLE".equals(codeOf(summoned)) || "UNKNOWN_TOOL".equals(codeOf(summoned))) {
-                    return AcceptanceOutcome.skip(id, title, "a module drives its NPC on the authoritative side"
-                            + " and this session has none: " + detail(summoned));
-                }
-                return AcceptanceOutcome.fail(id, title, "the summon was refused: " + codeOf(summoned)
-                        + " " + detail(summoned));
+            if (TianshuRuntimePorts.find(EntitySpawnPort.class).isEmpty()) {
+                return AcceptanceOutcome.skip(id, title, "requires a local server with a body registry");
             }
-            String bodyId = summoned.getAsJsonObject("result").get("bodyId").getAsString();
-            try {
+            try (var fixtures = new ToolExercises.Fixtures()) {
+                String bodyId = fixtures.spawnViaTool(owner, ToolSide.SERVER,
+                        bodyAt(DECLARED_BODY_TYPE, pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()),
+                        pose.dimensionId());
                 // The ownership rule itself, asked directly: a tool call would first have to pass visibility, which is
                 // a different rule, and testing one rule through another is how a case starts asserting the wrong thing.
                 Optional<ToolException> stranger = AcceptanceEnvironment.readServer(() -> EntityActors.checkAccess(
@@ -1848,12 +1831,6 @@ public final class LabAcceptanceCases {
                 }
                 return AcceptanceOutcome.pass(id, title, "the owner drives " + bodyId
                         + " and an unrelated module gets body.controller.mismatch");
-            } finally {
-                try {
-                    callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"), args("bodyId", bodyId), owner);
-                } catch (Exception alreadyGone) {
-                    // Released or gone with the session.
-                }
             }
         });
     }
@@ -2504,13 +2481,6 @@ public final class LabAcceptanceCases {
     }
 
     /**
-     * Whether this side was offered the tool at all.
-     *
-     * <p>A server only names the tools it would let the caller use, so on a client whose server sits below the FULL
-     * tier the cheat-grade actions do not exist here — no row, no switch, nothing to call. That is a skip, not a
-     * failure, and it has to be asked before touching a switch: {@code setEnabled} on an unregistered tool throws.</p>
-     */
-    /**
      * An agent in a player's session drives a body across the wire.
      *
      * <p>The model runs on the client; the body belongs to the server. This case is the crossing the platform has to
@@ -2526,21 +2496,13 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is nowhere to put a body");
             }
             ToolCaller caller = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.CONSERVATIVE);
-            JsonObject summonArgs = new JsonObject();
-            summonArgs.addProperty("dimension", pose.dimensionId());
-            summonArgs.addProperty("x", pose.x());
-            summonArgs.addProperty("y", pose.y() + 1.0D);
-            summonArgs.addProperty("z", pose.z());
-            JsonObject summoned = call(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"), summonArgs, caller);
-            if (!okOf(summoned)) {
-                if ("UNAVAILABLE".equals(codeOf(summoned)) || "UNKNOWN_TOOL".equals(codeOf(summoned))) {
-                    return AcceptanceOutcome.skip(id, title, "no server component to ask: " + detail(summoned));
-                }
-                return AcceptanceOutcome.fail(id, title, "the summon was refused: " + codeOf(summoned)
-                        + " " + detail(summoned));
+            if (!TianshuTools.serverAvailable() && !LabModule.requiresServerCatalogue()) {
+                return AcceptanceOutcome.skip(id, title, "requires a Ferry server");
             }
-            String bodyId = summoned.getAsJsonObject("result").get("bodyId").getAsString();
-            try {
+            try (var fixtures = new ToolExercises.Fixtures()) {
+                String bodyId = fixtures.spawnViaTool(caller, ToolSide.CLIENT,
+                        bodyAt(DECLARED_BODY_TYPE, pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()),
+                        pose.dimensionId());
                 JsonObject status = call(ToolId.of("minecraft", "entity.status"), args("body", bodyId), caller);
                 if (!okOf(status)) {
                     return AcceptanceOutcome.fail(id, title, "the agent could not read its own body's status: "
@@ -2579,20 +2541,8 @@ public final class LabAcceptanceCases {
                     return AcceptanceOutcome.fail(id, title, "the body read a different block than the player: "
                             + seen + " vs " + blockIdOf(playerBlock));
                 }
-                JsonObject released = call(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"),
-                        args("bodyId", bodyId), caller);
-                if (!okOf(released)) {
-                    return AcceptanceOutcome.fail(id, title, "the agent could not release its own body: "
-                            + codeOf(released) + " " + detail(released));
-                }
                 return AcceptanceOutcome.pass(id, title, "the agent drove body " + bodyId + " over the wire and both"
                         + " sides read " + seen);
-            } finally {
-                try {
-                    call(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"), args("bodyId", bodyId), caller);
-                } catch (Exception alreadyGone) {
-                    // Released or the session is gone; nothing to clean up.
-                }
             }
         });
     }
@@ -2626,13 +2576,15 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.fail(id, title, "inventory.inspect was refused: " + codeOf(inventory)
                         + " " + detail(inventory));
             }
-            if (!inventory.getAsJsonObject("result").has("slots")) {
-                return AcceptanceOutcome.fail(id, title, "inventory.inspect answered without slots: "
-                        + shortEnvelope(inventory));
+            JsonObject read = inventory.getAsJsonObject("result");
+            if (!read.has("hotbar") || !read.has("backpack") || !read.has("equipment")) {
+                return AcceptanceOutcome.fail(id, title,
+                        "inventory.inspect answered without hotbar, backpack and equipment: "
+                                + shortEnvelope(inventory));
             }
             return AcceptanceOutcome.pass(id, title, "world " + dimension + " (" + info.get("weather").getAsString()
-                    + "), inventory with " + inventory.getAsJsonObject("result").getAsJsonArray("slots").size()
-                    + " reported slots");
+                    + "), inventory with " + carriedEntries(read).size() + " carried slots and "
+                    + read.getAsJsonArray("equipment").size() + " worn items");
         });
     }
 
@@ -2647,12 +2599,12 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.fail(id, title, "inventory.inspect was refused: " + codeOf(inventory)
                         + " " + detail(inventory));
             }
-            var slots = inventory.getAsJsonObject("result").getAsJsonArray("slots");
+            var slots = carriedEntries(inventory.getAsJsonObject("result"));
             if (slots == null || slots.isEmpty()) {
                 return AcceptanceOutcome.skip(id, title, "the player carries nothing, so there is no slot to read");
             }
             JsonObject first = slots.get(0).getAsJsonObject();
-            int slot = first.get("slot").getAsInt();
+            int slot = first.getAsJsonObject("at").get("index").getAsInt();
             String expected = first.get("itemId").getAsString();
             JsonObject item = call(ToolId.of("minecraft", "item.inspect"), args("slot", slot), caller);
             if (!okOf(item)) {
@@ -2678,23 +2630,13 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is nowhere to put a body");
             }
             ToolCaller owner = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.CONSERVATIVE);
-            JsonObject summonArgs = new JsonObject();
-            summonArgs.addProperty("dimension", pose.dimensionId());
-            summonArgs.addProperty("x", pose.x());
-            summonArgs.addProperty("y", pose.y() + 1.0D);
-            summonArgs.addProperty("z", pose.z());
-            JsonObject summoned = callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"),
-                    summonArgs, owner);
-            if (!okOf(summoned)) {
-                if ("UNAVAILABLE".equals(codeOf(summoned)) || "UNKNOWN_TOOL".equals(codeOf(summoned))) {
-                    return AcceptanceOutcome.skip(id, title, "a module drives its NPC on the authoritative side"
-                            + " and this session has none: " + detail(summoned));
-                }
-                return AcceptanceOutcome.fail(id, title, "the summon was refused: " + codeOf(summoned)
-                        + " " + detail(summoned));
+            if (TianshuRuntimePorts.find(EntitySpawnPort.class).isEmpty()) {
+                return AcceptanceOutcome.skip(id, title, "requires a local server with a body registry");
             }
-            String bodyId = summoned.getAsJsonObject("result").get("bodyId").getAsString();
-            try {
+            try (var fixtures = new ToolExercises.Fixtures()) {
+                String bodyId = fixtures.spawnViaTool(owner, ToolSide.SERVER,
+                        bodyAt(DECLARED_BODY_TYPE, pose.dimensionId(), pose.x(), pose.y() + 1.0D, pose.z()),
+                        pose.dimensionId());
                 JsonObject status = callOnServer(ToolId.of("minecraft", "entity.status"), args("body", bodyId), owner);
                 if (!okOf(status)) {
                     return AcceptanceOutcome.fail(id, title, "entity.status was refused: " + codeOf(status)
@@ -2726,12 +2668,56 @@ public final class LabAcceptanceCases {
                 }
                 return AcceptanceOutcome.pass(id, title, "status names " + bodyId + " in " + pose.dimensionId()
                         + ", inventory and scan both answered");
-            } finally {
-                try {
-                    callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"), args("bodyId", bodyId), owner);
-                } catch (Exception alreadyGone) {
-                    // Released or gone with the session.
+            }
+        });
+    }
+
+    /**
+     * A module's own carrier answers both halves of an inventory read.
+     *
+     * <p>The listing and the detail come from the same provider because nothing else can see inside this body: no vanilla
+     * container stands behind it. A carrier that could be listed but not read left the model holding "an iron pickaxe in
+     * slot 0" and unable to say how much life was left in it.</p>
+     */
+    private static AcceptanceCase aCarrierOwnBagAnswersBothHalves() {
+        final String id = "ACC-ENT-6";
+        final String title = "a module's own carrier lists its slots and reads one item's detail";
+        return AcceptanceCase.of(id, title, () -> {
+            if (!TianshuTools.serverAvailable()) {
+                return AcceptanceOutcome.skip(id, title, "body tools require a Ferry server");
+            }
+            AcceptanceBodies bodies = new AcceptanceBodies(localPlayerId());
+            Runnable unregister = EntityActors.register(bodies);
+            try {
+                ToolCaller owner = ToolCaller.player(
+                        localPlayerId() == null ? AcceptanceBodies.OWNER : localPlayerId(), true);
+                JsonObject inventory = callOnServer(ToolId.of("minecraft", "entity.inventory"),
+                        args("body", AcceptanceBodies.BAG_BODY_ID), owner);
+                if (!okOf(inventory)) {
+                    return AcceptanceOutcome.fail(id, title, "entity.inventory was refused: " + codeOf(inventory)
+                            + " " + detail(inventory));
                 }
+                JsonObject view = inventory.getAsJsonObject("result");
+                if (!view.has("hotbar") || view.getAsJsonArray("hotbar").isEmpty()) {
+                    return AcceptanceOutcome.fail(id, title, "the carrier's own slot was not reported: "
+                            + shortEnvelope(inventory));
+                }
+                JsonObject item = callOnServer(ToolId.of("minecraft", "entity.item.inspect"),
+                        args("body", AcceptanceBodies.BAG_BODY_ID, "slot", 0), owner);
+                if (!okOf(item)) {
+                    return AcceptanceOutcome.fail(id, title, "the carrier could list its slot but not read it: "
+                            + codeOf(item) + " " + detail(item));
+                }
+                JsonObject read = item.getAsJsonObject("result");
+                int remaining = read.get("remainingDurability").getAsInt();
+                if (remaining != AcceptanceBodies.BAG_REMAINING_USES) {
+                    return AcceptanceOutcome.fail(id, title,
+                            "the item read came from somewhere else: remaining " + remaining);
+                }
+                return AcceptanceOutcome.pass(id, title, "the carrier listed slot 0 and read "
+                        + read.get("itemId").getAsString() + " with " + remaining + " uses left");
+            } finally {
+                unregister.run();
             }
         });
     }
@@ -2778,61 +2764,31 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is nowhere to put a body");
             }
             ToolCaller owner = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.CONSERVATIVE);
-            java.util.List<String> ids = new java.util.ArrayList<>();
-            try {
+            if (TianshuRuntimePorts.find(EntitySpawnPort.class).isEmpty()) {
+                return AcceptanceOutcome.skip(id, title, "requires a local server with a body registry");
+            }
+            Set<String> ids = new TreeSet<>();
+            try (var fixtures = new ToolExercises.Fixtures()) {
                 for (int i = 0; i < count; i++) {
-                    JsonObject args = new JsonObject();
-                    args.addProperty("dimension", pose.dimensionId());
-                    args.addProperty("x", pose.x() + i);
-                    args.addProperty("y", pose.y() + 1.0D);
-                    args.addProperty("z", pose.z());
-                    JsonObject summoned = callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"),
-                            args, owner);
-                    if (!okOf(summoned)) {
-                        if (ids.isEmpty() && ("UNAVAILABLE".equals(codeOf(summoned))
-                                || "UNKNOWN_TOOL".equals(codeOf(summoned)))) {
-                            return AcceptanceOutcome.skip(id, title, "a module drives its NPC on the authoritative"
-                                    + " side and this session has none: " + detail(summoned));
-                        }
-                        return AcceptanceOutcome.fail(id, title, "body " + i + " was refused: "
-                                + codeOf(summoned) + " " + detail(summoned));
-                    }
-                    ids.add(summoned.getAsJsonObject("result").get("bodyId").getAsString());
-                }
-                JsonObject listed = callOnServer(ToolId.of("minecraft", "entity.list"), new JsonObject(), owner);
-                if (!okOf(listed)) {
-                    return AcceptanceOutcome.fail(id, title, "entity.list was refused: " + codeOf(listed)
-                            + " " + detail(listed));
-                }
-                for (String bodyId : ids) {
-                    if (!listContains(listed, bodyId)) {
-                        return AcceptanceOutcome.fail(id, title, "body " + bodyId + " was created but is not listed");
+                    String bodyId = fixtures.spawnViaTool(owner, ToolSide.SERVER,
+                            bodyAt(DECLARED_BODY_TYPE, pose.dimensionId(), pose.x() + i, pose.y() + 1.0D, pose.z()),
+                            pose.dimensionId());
+                    if (!ids.add(bodyId)) {
+                        return AcceptanceOutcome.fail(id, title, "entity.spawn reused body id " + bodyId);
                     }
                 }
-                for (String bodyId : ids) {
-                    JsonObject released = callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"),
-                            args("bodyId", bodyId), owner);
-                    if (!okOf(released)) {
-                        return AcceptanceOutcome.fail(id, title, "body " + bodyId + " could not be released: "
-                                + codeOf(released) + " " + detail(released));
-                    }
-                }
-                JsonObject after = callOnServer(ToolId.of("minecraft", "entity.list"), new JsonObject(), owner);
-                for (String bodyId : ids) {
-                    if (okOf(after) && listContains(after, bodyId)) {
-                        return AcceptanceOutcome.fail(id, title, "body " + bodyId + " is still listed after release");
-                    }
-                }
-                return AcceptanceOutcome.pass(id, title, count + " bodies created, all listed, all released");
-            } finally {
-                for (String bodyId : ids) {
-                    try {
-                        callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"), args("bodyId", bodyId), owner);
-                    } catch (Exception alreadyGone) {
-                        // Released or gone with the session.
-                    }
+                Set<String> listed = listedBodyIds(callOnServer(tool("entity.list"), new JsonObject(), owner));
+                if (!listed.containsAll(ids)) {
+                    return AcceptanceOutcome.fail(id, title, "expected " + ids + " in entity.list, got " + listed);
                 }
             }
+            Set<String> after = listedBodyIds(callOnServer(tool("entity.list"), new JsonObject(), owner));
+            for (String bodyId : ids) {
+                if (after.contains(bodyId)) {
+                    return AcceptanceOutcome.fail(id, title, "body " + bodyId + " is still listed after release");
+                }
+            }
+            return AcceptanceOutcome.pass(id, title, count + " bodies created, all listed, all released");
         });
     }
 
@@ -2918,43 +2874,22 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.fail(id, title, "block.inspect answered without a block id: "
                         + shortEnvelope(playerReading));
             }
-            JsonObject summonArgs = new JsonObject();
-            summonArgs.addProperty("dimension", pose.dimensionId());
-            summonArgs.addProperty("x", x + 0.5D);
-            summonArgs.addProperty("y", y + 1.0D);
-            summonArgs.addProperty("z", z + 0.5D);
-            // The whole case belongs to the authoritative side: a module that is not there has no registry to ask,
-            // and asking over the wire would leave a body this side cannot release.
-            JsonObject summoned = callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"), summonArgs, caller);
-            if (!okOf(summoned)) {
-                if ("UNAVAILABLE".equals(codeOf(summoned)) || "UNKNOWN_TOOL".equals(codeOf(summoned))) {
-                    return AcceptanceOutcome.skip(id, title,
-                            "a module drives its NPC on the authoritative side and this session has none: "
-                                    + detail(summoned));
-                }
-                return AcceptanceOutcome.fail(id, title, "the summon was refused: " + codeOf(summoned)
-                        + " " + detail(summoned));
+            if (TianshuRuntimePorts.find(EntitySpawnPort.class).isEmpty()) {
+                return AcceptanceOutcome.skip(id, title, "requires a local server with a body registry");
             }
-            String bodyId = summoned.getAsJsonObject("result").get("bodyId").getAsString();
-            try {
+            try (var fixtures = new ToolExercises.Fixtures()) {
+                String bodyId = fixtures.spawnViaTool(caller, ToolSide.SERVER,
+                        bodyAt(DECLARED_BODY_TYPE, pose.dimensionId(), x + 0.5D, y + 1.0D, z + 0.5D),
+                        pose.dimensionId());
                 JsonObject bodyArgs = new JsonObject();
                 bodyArgs.addProperty("body", bodyId);
                 bodyArgs.addProperty("x", x);
                 bodyArgs.addProperty("y", y);
                 bodyArgs.addProperty("z", z);
-                // A module drives its own NPC where the ownership rule can be checked: on the authoritative side.
-                // Over the wire the server would judge this agent as the connection's player, which is a different
-                // question from "does this module own that body".
                 JsonObject bodyReading = callOnServer(ToolId.of("minecraft", "entity.block.inspect"), bodyArgs, caller);
                 if (!okOf(bodyReading)) {
-                    String code = codeOf(bodyReading);
-                    if ("NO_PERMISSION".equals(code) || "UNSUPPORTED_SIDE".equals(code)
-                            || "UNAVAILABLE".equals(code)) {
-                        return AcceptanceOutcome.skip(id, title, "a module drives its NPC on the authoritative side"
-                                + " and this session has none: " + detail(bodyReading));
-                    }
                     return AcceptanceOutcome.fail(id, title, "entity.block.inspect was refused for the body it owns: "
-                            + code + " " + detail(bodyReading));
+                            + codeOf(bodyReading) + " " + detail(bodyReading));
                 }
                 String bodyBlock = blockIdOf(bodyReading);
                 if (!playerBlock.equals(bodyBlock)) {
@@ -2962,12 +2897,6 @@ public final class LabAcceptanceCases {
                             + playerBlock + ", body " + bodyBlock);
                 }
                 return AcceptanceOutcome.pass(id, title, "both sides read " + playerBlock + " at " + x + "," + y + "," + z);
-            } finally {
-                try {
-                    callOnServer(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"), args("bodyId", bodyId), caller);
-                } catch (Exception alreadyGone) {
-                    // Nothing left to clean up.
-                }
             }
         });
     }
@@ -2989,14 +2918,7 @@ public final class LabAcceptanceCases {
         return envelope.get("result").toString().trim().length();
     }
 
-    /**
-     * A body the server creates is visible to the client through the tool channel.
-     *
-     * <p>This is the crossing a real entity mod makes: the mod is on both sides, the entity belongs to the server, and
-     * the client asks for it — it never spawns one itself. The bench's own capability does the asking
-     * ({@code tianshu_lab:summon_body}), the server's registry creates the body, and everything the client then learns
-     * about it comes from the ordinary {@code entity.*} tools over the same connection.</p>
-     */
+    /** The server resolves the player's position when the agent sends only the body kind. */
     private static AcceptanceCase aBodyCreatedOnTheServerIsVisibleToTheClient() {
         final String id = "ACC-XEN-1";
         final String title = "a body the server creates is visible to the client through the tool channel";
@@ -3006,75 +2928,54 @@ public final class LabAcceptanceCases {
                 return AcceptanceOutcome.skip(id, title, "no world is loaded, so there is nowhere to put a body");
             }
             ToolCaller caller = ToolCaller.agent(LabModuleRegistration.MOD_ID, true, ToolAutonomy.CONSERVATIVE);
-            JsonObject args = new JsonObject();
-            args.addProperty("dimension", pose.dimensionId());
-            args.addProperty("x", pose.x());
-            args.addProperty("y", pose.y() + 1.0D);
-            args.addProperty("z", pose.z());
-            JsonObject summoned = call(ToolId.of(LabModuleRegistration.MOD_ID, "summon_body"), args, caller);
-            if (!okOf(summoned)) {
-                String code = codeOf(summoned);
-                if ("UNAVAILABLE".equals(code) || "UNKNOWN_TOOL".equals(code)) {
-                    return AcceptanceOutcome.skip(id, title,
-                            "this session has no authoritative body registry: " + detail(summoned));
-                }
-                return AcceptanceOutcome.fail(id, title, "the summon was refused: " + code + " " + detail(summoned));
+            if (!TianshuTools.serverAvailable() && !LabModule.requiresServerCatalogue()) {
+                return AcceptanceOutcome.skip(id, title, "requires a Ferry server");
             }
             String bodyId;
-            try {
-                bodyId = summoned.getAsJsonObject("result").get("bodyId").getAsString();
-            } catch (RuntimeException malformed) {
-                return AcceptanceOutcome.fail(id, title, "the summon answered without a body id: "
-                        + shortEnvelope(summoned));
-            }
-            try {
-                JsonObject listed = call(ToolId.of("minecraft", "entity.list"), new JsonObject(), caller);
-                if (!okOf(listed)) {
-                    return AcceptanceOutcome.fail(id, title, "entity.list refused the caller: " + codeOf(listed)
-                            + " " + detail(listed));
-                }
-                if (!listContains(listed, bodyId)) {
+            try (var fixtures = new ToolExercises.Fixtures()) {
+                bodyId = fixtures.spawnViaTool(caller, ToolSide.CLIENT, args("kind", DECLARED_BODY_TYPE),
+                        pose.dimensionId());
+                Set<String> listed = listedBodyIds(call(tool("entity.list"), new JsonObject(), caller));
+                if (!listed.contains(bodyId)) {
                     return AcceptanceOutcome.fail(id, title, "the server created " + bodyId
                             + " but the client's entity.list does not show it");
                 }
-                JsonObject released = call(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"),
-                        args("bodyId", bodyId), caller);
-                if (!okOf(released)) {
-                    return AcceptanceOutcome.fail(id, title, "the release was refused: " + codeOf(released)
-                            + " " + detail(released));
-                }
-                JsonObject after = call(ToolId.of("minecraft", "entity.list"), new JsonObject(), caller);
-                if (okOf(after) && listContains(after, bodyId)) {
-                    return AcceptanceOutcome.fail(id, title, "the release answered ok but " + bodyId
-                            + " is still listed");
-                }
-                return AcceptanceOutcome.pass(id, title, "created " + bodyId + " on the authoritative side, saw it"
-                        + " through entity.list, and it was gone again after the release");
-            } finally {
-                // Never leave a bench body behind when an assertion above failed.
-                try {
-                    call(ToolId.of(LabModuleRegistration.MOD_ID, "release_body"), args("bodyId", bodyId), caller);
-                } catch (Exception alreadyGone) {
-                    // The body is either released already or the server is gone; nothing to clean up.
-                }
             }
+            Set<String> after = listedBodyIds(call(tool("entity.list"), new JsonObject(), caller));
+            if (after.contains(bodyId)) {
+                return AcceptanceOutcome.fail(id, title, "entity.release confirmed removal but " + bodyId
+                        + " is still listed");
+            }
+            return AcceptanceOutcome.pass(id, title, "created " + bodyId + " beside the player, saw it"
+                    + " through entity.list, and it was gone again after the release");
         });
     }
 
-    /** Whether {@code entity.list}'s answer names this body. */
-    private static boolean listContains(JsonObject envelope, String bodyId) {
-        try {
-            for (JsonElement row : envelope.getAsJsonObject("result").getAsJsonArray("bodies")) {
-                if (row.getAsJsonObject().get("id").getAsString().equals(bodyId)) {
-                    return true;
-                }
-            }
-        } catch (RuntimeException malformed) {
-            return false;
-        }
-        return false;
+    private static JsonObject bodyAt(String kind, String dimension, double x, double y, double z) {
+        return args("kind", kind, "dimension", dimension, "x", x, "y", y, "z", z);
     }
 
+    /** A failed or malformed list must never count as evidence that a body disappeared. */
+    private static Set<String> listedBodyIds(JsonObject envelope) {
+        if (!okOf(envelope)) {
+            throw new IllegalStateException("entity.list failed: " + shortEnvelope(envelope));
+        }
+        JsonElement rows = resultOf(envelope).get("bodies");
+        if (rows == null || !rows.isJsonArray()) {
+            throw new IllegalStateException("entity.list returned no bodies array: " + shortEnvelope(envelope));
+        }
+        Set<String> ids = new TreeSet<>();
+        for (JsonElement row : rows.getAsJsonArray()) {
+            String id = stringOf(row.getAsJsonObject(), "id");
+            if (id.isBlank()) {
+                throw new IllegalStateException("entity.list returned a body without an id: " + row);
+            }
+            ids.add(id);
+        }
+        return ids;
+    }
+
+    /** Whether this side was offered the tool at all. */
     private static boolean offered(ToolId tool) {
         return TianshuTools.find(tool) != null;
     }
@@ -3188,7 +3089,7 @@ public final class LabAcceptanceCases {
         return false;
     }
 
-    /** A call the authoritative side makes itself; the only way a module may drive its own body. */
+    /** A local server call exercises module ownership independently of the player's connection. */
     private static JsonObject callOnServer(ToolId tool, JsonObject args, ToolCaller caller) throws Exception {
         return TianshuTools.callJson(tool, args, caller, ToolSide.SERVER)
                 .get(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -3737,20 +3638,34 @@ public final class LabAcceptanceCases {
         return -1;
     }
 
-    private static JsonArray slotsOf(JsonObject inventoryView) {
-        JsonElement slots = inventoryView.get("slots");
-        return slots != null && slots.isJsonArray() ? slots.getAsJsonArray() : new JsonArray();
+    /**
+     * The carried entries, which are the ones with a container slot to name.
+     *
+     * <p>Worn items are reported by equipment position, not by index, so they are not part of this list: a caller
+     * looking for "which slot holds the axe" cannot address one by name.</p>
+     */
+    private static JsonArray carriedEntries(JsonObject inventoryView) {
+        JsonArray carried = new JsonArray();
+        for (String group : new String[] {"hotbar", "backpack"}) {
+            JsonElement entries = inventoryView.get(group);
+            if (entries != null && entries.isJsonArray()) {
+                entries.getAsJsonArray().forEach(carried::add);
+            }
+        }
+        return carried;
     }
 
     /** The first slot holding {@code itemId}, or -1. */
     private static int slotOf(JsonObject inventoryView, String itemId) {
-        for (JsonElement entry : slotsOf(inventoryView)) {
+        for (JsonElement entry : carriedEntries(inventoryView)) {
             if (!entry.isJsonObject()) {
                 continue;
             }
             JsonObject slot = entry.getAsJsonObject();
-            if (itemId.equals(stringOf(slot, "itemId")) && intOf(slot, "count") > 0) {
-                return intOf(slot, "slot");
+            JsonObject at = slot.getAsJsonObject("at");
+            if (itemId.equals(stringOf(slot, "itemId")) && intOf(slot, "count") > 0
+                    && at != null && at.has("index")) {
+                return at.get("index").getAsInt();
             }
         }
         return -1;
@@ -3758,12 +3673,12 @@ public final class LabAcceptanceCases {
 
     /** What one slot holds, or an empty string when it is empty. */
     private static String itemInSlot(JsonObject inventoryView, int wanted) {
-        for (JsonElement entry : slotsOf(inventoryView)) {
+        for (JsonElement entry : carriedEntries(inventoryView)) {
             if (!entry.isJsonObject()) {
                 continue;
             }
             JsonObject slot = entry.getAsJsonObject();
-            if (intOf(slot, "slot") == wanted) {
+            if (slotIndex(slot) == wanted) {
                 return stringOf(slot, "itemId");
             }
         }
@@ -3771,12 +3686,12 @@ public final class LabAcceptanceCases {
     }
 
     private static int countInSlot(JsonObject inventoryView, int wanted) {
-        for (JsonElement entry : slotsOf(inventoryView)) {
+        for (JsonElement entry : carriedEntries(inventoryView)) {
             if (!entry.isJsonObject()) {
                 continue;
             }
             JsonObject slot = entry.getAsJsonObject();
-            if (intOf(slot, "slot") == wanted) {
+            if (slotIndex(slot) == wanted) {
                 return intOf(slot, "count");
             }
         }
@@ -3786,7 +3701,7 @@ public final class LabAcceptanceCases {
     /** How many of {@code itemId} an inventory view holds in total. */
     private static int countOf(JsonObject inventoryView, String itemId) {
         int total = 0;
-        for (JsonElement entry : slotsOf(inventoryView)) {
+        for (JsonElement entry : carriedEntries(inventoryView)) {
             if (!entry.isJsonObject()) {
                 continue;
             }
@@ -3801,9 +3716,9 @@ public final class LabAcceptanceCases {
     /** The first inventory slot that holds nothing, in the range the tools address, or -1. */
     private static int freeSlotOf(JsonObject inventoryView) {
         Set<Integer> taken = new TreeSet<>();
-        for (JsonElement entry : slotsOf(inventoryView)) {
+        for (JsonElement entry : carriedEntries(inventoryView)) {
             if (entry.isJsonObject()) {
-                taken.add(intOf(entry.getAsJsonObject(), "slot"));
+                taken.add(slotIndex(entry.getAsJsonObject()));
             }
         }
         for (int slot = 0; slot < 36; slot++) {
@@ -3812,6 +3727,12 @@ public final class LabAcceptanceCases {
             }
         }
         return -1;
+    }
+
+    /** The container slot an entry sits in, or -1 for an entry that is worn rather than carried. */
+    private static int slotIndex(JsonObject entry) {
+        JsonObject at = entry.getAsJsonObject("at");
+        return at != null && at.has("index") ? at.get("index").getAsInt() : -1;
     }
 
     /** Whether a stack read reports {@code enchantment}; the read spells each one as {@code "id level"}. */

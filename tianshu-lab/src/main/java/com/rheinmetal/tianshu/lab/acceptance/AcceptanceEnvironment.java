@@ -31,7 +31,15 @@ import java.util.function.Supplier;
  */
 public final class AcceptanceEnvironment {
 
-    private static final long THREAD_DISPATCH_TIMEOUT_SECONDS = 5L;
+    /**
+     * How long the bench waits for the game thread to pick a task up.
+     *
+     * <p>This is a queueing budget, not a work budget: five seconds measured a whole client hoping for a tick while the
+     * machine was also building, and a server thread that had not run yet cannot be told apart from one that hung. The
+     * cost of being generous is that a real hang is reported later; the cost of being tight was a suite that failed on
+     * whichever tool happened to be dispatched at the wrong moment.</p>
+     */
+    private static final long THREAD_DISPATCH_TIMEOUT_SECONDS = 20L;
     private static volatile Binding binding = new Binding(null, null, null, null);
 
     static final class ActorNotSettledException extends IllegalStateException {
