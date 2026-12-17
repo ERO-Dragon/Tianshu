@@ -20,33 +20,15 @@ import com.rheinmetal.tianshu.api.tool.ToolPolicy;
 import java.lang.reflect.Type;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * Asks the server for one agent body and answers with the handle to drive it.
- *
- * <p>The half that was missing: {@code entity.list} could show a body a module had already placed, and every
- * {@code entity.*} action could drive one, but nothing let a caller start from no body at all. This is that call, and it
- * is deliberately one call — it allocates and returns the body's id in one answer, so a caller does not have to spawn
- * and then search the world for what it just made.</p>
- *
- * <p>The server remains the judge of what a kind means and who may use it: a built-in shape ({@code custom},
- * {@code marker}, {@code human}) is available to any caller, while a type declared by a module
- * ({@code <module>:<name>}) is refused unless the caller is that module, because the module id it allocates under is the
- * caller's own ({@link BodyControllers}). Ownership is what makes the body usable at all, so it is decided here and not
- * left to the caller to declare.</p>
- */
+/** Allocates a server body under the requesting controller and returns its handle. */
 public final class BodySpawnTool implements TianshuTool<BodySpawnTool.Args, BodyView> {
 
     public static final ToolId ID = ToolId.of("minecraft", "entity.spawn");
 
-    /** The shapes every adapter has, plus the one spelling that names a module's own declared type. */
-    private static final String KINDS = "custom, marker or human, or <module>:<name> for a type that module declared";
+    private static final String KINDS = "human, marker, custom when body types are registered, "
+            + "or <module>:<name> declared by the requesting module";
 
-    /**
-     * One kind, and either a full set of coordinates or none of them.
-     *
-     * <p>The triple is all-or-nothing for the same reason {@code entity.item.use}'s is: completing half a position from
-     * somewhere else would put the body where nobody named.</p>
-     */
+    /** Omit the full position to use the requesting player's current location. */
     public record Args(String kind, String dimension, Double x, Double y, Double z) {
     }
 
@@ -86,13 +68,12 @@ public final class BodySpawnTool implements TianshuTool<BodySpawnTool.Args, Body
     @Override
     public JsonObject argsSchema() {
         JsonObject properties = new JsonObject();
-        properties.add("kind", BodyToolSchemas.text("Body kind: " + KINDS
-                + ". A type another module declared is refused: only that module may spawn one"));
+        properties.add("kind", BodyToolSchemas.text("Body kind: " + KINDS));
         properties.add("dimension", BodyToolSchemas.text(
-                "Dimension id for the coordinates, for example minecraft:overworld; required with x, y and z"));
-        properties.add("x", BodyToolSchemas.position("World x; give x, y and z together, or none of them"));
-        properties.add("y", BodyToolSchemas.position("World y; give x, y and z together, or none of them"));
-        properties.add("z", BodyToolSchemas.position("World z; give x, y and z together, or none of them"));
+                "Dimension id, e.g. minecraft:overworld. Give dimension, x, y and z together or omit all four"));
+        properties.add("x", BodyToolSchemas.position("World x"));
+        properties.add("y", BodyToolSchemas.position("World y"));
+        properties.add("z", BodyToolSchemas.position("World z"));
         return BodyToolSchemas.object(properties, "kind");
     }
 
@@ -116,36 +97,24 @@ public final class BodySpawnTool implements TianshuTool<BodySpawnTool.Args, Body
         } catch (ToolException refusal) {
             return CompletableFuture.failedFuture(refusal);
         }
-        return at.thenCompose(position -> port.spawn(controller, kind, position))
+        return at.thenCompose(position -> port.spawn(controller, kind, position, context.cancellation()))
                 .thenApply(BodyView::of);
     }
 
-    /**
-     * Where the body goes: the coordinates the call named, or the place the requesting player stands.
-     *
-     * <p>"Beside the player" is the normal case and is read from the authoritative side rather than from a second
-     * notion of where the player is, so the body lands where the player will actually be seen to be standing.</p>
-     */
     private static CompletableFuture<ActorPosition> position(Args args, BodyController controller, ToolCaller caller) {
-        int given = (args.x() == null ? 0 : 1) + (args.y() == null ? 0 : 1) + (args.z() == null ? 0 : 1);
-        if (given == 3) {
-            String dimension = text(args.dimension());
-            if (dimension.isEmpty()) {
-                throw new ToolException(ToolError.INVALID_ARGS, "dimension is required with x, y and z");
-            }
-            try {
-                return CompletableFuture.completedFuture(
-                        new ActorPosition(dimension, args.x(), args.y(), args.z()));
-            } catch (IllegalArgumentException outOfRange) {
-                throw new ToolException(ToolError.INVALID_ARGS, outOfRange.getMessage());
-            }
+        if (args.dimension() == null && args.x() == null && args.y() == null && args.z() == null) {
+            return besidePlayer(controller, caller);
         }
-        if (given != 0) {
+        String dimension = text(args.dimension());
+        if (dimension.isEmpty() || args.x() == null || args.y() == null || args.z() == null) {
             throw new ToolException(ToolError.INVALID_ARGS,
-                    "entity.spawn needs all of x, y and z, or none of them to place the body beside the requesting "
-                            + "player");
+                    "entity.spawn requires dimension, x, y and z together or all four omitted");
         }
-        return besidePlayer(controller, caller);
+        try {
+            return CompletableFuture.completedFuture(new ActorPosition(dimension, args.x(), args.y(), args.z()));
+        } catch (IllegalArgumentException outOfRange) {
+            throw new ToolException(ToolError.INVALID_ARGS, outOfRange.getMessage());
+        }
     }
 
     private static CompletableFuture<ActorPosition> besidePlayer(BodyController controller, ToolCaller caller) {
@@ -159,17 +128,15 @@ public final class BodySpawnTool implements TianshuTool<BodySpawnTool.Args, Body
                     "no actor status reader on this side: give dimension, x, y and z"));
         }
         ActorRef player = ActorRef.player(controller.playerId().toString(), caller.operator());
-        return reader.status(player).thenCompose(BodySpawnTool::positionOf);
+        return reader.status(player).thenApply(BodySpawnTool::positionOf);
     }
 
-    /** A player who is not online has no position to stand beside, which is a refusal and not a body at the origin. */
-    private static CompletableFuture<ActorPosition> positionOf(ActorStatus status) {
+    private static ActorPosition positionOf(ActorStatus status) {
         if (!status.read()) {
-            return CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
-                    "the requesting player is not online: give dimension, x, y and z"));
+            throw new ToolException(ToolError.UNAVAILABLE,
+                    "the requesting player is not online: give dimension, x, y and z");
         }
-        return CompletableFuture.completedFuture(
-                new ActorPosition(status.dimension(), status.x(), status.y(), status.z()));
+        return new ActorPosition(status.dimension(), status.x(), status.y(), status.z());
     }
 
     private static String text(String value) {

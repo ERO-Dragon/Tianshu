@@ -63,6 +63,21 @@ public final class EntityActors {
         return List.copyOf(bodies);
     }
 
+    /** Only expose the body an action on the same id would reach, with that provider's access policy. */
+    public static List<EntityActor> list(ToolCaller caller) {
+        Objects.requireNonNull(caller, "caller");
+        List<EntityActor> visible = new java.util.ArrayList<>();
+        for (EntityProvider provider : PROVIDERS) {
+            for (EntityActor candidate : provider.all()) {
+                lookup(candidate.id())
+                        .filter(entry -> entry.provider() == provider && refusal(caller, entry).isEmpty())
+                        .map(Entry::body)
+                        .ifPresent(visible::add);
+            }
+        }
+        return List.copyOf(visible);
+    }
+
     /** Every operation resolves the current provider and verifies the caller against the bound target. */
     public static BodyActions actions(ActorRef actor) {
         return new BodyActions(actor);

@@ -1,21 +1,21 @@
 # minecraft:entity.release
 
-释放一具自己归属的身体，连同它的托管记录一起删除。
+释放自己向舟楫申请的身体。随身物品不会掉落，需要保留时先用 `entity.drop` 或 `entity.transfer` 移出。
 
 ## 调用示例
 
 ```json
-{"id":"minecraft:entity.release","args":{"body":"worker-2"}}
+{"id":"minecraft:entity.release","args":{"body":"e94a5615-532d-41d4-8a95-c6b178500663"}}
 ```
 
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"body":"worker-2","released":true}}
+{"ok":true,"result":{"body":"e94a5615-532d-41d4-8a95-c6b178500663","released":true}}
 ```
 
-载体是被丢弃的，不是被杀死：随身物品不会掉在原地，背包也随之消失。要留东西就先用 `entity.drop` 或 `entity.transfer` 交出去。
+释放成功后托管记录删除，重进世界也不会恢复。离线的 `human` 也可释放。
 
-只能释放自己归属的身体（`owner` 是自己）。别人的身体回 `body.controller.mismatch`；`id` 不对应任何活着的身体回 `body.target.required`——"不是你的"和"不在"是两个答案，别当成成功。
-
-释放之后重进世界不会自己回来。被踢下线的 `human` 与释放不同：它还在记录里，需要模组调 `recall` 重新上线。
+- `body.controller.mismatch` 表示归属模组不符。`body.access.denied` 表示申请玩家不符。
+- `body.target.required` 表示舟楫没有这具身体的托管记录。第三方自行管理的实体由原模组释放。
+- `body.target.unloaded` 表示 `custom` 载体尚未加载。记录已保留，等区块加载后用原 ID 重试。

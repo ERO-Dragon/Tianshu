@@ -1,25 +1,26 @@
 # minecraft:entity.spawn
 
-向服务端申请一具身体，返回它的 id 和归属。不给坐标时放在发起请求的玩家身边。
+向服务端申请一具身体。把返回的 `id` 填入后续动作的 `body`，按 `capabilities` 选择可用动作。
 
 ## 调用示例
 
 ```json
-{"id":"minecraft:entity.spawn","args":{"kind":"custom"}}
+{"id":"minecraft:entity.spawn","args":{"kind":"human"}}
 ```
 
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"id":"worker-2","owner":"tianshu","operator":false,"dimension":"minecraft:overworld","x":118.5,"y":64.0,"z":-30.5,"capabilities":["INVENTORY","LOOK","MINE","MOVE","PLACE","USE"],"nativeMovementModes":["WALK"]}}
+{"ok":true,"result":{"id":"e94a5615-532d-41d4-8a95-c6b178500663","owner":"examplemod","operator":false,"dimension":"minecraft:overworld","x":118.5,"y":64.0,"z":-30.5,"capabilities":["ATTACK","INVENTORY","LOOK","MINE","MOVE","PLACE","USE"],"nativeMovementModes":[]}}
 ```
 
-`kind` 可填内建的 `custom`、`marker`、`human`，或 `<模组>:<名称>` 这种由模组声明的类型。别人模组声明的类型归别人申请，填了会回 `body.kind.foreign`。
+`kind` 必填。
 
-**归属**：谁申请就归谁，返回里的 `owner` 是归属模组。只有归属方能驱动和释放这具身体；玩家直接发起时归属平台，同时记下这位玩家，别的人接管不了。
+- `human` 以玩家身份加入世界，可走路和操作物品。
+- `marker` 只记录位置，无法执行动作。
+- `custom` 是通用载体，服务端注册了身体类型才可用。未注册时返回 `body.kind.invalid`。
+- `<模组>:<名称>` 由声明该类型的模组申请。其他模组申请会收到 `body.kind.foreign`。
 
-**位置**：`dimension`、`x`、`y`、`z` 要给就三个一起给，只给一半会被拒。都不给时按服务端的记录放在请求玩家当前所在位置；调用没有玩家（服务端智能体自己发起）时必须给坐标。
+省略位置时使用请求玩家的当前位置。指定位置时必须同时提供 `dimension`、`x`、`y`、`z` 四项。没有关联玩家的服务端调用必须指定位置。
 
-返回的形状和 `entity.list` 的行一致，所以申请完不需要再列一次表：拿 `id` 就能调 `entity.move`、`entity.mine` 这些动作，用 `capabilities` 判断它支持哪些。新身体的背包是空的，要工具和材料得先给它。
-
-申请成功不等于持久：重进世界后用 `entity.list` 认回同一个 `id`。不想再用了用 `entity.release` 释放。
+`owner` 是申请模组的 ID。玩家直接申请时归属 `tianshu_ferry`。代表玩家申请时，服务端同时记录该玩家。保存世界后可用 `entity.list` 按原 ID 找回已加载的身体。

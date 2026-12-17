@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolTransport;
 
@@ -41,10 +42,14 @@ public final class ToolCallClient implements ToolTransport {
 
     @Override
     public void send(String requestId, ToolId id, JsonElement args, ToolCaller caller, long timeoutMillis) {
-        // The module half of the identity: the player half is the connection itself, so this is the only thing the
-        // packet has to say about who is asking.
-        boolean module = caller.kind() == ToolCaller.Kind.AGENT || caller.kind() == ToolCaller.Kind.MOD;
-        sender.send(requestId, id.toString(), args == null ? "{}" : args.toString(), module ? caller.id() : "");
+        // An empty module identifies the connected player. Only the server can establish a body caller.
+        String module = switch (caller.kind()) {
+            case MOD, AGENT -> caller.id();
+            case PLAYER -> "";
+            case BODY -> throw new ToolException(ToolError.UNSUPPORTED_ACTOR,
+                    "a body caller can only run on the server");
+        };
+        sender.send(requestId, id.toString(), args == null ? "{}" : args.toString(), module);
     }
 
     public void receiveCatalog(List<com.rheinmetal.tianshu.api.tool.ToolCatalogEntry> tools) {

@@ -13,6 +13,7 @@
   "tianshu.body.dimension.unavailable": "The target dimension is unavailable.",
   "tianshu.body.spawn.failed": "The NPC could not be spawned.",
   "tianshu.body.target.required": "Specify the NPC to control.",
+  "tianshu.body.target.unloaded": "The NPC's chunk is unloaded. Try again once it loads.",
   "tianshu.body.target.mismatch": "The target NPC differs from the acting NPC.",
   "key.categories.tianshu": "Tianshu AI",
   "key.category.tianshu.keys": "Tianshu AI",

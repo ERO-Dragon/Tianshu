@@ -15,18 +15,7 @@ import com.rheinmetal.tianshu.api.tool.ToolPolicy;
 import java.lang.reflect.Type;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * Takes back a body {@link BodySpawnTool} brought in, and its record with it.
- *
- * <p>Allocation is a pair. A module that can only bring a body into the world leaves every body it ever asked for to an
- * operator command, so the one able to create is the one able to remove. The pair also fixes the order: releasing first
- * is how a caller makes sure the next allocation is not a second copy of the body it already had.</p>
- *
- * <p>The carrier is discarded rather than killed — withdrawing one's own NPC is not a player death — so what the body
- * carried does not drop where it stood. A body owned by another module is refused ({@code body.controller.mismatch}),
- * and so is one whose id is not a live body ({@code body.target.required}): "not yours" and "not there" stay two
- * different answers.</p>
- */
+/** Releases a managed body under the same controller used by {@link BodySpawnTool}. */
 public final class BodyReleaseTool implements TianshuTool<BodyReleaseTool.Args, BodyReleaseTool.Result> {
 
     public static final ToolId ID = ToolId.of("minecraft", "entity.release");
@@ -96,6 +85,6 @@ public final class BodyReleaseTool implements TianshuTool<BodyReleaseTool.Args, 
         } catch (ToolException refusal) {
             return CompletableFuture.failedFuture(refusal);
         }
-        return port.release(controller, bodyId).thenApply(ignored -> new Result(bodyId, true));
+        return port.release(controller, bodyId, context.cancellation()).thenApply(ignored -> new Result(bodyId, true));
     }
 }

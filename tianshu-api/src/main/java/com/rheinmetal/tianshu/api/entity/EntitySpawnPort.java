@@ -1,5 +1,9 @@
 package com.rheinmetal.tianshu.api.entity;
 
+import com.rheinmetal.tianshu.api.tool.CancellationSignal;
+import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolException;
+
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -13,34 +17,32 @@ public interface EntitySpawnPort {
     /**
      * Asks the server to bring one body into the world.
      *
-     * <p>{@code kind} is either a built-in carrier name ({@code marker}, {@code custom}) — the
-     * adapter's own shapes, available to every module — or {@code <module>:<name>} for a type that module declared.
-     * The server's registry decides, not the caller: a name nothing there can produce fails with
-     * {@code body.kind.invalid}, and a type declared by another module fails with {@code body.kind.foreign}. A type
-     * that exists only on the client has no entry on the server, so it cannot be spawned at all.</p>
+     * <p>{@code marker} and {@code human} are built in. The generic {@code custom} carrier requires a
+     * server with registered body types. A module may also request its own declared {@code <module>:<name>}.
+     * An unavailable type fails with {@code body.kind.invalid}, a foreign one with {@code body.kind.foreign}.</p>
      *
      * @param moduleId   the requesting module, and the namespace that owns any declared type it names
      * @param position   where to put the body, in the dimension the position names
      */
     CompletableFuture<EntityActor> spawn(String moduleId, String kind, ActorPosition position);
 
-    /**
-     * The same allocation, carrying who asked.
-     *
-     * <p>Deliberately not a default: a platform that drops the caller turns "this player asked for it" into "some
-     * module did", and the body is then owned by nobody in particular. Answering this question is part of supporting
-     * bodies at all, so a platform either implements it or does not implement this port.</p>
-     */
+    /** Records both the requesting module and the player on whose behalf it acts. */
     CompletableFuture<EntityActor> spawn(BodyController controller, String kind, ActorPosition position);
 
+    /** Adapters that queue work must also check cancellation on the world thread before creating the body. */
+    default CompletableFuture<EntityActor> spawn(BodyController controller, String kind, ActorPosition position,
+                                                  CancellationSignal cancellation) {
+        if (cancellation.isCancelled()) {
+            return CompletableFuture.failedFuture(new ToolException(ToolError.CANCELLED, "the call was cancelled"));
+        }
+        return spawn(controller, kind, position);
+    }
 
     /**
      * Removes a body this module spawned, and drops its record with it.
      *
-     * <p>The carrier is discarded rather than killed: withdrawing one's own NPC is not a player death, so nothing is
-     * dropped at its position. Fails with {@code body.controller.mismatch} when the body belongs to another module and
-     * with {@code body.target.required} when no live body has that id — a body someone else owns is not the same
-     * failure as a body that is not there.</p>
+     * <p>Release drops no items. An unloaded custom carrier keeps its record and reports
+     * {@code body.target.unloaded} so its owner can retry when the chunk loads.</p>
      *
      * @param moduleId the module that spawned it, and the only one allowed to release it
      * @param bodyId   the body to remove
@@ -50,17 +52,14 @@ public interface EntitySpawnPort {
     /** Scoped requests require an adapter that enforces player ownership. */
     CompletableFuture<Void> release(BodyController controller, String bodyId);
 
+    /** Adapters that queue work must also check cancellation on the world thread before removing the body. */
+    default CompletableFuture<Void> release(BodyController controller, String bodyId, CancellationSignal cancellation) {
+        if (cancellation.isCancelled()) {
+            return CompletableFuture.failedFuture(new ToolException(ToolError.CANCELLED, "the call was cancelled"));
+        }
+        return release(controller, bodyId);
+    }
 
-    /**
-     * Removes every body this module owns.
-     *
-     * <p>A module that leaves while the world keeps running takes its bodies with it: a body is that module's logic
-     * walking around. A world that closes is not a module leaving it — its bodies are world state, they are written to
-     * the save and come back on reload — so session teardown does not call this. Adapters run it on their own thread,
-     * so a caller never blocks on the world. Bodies another module owns are left alone.</p>
-     *
-     * @param moduleId the module that is going away, and the only owner whose bodies are removed
-     */
     /**
      * Brings a body that went offline back into the world where it stopped.
      *
@@ -71,5 +70,9 @@ public interface EntitySpawnPort {
         return CompletableFuture.failedFuture(BodyFailure.BODY_REQUIRED.exception());
     }
 
+    /**
+     * Releases this module's present bodies when the module leaves a running world.
+     * Unloaded carriers retain their records. World shutdown saves bodies instead of withdrawing them.
+     */
     void withdrawAll(String moduleId);
 }

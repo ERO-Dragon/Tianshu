@@ -13,6 +13,7 @@
   "tianshu.body.dimension.unavailable": "目标维度不可用。",
   "tianshu.body.spawn.failed": "未能生成 NPC。",
   "tianshu.body.target.required": "请指定要操作的 NPC。",
+  "tianshu.body.target.unloaded": "NPC 所在的区块尚未加载。请在区块加载后重试。",
   "tianshu.body.target.mismatch": "目标 NPC 与执行动作的 NPC 不同。",
   "key.categories.tianshu": "天枢AI",
   "key.category.tianshu.keys": "天枢AI",

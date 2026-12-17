@@ -189,6 +189,8 @@ public final class ConnectionToolChannel implements ServerToolChannel {
             if (!call.result().isDone()) {
                 call.transport().send(wireId, id, args, caller, timeoutMillis);
             }
+        } catch (ToolException refusal) {
+            call.result().completeExceptionally(refusal);
         } catch (RuntimeException failure) {
             call.result().completeExceptionally(
                     new ToolException(ToolError.FAILED, "could not send the tool request", failure));

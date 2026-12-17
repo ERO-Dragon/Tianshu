@@ -16,6 +16,7 @@ import com.rheinmetal.tianshu.api.tool.ToolCategory;
 import com.rheinmetal.tianshu.api.tool.ToolContext;
 import com.rheinmetal.tianshu.api.tool.ToolCatalogEntry;
 import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolPolicy;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
@@ -25,12 +26,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Type;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConnectionToolChannelTest {
@@ -114,6 +121,28 @@ class ConnectionToolChannelTest {
         assertTrue(result.get("ok").getAsBoolean());
         assertEquals("world", result.getAsJsonObject("result").get("reply").getAsString());
         assertEquals("hello", lastArgs.get().getAsJsonObject().get("text").getAsString());
+    }
+
+    @Test
+    void aServerBodyCannotCrossTheWireAsTheConnectedPlayer() throws Exception {
+        var client = new ToolCallClient((requestId, toolId, args, module) -> lastRequestId.set(requestId));
+        TianshuRuntimePorts.register(ToolTransport.class, client);
+        client.receiveCatalog(List.of(new ToolCatalogEntry(REMOTE.toString(), true)));
+        var body = ToolCaller.body("npc", ToolCaller.mod("owner"));
+
+        var json = TianshuTools.callJson(REMOTE, new JsonObject(), body).get(2, TimeUnit.SECONDS);
+        assertEquals("UNSUPPORTED_ACTOR", json.get("code").getAsString());
+        var handled = TianshuTools.callHandled(REMOTE, new JsonObject(), body, ToolSide.CLIENT, "retry");
+        var reply = handled.result().get(2, TimeUnit.SECONDS);
+        assertEquals("UNSUPPORTED_ACTOR", reply.get("code").getAsString());
+        assertEquals("retry", reply.get("requestId").getAsString());
+        assertFalse(handled.cancel());
+
+        var tool = TianshuTools.handle(REMOTE, Args.class, Answer.class);
+        var failure = assertThrows(CompletionException.class, () -> tool.call(new Args(), body).join());
+        assertEquals(ToolError.UNSUPPORTED_ACTOR, assertInstanceOf(ToolException.class, failure.getCause()).code());
+        assertNull(lastRequestId.get());
+        assertNotNull(tool.call(new Args(), body, ToolSide.SERVER).join());
     }
 
     @Test

@@ -1,6 +1,6 @@
 ---
 name: entity-tools
-description: 通过模组申请的 Minecraft 身体读取状态、感知周围环境并驱动该 NPC 行动。
+description: 申请、查询和释放 Minecraft 身体，感知周围环境并驱动 NPC 行动。
 metadata:
   share: all
   references: tools
@@ -8,9 +8,9 @@ metadata:
 
 # 实体操作
 
-模组调用动作时，`body` 填自己申请的身体 ID。身体调用自身动作时可省略。用 `entity.list` 查看身体、归属和能力位，用 `entity.scan` 获取附近目标的实体 ID 或坐标。
+用 `entity.list` 查看已有身体、归属和能力。需要新身体时用 `entity.spawn` 申请，把返回的 `id` 填入后续动作的 `body`。用 `entity.scan` 查附近目标。确认不再需要身体和随身物品后，用 `entity.release` 释放。
 
-从零开始要先有身体：`entity.spawn` 申请一具（放在玩家身边或指定坐标），返回的 `id` 就是后面所有动作要填的 `body`；不用了用 `entity.release` 释放。别去驱动 `owner` 不是自己的那一具。
+模组只能管理自己申请的身体。代表玩家调用时还要匹配申请玩家。服务端身体调用自身动作时可省略 `body`，申请和释放须由模组或玩家发起。
 
 服主为所有 NPC 设置生存或作弊上限。生存档允许身体原生能力，额外特权需要作弊档。
 
