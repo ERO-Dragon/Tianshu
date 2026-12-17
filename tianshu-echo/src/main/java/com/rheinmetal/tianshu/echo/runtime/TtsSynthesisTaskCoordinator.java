@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 final class TtsSynthesisTaskCoordinator {
@@ -222,7 +223,8 @@ final class TtsSynthesisTaskCoordinator {
                 return;
             }
             TtsRequest groupRequest = withText(task.request, textGroup);
-            synthesisEngine.synthesize(groupRequest, new CoordinatorAudioSink(decision.mode(), task::acceptAudio));
+            synthesisEngine.synthesize(groupRequest, new CoordinatorAudioSink(
+                    decision.mode(), task::acceptAudio, task::finished));
             if (task.finished()) {
                 return;
             }
@@ -491,10 +493,16 @@ final class TtsSynthesisTaskCoordinator {
     private final class CoordinatorAudioSink implements TtsAudioSink {
         private final TtsSynthesisMode mode;
         private final Consumer<byte[]> audioConsumer;
+        private final BooleanSupplier cancellationRequested;
 
-        private CoordinatorAudioSink(TtsSynthesisMode mode, Consumer<byte[]> audioConsumer) {
+        private CoordinatorAudioSink(
+                TtsSynthesisMode mode,
+                Consumer<byte[]> audioConsumer,
+                BooleanSupplier cancellationRequested
+        ) {
             this.mode = mode;
             this.audioConsumer = audioConsumer;
+            this.cancellationRequested = cancellationRequested;
         }
 
         @Override
@@ -507,6 +515,11 @@ final class TtsSynthesisTaskCoordinator {
         @Override
         public TtsSynthesisMode preferredSynthesisMode() {
             return mode;
+        }
+
+        @Override
+        public boolean isCancellationRequested() {
+            return cancellationRequested.getAsBoolean();
         }
 
         @Override

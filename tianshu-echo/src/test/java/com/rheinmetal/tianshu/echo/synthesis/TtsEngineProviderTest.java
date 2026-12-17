@@ -13,6 +13,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The load/swap contract of {@link TtsEngineProvider}: a candidate that never becomes current is always
@@ -74,6 +75,43 @@ class TtsEngineProviderTest {
         assertSame(second, again.backend());
         assertEquals(1, first.shutdowns, "an unchanged acquire must not close anything");
         assertEquals(0, second.shutdowns);
+    }
+
+    @Test
+    void successfulSwitchKeepsTheNewBackendActiveWhenRetiringThePreviousOneFails() {
+        RecordingBackend first = new RecordingBackend(TtsBackendType.SHERPA, true);
+        first.failShutdownWith(new IllegalStateException("synthetic release failure"));
+        RecordingBackend second = new RecordingBackend(TtsBackendType.MOSS, true);
+        TtsEngineProvider provider = providerUsing(first, second);
+        TtsBackendSelection target = selection("model-b", TtsBackendType.MOSS);
+
+        TtsEngineProvider.Load switched = provider.acquire(selection("model-a", TtsBackendType.SHERPA), false);
+        assertSame(first, switched.backend());
+
+        TtsEngineProvider.Load load = provider.acquire(target, false);
+
+        assertEquals(TtsEngineProvider.Outcome.RELOADED, load.outcome());
+        assertSame(second, load.backend());
+        assertTrue(second.isInitialized());
+        assertSame(second, provider.acquire(target, false).backend());
+    }
+
+    @Test
+    void failedShutdownDetachesTheBackendBeforePropagatingTheReleaseFailure() {
+        RecordingBackend first = new RecordingBackend(TtsBackendType.SHERPA, true);
+        first.failShutdownWith(new IllegalStateException("synthetic release failure"));
+        RecordingBackend second = new RecordingBackend(TtsBackendType.MOSS, true);
+        TtsEngineProvider provider = providerUsing(first, second);
+        TtsBackendSelection firstSelection = selection("model-a", TtsBackendType.SHERPA);
+        TtsBackendSelection secondSelection = selection("model-b", TtsBackendType.MOSS);
+
+        provider.acquire(firstSelection, false);
+
+        assertThrows(IllegalStateException.class, provider::shutdown);
+        TtsEngineProvider.Load reloaded = provider.acquire(secondSelection, false);
+
+        assertEquals(TtsEngineProvider.Outcome.RELOADED, reloaded.outcome());
+        assertSame(second, reloaded.backend());
     }
 
     /**
@@ -200,6 +238,7 @@ class TtsEngineProviderTest {
         private final String name;
         private boolean initialized;
         private Error initializationError;
+        private RuntimeException shutdownFailure;
         int shutdowns;
 
         private RecordingBackend(TtsBackendType backendType, boolean initializes) {
@@ -215,6 +254,10 @@ class TtsEngineProviderTest {
 
         private void failWith(Error error) {
             this.initializationError = error;
+        }
+
+        private void failShutdownWith(RuntimeException failure) {
+            this.shutdownFailure = failure;
         }
 
         @Override
@@ -251,6 +294,9 @@ class TtsEngineProviderTest {
             events.add("shutdown:" + name);
             shutdowns++;
             initialized = false;
+            if (shutdownFailure != null) {
+                throw shutdownFailure;
+            }
         }
     }
 }

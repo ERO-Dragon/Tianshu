@@ -6,6 +6,9 @@ import com.rheinmetal.tianshu.echo.runtime.TtsFailureException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -21,8 +24,7 @@ public final class EdgeTtsTransport implements CloudTtsTransport {
 
     private final Supplier<EdgeTtsCredentials> credentials;
     private final EdgeTtsConnectionFactory connectionFactory;
-    private volatile EdgeTtsConnection current;
-    private volatile boolean cancelled;
+    private final AtomicReference<Attempt> activeAttempt = new AtomicReference<>();
 
     public EdgeTtsTransport(Supplier<EdgeTtsCredentials> credentials,
                             EdgeTtsConnectionFactory connectionFactory) {
@@ -32,27 +34,49 @@ public final class EdgeTtsTransport implements CloudTtsTransport {
 
     @Override
     public void speak(TtsCloudProfile profile, String text, Consumer<byte[]> onEncodedAudio) {
-        cancelled = false;
-        Resolved resolved = resolve(profile);
-        EdgeTtsCredentials credential;
-        try {
-            credential = credentials.get();
-        } catch (RuntimeException failure) {
-            throw EdgeTtsFailures.fromThrowable(failure);
-        }
-        String connectionId = UUID.randomUUID().toString().replace("-", "");
-        String url = EdgeTtsProtocol.connectionUrl(
-                resolved.endpoint(), credential.token(), credential.version(), connectionId);
+        speak(profile, text, onEncodedAudio, () -> false);
+    }
 
-        EdgeTtsConnection connection = null;
+    @Override
+    public void speak(
+            TtsCloudProfile profile,
+            String text,
+            Consumer<byte[]> onEncodedAudio,
+            BooleanSupplier cancellationRequested
+    ) {
+        Attempt attempt = new Attempt(cancellationRequested);
+        if (!activeAttempt.compareAndSet(null, attempt)) {
+            throw new TtsFailureException(TtsFailureCode.CLOUD_UNAVAILABLE,
+                    "Edge TTS already has an active request");
+        }
         try {
-            connection = connectionFactory.open(url, EdgeTtsProtocol.userAgent(credential.version()),
-                    profile.timeoutMillis());
-            current = connection;
+            if (attempt.isCancelled()) {
+                return;
+            }
+            Resolved resolved = resolve(profile);
+            if (attempt.isCancelled()) {
+                return;
+            }
+            EdgeTtsCredentials credential = credentials.get();
+            if (attempt.isCancelled()) {
+                return;
+            }
+            String connectionId = UUID.randomUUID().toString().replace("-", "");
+            String url = EdgeTtsProtocol.connectionUrl(
+                    resolved.endpoint(), credential.token(), credential.version(), connectionId);
+            EdgeTtsConnection connection = connectionFactory.open(
+                    url, EdgeTtsProtocol.userAgent(credential.version()), profile.timeoutMillis());
+            attempt.setConnection(connection);
+            if (attempt.isCancelled()) {
+                return;
+            }
             connection.send(EdgeTtsProtocol.configFrame());
+            if (attempt.isCancelled()) {
+                return;
+            }
             connection.send(EdgeTtsProtocol.ssmlFrame(connectionId, resolved.voice(), text));
             connection.receive(frame -> {
-                if (cancelled) {
+                if (attempt.isCancelled()) {
                     return;
                 }
                 byte[] audio = EdgeTtsProtocol.audioPayload(frame);
@@ -61,23 +85,27 @@ public final class EdgeTtsTransport implements CloudTtsTransport {
                 }
             });
         } catch (TtsFailureException failure) {
-            throw failure;
+            if (!attempt.isCancelled()) {
+                throw failure;
+            }
         } catch (RuntimeException failure) {
-            throw EdgeTtsFailures.fromThrowable(failure);
+            if (!attempt.isCancelled()) {
+                throw EdgeTtsFailures.fromThrowable(failure);
+            }
         } finally {
-            current = null;
-            if (connection != null) {
-                connection.close();
+            try {
+                attempt.close();
+            } finally {
+                activeAttempt.compareAndSet(attempt, null);
             }
         }
     }
 
     @Override
     public void cancel() {
-        cancelled = true;
-        EdgeTtsConnection connection = current;
-        if (connection != null) {
-            connection.close();
+        Attempt attempt = activeAttempt.get();
+        if (attempt != null) {
+            attempt.cancel();
         }
     }
 
@@ -107,5 +135,50 @@ public final class EdgeTtsTransport implements CloudTtsTransport {
     }
 
     private record Resolved(String endpoint, String voice) {
+    }
+
+    /** Owns all state for one speak call, including cancellation that wins while opening the connection. */
+    private static final class Attempt {
+        private final BooleanSupplier cancellationRequested;
+        private final AtomicBoolean cancelled = new AtomicBoolean();
+        private final AtomicReference<EdgeTtsConnection> connection = new AtomicReference<>();
+
+        private Attempt(BooleanSupplier cancellationRequested) {
+            this.cancellationRequested = Objects.requireNonNull(cancellationRequested, "cancellationRequested");
+        }
+
+        private boolean isCancelled() {
+            return cancelled.get() || cancellationRequested.getAsBoolean();
+        }
+
+        private void setConnection(EdgeTtsConnection value) {
+            if (!connection.compareAndSet(null, Objects.requireNonNull(value, "connection"))) {
+                value.close();
+                throw new IllegalStateException("Edge TTS connection was already assigned");
+            }
+            if (isCancelled()) {
+                closeConnection();
+            }
+        }
+
+        private void cancel() {
+            cancelled.set(true);
+            closeConnection();
+        }
+
+        private void close() {
+            closeConnection();
+        }
+
+        private void closeConnection() {
+            EdgeTtsConnection value = connection.getAndSet(null);
+            if (value != null) {
+                try {
+                    value.close();
+                } catch (RuntimeException ignored) {
+                    // A failed abort cannot be recovered here and must not hide the synthesis result.
+                }
+            }
+        }
     }
 }

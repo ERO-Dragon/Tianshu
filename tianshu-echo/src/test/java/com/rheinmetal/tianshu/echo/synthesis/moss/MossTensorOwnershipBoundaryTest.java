@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.echo.synthesis.moss;
 
+import ai.onnxruntime.OrtSession;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -33,13 +34,17 @@ class MossTensorOwnershipBoundaryTest {
         assertTrue(generatorSource.contains("MossTensorState.takeOutputs("));
         assertFalse(generatorSource.contains("retainPastByName("));
         assertFalse(generatorSource.matches("(?s).*takeOutputs\\([^;]*getValue\\(\\).*"));
+        assertTrue(Arrays.stream(MossTensorState.class.getDeclaredFields())
+                .anyMatch(field -> field.getType() == OrtSession.Result.class));
+        assertTrue(generatorSource.contains("pastState.replaceWith(prefillResult,"));
+        assertTrue(generatorSource.contains("pastState.replaceWith(decodeStep.result,"));
     }
 
     @Test
     void emptyOwnershipStateCanBeReplacedAndClosedRepeatedly() {
         MossTensorState state = new MossTensorState();
 
-        assertDoesNotThrow(() -> state.replaceWith(Map.of()));
+        assertDoesNotThrow(() -> state.replaceWith(null, Map.of()));
         assertTrue(state.tensors().isEmpty());
         assertDoesNotThrow(state::close);
         assertDoesNotThrow(state::close);

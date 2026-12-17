@@ -7,7 +7,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 final class TtsSpeechSession {
-    final TtsSpeechSessionKey key;
+    final TtsSpeechSessionRef ref;
     final Priority priority;
     final long admissionSequence;
     final ArrayDeque<String> sentences = new ArrayDeque<>();
@@ -19,8 +19,8 @@ final class TtsSpeechSession {
     boolean cancelled;
     boolean firstWorkIssued;
 
-    TtsSpeechSession(TtsSpeechSessionKey key, Priority priority, long admissionSequence) {
-        this.key = key;
+    TtsSpeechSession(TtsSpeechSessionRef ref, Priority priority, long admissionSequence) {
+        this.ref = ref;
         this.priority = priority == null ? Priority.NORMAL : priority;
         this.admissionSequence = admissionSequence;
     }

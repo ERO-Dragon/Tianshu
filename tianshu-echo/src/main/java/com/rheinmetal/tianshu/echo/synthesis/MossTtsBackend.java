@@ -16,6 +16,8 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 public final class MossTtsBackend implements LocalTtsBackend {
     private final IGameEnvironment env;
@@ -87,7 +89,7 @@ public final class MossTtsBackend implements LocalTtsBackend {
         }
         try {
             setVoiceSamplePath(voiceProfile == null ? "" : voiceProfile.voiceSample());
-            resolvePromptAudioCodes(current);
+            resolvePromptAudioCodes(current, () -> false);
             return true;
         } catch (Throwable throwable) {
             TtsRuntimeFailurePolicy.rethrowFatal(throwable);
@@ -98,39 +100,47 @@ public final class MossTtsBackend implements LocalTtsBackend {
 
     @Override
     public void synthesize(TtsRequest request, TtsAudioSink sink) {
+        if (sink.isCancellationRequested()) {
+            return;
+        }
         MossTtsService current = service;
         if (!initialized || current == null) {
             throw new IllegalStateException("MOSS-TTS backend is not initialized");
         }
         interrupted = false;
+        BooleanSupplier cancelled = () -> isInterrupted() || sink.isCancellationRequested();
         setVoiceSamplePath(request.voiceProfile().voiceSample());
         env.info("MOSS-TTS synthesis started requestId=" + request.requestId());
         try {
-            if (interrupted) {
+            if (cancelled.getAsBoolean()) {
                 env.info("MOSS-TTS synthesis interrupted before synthesis requestId=" + request.requestId());
                 return;
             }
-            List<List<Integer>> promptAudioCodes = resolvePromptAudioCodes(current);
-            if (interrupted) {
+            List<List<Integer>> promptAudioCodes = resolvePromptAudioCodes(current, cancelled);
+            if (cancelled.getAsBoolean()) {
                 env.info("MOSS-TTS synthesis interrupted after prompt preparation requestId=" + request.requestId());
                 return;
             }
             boolean complete = sink.delivery() == TtsAudioDelivery.COMPLETE_RESULT;
             TtsSynthesisMode mode = complete ? TtsSynthesisMode.FULL : sink.preferredSynthesisMode();
-            var output = new TtsWaveformOutput(sink, sampleRate, request, mode, this::isInterrupted);
+            var output = new TtsWaveformOutput(sink, sampleRate, request, mode, cancelled);
             if (mode == TtsSynthesisMode.STREAMING) {
-                synthesizeStreaming(current, request, promptAudioCodes, output);
+                synthesizeStreaming(current, request, promptAudioCodes, output, cancelled);
             } else {
                 float[][] audio = complete
-                        ? current.synthesizeToWaveformResilient(request.text(), promptAudioCodes, this::isInterrupted)
-                        : current.synthesizeToWaveform(request.text(), promptAudioCodes, this::isInterrupted);
+                        ? current.synthesizeToWaveformResilient(request.text(), promptAudioCodes, cancelled)
+                        : current.synthesizeToWaveform(request.text(), promptAudioCodes, cancelled);
                 output.write(TtsPcm16AudioConverter.downmixToMono(audio));
             }
             output.finish();
-            if (interrupted) {
+            if (cancelled.getAsBoolean()) {
                 env.info("MOSS-TTS synthesis interrupted requestId=" + request.requestId());
             } else {
                 env.info("MOSS-TTS synthesis completed requestId=" + request.requestId());
+            }
+        } catch (CancellationException cancelledException) {
+            if (!cancelled.getAsBoolean()) {
+                throw cancelledException;
             }
         } catch (Throwable t) {
             TtsRuntimeFailurePolicy.rethrowFatal(t);
@@ -139,7 +149,13 @@ public final class MossTtsBackend implements LocalTtsBackend {
         }
     }
 
-    private void synthesizeStreaming(MossTtsService current, TtsRequest request, List<List<Integer>> promptAudioCodes, TtsWaveformOutput output) throws Exception {
+    private void synthesizeStreaming(
+            MossTtsService current,
+            TtsRequest request,
+            List<List<Integer>> promptAudioCodes,
+            TtsWaveformOutput output,
+            BooleanSupplier cancelled
+    ) throws Exception {
         current.synthesizeStreaming(request.text(), promptAudioCodes, new MossTtsService.StreamingAudioCallback() {
             @Override
             public void onChunkAudio(float[][] audio, int chunkIndex, int totalChunks) {
@@ -153,7 +169,7 @@ public final class MossTtsBackend implements LocalTtsBackend {
                     int totalChunks,
                     MossTtsService.StreamingChunkMetadata metadata
             ) {
-                if (interrupted) {
+                if (cancelled.getAsBoolean()) {
                     return;
                 }
                 output.write(TtsPcm16AudioConverter.downmixToMono(audio));
@@ -172,7 +188,7 @@ public final class MossTtsBackend implements LocalTtsBackend {
                         )
                 ));
             }
-        }, this::isInterrupted);
+        }, cancelled);
     }
 
     @Override
@@ -211,7 +227,13 @@ public final class MossTtsBackend implements LocalTtsBackend {
         }
     }
 
-    private List<List<Integer>> resolvePromptAudioCodes(MossTtsService current) throws Exception {
+    private List<List<Integer>> resolvePromptAudioCodes(
+            MossTtsService current,
+            BooleanSupplier cancellationRequested
+    ) throws Exception {
+        if (cancellationRequested.getAsBoolean()) {
+            throw new CancellationException("MOSS voice preparation was cancelled");
+        }
         MossVoiceSource source = MossVoiceSource.fromPath(voiceSamplePath);
         if (source == null) {
             cachedVoice = null;
@@ -219,10 +241,16 @@ public final class MossTtsBackend implements LocalTtsBackend {
         }
         CachedMossVoice cached = cachedVoice;
         if (cached != null && cached.matches(source)) {
+            if (cancellationRequested.getAsBoolean()) {
+                throw new CancellationException("MOSS voice preparation was cancelled");
+            }
             return cached.promptAudioCodes();
         }
         env.info("MOSS-TTS encoding selected voice sample: " + source.path());
-        List<List<Integer>> promptAudioCodes = current.encodePromptAudioCodes(source.path());
+        List<List<Integer>> promptAudioCodes = current.encodePromptAudioCodes(source.path(), cancellationRequested);
+        if (cancellationRequested.getAsBoolean()) {
+            throw new CancellationException("MOSS voice preparation was cancelled");
+        }
         cachedVoice = new CachedMossVoice(source, deepImmutableCopy(promptAudioCodes));
         env.info("MOSS-TTS selected voice cached, frames=" + cachedVoice.promptAudioCodes().size());
         return cachedVoice.promptAudioCodes();

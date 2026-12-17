@@ -3,20 +3,20 @@ package com.rheinmetal.tianshu.echo.synthesis.pocket;
 import com.rheinmetal.tianshu.api.IGameEnvironment;
 import com.rheinmetal.tianshu.core.runtime.InferenceResourcePolicy;
 import com.rheinmetal.tianshu.echo.synthesis.TtsCodecExecution;
+import com.rheinmetal.tianshu.echo.runtime.TtsRuntimeFailurePolicy;
+import com.rheinmetal.tianshu.echo.voice.TtsReferenceAudio;
+import com.rheinmetal.tianshu.echo.voice.TtsReferenceAudioLoader;
 import com.sentencepiece.SentencePieceProcessor;
 
-import javax.sound.sampled.AudioFormat;
-import javax.sound.sampled.AudioInputStream;
-import javax.sound.sampled.AudioSystem;
-import java.io.File;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -31,8 +31,11 @@ final class PocketTtsService implements AutoCloseable {
     private static final int MIN_FRAMES_BEFORE_EOS = 6;
     private static final int FRAMES_AFTER_EOS = 5;
     private static final int DECODE_BATCH_FRAMES = 4;
+    private static final int MAX_PENDING_DECODE_FRAMES = DECODE_BATCH_FRAMES * 2;
     private static final int SAMPLE_RATE = PocketModelRuntime.SAMPLE_RATE;
+    private static final int MAX_REFERENCE_AUDIO_SECONDS = 30;
     private static final float[] END_OF_STREAM = new float[0];
+    private static final TtsReferenceAudioLoader REFERENCE_AUDIO_LOADER = new TtsReferenceAudioLoader();
 
     private final PocketModelRuntime runtime;
     private final SentencePieceProcessor tokenizer;
@@ -56,44 +59,60 @@ final class PocketTtsService implements AutoCloseable {
     }
 
     float[][] prepareVoice(Path voiceSamplePath) throws Exception {
-        return prepareVoiceFromPcm(readMono24k(voiceSamplePath));
+        return prepareVoice(voiceSamplePath, () -> false);
+    }
+
+    float[][] prepareVoice(Path voiceSamplePath, BooleanSupplier cancelled) throws Exception {
+        PocketModelRuntime.throwIfCancelled(cancelled);
+        float[] voicePcm = readMono24k(voiceSamplePath, cancelled);
+        PocketModelRuntime.throwIfCancelled(cancelled);
+        return prepareVoiceFromPcm(voicePcm, cancelled);
     }
 
     float[][] prepareVoice(float[] referenceAudio, int referenceSampleRate) throws Exception {
-        return prepareVoiceFromPcm(prepareReference(referenceAudio, referenceSampleRate));
+        return prepareVoice(referenceAudio, referenceSampleRate, () -> false);
     }
 
-    private float[][] prepareVoiceFromPcm(float[] voicePcm) throws Exception {
-        float[][] voiceLatents = runtime.encodeVoice(
-                padToMultiple(trimPrompt(voicePcm), PocketModelRuntime.frameSize()));
+    float[][] prepareVoice(float[] referenceAudio, int referenceSampleRate, BooleanSupplier cancelled) throws Exception {
+        float[] voicePcm = prepareReference(referenceAudio, referenceSampleRate, cancelled);
+        return prepareVoiceFromPcm(voicePcm, cancelled);
+    }
+
+    private float[][] prepareVoiceFromPcm(float[] voicePcm, BooleanSupplier cancelled) throws Exception {
+        PocketModelRuntime.throwIfCancelled(cancelled);
+        float[][] voiceLatents = runtime.encodeVoice(padToMultiple(voicePcm, PocketModelRuntime.frameSize()));
+        PocketModelRuntime.throwIfCancelled(cancelled);
         return runtime.prependBos(runtime.projectVoice(voiceLatents));
     }
 
     float[][] synthesizeToWaveform(String text, Path voiceSamplePath, BooleanSupplier cancelled) throws Exception {
-        return synthesizeToWaveform(text, prepareVoice(voiceSamplePath), cancelled);
+        return synthesizeToWaveform(text, prepareVoice(voiceSamplePath, cancelled), cancelled);
     }
 
     float[][] synthesizeToWaveform(String text, float[] referenceAudio, int referenceSampleRate, BooleanSupplier cancelled)
             throws Exception {
-        return synthesizeToWaveform(text, prepareVoice(referenceAudio, referenceSampleRate), cancelled);
+        return synthesizeToWaveform(text, prepareVoice(referenceAudio, referenceSampleRate, cancelled), cancelled);
     }
 
     float[][] synthesizeToWaveform(String text, float[][] voiceConditioning, BooleanSupplier cancelled) throws Exception {
+        PocketModelRuntime.throwIfCancelled(cancelled);
         Prepared prepared = prepare(text, voiceConditioning);
         if (prepared == null) {
             return new float[][]{new float[0]};
         }
         List<float[]> latents = generate(prepared.state(), prepared.maxFrames(), cancelled);
-        if (cancelled.getAsBoolean() || latents.isEmpty()) {
+        PocketModelRuntime.throwIfCancelled(cancelled);
+        if (latents.isEmpty()) {
             return new float[][]{new float[0]};
         }
-        float[] audio = runtime.decode(latents, DECODE_BATCH_FRAMES);
+        float[] audio = runtime.decode(latents, DECODE_BATCH_FRAMES, cancelled);
+        PocketModelRuntime.throwIfCancelled(cancelled);
         return new float[][]{audio};
     }
 
     void synthesizeStreaming(String text, Path voiceSamplePath, Consumer<float[]> sink, BooleanSupplier cancelled)
             throws Exception {
-        synthesizeStreaming(text, prepareVoice(voiceSamplePath), sink, cancelled);
+        synthesizeStreaming(text, prepareVoice(voiceSamplePath, cancelled), sink, cancelled);
     }
 
     void synthesizeStreaming(
@@ -103,7 +122,7 @@ final class PocketTtsService implements AutoCloseable {
             Consumer<float[]> sink,
             BooleanSupplier cancelled
     ) throws Exception {
-        synthesizeStreaming(text, prepareVoice(referenceAudio, referenceSampleRate), sink, cancelled);
+        synthesizeStreaming(text, prepareVoice(referenceAudio, referenceSampleRate, cancelled), sink, cancelled);
     }
 
     void synthesizeStreaming(
@@ -115,11 +134,13 @@ final class PocketTtsService implements AutoCloseable {
         if (codecExecution == null) {
             throw new IllegalStateException("Pocket-TTS streaming requires a codec execution lane");
         }
+        PocketModelRuntime.throwIfCancelled(cancelled);
         Prepared prepared = prepare(text, voiceConditioning);
         if (prepared == null) {
             return;
         }
-        BlockingQueue<float[]> queue = new LinkedBlockingQueue<>();
+        PocketModelRuntime.throwIfCancelled(cancelled);
+        BlockingQueue<float[]> queue = new ArrayBlockingQueue<>(MAX_PENDING_DECODE_FRAMES);
         AtomicReference<Throwable> decoderFailure = new AtomicReference<>();
         PocketModelRuntime.StreamingDecoder decoder = runtime.openStreamingDecoder();
         TtsCodecExecution.Task task = codecExecution.submit(() -> {
@@ -154,8 +175,15 @@ final class PocketTtsService implements AutoCloseable {
         }
         try {
             generate(prepared.state(), prepared.maxFrames(),
-                    () -> cancelled.getAsBoolean() || decoderFailure.get() != null, queue::add);
-            queue.add(END_OF_STREAM);
+                    () -> cancelled.getAsBoolean() || decoderFailure.get() != null,
+                    frame -> enqueueFrame(queue, frame, cancelled, decoderFailure));
+            PocketModelRuntime.throwIfCancelled(cancelled);
+            Throwable failure = decoderFailure.get();
+            if (failure != null) {
+                TtsRuntimeFailurePolicy.rethrowFatal(failure);
+                throw new IllegalStateException("Pocket-TTS Mimi decode failed", failure);
+            }
+            enqueueFrame(queue, END_OF_STREAM, cancelled, decoderFailure);
             task.await(cancelled);
         } catch (Exception | Error failure) {
             task.cancelAndAwait(failure.getClass().getSimpleName());
@@ -166,6 +194,10 @@ final class PocketTtsService implements AutoCloseable {
         }
         Throwable failure = decoderFailure.get();
         if (failure != null) {
+            TtsRuntimeFailurePolicy.rethrowFatal(failure);
+            if (failure instanceof CancellationException cancellation) {
+                throw cancellation;
+            }
             throw new IllegalStateException("Pocket-TTS Mimi decode failed", failure);
         }
     }
@@ -198,7 +230,7 @@ final class PocketTtsService implements AutoCloseable {
             PocketModelRuntime.State state,
             int maxFrames,
             BooleanSupplier cancelled,
-            Consumer<float[]> sink
+            FrameConsumer sink
     ) throws Exception {
         Random random = new Random(ThreadLocalRandom.current().nextLong());
         float[] backbone = new float[PocketModelRuntime.LATENT_DIM];
@@ -224,45 +256,56 @@ final class PocketTtsService implements AutoCloseable {
         }
     }
 
-    private float[] prepareReference(float[] audio, int sourceRate) {
-        float[] mono = audio.clone();
-        if (sourceRate != SAMPLE_RATE) {
-            mono = resample(mono, sourceRate, SAMPLE_RATE);
-        }
-        return mono;
-    }
-
-    private float[] readMono24k(Path wav) throws Exception {
-        if (wav == null || !Files.isRegularFile(wav)) {
-            throw new IllegalArgumentException("Pocket-TTS reference audio is missing: " + wav);
-        }
-        try (AudioInputStream input = AudioSystem.getAudioInputStream(new File(wav.toString()))) {
-            AudioFormat format = input.getFormat();
-            byte[] bytes = input.readAllBytes();
-            int channels = format.getChannels();
-            int bits = format.getSampleSizeInBits();
-            int frameSize = format.getFrameSize();
-            int frames = bytes.length / frameSize;
-            float[] mono = new float[frames];
-            for (int i = 0; i < frames; i++) {
-                float sum = 0f;
-                for (int channel = 0; channel < channels; channel++) {
-                    int offset = i * frameSize + channel * (bits / 8);
-                    short sample = (short) ((bytes[offset] & 0xff) | (bytes[offset + 1] << 8));
-                    sum += sample / 32768f;
-                }
-                mono[i] = sum / channels;
+    private static void enqueueFrame(
+            BlockingQueue<float[]> queue,
+            float[] frame,
+            BooleanSupplier cancelled,
+            AtomicReference<Throwable> decoderFailure
+    ) throws Exception {
+        while (true) {
+            Throwable failure = decoderFailure.get();
+            if (failure != null) {
+                TtsRuntimeFailurePolicy.rethrowFatal(failure);
+                throw new IllegalStateException("Pocket-TTS Mimi decode failed", failure);
             }
-            return prepareReference(mono, Math.round(format.getSampleRate()));
+            PocketModelRuntime.throwIfCancelled(cancelled);
+            if (queue.offer(frame, 100, TimeUnit.MILLISECONDS)) {
+                return;
+            }
         }
     }
 
-    private static float[] trimPrompt(float[] audio) {
-        int window = 480;
+    static float[] prepareReference(float[] audio, int sourceRate, BooleanSupplier cancelled) {
+        if (audio == null || audio.length == 0 || sourceRate <= 0) {
+            throw new IllegalArgumentException("Pocket reference audio and sample rate are required");
+        }
+        float[] trimmed = trimPrompt(audio, sourceRate, cancelled);
+        if (sourceRate == SAMPLE_RATE) {
+            return trimmed;
+        }
+        return resample(trimmed, sourceRate, SAMPLE_RATE, cancelled);
+    }
+
+    static float[] readMono24k(Path wav, BooleanSupplier cancelled) throws Exception {
+        PocketModelRuntime.throwIfCancelled(cancelled);
+        if (wav == null) {
+            throw new IllegalArgumentException("Pocket-TTS reference audio is missing");
+        }
+        TtsReferenceAudio reference = REFERENCE_AUDIO_LOADER.loadMono(
+                wav, cancelled);
+        PocketModelRuntime.throwIfCancelled(cancelled);
+        return prepareReference(reference.samples(), reference.sampleRate(), cancelled);
+    }
+
+    private static float[] trimPrompt(float[] audio, int sampleRate, BooleanSupplier cancelled) {
+        int window = Math.max(1, Math.round(sampleRate / 50.0f));
         int windows = audio.length / window;
         int first = -1;
         int last = -1;
         for (int i = 0; i < windows; i++) {
+            if ((i & 255) == 0) {
+                PocketModelRuntime.throwIfCancelled(cancelled);
+            }
             double sum = 0;
             for (int j = 0; j < window; j++) {
                 float value = audio[i * window + j];
@@ -280,7 +323,8 @@ final class PocketTtsService implements AutoCloseable {
         }
         int start = Math.max(0, (first - 1) * window);
         int end = Math.min(audio.length, (last + 1) * window);
-        return Arrays.copyOfRange(audio, start, start + Math.min(end - start, SAMPLE_RATE * 30));
+        int maximumSamples = Math.multiplyExact(sampleRate, MAX_REFERENCE_AUDIO_SECONDS);
+        return Arrays.copyOfRange(audio, start, start + Math.min(end - start, maximumSamples));
     }
 
     private static float[] padToMultiple(float[] audio, int frame) {
@@ -288,18 +332,21 @@ final class PocketTtsService implements AutoCloseable {
         return extra == 0 ? audio : Arrays.copyOf(audio, audio.length + extra);
     }
 
-    private static float[] resample(float[] input, int from, int to) {
+    private static float[] resample(float[] input, int from, int to, BooleanSupplier cancelled) {
         int gcd = gcd(from, to);
         int up = to / gcd;
         int down = from / gcd;
         if (up == 1 && down == 2) {
-            return resamplePoly2(input);
+            return resamplePoly2(input, cancelled);
         }
         int outputLength = (int) Math.round(input.length * (double) to / from);
         float[] output = new float[outputLength];
         double cutoff = 0.45 * Math.min(1.0, to / (double) from);
         int radius = 24;
         for (int n = 0; n < outputLength; n++) {
+            if ((n & 1023) == 0) {
+                PocketModelRuntime.throwIfCancelled(cancelled);
+            }
             double position = n * (double) down / up;
             int center = (int) Math.round(position);
             double sum = 0;
@@ -320,7 +367,7 @@ final class PocketTtsService implements AutoCloseable {
         return output;
     }
 
-    private static float[] resamplePoly2(float[] input) {
+    private static float[] resamplePoly2(float[] input, BooleanSupplier cancelled) {
         int half = 20;
         int taps = 2 * half + 1;
         double[] filter = new double[taps];
@@ -342,6 +389,9 @@ final class PocketTtsService implements AutoCloseable {
         int outputLength = (input.length + 1) / 2;
         float[] output = new float[outputLength];
         for (int n = 0; n < outputLength; n++) {
+            if ((n & 1023) == 0) {
+                PocketModelRuntime.throwIfCancelled(cancelled);
+            }
             int center = n * 2;
             double value = 0;
             for (int k = 0; k < taps; k++) {
@@ -380,5 +430,10 @@ final class PocketTtsService implements AutoCloseable {
     }
 
     private record Prepared(PocketModelRuntime.State state, int maxFrames) {
+    }
+
+    @FunctionalInterface
+    private interface FrameConsumer {
+        void accept(float[] frame) throws Exception;
     }
 }

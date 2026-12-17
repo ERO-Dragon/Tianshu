@@ -6,29 +6,33 @@ import ai.onnxruntime.OrtSession;
 import com.google.gson.JsonArray;
 
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** Owns the native tensor handles that form one autoregressive cache generation. */
+/** Owns the ONNX result and tensor handles that form one autoregressive cache generation. */
 final class MossTensorState implements AutoCloseable {
     private Map<String, OnnxTensor> tensors = Map.of();
+    private OrtSession.Result result;
 
     Map<String, OnnxTensor> tensors() {
         return tensors;
     }
 
-    void replaceWith(Map<String, OnnxTensor> next) {
+    void replaceWith(OrtSession.Result nextResult, Map<String, OnnxTensor> next) {
         Objects.requireNonNull(next, "next");
-        Map<String, OnnxTensor> previous = tensors;
-        tensors = next.isEmpty() ? Map.of() : new HashMap<>(next);
-        closeDistinct(previous);
+        if (nextResult == null && !next.isEmpty()) {
+            throw new IllegalArgumentException("Non-empty MOSS tensor state requires its ONNX result owner");
+        }
+        Map<String, OnnxTensor> nextTensors = next.isEmpty() ? Map.of() : new HashMap<>(next);
+        OrtSession.Result previousResult = result;
+        result = nextResult;
+        tensors = nextTensors;
+        closeResult(previousResult);
     }
 
     /**
-     * Transfers output tensor handles into a new owner without materializing their values.
-     * The caller must not close the result as a whole after this transfer; non-transferred
-     * outputs remain the caller's responsibility.
+     * Returns references to output tensors without materializing their values. The result remains their
+     * native owner and must be retained until the next inference has consumed these tensors.
      */
     static Map<String, OnnxTensor> takeOutputs(
             OrtSession.Result result,
@@ -39,45 +43,35 @@ final class MossTensorState implements AutoCloseable {
         Objects.requireNonNull(result, "result");
         Objects.requireNonNull(outputNames, "outputNames");
         Map<String, OnnxTensor> taken = new HashMap<>();
-        try {
-            for (int index = 1; index < outputNames.size(); index++) {
-                String outputName = outputNames.get(index).getAsString();
-                OnnxValue value = result.get(outputName).orElseThrow();
-                if (!(value instanceof OnnxTensor tensor)) {
-                    throw new IllegalArgumentException(
-                            "Unexpected past tensor output type for " + outputName + ": " + value.getClass()
-                    );
-                }
-                taken.put(outputName.replace(sourcePrefix, targetPrefix), tensor);
+        for (int index = 1; index < outputNames.size(); index++) {
+            String outputName = outputNames.get(index).getAsString();
+            OnnxValue value = result.get(outputName).orElseThrow();
+            if (!(value instanceof OnnxTensor tensor)) {
+                throw new IllegalArgumentException(
+                        "Unexpected past tensor output type for " + outputName + ": " + value.getClass()
+                );
             }
-            return taken;
-        } catch (Exception failure) {
-            closeDistinct(taken);
-            throw failure;
+            taken.put(outputName.replace(sourcePrefix, targetPrefix), tensor);
         }
+        return taken;
     }
 
     @Override
     public void close() {
-        Map<String, OnnxTensor> owned = tensors;
+        OrtSession.Result ownedResult = result;
+        result = null;
         tensors = Map.of();
-        closeDistinct(owned);
+        closeResult(ownedResult);
     }
 
-    private static void closeDistinct(Map<String, OnnxTensor> owned) {
-        if (owned == null || owned.isEmpty()) {
+    private static void closeResult(OrtSession.Result result) {
+        if (result == null) {
             return;
         }
-        IdentityHashMap<OnnxTensor, Boolean> closed = new IdentityHashMap<>();
-        for (OnnxTensor tensor : owned.values()) {
-            if (tensor == null || closed.put(tensor, Boolean.TRUE) != null) {
-                continue;
-            }
-            try {
-                tensor.close();
-            } catch (Exception ignored) {
-                // Native resource cleanup is best effort; all handles are still relinquished.
-            }
+        try {
+            result.close();
+        } catch (Exception ignored) {
+            // Native resource cleanup is best effort; ownership is still relinquished.
         }
     }
 }

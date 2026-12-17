@@ -1,9 +1,9 @@
 package com.rheinmetal.tianshu.echo.runtime;
 
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The live sessions of this runtime.
@@ -14,12 +14,12 @@ import java.util.Optional;
  * that reads this map needs it to stay.</p>
  */
 public final class TtsSessionManager {
-    private final Map<String, TtsSession> sessions = new LinkedHashMap<>();
+    private final Set<TtsSession> sessions = new LinkedHashSet<>();
     private TtsSession active;
 
     public synchronized TtsSession create(TtsRequest request) {
         TtsSession session = new TtsSession(request);
-        sessions.put(request.requestId(), session);
+        sessions.add(session);
         return session;
     }
 
@@ -37,23 +37,39 @@ public final class TtsSessionManager {
         if (requestId == null || requestId.isBlank()) {
             return Optional.empty();
         }
-        TtsSession session = sessions.get(requestId.trim());
-        if (session == null || session.isTerminal()) {
+        String normalized = requestId.trim();
+        TtsSession session = sessions.stream()
+                .filter(candidate -> candidate.request().requestId().equals(normalized))
+                .findFirst()
+                .orElse(null);
+        return cancel(session, reason);
+    }
+
+    public synchronized Optional<TtsSession> cancel(TtsSession session, String reason) {
+        if (session == null) {
             return Optional.empty();
         }
-        session.cancel(reason);
+        if (!sessions.contains(session)) {
+            return Optional.empty();
+        }
+        if (!session.tryCancel(reason)) {
+            if (session.isTerminal()) {
+                retire(session);
+            }
+            return Optional.empty();
+        }
         retire(session);
         return Optional.of(session);
     }
 
     public synchronized List<TtsSession> cancelAll(String reason) {
-        List<TtsSession> cancelled = sessions.values().stream()
-                .filter(session -> !session.isTerminal())
-                .toList();
-        for (TtsSession session : cancelled) {
-            session.cancel(reason);
+        List<TtsSession> cancelled = new java.util.ArrayList<>();
+        for (TtsSession session : sessions) {
+            if (session.tryCancel(reason)) {
+                cancelled.add(session);
+            }
         }
-        sessions.values().removeIf(TtsSession::isTerminal);
+        sessions.removeIf(TtsSession::isTerminal);
         if (active != null && active.isTerminal()) {
             active = null;
         }
@@ -62,19 +78,53 @@ public final class TtsSessionManager {
 
     public synchronized TtsSession complete(TtsSession session) {
         if (session != null) {
-            session.complete();
-            retire(session);
+            session.tryComplete();
+            if (session.isTerminal()) {
+                retire(session);
+            }
         }
         return session;
     }
 
-    public synchronized void fail(TtsSession session, TtsFailure failure) {
-        session.fail(failure);
+    synchronized boolean completeIfTracked(TtsSession session) {
+        if (!isTracked(session)) {
+            return false;
+        }
+        if (!session.tryComplete()) {
+            retire(session);
+            return false;
+        }
         retire(session);
+        return true;
+    }
+
+    public synchronized void fail(TtsSession session, TtsFailure failure) {
+        if (session != null) {
+            session.tryFail(failure);
+            if (session.isTerminal()) {
+                retire(session);
+            }
+        }
+    }
+
+    synchronized boolean failIfTracked(TtsSession session, TtsFailure failure) {
+        if (!isTracked(session)) {
+            return false;
+        }
+        if (!session.tryFail(failure)) {
+            retire(session);
+            return false;
+        }
+        retire(session);
+        return true;
+    }
+
+    private boolean isTracked(TtsSession session) {
+        return session != null && sessions.contains(session);
     }
 
     private void retire(TtsSession session) {
-        sessions.remove(session.request().requestId(), session);
+        sessions.remove(session);
         if (active == session) {
             active = null;
         }

@@ -21,13 +21,14 @@ import java.nio.LongBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -277,21 +278,37 @@ final class PocketModelRuntime implements AutoCloseable {
         }
     }
 
-    float[] decode(List<float[]> latents, int batchSize) throws Exception {
+    float[] decode(List<float[]> latents, int batchSize, BooleanSupplier cancelled) throws Exception {
+        if (batchSize < 1) {
+            throw new IllegalArgumentException("Pocket decoder batch size must be positive");
+        }
         StreamingDecoder decoder = openStreamingDecoder();
-        List<Float> samples = new ArrayList<>();
+        float[] samples = new float[0];
+        int sampleCount = 0;
         for (int start = 0; start < latents.size(); start += batchSize) {
+            throwIfCancelled(cancelled);
             int end = Math.min(latents.size(), start + batchSize);
             float[] chunk = decoder.decode(latents.subList(start, end));
-            for (float sample : chunk) {
-                samples.add(sample);
+            throwIfCancelled(cancelled);
+            int required = Math.addExact(sampleCount, chunk.length);
+            if (required > samples.length) {
+                long expanded = Math.max(required, Math.max(4096L, (long) samples.length * 2));
+                if (expanded > Integer.MAX_VALUE) {
+                    throw new IllegalStateException("Pocket decoder output exceeds the supported array size");
+                }
+                samples = Arrays.copyOf(samples, (int) expanded);
             }
+            System.arraycopy(chunk, 0, samples, sampleCount, chunk.length);
+            sampleCount = required;
         }
-        float[] out = new float[samples.size()];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = samples.get(i);
+        throwIfCancelled(cancelled);
+        return Arrays.copyOf(samples, sampleCount);
+    }
+
+    static void throwIfCancelled(BooleanSupplier cancelled) {
+        if (cancelled != null && cancelled.getAsBoolean()) {
+            throw new CancellationException("Pocket-TTS synthesis was cancelled");
         }
-        return out;
     }
 
     /** Measure the installed encoder/decoder pair once, using an independent decoder state. */

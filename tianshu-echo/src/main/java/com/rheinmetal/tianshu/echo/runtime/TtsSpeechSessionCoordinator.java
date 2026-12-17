@@ -4,15 +4,15 @@ import com.rheinmetal.tianshu.echo.contract.TtsPlaybackPlacement;
 import com.rheinmetal.tianshu.protocol.Priority;
 
 import java.util.ArrayDeque;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.PriorityQueue;
-import java.util.Comparator;
 
 public final class TtsSpeechSessionCoordinator {
     private static final int MAX_PENDING_SESSIONS = 8;
-    private final Map<TtsSpeechSessionKey, TtsSpeechSession> sessions = new HashMap<>();
+    private final Map<TtsSpeechSessionRef, TtsSpeechSession> sessions = new HashMap<>();
     private final ArrayDeque<TtsSpeechSession> suspended = new ArrayDeque<>();
     private final PriorityQueue<TtsSpeechSession> pending = new PriorityQueue<>(
             Comparator.<TtsSpeechSession>comparingInt(session -> session.priority.weight())
@@ -24,44 +24,43 @@ public final class TtsSpeechSessionCoordinator {
     private SentenceWork currentWork;
     private long workSequence;
     private long admissionSequence;
-
-    public synchronized Admission admit(TtsSpeechSessionKey key, TtsPlaybackPlacement placement) {
-        return admit(key, placement, Priority.NORMAL);
+    public synchronized Admission admit(TtsSpeechSessionRef ref, TtsPlaybackPlacement placement) {
+        return admit(ref, placement, Priority.NORMAL);
     }
 
-    public synchronized Admission admit(TtsSpeechSessionKey key, TtsPlaybackPlacement placement, Priority priority) {
-        if (key == null) {
-            throw new IllegalArgumentException("TTS speech session key is required");
+    public synchronized Admission admit(TtsSpeechSessionRef ref, TtsPlaybackPlacement placement, Priority priority) {
+        if (ref == null) {
+            throw new IllegalArgumentException("TTS speech session reference is required");
         }
-        TtsSpeechSession existing = sessions.get(key);
+        TtsSpeechSession existing = sessions.get(ref);
         if (existing != null) {
-            return new Admission(AdmissionState.EXISTING, null);
+            return new Admission(AdmissionState.EXISTING, null, existing.ref);
         }
 
         TtsPlaybackPlacement effectivePlacement = placement == null
                 ? TtsPlaybackPlacement.QUEUE_AFTER_SESSION
                 : placement;
         if (effectivePlacement == TtsPlaybackPlacement.DROP_IF_BUSY && isBusy()) {
-            return new Admission(AdmissionState.DROPPED, null);
+            return new Admission(AdmissionState.DROPPED, null, null);
         }
         if (pendingSessionCount() >= MAX_PENDING_SESSIONS) {
-            return new Admission(AdmissionState.REJECTED, null);
+            return new Admission(AdmissionState.REJECTED, null, null);
         }
-        TtsSpeechSession incoming = new TtsSpeechSession(key, priority, ++admissionSequence);
-        sessions.put(key, incoming);
+        TtsSpeechSession incoming = new TtsSpeechSession(ref, priority, ++admissionSequence);
+        sessions.put(ref, incoming);
         if (active == null) {
             active = incoming;
-            return new Admission(AdmissionState.ACCEPTED, null);
+            return new Admission(AdmissionState.ACCEPTED, null, ref);
         }
 
         return switch (effectivePlacement) {
             case DROP_IF_BUSY, QUEUE_AFTER_SESSION -> {
                 pending.add(incoming);
-                yield new Admission(AdmissionState.ACCEPTED, null);
+                yield new Admission(AdmissionState.ACCEPTED, null, ref);
             }
             case INSERT_AFTER_SESSION -> {
                 active.afterSession.addLast(incoming);
-                yield new Admission(AdmissionState.ACCEPTED, null);
+                yield new Admission(AdmissionState.ACCEPTED, null, ref);
             }
             case INSERT_AFTER_SENTENCE -> {
                 if (currentWork == null) {
@@ -69,34 +68,34 @@ public final class TtsSpeechSessionCoordinator {
                 } else {
                     active.afterSentence.addLast(incoming);
                 }
-                yield new Admission(AdmissionState.ACCEPTED, null);
+                yield new Admission(AdmissionState.ACCEPTED, null, ref);
             }
             case CANCEL_SENTENCE_AND_PLAY -> {
                 SentenceWork cancelled = currentWork;
                 currentWork = null;
                 suspendActiveAndActivate(incoming);
-                yield new Admission(AdmissionState.ACCEPTED, cancelled);
+                yield new Admission(AdmissionState.ACCEPTED, cancelled, ref);
             }
             case CANCEL_SESSION_AND_PLAY -> {
                 SentenceWork cancelled = currentWork;
                 currentWork = null;
                 cancelActiveSession();
                 active = incoming;
-                yield new Admission(AdmissionState.ACCEPTED, cancelled);
+                yield new Admission(AdmissionState.ACCEPTED, cancelled, ref);
             }
         };
     }
 
-    public synchronized void appendSentence(TtsSpeechSessionKey key, String sentence) {
-        TtsSpeechSession session = sessions.get(key);
+    public synchronized void appendSentence(TtsSpeechSessionRef ref, String sentence) {
+        TtsSpeechSession session = find(ref);
         if (session == null || session.cancelled || sentence == null || sentence.isBlank()) {
             return;
         }
         session.sentences.addLast(sentence.trim());
     }
 
-    public synchronized void end(TtsSpeechSessionKey key) {
-        TtsSpeechSession session = sessions.get(key);
+    public synchronized void end(TtsSpeechSessionRef ref) {
+        TtsSpeechSession session = find(ref);
         if (session == null) {
             return;
         }
@@ -134,7 +133,7 @@ public final class TtsSpeechSessionCoordinator {
         if (work == null) {
             return false;
         }
-        TtsSpeechSession session = sessions.get(work.sessionKey());
+        TtsSpeechSession session = find(work.sessionRef());
         if (session == null || session.cancelled || !session.reservedWorks.contains(work)) {
             return false;
         }
@@ -187,7 +186,7 @@ public final class TtsSpeechSessionCoordinator {
 
     public synchronized void clear() {
         sessions.values().forEach(session ->
-                terminations.addLast(new Termination(session.key, TerminationReason.CANCELLED)));
+                terminations.addLast(new Termination(session.ref, TerminationReason.CANCELLED)));
         sessions.clear();
         suspended.clear();
         pending.clear();
@@ -195,12 +194,12 @@ public final class TtsSpeechSessionCoordinator {
         currentWork = null;
     }
 
-    public synchronized Optional<TtsSpeechSessionKey> activeKey() {
-        return Optional.ofNullable(active == null ? null : active.key);
+    public synchronized Optional<TtsSpeechSessionRef> activeRef() {
+        return Optional.ofNullable(active == null ? null : active.ref);
     }
 
-    public synchronized boolean cancel(TtsSpeechSessionKey key) {
-        TtsSpeechSession session = sessions.get(key);
+    public synchronized boolean cancel(TtsSpeechSessionRef ref) {
+        TtsSpeechSession session = find(ref);
         if (session == null) {
             return false;
         }
@@ -227,6 +226,10 @@ public final class TtsSpeechSessionCoordinator {
         return drained;
     }
 
+    private TtsSpeechSession find(TtsSpeechSessionRef ref) {
+        return ref == null ? null : sessions.get(ref);
+    }
+
     private boolean isBusy() {
         return active != null || currentWork != null || !pending.isEmpty() || !suspended.isEmpty();
     }
@@ -237,26 +240,19 @@ public final class TtsSpeechSessionCoordinator {
             if (previous.resumable()) {
                 suspended.push(previous);
             } else {
-                // Nothing is left to resume, so this session is over. It still has to say so: dropping it
-                // without a termination left the caller's request status on PLAYING forever.
                 retire(previous, previous.cancelled ? TerminationReason.CANCELLED : TerminationReason.COMPLETED);
             }
         }
         active = incoming;
     }
 
-    /**
-     * The single exit for a session that leaves without finishing normally: its children move on, the key
-     * is released, and exactly one termination is reported. Every other removal path goes through here too,
-     * because a session that disappears silently leaves its caller waiting on a status that never comes.
-     */
     private void retire(TtsSpeechSession session, TerminationReason reason) {
         if (session == null) {
             return;
         }
         promoteChildren(session);
-        sessions.remove(session.key, session);
-        terminations.addLast(new Termination(session.key, reason));
+        sessions.remove(session.ref, session);
+        terminations.addLast(new Termination(session.ref, reason));
     }
 
     private void cancelActiveSession() {
@@ -275,9 +271,9 @@ public final class TtsSpeechSessionCoordinator {
         TtsSpeechSession finished = active;
         active = null;
         if (finished != null) {
-            sessions.remove(finished.key, finished);
+            sessions.remove(finished.ref, finished);
             terminations.addLast(new Termination(
-                    finished.key,
+                    finished.ref,
                     finished.cancelled ? TerminationReason.CANCELLED : TerminationReason.COMPLETED
             ));
             if (!finished.afterSession.isEmpty()) {
@@ -348,7 +344,7 @@ public final class TtsSpeechSessionCoordinator {
     private SentenceWork nextWork(TtsSpeechSession session, String text) {
         boolean firstBatch = !session.firstWorkIssued;
         session.firstWorkIssued = true;
-        return new SentenceWork(session.key, text, ++workSequence, firstBatch);
+        return new SentenceWork(session.ref, text, ++workSequence, firstBatch);
     }
 
     public enum AdmissionState {
@@ -358,13 +354,18 @@ public final class TtsSpeechSessionCoordinator {
         REJECTED
     }
 
-    public record Admission(AdmissionState state, SentenceWork cancelledWork) {
+    public record Admission(AdmissionState state, SentenceWork cancelledWork, TtsSpeechSessionRef sessionRef) {
         public boolean cancelledSentence() {
             return cancelledWork != null;
         }
     }
 
-    public record SentenceWork(TtsSpeechSessionKey sessionKey, String text, long sequence, boolean firstBatch) {
+    public record SentenceWork(
+            TtsSpeechSessionRef sessionRef,
+            String text,
+            long sequence,
+            boolean firstBatch
+    ) {
     }
 
     public enum TerminationReason {
@@ -372,7 +373,6 @@ public final class TtsSpeechSessionCoordinator {
         CANCELLED
     }
 
-    public record Termination(TtsSpeechSessionKey sessionKey, TerminationReason reason) {
+    public record Termination(TtsSpeechSessionRef sessionRef, TerminationReason reason) {
     }
-
 }

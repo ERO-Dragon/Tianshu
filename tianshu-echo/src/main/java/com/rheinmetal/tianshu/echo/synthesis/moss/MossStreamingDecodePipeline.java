@@ -98,8 +98,11 @@ final class MossStreamingDecodePipeline {
                     throw new CancellationException("TTS_MOSS_STREAMING_CANCELLED");
                 }
                 pendingFrames.add(List.copyOf(frame));
-                while (pendingFrames.size() >= nextFrameBatchSize(emittedAudioSamples, firstAudioEmittedNanos)) {
+                while (true) {
                     int batchSize = nextFrameBatchSize(emittedAudioSamples, firstAudioEmittedNanos);
+                    if (pendingFrames.size() < batchSize) {
+                        break;
+                    }
                     List<List<Integer>> batchFrames = new ArrayList<>(pendingFrames.subList(0, batchSize));
                     if (!offer(queue, new FrameBatch(batchFrames, false), externalCancellation, stopRequested, codecFailure)) {
                         return;
@@ -207,12 +210,16 @@ final class MossStreamingDecodePipeline {
         if (currentSampleRate <= 0) {
             throw new IllegalStateException("MOSS_STREAMING_SAMPLE_RATE_UNAVAILABLE");
         }
-        return cadence.nextFrameCount(
+        int frameCount = cadence.nextFrameCount(
                 emittedAudioSamples.get(),
                 currentSampleRate,
                 firstAudioEmittedNanos.get(),
                 System.nanoTime()
         );
+        if (frameCount <= 0) {
+            throw new IllegalStateException("MOSS streaming cadence must return a positive frame count");
+        }
+        return frameCount;
     }
 
     private static boolean offer(

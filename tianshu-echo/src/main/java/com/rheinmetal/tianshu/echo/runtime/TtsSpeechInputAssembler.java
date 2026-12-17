@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.LongSupplier;
 
 /**
  * Turns the packets of one speech session into whole sentences, and owns what that session lost.
@@ -21,6 +22,17 @@ import java.util.Optional;
  */
 public final class TtsSpeechInputAssembler {
     private final Map<TtsSpeechSessionKey, StreamState> streams = new HashMap<>();
+    private final Map<TtsSpeechSessionRef, StreamState> states = new HashMap<>();
+    private final LongSupplier clock;
+    private long generationSequence;
+
+    public TtsSpeechInputAssembler() {
+        this(System::currentTimeMillis);
+    }
+
+    TtsSpeechInputAssembler(LongSupplier clock) {
+        this.clock = clock == null ? System::currentTimeMillis : clock;
+    }
 
     public synchronized Batch accept(
             TtsSpeechSessionKey key,
@@ -33,24 +45,26 @@ public final class TtsSpeechInputAssembler {
         }
         TtsTextInputMode mode = inputMode == null ? TtsTextInputMode.DOCUMENT : inputMode;
         if (mode == TtsTextInputMode.DOCUMENT) {
-            return document(text);
+            TtsSpeechSessionRef ref = nextRef(key);
+            return document(ref, text);
         }
 
         StreamState state = streams.get(key);
         if (state != null && state.ending) {
-            // The runtime reported the last batch but has not cleared the stream yet. A packet that arrives
-            // now belongs to a new stream: the old one is over and its record has already been read.
-            streams.remove(key);
+            // A packet after end belongs to a new generation. Keep the old record available to the runtime
+            // until its end handler calls finish(ref).
+            streams.remove(key, state);
             state = null;
         }
         boolean opened = state == null;
         if (state == null) {
-            state = new StreamState(mode);
+            state = new StreamState(mode, nextRef(key));
             streams.put(key, state);
+            states.put(state.ref, state);
         } else if (state.mode != mode) {
             throw new IllegalArgumentException("TTS speech input mode cannot change within a session");
         }
-        state.lastPacketMillis = System.currentTimeMillis();
+        state.lastPacketMillis = clock.getAsLong();
 
         List<String> sentences = new ArrayList<>();
         String normalized = normalize(text);
@@ -69,14 +83,11 @@ public final class TtsSpeechInputAssembler {
             // belongs to the whole stream, and this batch is the stream's last chance to report it.
             state.ending = true;
         }
-        return new Batch(opened, List.copyOf(sentences), end);
+        return new Batch(opened, List.copyOf(sentences), end, state.ref);
     }
 
-    public synchronized void cancel(TtsSpeechSessionKey key) {
-        StreamState removed = streams.remove(key);
-        if (removed != null) {
-            removed.buffer.clear();
-        }
+    public synchronized void cancel(TtsSpeechSessionRef ref) {
+        removeCurrent(ref);
     }
 
     /**
@@ -87,11 +98,11 @@ public final class TtsSpeechInputAssembler {
      * a cancelled stream takes its record with it.</p>
      */
     public synchronized void noteScriptLoss(
-            TtsSpeechSessionKey key,
+            TtsSpeechSessionRef ref,
             Map<TtsTextNormalizer.Script, Integer> removedCharacters,
             boolean spoke
     ) {
-        StreamState state = key == null ? null : streams.get(key);
+        StreamState state = current(ref);
         if (state == null) {
             return;
         }
@@ -103,27 +114,27 @@ public final class TtsSpeechInputAssembler {
     }
 
     /** What this open stream has lost to the model's script coverage so far. */
-    public synchronized ScriptLoss scriptLoss(TtsSpeechSessionKey key) {
-        StreamState state = key == null ? null : streams.get(key);
+    public synchronized ScriptLoss scriptLoss(TtsSpeechSessionRef ref) {
+        StreamState state = current(ref);
         return state == null ? ScriptLoss.NONE : new ScriptLoss(state.removedCharacters, state.spoke);
     }
 
     /** Drops the stream record after the runtime has read its last batch. */
-    public synchronized void finish(TtsSpeechSessionKey key) {
-        streams.remove(key);
+    public synchronized void finish(TtsSpeechSessionRef ref) {
+        removeCurrent(ref);
     }
 
-    public synchronized boolean isOpen(TtsSpeechSessionKey key) {
-        StreamState state = key == null ? null : streams.get(key);
+    public synchronized boolean isOpen(TtsSpeechSessionRef ref) {
+        StreamState state = current(ref);
         return state != null && !state.ending;
     }
 
     /** Every stream that can still take text, so a stop can leave a barrier for it. */
-    public synchronized java.util.Set<TtsSpeechSessionKey> openKeys() {
-        java.util.Set<TtsSpeechSessionKey> open = new java.util.LinkedHashSet<>();
-        for (Map.Entry<TtsSpeechSessionKey, StreamState> entry : streams.entrySet()) {
-            if (!entry.getValue().ending) {
-                open.add(entry.getKey());
+    public synchronized java.util.Set<TtsSpeechSessionRef> openRefs() {
+        java.util.Set<TtsSpeechSessionRef> open = new java.util.LinkedHashSet<>();
+        for (StreamState state : streams.values()) {
+            if (!state.ending) {
+                open.add(state.ref);
             }
         }
         return java.util.Set.copyOf(open);
@@ -133,14 +144,28 @@ public final class TtsSpeechInputAssembler {
      * Marks a stream ended the way its own end packet would, returning whatever text it still held. The
      * record stays until the runtime calls {@link #finish}: the flushed tail still has to be counted.
      */
-    public synchronized Batch endStream(TtsSpeechSessionKey key) {
-        StreamState state = key == null ? null : streams.get(key);
+    public synchronized Batch endStream(TtsSpeechSessionRef ref) {
+        StreamState state = current(ref);
         if (state == null) {
-            return new Batch(false, List.of(), true);
+            return new Batch(false, List.of(), true, ref);
         }
+        return endStream(state);
+    }
+
+    /** Ends the stream only if its last packet is still older than the idle threshold. */
+    public synchronized Optional<Batch> endIfIdle(TtsSpeechSessionRef ref, long now, long idleMillis) {
+        StreamState state = current(ref);
+        if (state == null || state.ending || streams.get(ref.key()) != state
+                || now - state.lastPacketMillis < idleMillis) {
+            return Optional.empty();
+        }
+        return Optional.of(endStream(state));
+    }
+
+    private Batch endStream(StreamState state) {
         Optional<String> tail = state.buffer.flush();
         state.ending = true;
-        return new Batch(false, tail.map(List::of).orElse(List.of()), true);
+        return new Batch(false, tail.map(List::of).orElse(List.of()), true, state.ref);
     }
 
     /**
@@ -150,36 +175,56 @@ public final class TtsSpeechInputAssembler {
      * a caller that died mid-stream is a property of the stream, not of the runtime. Reporting instead of
      * closing keeps the decision (flush the tail, complete the session) in the runtime.</p>
      */
-    public synchronized List<TtsSpeechSessionKey> idleKeys(long now, long idleMillis) {
-        List<TtsSpeechSessionKey> idle = new ArrayList<>();
-        for (Map.Entry<TtsSpeechSessionKey, StreamState> entry : streams.entrySet()) {
-            if (entry.getValue().ending) {
+    public synchronized List<TtsSpeechSessionRef> idleRefs(long now, long idleMillis) {
+        List<TtsSpeechSessionRef> idle = new ArrayList<>();
+        for (StreamState state : streams.values()) {
+            if (state.ending) {
                 continue;
             }
-            if (now - entry.getValue().lastPacketMillis >= idleMillis) {
-                idle.add(entry.getKey());
+            if (now - state.lastPacketMillis >= idleMillis) {
+                idle.add(state.ref);
             }
         }
         return List.copyOf(idle);
     }
 
     public synchronized void clear() {
-        streams.values().forEach(state -> state.buffer.clear());
+        states.values().forEach(state -> state.buffer.clear());
         streams.clear();
+        states.clear();
     }
 
-    private Batch document(String text) {
+    private Batch document(TtsSpeechSessionRef ref, String text) {
         TtsStreamBuffer buffer = new TtsStreamBuffer(SentenceSegmenter.spokenDialogue());
         List<String> sentences = new ArrayList<>(buffer.appendSegments(text));
         buffer.flush().ifPresent(sentences::add);
-        return new Batch(true, List.copyOf(sentences), true);
+        return new Batch(true, List.copyOf(sentences), true, ref);
+    }
+
+    private TtsSpeechSessionRef nextRef(TtsSpeechSessionKey key) {
+        generationSequence = Math.incrementExact(generationSequence);
+        return new TtsSpeechSessionRef(key, generationSequence);
+    }
+
+    private StreamState current(TtsSpeechSessionRef ref) {
+        return ref == null ? null : states.get(ref);
+    }
+
+    private void removeCurrent(TtsSpeechSessionRef ref) {
+        StreamState state = current(ref);
+        if (state == null) {
+            return;
+        }
+        states.remove(ref, state);
+        streams.remove(ref.key(), state);
+        state.buffer.clear();
     }
 
     private static String normalize(String value) {
         return value == null ? "" : value.trim();
     }
 
-    public record Batch(boolean opened, List<String> sentences, boolean ended) {
+    public record Batch(boolean opened, List<String> sentences, boolean ended, TtsSpeechSessionRef ref) {
         public Batch {
             sentences = sentences == null ? List.of() : List.copyOf(sentences);
         }
@@ -208,9 +253,10 @@ public final class TtsSpeechInputAssembler {
 
     private static final class StreamState {
         private final TtsTextInputMode mode;
+        private final TtsSpeechSessionRef ref;
         private final TtsStreamBuffer buffer = new TtsStreamBuffer(SentenceSegmenter.spokenDialogue());
         /** When the last packet of this stream arrived; the only thing that keeps it alive. */
-        private long lastPacketMillis = System.currentTimeMillis();
+        private long lastPacketMillis;
         /** What the stream lost to script coverage, accumulated over its packets. */
         private final Map<TtsTextNormalizer.Script, Integer> removedCharacters =
                 new java.util.EnumMap<>(TtsTextNormalizer.Script.class);
@@ -218,8 +264,9 @@ public final class TtsSpeechInputAssembler {
         /** The end packet arrived; the record waits for the runtime to read it and call {@link #finish}. */
         private boolean ending;
 
-        private StreamState(TtsTextInputMode mode) {
+        private StreamState(TtsTextInputMode mode, TtsSpeechSessionRef ref) {
             this.mode = mode;
+            this.ref = ref;
         }
     }
 }

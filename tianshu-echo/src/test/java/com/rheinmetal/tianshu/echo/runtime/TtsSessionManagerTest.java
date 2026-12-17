@@ -7,6 +7,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TtsSessionManagerTest {
     /**
@@ -58,6 +59,21 @@ class TtsSessionManagerTest {
 
         assertFalse(manager.cancel("request-1", "stop").isPresent());
         assertEquals(TtsSessionState.COMPLETED, session.state());
+        assertEquals(0, manager.liveCount(), "a terminal session must leave the manager even if it changed externally");
+    }
+
+    @Test
+    void managerRetiresSessionsThatBecameTerminalOutsideTheManager() {
+        TtsSessionManager manager = new TtsSessionManager();
+        TtsSession completed = manager.create(request("completed"));
+        TtsSession failed = manager.create(request("failed"));
+        completed.complete();
+        failed.fail(TtsFailure.of(TtsFailureCode.SYNTHESIS_FAILED, "failed"));
+
+        assertFalse(manager.completeIfTracked(completed));
+        manager.fail(failed, TtsFailure.of(TtsFailureCode.SYNTHESIS_FAILED, "late failure"));
+
+        assertEquals(0, manager.liveCount());
     }
 
     @Test
@@ -69,6 +85,50 @@ class TtsSessionManagerTest {
         manager.activate(session);
 
         assertFalse(manager.active().isPresent());
+    }
+
+    @Test
+    void staleSessionCannotCompleteOrFailAfterItLeavesTheManager() {
+        TtsSessionManager manager = new TtsSessionManager();
+        TtsSession stale = manager.create(request("request-1"));
+        manager.clear();
+
+        assertFalse(manager.completeIfTracked(stale));
+        assertFalse(manager.failIfTracked(stale, TtsFailure.of(TtsFailureCode.SYNTHESIS_FAILED, "late failure")));
+        assertEquals(TtsSessionState.CREATED, stale.state());
+        assertEquals(0, manager.liveCount());
+    }
+
+    @Test
+    void sessionsWithTheSameRequestIdHaveIndependentLifecycles() {
+        TtsSessionManager manager = new TtsSessionManager();
+        TtsRequest sharedRequest = request("shared");
+        TtsSession first = manager.create(sharedRequest);
+        TtsSession second = manager.create(sharedRequest);
+
+        assertEquals(2, manager.liveCount());
+        assertTrue(manager.completeIfTracked(first));
+        assertTrue(manager.failIfTracked(second,
+                TtsFailure.of(TtsFailureCode.SYNTHESIS_FAILED, "second sentence failed")));
+        assertEquals(TtsSessionState.COMPLETED, first.state());
+        assertEquals(TtsSessionState.FAILED, second.state());
+        assertEquals(0, manager.liveCount());
+    }
+
+    @Test
+    void cancellingOneSessionDoesNotCancelAnotherWithTheSameRequestId() {
+        TtsSessionManager manager = new TtsSessionManager();
+        TtsRequest sharedRequest = request("shared");
+        TtsSession first = manager.create(sharedRequest);
+        TtsSession second = manager.create(sharedRequest);
+
+        assertTrue(manager.cancel(first, "stop first sentence").isPresent());
+
+        assertEquals(TtsSessionState.CANCELLED, first.state());
+        assertFalse(second.isTerminal());
+        assertEquals(1, manager.liveCount());
+        assertTrue(manager.completeIfTracked(second));
+        assertEquals(0, manager.liveCount());
     }
 
     private static TtsRequest request(String requestId) {

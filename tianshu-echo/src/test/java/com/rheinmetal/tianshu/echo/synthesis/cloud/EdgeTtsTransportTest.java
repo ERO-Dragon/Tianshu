@@ -9,12 +9,17 @@ import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -111,12 +116,136 @@ class EdgeTtsTransportTest {
         FakeFactory factory = new FakeFactory();
         EdgeTtsTransport transport = transport(factory, "t", "2-143.0.3650.75");
         List<byte[]> audio = new ArrayList<>();
+        factory.connection.audio = List.of(payload(new byte[]{1}));
         factory.connection.beforeAudio = transport::cancel;
 
         transport.speak(profile("", ""), "hello", audio::add);
 
         assertTrue(factory.connection.closed);
         assertTrue(audio.isEmpty(), "audio after cancel must not reach the caller");
+    }
+
+    @Test
+    void cancellationDuringHandshakeClosesTheLateConnectionWithoutSendingFrames() throws Exception {
+        FakeFactory factory = new FakeFactory();
+        factory.openStarted = new CountDownLatch(1);
+        factory.releaseOpen = new CountDownLatch(1);
+        EdgeTtsTransport transport = transport(factory, "t", "2-143.0.3650.75");
+        CountDownLatch finished = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread speaker = new Thread(() -> {
+            try {
+                transport.speak(profile("", ""), "hello", ignored -> { });
+            } catch (Throwable thrown) {
+                failure.set(thrown);
+            } finally {
+                finished.countDown();
+            }
+        });
+
+        speaker.start();
+        try {
+            assertTrue(factory.openStarted.await(1, TimeUnit.SECONDS));
+            transport.cancel();
+        } finally {
+            factory.releaseOpen.countDown();
+        }
+
+        assertTrue(finished.await(1, TimeUnit.SECONDS));
+        assertNull(failure.get());
+        assertTrue(factory.connection.closed);
+        assertTrue(factory.connection.sent.isEmpty(), "a cancelled handshake must not send config or SSML");
+    }
+
+    @Test
+    void aPreCancelledRequestDoesNotOpenAConnection() {
+        FakeFactory factory = new FakeFactory();
+        EdgeTtsTransport transport = transport(factory, "t", "2-143.0.3650.75");
+        AtomicBoolean cancelled = new AtomicBoolean(true);
+
+        transport.speak(profile("", ""), "hello", ignored -> { }, cancelled::get);
+
+        assertFalse(factory.opened, "a cancelled request must stop before opening a socket");
+    }
+
+    @Test
+    void aRequestCancelledWhileOpeningClosesTheLateConnectionBeforeSendingFrames() throws Exception {
+        FakeFactory factory = new FakeFactory();
+        factory.openStarted = new CountDownLatch(1);
+        factory.releaseOpen = new CountDownLatch(1);
+        EdgeTtsTransport transport = transport(factory, "t", "2-143.0.3650.75");
+        AtomicBoolean cancelled = new AtomicBoolean();
+        CountDownLatch finished = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread speaker = new Thread(() -> {
+            try {
+                transport.speak(profile("", ""), "hello", ignored -> { }, cancelled::get);
+            } catch (Throwable thrown) {
+                failure.set(thrown);
+            } finally {
+                finished.countDown();
+            }
+        });
+
+        speaker.start();
+        try {
+            assertTrue(factory.openStarted.await(1, TimeUnit.SECONDS));
+            cancelled.set(true);
+        } finally {
+            factory.releaseOpen.countDown();
+        }
+
+        assertTrue(finished.await(1, TimeUnit.SECONDS));
+        assertNull(failure.get());
+        assertTrue(factory.connection.closed);
+        assertTrue(factory.connection.sent.isEmpty());
+    }
+
+    @Test
+    void cancellationBetweenFramesDoesNotSendSsml() {
+        FakeFactory factory = new FakeFactory();
+        EdgeTtsTransport transport = transport(factory, "t", "2-143.0.3650.75");
+        factory.connection.beforeSend = () -> {
+            if (factory.connection.sent.size() == 1) {
+                transport.cancel();
+            }
+        };
+
+        transport.speak(profile("", ""), "hello", ignored -> { });
+
+        assertEquals(1, factory.connection.sent.size());
+        assertTrue(factory.connection.sent.get(0).contains("Path:speech.config"));
+        assertTrue(factory.connection.closed);
+    }
+
+    @Test
+    void cancellationWakesAConnectionBlockedInReceive() throws Exception {
+        FakeFactory factory = new FakeFactory();
+        factory.connection.receiveStarted = new CountDownLatch(1);
+        factory.connection.closedSignal = new CountDownLatch(1);
+        EdgeTtsTransport transport = transport(factory, "t", "2-143.0.3650.75");
+        CountDownLatch finished = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread speaker = new Thread(() -> {
+            try {
+                transport.speak(profile("", ""), "hello", ignored -> { });
+            } catch (Throwable thrown) {
+                failure.set(thrown);
+            } finally {
+                finished.countDown();
+            }
+        });
+
+        speaker.start();
+        try {
+            assertTrue(factory.connection.receiveStarted.await(1, TimeUnit.SECONDS));
+            transport.cancel();
+        } finally {
+            transport.cancel();
+        }
+
+        assertTrue(finished.await(1, TimeUnit.SECONDS));
+        assertNull(failure.get());
     }
 
     @Test
@@ -154,6 +283,8 @@ class EdgeTtsTransportTest {
         private String openedUrl;
         private boolean opened;
         private TtsFailureException failure;
+        private CountDownLatch openStarted;
+        private CountDownLatch releaseOpen;
 
         @Override
         public EdgeTtsConnection open(String url, String userAgent, long timeoutMillis) {
@@ -161,6 +292,15 @@ class EdgeTtsTransportTest {
             opened = true;
             if (failure != null) {
                 throw failure;
+            }
+            if (openStarted != null) {
+                openStarted.countDown();
+                try {
+                    releaseOpen.await();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
             }
             return connection;
         }
@@ -171,14 +311,32 @@ class EdgeTtsTransportTest {
         private List<byte[]> audio = List.of();
         private boolean closed;
         private Runnable beforeAudio;
+        private Runnable beforeSend;
+        private CountDownLatch receiveStarted;
+        private CountDownLatch closedSignal;
 
         @Override
         public void send(String frame) {
             sent.add(frame);
+            if (beforeSend != null) {
+                beforeSend.run();
+            }
         }
 
         @Override
         public void receive(Consumer<byte[]> onBinary) {
+            if (receiveStarted != null) {
+                receiveStarted.countDown();
+            }
+            if (closedSignal != null) {
+                try {
+                    closedSignal.await();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+                return;
+            }
             for (byte[] frame : audio) {
                 if (beforeAudio != null) {
                     beforeAudio.run();
@@ -190,6 +348,9 @@ class EdgeTtsTransportTest {
         @Override
         public void close() {
             closed = true;
+            if (closedSignal != null) {
+                closedSignal.countDown();
+            }
         }
     }
 

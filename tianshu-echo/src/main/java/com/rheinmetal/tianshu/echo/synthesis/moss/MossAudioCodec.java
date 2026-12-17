@@ -11,7 +11,6 @@ import com.rheinmetal.tianshu.api.IGameEnvironment;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
@@ -22,10 +21,18 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 /** Owns MOSS prompt encoding and full/streaming audio codec execution. */
 final class MossAudioCodec {
     private static final int DECODE_CHUNK_FRAMES = 8;
+    private static final int MAX_REFERENCE_AUDIO_SECONDS = 30;
+    private static final long MAX_REFERENCE_SOURCE_PCM_BYTES = 64L * 1024 * 1024;
+    private static final long MAX_REFERENCE_FLOAT_BUFFER_BYTES = 64L * 1024 * 1024;
+    private static final int ACCUMULATOR_PEAK_BUFFER_FACTOR = 3;
+    private static final int PCM_READ_BUFFER_BYTES = 8192;
+    private static final int MAX_SOURCE_CHANNELS = 32;
 
     private final IGameEnvironment env;
     private final MossModelRuntime modelRuntime;
@@ -43,18 +50,22 @@ final class MossAudioCodec {
     }
 
     List<List<Integer>> encodePromptAudioCodes(Path wavPath) throws Exception {
-        if (wavPath == null || !Files.exists(wavPath)) {
+        return encodePromptAudioCodes(wavPath, () -> false);
+    }
+
+    List<List<Integer>> encodePromptAudioCodes(Path wavPath, BooleanSupplier cancellationRequested) throws Exception {
+        BooleanSupplier cancellation = cancellationRequested == null ? () -> false : cancellationRequested;
+        throwIfCancelled(cancellation);
+        if (wavPath == null || !Files.isRegularFile(wavPath)) {
             throw new IOException("MOSS reference audio file does not exist: " + wavPath);
         }
 
         int targetSampleRate = modelRuntime.sampleRate();
-        float[][] pcmChannels = readWavAsFloatChannels(wavPath);
-        float[][] promptChannels = prepareCodecChannels(pcmChannels, channels());
-        promptChannels = resampleIfNeeded(
-                promptChannels,
-                (int) readWavSampleRate(wavPath),
-                targetSampleRate
-        );
+        DecodedWav decodedWav = readWavAsFloatChannels(wavPath, channels(), cancellation);
+        throwIfCancelled(cancellation);
+        float[][] promptChannels = resampleIfNeeded(
+                decodedWav.channels(), decodedWav.sampleRate(), targetSampleRate, cancellation);
+        throwIfCancelled(cancellation);
 
         float[][][] waveform = new float[][][]{promptChannels};
         int waveformLength = promptChannels.length == 0 ? 0 : promptChannels[0].length;
@@ -68,6 +79,7 @@ final class MossAudioCodec {
             inputs.put("waveform", waveformTensor);
             inputs.put("input_lengths", lengthsTensor);
             try (OrtSession.Result result = modelRuntime.requireSession("codec_encode").run(inputs)) {
+                throwIfCancelled(cancellation);
                 int[][][] audioCodes = (int[][][]) result.get("audio_codes").orElseThrow().getValue();
                 int codeLength = ((int[]) result.get("audio_code_lengths").orElseThrow().getValue())[0];
                 int numQuantizers = modelRuntime.codecMeta()
@@ -97,25 +109,60 @@ final class MossAudioCodec {
      * keeps the footprint flat and is the same session the playback path already uses per batch.</p>
      */
     MossTtsService.DecodeResult decodeFullAudio(List<List<Integer>> generatedFrames) throws Exception {
+        return decodeFullAudio(generatedFrames, () -> false);
+    }
+
+    MossTtsService.DecodeResult decodeFullAudio(
+            List<List<Integer>> generatedFrames,
+            BooleanSupplier cancellationRequested
+    ) throws Exception {
         if (generatedFrames == null || generatedFrames.isEmpty()) {
             return emptyResult();
         }
-        List<float[][]> audioChunks = new ArrayList<>();
+        BooleanSupplier cancellation = cancellationRequested == null ? () -> false : cancellationRequested;
+        throwIfCancelled(cancellation);
+        List<float[][]> audioChunks;
         try (StreamingDecoder decoder = openStreamingDecoder()) {
-            for (int startIndex = 0; startIndex < generatedFrames.size(); startIndex += DECODE_CHUNK_FRAMES) {
-                int endIndex = Math.min(startIndex + DECODE_CHUNK_FRAMES, generatedFrames.size());
-                MossTtsService.DecodeResult decoded = decoder.decodeFrames(
-                        generatedFrames.subList(startIndex, endIndex));
-                if (decoded.audioLength > 0) {
-                    audioChunks.add(decoded.channels);
-                }
-            }
+            audioChunks = decodeFullAudioWindows(generatedFrames, cancellation, decoder::decodeFrames);
         }
         float[][] channels = mergeChannelChunks(audioChunks);
         return new MossTtsService.DecodeResult(
                 channels,
                 channels.length == 0 ? 0 : channels[0].length
         );
+    }
+
+    static List<float[][]> decodeFullAudioWindows(
+            List<List<Integer>> generatedFrames,
+            BooleanSupplier cancellationRequested,
+            AudioWindowDecoder decoder
+    ) throws Exception {
+        if (generatedFrames == null || generatedFrames.isEmpty()) {
+            return List.of();
+        }
+        BooleanSupplier cancellation = cancellationRequested == null ? () -> false : cancellationRequested;
+        List<float[][]> audioChunks = new ArrayList<>();
+        for (int startIndex = 0; startIndex < generatedFrames.size(); startIndex += DECODE_CHUNK_FRAMES) {
+            throwIfCancelled(cancellation);
+            int endIndex = Math.min(startIndex + DECODE_CHUNK_FRAMES, generatedFrames.size());
+            MossTtsService.DecodeResult decoded = decoder.decode(generatedFrames.subList(startIndex, endIndex));
+            throwIfCancelled(cancellation);
+            if (decoded != null && decoded.audioLength > 0) {
+                audioChunks.add(decoded.channels);
+            }
+        }
+        return audioChunks;
+    }
+
+    private static void throwIfCancelled(BooleanSupplier cancellation) {
+        if (cancellation.getAsBoolean()) {
+            throw new CancellationException("TTS_MOSS_AUDIO_DECODE_CANCELLED");
+        }
+    }
+
+    @FunctionalInterface
+    interface AudioWindowDecoder {
+        MossTtsService.DecodeResult decode(List<List<Integer>> frames) throws Exception;
     }
 
     StreamingDecoder openStreamingDecoder() throws OrtException {
@@ -131,11 +178,14 @@ final class MossAudioCodec {
         private boolean closed;
 
         private StreamingDecoder() throws OrtException {
-                this.initialFeeds = createStreamingDecodeState();
-            this.outputToInputName = buildStreamingOutputToInputMapping();
-            this.stateOutputNames = modelRuntime.codecMeta()
+            Map<String, String> outputToInputName = buildStreamingOutputToInputMapping();
+            JsonArray stateOutputNames = modelRuntime.codecMeta()
                     .getAsJsonObject("onnx")
                     .getAsJsonArray("decode_step_output_names");
+            Map<String, OnnxTensor> initialFeeds = createStreamingDecodeState();
+            this.outputToInputName = outputToInputName;
+            this.stateOutputNames = stateOutputNames;
+            this.initialFeeds = initialFeeds;
         }
 
         MossTtsService.DecodeResult decodeFrames(List<List<Integer>> frames) throws Exception {
@@ -158,6 +208,7 @@ final class MossAudioCodec {
                 inputs.put("audio_code_lengths", audioLengthsTensor);
                 inputs.putAll(stateInputs);
                 OrtSession.Result next = modelRuntime.requireSession("codec_decode_step").run(inputs);
+                boolean adopted = false;
                 try {
                     float[][][] audio = (float[][][]) next.get("audio").orElseThrow().getValue();
                     int audioLength = ((int[]) next.get("audio_lengths").orElseThrow().getValue())[0];
@@ -166,10 +217,12 @@ final class MossAudioCodec {
                             audioLength
                     );
                     adoptState(next);
+                    adopted = true;
                     return decoded;
-                } catch (Exception failure) {
-                    next.close();
-                    throw failure;
+                } finally {
+                    if (!adopted) {
+                        next.close();
+                    }
                 }
             }
         }
@@ -200,10 +253,10 @@ final class MossAudioCodec {
             OrtSession.Result previous = stateResult;
             stateResult = next;
             if (previous != null) {
-                previous.close();
+                closeResult(previous);
             } else {
                 closeTensors(initialFeeds);
-                initialFeeds = new HashMap<>();
+                initialFeeds = Map.of();
             }
         }
 
@@ -213,12 +266,11 @@ final class MossAudioCodec {
                 return;
             }
             closed = true;
-            if (stateResult != null) {
-                stateResult.close();
-                stateResult = null;
-            }
+            OrtSession.Result ownedResult = stateResult;
+            stateResult = null;
+            closeResult(ownedResult);
             closeTensors(initialFeeds);
-            initialFeeds = new HashMap<>();
+            initialFeeds = Map.of();
         }
     }
 
@@ -279,7 +331,7 @@ final class MossAudioCodec {
                 );
             }
             return state;
-        } catch (OrtException | RuntimeException failure) {
+        } catch (OrtException | RuntimeException | Error failure) {
             closeTensors(state);
             throw failure;
         }
@@ -371,80 +423,151 @@ final class MossAudioCodec {
         return result;
     }
 
-    private float[][] readWavAsFloatChannels(Path wavPath) throws Exception {
+    private DecodedWav readWavAsFloatChannels(
+            Path wavPath,
+            int targetChannels,
+            BooleanSupplier cancellationRequested
+    ) throws Exception {
+        throwIfCancelled(cancellationRequested);
         try (AudioInputStream sourceStream = AudioSystem.getAudioInputStream(wavPath.toFile())) {
-            AudioFormat sourceFormat = sourceStream.getFormat();
-            AudioFormat pcmFormat = new AudioFormat(
-                    AudioFormat.Encoding.PCM_SIGNED,
-                    sourceFormat.getSampleRate(),
-                    16,
-                    Math.max(1, sourceFormat.getChannels()),
-                    Math.max(1, sourceFormat.getChannels()) * 2,
-                    sourceFormat.getSampleRate(),
-                    false
+            return readWavAsFloatChannels(sourceStream, targetChannels, cancellationRequested);
+        }
+    }
+
+    static DecodedWav readWavAsFloatChannels(AudioInputStream sourceStream, int targetChannels) throws Exception {
+        return readWavAsFloatChannels(sourceStream, targetChannels, () -> false);
+    }
+
+    static DecodedWav readWavAsFloatChannels(
+            AudioInputStream sourceStream,
+            int targetChannels,
+            BooleanSupplier cancellationRequested
+    ) throws Exception {
+        BooleanSupplier cancellation = cancellationRequested == null ? () -> false : cancellationRequested;
+        throwIfCancelled(cancellation);
+        AudioFormat sourceFormat = sourceStream.getFormat();
+        float sourceSampleRate = sourceFormat.getSampleRate();
+        int sampleRate = Math.round(sourceSampleRate);
+        int sourceChannels = sourceFormat.getChannels();
+        if (!Float.isFinite(sourceSampleRate) || sampleRate <= 0 || sourceChannels <= 0) {
+            throw new IOException("MOSS reference audio has an invalid sample rate or channel count");
+        }
+        if (targetChannels <= 0) {
+            throw new IOException("MOSS reference audio target channel count is invalid");
+        }
+        if (sourceChannels > MAX_SOURCE_CHANNELS) {
+            throw new IOException("MOSS reference audio has too many channels");
+        }
+        int frameSize;
+        try {
+            frameSize = Math.multiplyExact(sourceChannels, 2);
+        } catch (ArithmeticException invalidChannelCount) {
+            throw new IOException("MOSS reference audio has too many channels", invalidChannelCount);
+        }
+        AudioFormat pcmFormat = new AudioFormat(
+                AudioFormat.Encoding.PCM_SIGNED,
+                sourceSampleRate,
+                16,
+                sourceChannels,
+                frameSize,
+                sourceSampleRate,
+                false
+        );
+        try (AudioInputStream pcmStream = AudioSystem.getAudioInputStream(pcmFormat, sourceStream)) {
+            long maxSamplesByBytes = MAX_REFERENCE_SOURCE_PCM_BYTES / frameSize;
+            long maxSamplesByDuration = (long) sampleRate * MAX_REFERENCE_AUDIO_SECONDS;
+            long bytesPerTargetSample = (long) targetChannels * Float.BYTES;
+            long maxSamplesByDecodedBuffers = MAX_REFERENCE_FLOAT_BUFFER_BYTES
+                    / (bytesPerTargetSample * ACCUMULATOR_PEAK_BUFFER_FACTOR);
+            long maxSamplesLong = Math.min(
+                    Math.min(maxSamplesByBytes, maxSamplesByDuration),
+                    maxSamplesByDecodedBuffers
             );
-            try (AudioInputStream pcmStream = AudioSystem.getAudioInputStream(pcmFormat, sourceStream)) {
-                byte[] bytes = readAllBytes(pcmStream);
-                int channels = pcmFormat.getChannels();
-                int frameSize = pcmFormat.getFrameSize();
-                int totalSamples = frameSize <= 0 ? 0 : bytes.length / frameSize;
-                float[][] channelData = new float[channels][totalSamples];
-                for (int sampleIndex = 0; sampleIndex < totalSamples; sampleIndex++) {
-                    for (int channel = 0; channel < channels; channel++) {
-                        int offset = sampleIndex * frameSize + channel * 2;
-                        short sample = (short) ((bytes[offset + 1] << 8) | (bytes[offset] & 0xFF));
-                        channelData[channel][sampleIndex] = Math.max(
-                                -1.0f,
-                                Math.min(1.0f, sample / 32768.0f)
-                        );
-                    }
-                }
-                return channelData;
+            if (maxSamplesLong <= 0L || maxSamplesLong > Integer.MAX_VALUE) {
+                throw new IOException("MOSS reference audio limits are invalid for this format");
             }
+            String tooLargeMessage = maxSamplesLong == maxSamplesByDecodedBuffers
+                    ? "MOSS reference audio exceeds the decoded float-buffer limit"
+                    : maxSamplesLong == maxSamplesByDuration
+                    ? "MOSS reference audio exceeds the 30-second limit"
+                    : "MOSS reference audio exceeds the 64 MiB source PCM limit";
+            int maxSamples = (int) maxSamplesLong;
+            long declaredFrames = pcmStream.getFrameLength();
+            if (declaredFrames != AudioSystem.NOT_SPECIFIED && declaredFrames > maxSamplesLong) {
+                throw new IOException(tooLargeMessage);
+            }
+
+            PcmChannelAccumulator accumulator = new PcmChannelAccumulator(
+                    Math.max(1, targetChannels),
+                    sourceChannels,
+                    maxSamples
+            );
+            int inputSize = Math.max(PCM_READ_BUFFER_BYTES, frameSize);
+            inputSize -= inputSize % frameSize;
+            byte[] input = new byte[inputSize];
+            int framesPerRead = inputSize / frameSize;
+            long totalFramesRead = 0L;
+            while (true) {
+                throwIfCancelled(cancellation);
+                long framesUntilLimit = maxSamplesLong - totalFramesRead;
+                int framesToRead = (int) Math.min(framesPerRead, framesUntilLimit + 1L);
+                int readLimit = framesToRead * frameSize;
+                int bytesRead = pcmStream.read(input, 0, readLimit);
+                if (bytesRead < 0) {
+                    break;
+                }
+                if (bytesRead == 0) {
+                    throw new IOException("MOSS reference audio stream made no read progress");
+                }
+                if (bytesRead % frameSize != 0) {
+                    throw new IOException("MOSS reference audio stream returned a partial PCM frame");
+                }
+                int frameCount = bytesRead / frameSize;
+                if (frameCount > framesUntilLimit) {
+                    throw new IOException(tooLargeMessage);
+                }
+                accumulator.append(input, frameCount, frameSize, cancellation);
+                totalFramesRead += frameCount;
+            }
+            throwIfCancelled(cancellation);
+            return new DecodedWav(accumulator.toChannels(), sampleRate);
         }
     }
 
-    private static byte[] readAllBytes(AudioInputStream stream) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int read;
-        while ((read = stream.read(buffer)) != -1) {
-            output.write(buffer, 0, read);
+    private static float[][] resampleIfNeeded(
+            float[][] channels,
+            int sourceRate,
+            int targetRate,
+            BooleanSupplier cancellationRequested
+    ) {
+        BooleanSupplier cancellation = cancellationRequested == null ? () -> false : cancellationRequested;
+        throwIfCancelled(cancellation);
+        if (sourceRate <= 0 || targetRate <= 0) {
+            throw new IllegalArgumentException("MOSS audio sample rates must be positive");
         }
-        return output.toByteArray();
-    }
-
-    private static float readWavSampleRate(Path wavPath) throws Exception {
-        try (AudioInputStream stream = AudioSystem.getAudioInputStream(wavPath.toFile())) {
-            return stream.getFormat().getSampleRate();
-        }
-    }
-
-    private static float[][] prepareCodecChannels(float[][] source, int targetChannels) {
-        int channels = Math.max(1, targetChannels);
-        int samples = source != null && source.length > 0 ? source[0].length : 0;
-        float[][] result = new float[channels][samples];
-        if (source == null || source.length == 0) {
-            return result;
-        }
-        for (int channel = 0; channel < channels; channel++) {
-            float[] sourceChannel = source[Math.min(channel, source.length - 1)];
-            System.arraycopy(sourceChannel, 0, result[channel], 0, Math.min(samples, sourceChannel.length));
-        }
-        return result;
-    }
-
-    private static float[][] resampleIfNeeded(float[][] channels, int sourceRate, int targetRate) {
         if (sourceRate == targetRate) {
             return channels;
         }
         double ratio = (double) targetRate / sourceRate;
         int sourceLength = channels.length == 0 ? 0 : channels[0].length;
-        int newLength = (int) (sourceLength * ratio);
+        double newLengthValue = sourceLength * ratio;
+        if (!Double.isFinite(newLengthValue) || newLengthValue > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("MOSS resampled audio is too large");
+        }
+        int newLength = (int) newLengthValue;
+        long sourceBufferBytes = (long) channels.length * sourceLength * Float.BYTES;
+        long resampledBufferBytes = (long) channels.length * newLength * Float.BYTES;
+        long estimatedPeakBytes = sourceBufferBytes * ACCUMULATOR_PEAK_BUFFER_FACTOR + resampledBufferBytes;
+        if (estimatedPeakBytes > MAX_REFERENCE_FLOAT_BUFFER_BYTES) {
+            throw new IllegalArgumentException("MOSS reference audio exceeds the decoded float-buffer limit");
+        }
         float[][] result = new float[channels.length][newLength];
         for (int channel = 0; channel < channels.length; channel++) {
             float[] source = channels[channel];
             for (int index = 0; index < newLength; index++) {
+                if ((index & 4095) == 0) {
+                    throwIfCancelled(cancellation);
+                }
                 double sourcePosition = index / ratio;
                 int sourceIndex = (int) sourcePosition;
                 if (sourceIndex + 1 < source.length) {
@@ -459,28 +582,77 @@ final class MossAudioCodec {
         return result;
     }
 
-    private OnnxTensor cloneTensor(Object value) throws OrtException {
-        if (value instanceof float[][][][] tensor4d) {
-            return OnnxTensor.createTensor(modelRuntime.environment(), tensor4d);
+    record DecodedWav(float[][] channels, int sampleRate) {
+    }
+
+    private static final class PcmChannelAccumulator {
+        private final int targetChannelCount;
+        private final int sourceChannelCount;
+        private final int maxSampleCount;
+        private float[][] channels;
+        private int sampleCount;
+
+        private PcmChannelAccumulator(int targetChannelCount, int sourceChannelCount, int maxSampleCount) {
+            this.targetChannelCount = targetChannelCount;
+            this.sourceChannelCount = sourceChannelCount;
+            this.maxSampleCount = maxSampleCount;
+            int initialCapacity = Math.min(1024, maxSampleCount);
+            this.channels = new float[targetChannelCount][initialCapacity];
         }
-        if (value instanceof float[][][] tensor3d) {
-            return OnnxTensor.createTensor(modelRuntime.environment(), tensor3d);
+
+        private void append(
+                byte[] bytes,
+                int frameCount,
+                int frameSize,
+                BooleanSupplier cancellationRequested
+        ) throws IOException {
+            if (frameCount <= 0) {
+                return;
+            }
+            if (frameCount > maxSampleCount - sampleCount) {
+                throw new IOException("MOSS reference audio exceeds its decoded PCM limits");
+            }
+            ensureCapacity(sampleCount + frameCount);
+            for (int frame = 0; frame < frameCount; frame++) {
+                if ((frame & 1023) == 0) {
+                    throwIfCancelled(cancellationRequested);
+                }
+                int frameOffset = frame * frameSize;
+                for (int targetChannel = 0; targetChannel < targetChannelCount; targetChannel++) {
+                    int sourceChannel = Math.min(targetChannel, sourceChannelCount - 1);
+                    int sampleOffset = frameOffset + sourceChannel * 2;
+                    short sample = (short) ((bytes[sampleOffset + 1] << 8) | (bytes[sampleOffset] & 0xFF));
+                    channels[targetChannel][sampleCount + frame] = Math.max(
+                            -1.0f,
+                            Math.min(1.0f, sample / 32768.0f)
+                    );
+                }
+            }
+            sampleCount += frameCount;
         }
-        if (value instanceof float[][] tensor2d) {
-            return OnnxTensor.createTensor(modelRuntime.environment(), tensor2d);
+
+        private void ensureCapacity(int requiredCapacity) {
+            if (channels[0].length >= requiredCapacity) {
+                return;
+            }
+            int doubledCapacity = channels[0].length > maxSampleCount / 2
+                    ? maxSampleCount
+                    : channels[0].length * 2;
+            int newCapacity = Math.min(maxSampleCount, Math.max(requiredCapacity, doubledCapacity));
+            float[][] expanded = new float[targetChannelCount][newCapacity];
+            for (int channel = 0; channel < channels.length; channel++) {
+                System.arraycopy(channels[channel], 0, expanded[channel], 0, sampleCount);
+            }
+            channels = expanded;
         }
-        if (value instanceof int[] tensor1d) {
-            return OnnxTensor.createTensor(
-                    modelRuntime.environment(), IntBuffer.wrap(tensor1d), new long[]{tensor1d.length}
-            );
+
+        private float[][] toChannels() {
+            float[][] result = new float[targetChannelCount][];
+            for (int channel = 0; channel < targetChannelCount; channel++) {
+                result[channel] = Arrays.copyOf(channels[channel], sampleCount);
+            }
+            return result;
         }
-        if (value instanceof int[][] tensor2d) {
-            return OnnxTensor.createTensor(modelRuntime.environment(), tensor2d);
-        }
-        if (value instanceof int[][][] tensor3d) {
-            return OnnxTensor.createTensor(modelRuntime.environment(), tensor3d);
-        }
-        throw new IllegalArgumentException("Unsupported tensor clone type: " + value.getClass());
     }
 
     private static long[] jsonArrayToLongArray(JsonArray array) {
@@ -517,5 +689,15 @@ final class MossAudioCodec {
             closeValue(tensor);
         }
         tensors.clear();
+    }
+
+    private static void closeResult(OrtSession.Result result) {
+        if (result == null) {
+            return;
+        }
+        try {
+            result.close();
+        } catch (Exception ignored) {
+        }
     }
 }

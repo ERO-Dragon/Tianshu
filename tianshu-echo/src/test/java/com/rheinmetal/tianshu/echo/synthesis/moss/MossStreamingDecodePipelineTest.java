@@ -13,6 +13,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -63,6 +64,33 @@ class MossStreamingDecodePipelineTest {
             assertEquals(List.of(8, 2), decoder.batchSizes);
             assertEquals(List.of(false, true), decoder.finalBatches);
             assertEquals(range(10), decoder.flattenedFrames);
+        }
+    }
+
+    @Test
+    void cadenceIsReadOncePerBatchDecision() throws Exception {
+        try (ThreadedCodecExecution execution = new ThreadedCodecExecution()) {
+            AtomicInteger cadenceCalls = new AtomicInteger();
+            MossStreamingDecodeCadence changingCadence = (samples, sampleRate, firstAudioNanos, nowNanos) ->
+                    cadenceCalls.getAndIncrement() == 0 ? 1 : 8;
+            RecordingDecoder decoder = new RecordingDecoder();
+            MossStreamingDecodePipeline pipeline = new MossStreamingDecodePipeline(
+                    2,
+                    execution,
+                    48_000,
+                    changingCadence
+            );
+
+            MossFrameGenerationResult result = pipeline.run(
+                    generator(2, MossFrameGenerationTermination.NATURAL_END, null),
+                    () -> decoder,
+                    ignored -> { },
+                    () -> false
+            );
+
+            assertTrue(result.naturallyEnded());
+            assertEquals(List.of(1, 1), decoder.batchSizes);
+            assertEquals(range(2), decoder.flattenedFrames);
         }
     }
 

@@ -1,7 +1,6 @@
 package com.rheinmetal.tianshu.echo.synthesis.moss;
 
 import ai.onnxruntime.OnnxTensor;
-import ai.onnxruntime.OnnxValue;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
 import com.google.gson.JsonArray;
@@ -115,18 +114,22 @@ final class MossFrameGenerator {
             prefillInputs.put("attention_mask", attentionMaskTensor);
 
             OrtSession.Result prefillResult = modelRuntime.requireSession("prefill").run(prefillInputs);
-            OnnxValue globalHiddenValue = prefillResult.get("global_hidden").orElseThrow();
+            boolean prefillStateAdopted = false;
             float[][] globalHidden;
             try {
-                globalHidden = extractLastHidden((float[][][]) globalHiddenValue.getValue());
-                pastState.replaceWith(MossTensorState.takeOutputs(
+                globalHidden = extractLastHidden((float[][][]) prefillResult
+                        .get("global_hidden").orElseThrow().getValue());
+                pastState.replaceWith(prefillResult, MossTensorState.takeOutputs(
                         prefillResult,
                         ttsOnnx.getAsJsonArray("prefill_output_names"),
                         "present_",
                         "past_"
                 ));
+                prefillStateAdopted = true;
             } finally {
-                closeValue(globalHiddenValue);
+                if (!prefillStateAdopted) {
+                    closeResult(prefillResult);
+                }
             }
 
             int pastValidLength = sumAttentionMask(requestRows.attentionMask[0]);
@@ -174,9 +177,17 @@ final class MossFrameGenerator {
                         ttsConfig,
                         ttsOnnx
                 );
-                globalHidden = decodeStep.globalHidden;
-                pastValidLength += 1;
-                pastState.replaceWith(decodeStep.nextPastByName);
+                boolean nextStateAdopted = false;
+                try {
+                    globalHidden = decodeStep.globalHidden;
+                    pastValidLength += 1;
+                    pastState.replaceWith(decodeStep.result, decodeStep.nextPastByName);
+                    nextStateAdopted = true;
+                } finally {
+                    if (!nextStateAdopted) {
+                        closeResult(decodeStep.result);
+                    }
+                }
             }
             if (degenerated) {
                 return MossFrameGenerationResult.degenerateEnd(generatedFrames, maxNewFrames);
@@ -408,18 +419,23 @@ final class MossFrameGenerator {
             }
 
             OrtSession.Result result = modelRuntime.requireSession("decode").run(inputs);
-            OnnxValue globalHiddenValue = result.get("global_hidden").orElseThrow();
+            boolean resultReturned = false;
             try {
-                float[][] globalHidden = extractLastHidden((float[][][]) globalHiddenValue.getValue());
+                float[][] globalHidden = extractLastHidden((float[][][]) result
+                        .get("global_hidden").orElseThrow().getValue());
                 Map<String, OnnxTensor> nextPastByName = MossTensorState.takeOutputs(
                         result,
                         ttsOnnx.getAsJsonArray("decode_output_names"),
                         "present_",
                         "past_"
                 );
-                return new DecodeStepResult(globalHidden, nextPastByName);
+                DecodeStepResult decodeStep = new DecodeStepResult(globalHidden, nextPastByName, result);
+                resultReturned = true;
+                return decodeStep;
             } finally {
-                closeValue(globalHiddenValue);
+                if (!resultReturned) {
+                    closeResult(result);
+                }
             }
         }
     }
@@ -832,10 +848,10 @@ final class MossFrameGenerator {
         if (!object.has(name) || object.get(name).isJsonNull()) object.addProperty(name, value);
     }
 
-    private static void closeValue(OnnxValue value) {
-        if (value == null) return;
+    private static void closeResult(OrtSession.Result result) {
+        if (result == null) return;
         try {
-            value.close();
+            result.close();
         } catch (Exception ignored) {
         }
     }
@@ -865,7 +881,11 @@ final class MossFrameGenerator {
     ) {
     }
 
-    private record DecodeStepResult(float[][] globalHidden, Map<String, OnnxTensor> nextPastByName) {
+    private record DecodeStepResult(
+            float[][] globalHidden,
+            Map<String, OnnxTensor> nextPastByName,
+            OrtSession.Result result
+    ) {
     }
 
     private record GreedyFrameResult(boolean shouldContinue, List<Integer> frame) {

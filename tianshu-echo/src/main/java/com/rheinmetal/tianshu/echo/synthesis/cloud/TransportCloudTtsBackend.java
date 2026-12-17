@@ -7,6 +7,8 @@ import com.rheinmetal.tianshu.echo.synthesis.TtsAudioSink;
 
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * The cloud backend: transport in, PCM out.
@@ -20,7 +22,8 @@ public final class TransportCloudTtsBackend implements CloudTtsBackend {
 
     private final CloudTtsTransport transport;
     private final Mp3Decoder decoder;
-    private final AtomicBoolean cancelled = new AtomicBoolean(false);
+    private final Object attemptLock = new Object();
+    private SynthesisAttempt activeAttempt;
     private TtsCloudProfile profile;
     private volatile boolean initialized;
 
@@ -30,14 +33,17 @@ public final class TransportCloudTtsBackend implements CloudTtsBackend {
     }
 
     @Override
-    public synchronized boolean initialize(TtsCloudProfile profile) {
-        if (profile == null || profile.providerId().isEmpty()) {
-            initialized = false;
-            return false;
+    public boolean initialize(TtsCloudProfile profile) {
+        synchronized (attemptLock) {
+            if (profile == null || profile.providerId().isEmpty()) {
+                this.profile = null;
+                initialized = false;
+                return false;
+            }
+            this.profile = profile;
+            initialized = true;
+            return true;
         }
-        this.profile = profile;
-        this.initialized = true;
-        return true;
     }
 
     @Override
@@ -54,58 +60,132 @@ public final class TransportCloudTtsBackend implements CloudTtsBackend {
 
     @Override
     public void synthesize(TtsRequest request, TtsAudioSink sink) {
-        if (!initialized) {
-            throw new TtsFailureException(TtsFailureCode.SYNTHESIS_ENGINE_UNAVAILABLE,
-                    "TTS cloud backend is not initialized");
+        if (sink.isCancellationRequested()) {
+            return;
         }
         if (request == null || request.text() == null || request.text().isBlank()) {
             throw new TtsFailureException(TtsFailureCode.EMPTY_TEXT, "TTS cloud request text is empty");
         }
-        cancelled.set(false);
-        TtsCloudProfile target = profile;
+        SynthesisAttempt attempt = new SynthesisAttempt();
+        TtsCloudProfile target;
+        synchronized (attemptLock) {
+            if (!initialized || profile == null) {
+                throw new TtsFailureException(TtsFailureCode.SYNTHESIS_ENGINE_UNAVAILABLE,
+                        "TTS cloud backend is not initialized");
+            }
+            if (activeAttempt != null) {
+                throw new TtsFailureException(TtsFailureCode.SYNTHESIS_FAILED,
+                        "TTS cloud backend already has an active request");
+            }
+            activeAttempt = attempt;
+            target = profile;
+        }
+        BooleanSupplier cancelled = () -> attempt.cancelled.get() || sink.isCancellationRequested();
         try {
-            transport.speak(target, request.text(), encoded -> onEncoded(encoded, sink));
+            if (cancelled.getAsBoolean()) {
+                attempt.cancelled.set(true);
+                return;
+            }
+            transport.speak(target, request.text(), encoded -> onEncoded(attempt, encoded, sink, cancelled), cancelled);
         } catch (TtsFailureException failure) {
-            throw failure;
+            if (!cancelled.getAsBoolean()) {
+                throw failure;
+            }
         } catch (RuntimeException failure) {
-            throw new TtsFailureException(TtsFailureCode.SYNTHESIS_FAILED,
-                    "TTS cloud synthesis failed: " + failure.getMessage());
+            if (!cancelled.getAsBoolean()) {
+                throw new TtsFailureException(TtsFailureCode.SYNTHESIS_FAILED,
+                        "TTS cloud synthesis failed: " + failure.getMessage());
+            }
         } finally {
-            decoder.reset();
+            try {
+                decoder.reset();
+            } finally {
+                synchronized (attemptLock) {
+                    if (activeAttempt == attempt) {
+                        activeAttempt = null;
+                    }
+                }
+            }
+        }
+        if (!cancelled.getAsBoolean() && !attempt.producedPcm.get()) {
+            throw new TtsFailureException(TtsFailureCode.CLOUD_INVALID_RESPONSE,
+                    "TTS cloud provider returned no decodable audio");
         }
     }
 
-    private void onEncoded(byte[] encoded, TtsAudioSink sink) {
-        if (cancelled.get() || encoded == null || encoded.length == 0) {
+    private void onEncoded(
+            SynthesisAttempt attempt,
+            byte[] encoded,
+            TtsAudioSink sink,
+            BooleanSupplier cancelled
+    ) {
+        if (cancelled.getAsBoolean() || encoded == null || encoded.length == 0) {
             return;
         }
+        AtomicReference<RuntimeException> sinkFailure = new AtomicReference<>();
         try {
             decoder.decode(encoded, pcm -> {
-                if (!cancelled.get() && pcm != null && pcm.length > 0) {
-                    sink.accept(pcm);
+                if (!cancelled.getAsBoolean() && pcm != null && pcm.length > 0) {
+                    try {
+                        sink.accept(pcm);
+                        attempt.producedPcm.set(true);
+                    } catch (RuntimeException failure) {
+                        sinkFailure.compareAndSet(null, failure);
+                        throw failure;
+                    }
                 }
             });
         } catch (TtsFailureException structured) {
+            if (cancelled.getAsBoolean()) {
+                return;
+            }
+            if (sinkFailure.get() != null) {
+                throw sinkFailure.get();
+            }
             throw structured;
         } catch (RuntimeException decodeFailure) {
+            if (cancelled.getAsBoolean()) {
+                return;
+            }
+            if (sinkFailure.get() != null) {
+                throw sinkFailure.get();
+            }
             // A decoder that cannot read a chunk means the provider's bytes are not what we agreed to speak;
             // reporting it as a synthesis failure would send the player looking for a local cause.
             throw new TtsFailureException(TtsFailureCode.CLOUD_INVALID_RESPONSE,
                     "TTS cloud audio could not be decoded: " + decodeFailure.getMessage());
         }
+        if (!cancelled.getAsBoolean() && sinkFailure.get() != null) {
+            throw sinkFailure.get();
+        }
     }
 
     @Override
     public void interrupt() {
-        cancelled.set(true);
-        transport.cancel();
+        synchronized (attemptLock) {
+            if (activeAttempt == null) {
+                return;
+            }
+            activeAttempt.cancelled.set(true);
+            transport.cancel();
+        }
     }
 
     @Override
     public void shutdown() {
-        cancelled.set(true);
-        initialized = false;
-        profile = null;
-        transport.close();
+        synchronized (attemptLock) {
+            initialized = false;
+            profile = null;
+            if (activeAttempt != null) {
+                activeAttempt.cancelled.set(true);
+                transport.cancel();
+            }
+            transport.close();
+        }
+    }
+
+    private static final class SynthesisAttempt {
+        private final AtomicBoolean cancelled = new AtomicBoolean();
+        private final AtomicBoolean producedPcm = new AtomicBoolean();
     }
 }

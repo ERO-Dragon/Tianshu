@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CancellationException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -356,6 +357,199 @@ class TtsRuntimeControlTest {
         assertEquals(TtsFailureCode.SYNTHESIS_FAILED, failureRef.get().code());
     }
 
+    @Test
+    void cancellationRemainsTerminalWhenTheBackendReportsItsLateCancellation() throws Exception {
+        CountDownLatch synthesisStarted = new CountDownLatch(1);
+        CountDownLatch finishSynthesis = new CountDownLatch(1);
+        CountDownLatch synthesisReturned = new CountDownLatch(1);
+        List<com.rheinmetal.tianshu.echo.contract.TtsRequestStatusPayload> requestStatuses =
+                Collections.synchronizedList(new ArrayList<>());
+        TtsSynthesisEngine engine = new CountingSynthesisEngine() {
+            @Override
+            public void synthesize(TtsRequest request, com.rheinmetal.tianshu.echo.synthesis.TtsAudioSink sink) {
+                synthesisStarted.countDown();
+                try {
+                    finishSynthesis.await(2L, TimeUnit.SECONDS);
+                    throw new CancellationException("codec worker observed the stop after synthesis was cancelled");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                } finally {
+                    synthesisReturned.countDown();
+                }
+            }
+
+            @Override
+            public void interrupt() {
+                // Hold the backend until the test confirms that cancellation was already published.
+            }
+        };
+        TtsRuntime runtime = new TtsRuntime(
+                new FakeGameEnvironment(),
+                executorManager,
+                engine,
+                new LoopbackAudioBridge(),
+                ignored -> { },
+                ignored -> { },
+                requestStatuses::add
+        );
+        prepareRuntime(runtime);
+
+        try {
+            TtsOperationResult submitted = runtime.submitSpeech(
+                    streamKey("late-cancel"),
+                    TtsTextInputMode.DOCUMENT,
+                    true,
+                    request("late-cancel", "A sentence to cancel.")
+            );
+            assertTrue(submitted.accepted());
+            assertTrue(synthesisStarted.await(2L, TimeUnit.SECONDS));
+
+            TtsControlResult stopped = runtime.stopRequest("late-cancel", "stop playback");
+            assertTrue(stopped.accepted());
+            assertTrue(requestStatuses.stream().anyMatch(status ->
+                    status.status() == com.rheinmetal.tianshu.echo.contract.TtsRequestStatus.CANCELLED));
+
+            finishSynthesis.countDown();
+            assertTrue(synthesisReturned.await(2L, TimeUnit.SECONDS));
+            long deadline = System.currentTimeMillis() + 2_000L;
+            while (System.currentTimeMillis() < deadline) {
+                synchronized (requestStatuses) {
+                    if (requestStatuses.stream().anyMatch(status ->
+                            status.status() == com.rheinmetal.tianshu.echo.contract.TtsRequestStatus.FAILED)) {
+                        break;
+                    }
+                }
+                Thread.sleep(10L);
+            }
+
+            synchronized (requestStatuses) {
+                assertEquals(1, requestStatuses.stream().filter(status ->
+                        status.status() == com.rheinmetal.tianshu.echo.contract.TtsRequestStatus.CANCELLED).count());
+                assertEquals(0, requestStatuses.stream().filter(status ->
+                        status.status() == com.rheinmetal.tianshu.echo.contract.TtsRequestStatus.FAILED).count());
+            }
+            assertEquals(TtsFailureCode.UNKNOWN, runtime.snapshot().lastFailureCode());
+        } finally {
+            finishSynthesis.countDown();
+            runtime.stop();
+        }
+    }
+
+    @Test
+    void requestStatusPublicationKeepsConcurrentTransitionsInOrder() throws Exception {
+        CountDownLatch queuedPublisherEntered = new CountDownLatch(1);
+        CountDownLatch releaseQueuedPublisher = new CountDownLatch(1);
+        List<com.rheinmetal.tianshu.echo.contract.TtsRequestStatus> published =
+                Collections.synchronizedList(new ArrayList<>());
+        TtsRuntime runtime = new TtsRuntime(
+                new FakeGameEnvironment(),
+                executorManager,
+                new CountingSynthesisEngine(),
+                new LoopbackAudioBridge(),
+                ignored -> { },
+                ignored -> { },
+                payload -> {
+                    published.add(payload.status());
+                    if (payload.status() == com.rheinmetal.tianshu.echo.contract.TtsRequestStatus.QUEUED) {
+                        queuedPublisherEntered.countDown();
+                        try {
+                            releaseQueuedPublisher.await(2L, TimeUnit.SECONDS);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(interrupted);
+                        }
+                    }
+                }
+        );
+        prepareRuntime(runtime);
+
+        Thread submitter = new Thread(() -> runtime.submitSpeech(
+                streamKey("status-order"),
+                TtsTextInputMode.DOCUMENT,
+                true,
+                request("status-order", "A sentence.")), "tts-status-order-submit");
+        Thread canceller = new Thread(() -> runtime.stopRequest("status-order", "status ordering test"),
+                "tts-status-order-cancel");
+
+        try {
+            submitter.start();
+            assertTrue(queuedPublisherEntered.await(2L, TimeUnit.SECONDS));
+            canceller.start();
+            assertTrue(awaitBlocked(canceller), "terminal status must wait for the queued status publication");
+
+            synchronized (published) {
+                assertEquals(List.of(com.rheinmetal.tianshu.echo.contract.TtsRequestStatus.QUEUED), published);
+            }
+
+            releaseQueuedPublisher.countDown();
+            submitter.join(2_000L);
+            canceller.join(2_000L);
+            assertFalse(submitter.isAlive());
+            assertFalse(canceller.isAlive());
+            synchronized (published) {
+                assertEquals(List.of(
+                        com.rheinmetal.tianshu.echo.contract.TtsRequestStatus.QUEUED,
+                        com.rheinmetal.tianshu.echo.contract.TtsRequestStatus.CANCELLED
+                ), published);
+            }
+        } finally {
+            releaseQueuedPublisher.countDown();
+            runtime.stop();
+        }
+    }
+
+    @Test
+    void reusingLogicalKeyKeepsOlderAndNewerRequestLifetimesSeparate() throws Exception {
+        BlockingSynthesisEngine engine = new BlockingSynthesisEngine();
+        List<com.rheinmetal.tianshu.echo.contract.TtsRequestStatusPayload> statuses =
+                Collections.synchronizedList(new ArrayList<>());
+        TtsRuntime runtime = new TtsRuntime(
+                new FakeGameEnvironment(),
+                executorManager,
+                engine,
+                new LoopbackAudioBridge(),
+                ignored -> { },
+                ignored -> { },
+                statuses::add
+        );
+        prepareRuntime(runtime);
+
+        try {
+            assertTrue(runtime.submitSpeech(
+                    streamKey("reused-key"),
+                    TtsTextInputMode.DOCUMENT,
+                    true,
+                    request("first-generation", "First."))
+                    .accepted());
+            assertTrue(engine.awaitStarted());
+            assertTrue(runtime.submitSpeech(
+                    streamKey("reused-key"),
+                    TtsTextInputMode.DOCUMENT,
+                    true,
+                    request("second-generation", "Second."))
+                    .accepted());
+
+            assertTrue(runtime.stopRequest("first-generation", "cancel older generation").accepted());
+            engine.release();
+
+            assertTrue(engine.awaitInvocations(2));
+            assertTrue(awaitRequestStatus(
+                    statuses,
+                    "second-generation",
+                    com.rheinmetal.tianshu.echo.contract.TtsRequestStatus.COMPLETED
+            ));
+            synchronized (statuses) {
+                assertTrue(statuses.stream().anyMatch(status ->
+                        status.requestId().equals("first-generation")
+                                && status.status() == com.rheinmetal.tianshu.echo.contract.TtsRequestStatus.CANCELLED));
+            }
+        } finally {
+            engine.release();
+            runtime.stop();
+        }
+    }
+
     private static void prepareRuntime(TtsRuntime runtime) {
         CountDownLatch prepared = new CountDownLatch(1);
         TtsOperationResult result = runtime.prepare(initialized -> prepared.countDown());
@@ -389,6 +583,38 @@ class TtsRuntimeControlTest {
         while (System.currentTimeMillis() < deadline) {
             synchronized (statuses) {
                 if (statuses.stream().anyMatch(session -> session.request().requestId().equals(requestId) && session.state() == state)) {
+                    return true;
+                }
+            }
+            Thread.sleep(10L);
+        }
+        return false;
+    }
+
+    private static boolean awaitBlocked(Thread thread) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 2_000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (thread.getState() == Thread.State.BLOCKED) {
+                return true;
+            }
+            if (!thread.isAlive()) {
+                return false;
+            }
+            Thread.sleep(1L);
+        }
+        return thread.getState() == Thread.State.BLOCKED;
+    }
+
+    private static boolean awaitRequestStatus(
+            List<com.rheinmetal.tianshu.echo.contract.TtsRequestStatusPayload> statuses,
+            String requestId,
+            com.rheinmetal.tianshu.echo.contract.TtsRequestStatus status
+    ) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 2_000L;
+        while (System.currentTimeMillis() < deadline) {
+            synchronized (statuses) {
+                if (statuses.stream().anyMatch(payload ->
+                        payload.requestId().equals(requestId) && payload.status() == status)) {
                     return true;
                 }
             }

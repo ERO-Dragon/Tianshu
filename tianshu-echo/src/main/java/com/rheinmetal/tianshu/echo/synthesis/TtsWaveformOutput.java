@@ -21,7 +21,7 @@ public final class TtsWaveformOutput {
         this.sampleRate = sampleRate;
         this.textLength = request.text().length();
         this.mode = mode;
-        this.cancelled = cancelled;
+        this.cancelled = () -> cancelled.getAsBoolean() || sink.isCancellationRequested();
         float speed = request.voiceProfile().speed();
         tempo = speed == 1f ? null : new SpeechTempo(sampleRate, speed);
     }

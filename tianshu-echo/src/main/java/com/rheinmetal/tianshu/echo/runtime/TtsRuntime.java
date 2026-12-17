@@ -29,10 +29,9 @@ import com.rheinmetal.tianshu.protocol.runtime.ProtocolTaskHandle;
 import com.rheinmetal.tianshu.protocol.runtime.ProtocolTaskState;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.EnumMap;
 import java.util.Iterator;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -62,16 +61,17 @@ public final class TtsRuntime implements TtsPlaybackListener {
     private final TtsSynthesisScheduler synthesisScheduler;
     private final TtsSynthesisTaskCoordinator synthesisTaskCoordinator;
     private final TtsModelLifecycleCoordinator modelLifecycleCoordinator;
+    private final Object speechInputLock = new Object();
     private final TtsPlaybackController playbackController;
     private final TtsSessionManager sessionManager = new TtsSessionManager();
     private final TtsSpeechInputAssembler speechInputAssembler = new TtsSpeechInputAssembler();
     private final TtsSpeechSessionCoordinator speechSessionCoordinator = new TtsSpeechSessionCoordinator();
-    private final Map<TtsSpeechSessionKey, SpeechContext> speechContexts = new ConcurrentHashMap<>();
+    private final Map<TtsSpeechSessionRef, SpeechContext> speechContexts = new ConcurrentHashMap<>();
     private final Map<TtsSession, TtsSpeechSessionCoordinator.SentenceWork> sentenceWorks = new ConcurrentHashMap<>();
     private final Map<TtsSpeechSessionCoordinator.SentenceWork, TtsSession> workSessions = new ConcurrentHashMap<>();
     private final Map<TtsSpeechSessionCoordinator.SentenceWork, PreparedSpeech> preparedSpeech = new ConcurrentHashMap<>();
     private final Set<TtsSpeechSessionCoordinator.SentenceWork> preparingSpeech = ConcurrentHashMap.newKeySet();
-    private final Set<TtsSpeechSessionKey> droppedStreams = Collections.synchronizedSet(new LinkedHashSet<>());
+    private final Map<TtsSpeechSessionKey, TtsSpeechSessionRef> droppedStreams = new LinkedHashMap<>();
     private final TtsTextNormalizer normalizer = new TtsTextNormalizer();
     private final TtsPlaybackBufferTracker playbackBufferTracker = new TtsPlaybackBufferTracker();
     private final TtsAdaptiveSynthesisPolicy synthesisPolicy;
@@ -165,7 +165,9 @@ public final class TtsRuntime implements TtsPlaybackListener {
     }
 
     public TtsOperationResult prepare(TtsVoiceProfile voiceProfile, Consumer<Boolean> completion) {
-        running.set(true);
+        synchronized (speechInputLock) {
+            running.set(true);
+        }
         publishPlaybackState();
         return modelLifecycleCoordinator.prepare(voiceProfile, initialized -> {
             publishPlaybackState();
@@ -176,24 +178,29 @@ public final class TtsRuntime implements TtsPlaybackListener {
     }
 
     public void start() {
-        running.set(true);
+        synchronized (speechInputLock) {
+            running.set(true);
+        }
         publishPlaybackState();
     }
 
     public void stop() {
-        running.set(false);
-        modelLifecycleCoordinator.cancelPreparingPreview();
-        speechInputAssembler.clear();
-        speechSessionCoordinator.clear();
-        publishSpeechTerminations();
-        speechContexts.clear();
-        sentenceWorks.clear();
-        workSessions.clear();
-        preparedSpeech.clear();
-        preparingSpeech.clear();
-        droppedStreams.clear();
+        List<TtsSession> cancelled;
+        synchronized (speechInputLock) {
+            running.set(false);
+            modelLifecycleCoordinator.cancelPreparingPreview();
+            speechInputAssembler.clear();
+            speechSessionCoordinator.clear();
+            publishSpeechTerminations();
+            speechContexts.clear();
+            sentenceWorks.clear();
+            workSessions.clear();
+            preparedSpeech.clear();
+            preparingSpeech.clear();
+            clearDroppedStreams();
+            cancelled = sessionManager.cancelAll("runtime stopped");
+        }
         synthesisTaskCoordinator.cancelAll("runtime stopped");
-        List<TtsSession> cancelled = sessionManager.cancelAll("runtime stopped");
         cancelled.forEach(sessionStatusPublisher);
         synthesisEngine.interrupt();
         playbackController.stopAll("runtime stopped");
@@ -309,6 +316,19 @@ public final class TtsRuntime implements TtsPlaybackListener {
             Runnable onComplete,
             Consumer<TtsFailure> onFailure
     ) {
+        synchronized (speechInputLock) {
+            return submitSpeechLocked(key, inputMode, end, request, onComplete, onFailure);
+        }
+    }
+
+    private TtsOperationResult submitSpeechLocked(
+            TtsSpeechSessionKey key,
+            TtsTextInputMode inputMode,
+            boolean end,
+            TtsRequest request,
+            Runnable onComplete,
+            Consumer<TtsFailure> onFailure
+    ) {
         if (!running.get()) {
             return reject(TtsFailureCode.RUNTIME_NOT_RUNNING, "TTS runtime is not running", onFailure);
         }
@@ -318,15 +338,14 @@ public final class TtsRuntime implements TtsPlaybackListener {
         if (!modelLifecycleCoordinator.allowsSynthesis(request)) {
             return reject(TtsFailureCode.SYNTHESIS_ENGINE_UNAVAILABLE, "TTS model lifecycle is busy", onFailure);
         }
-        if (!droppedStreams.contains(key)) {
+        if (!isStreamDropped(key)) {
             // Only reclaim while accepting work: a stream is a caller's open statement, and the sweep is
             // the only place that guesses, so it runs where a new request would otherwise be blocked.
             reapIdleStreams(System.currentTimeMillis());
         }
-        if (droppedStreams.contains(key)) {
+        if (isStreamDropped(key)) {
             if (end) {
-                droppedStreams.remove(key);
-                speechSessionCoordinator.end(key);
+                clearDroppedStream(droppedStreams.get(key));
             }
             return TtsOperationResult.accepted(request.requestId());
         }
@@ -348,11 +367,11 @@ public final class TtsRuntime implements TtsPlaybackListener {
         }
         if (inputMode != TtsTextInputMode.DOCUMENT) {
             // A stream is many packets; the count and "did it say anything at all" belong to the stream.
-            speechInputAssembler.noteScriptLoss(key, removed, !sentences.isEmpty());
+            speechInputAssembler.noteScriptLoss(batch.ref(), removed, !sentences.isEmpty());
         }
         if (inputMode == TtsTextInputMode.DOCUMENT) {
             if (sentences.isEmpty()) {
-                speechInputAssembler.cancel(key);
+                speechInputAssembler.cancel(batch.ref());
                 TtsFailure failure = unspeakable(removed,
                         "TTS_SPEECH_TEXT_EMPTY", "TTS_SPEECH_TEXT_SCRIPT_UNSUPPORTED");
                 return reject(failure.code(), failure.message(), onFailure);
@@ -360,52 +379,56 @@ public final class TtsRuntime implements TtsPlaybackListener {
         } else if (end && batch.opened() && sentences.isEmpty()) {
             // An end packet that both opened and closed a stream with nothing this model can say. The
             // stream is already finished, so the bookkeeping closes with it.
-            finishSpeechStream(key);
+            finishSpeechStream(batch.ref());
             return TtsOperationResult.accepted(request.requestId());
         }
 
         if (batch.opened()) {
             TtsSpeechSessionCoordinator.Admission admission = speechSessionCoordinator.admit(
-                    key,
+                    batch.ref(),
                     placementOf(request.playbackPolicy()),
                     request.priority()
             );
             if (admission.state() == TtsSpeechSessionCoordinator.AdmissionState.REJECTED) {
-                speechInputAssembler.cancel(key);
+                speechInputAssembler.cancel(batch.ref());
                 if (inputMode != TtsTextInputMode.DOCUMENT) {
                     // A stream whose first packet never got a slot must not continue with a headless sentence.
-                    markStreamDropped(key);
+                    markStreamDropped(batch.ref());
                 }
                 return reject(TtsFailureCode.QUEUE_FULL, "TTS speech session queue is full", onFailure);
             }
             if (admission.state() == TtsSpeechSessionCoordinator.AdmissionState.DROPPED) {
-                markStreamDropped(key);
-                speechInputAssembler.cancel(key);
-                publishRequestStatus(key, request, TtsRequestStatus.CANCELLED, TtsFailureCode.CANCELLED.name());
+                markStreamDropped(batch.ref());
+                speechInputAssembler.cancel(batch.ref());
+                publishStandaloneRequestStatus(
+                        key,
+                        request,
+                        TtsRequestStatus.CANCELLED,
+                        TtsFailureCode.CANCELLED.name()
+                );
                 if (batch.ended()) {
-                    droppedStreams.remove(key);
-                    speechSessionCoordinator.end(key);
+                    clearDroppedStream(batch.ref());
                 }
                 return TtsOperationResult.accepted(request.requestId());
             }
             if (admission.state() == TtsSpeechSessionCoordinator.AdmissionState.ACCEPTED) {
-                speechContexts.put(key, new SpeechContext(request, onComplete, onFailure));
+                speechContexts.put(batch.ref(), new SpeechContext(request, onComplete, onFailure));
                 if (TtsRequestSource.PREVIEW.equals(request.source())
                         && !modelLifecycleCoordinator.admitPreview(request.requestId())) {
-                    cancelSpeechSession(key, "preview cancelled");
+                    cancelSpeechSession(batch.ref(), "preview cancelled");
                     return TtsOperationResult.accepted(request.requestId());
                 }
-                publishRequestStatus(key, request, TtsRequestStatus.QUEUED, "");
+                publishRequestStatus(batch.ref(), request, TtsRequestStatus.QUEUED, "");
             }
             cancelSentenceWork(admission.cancelledWork(), "interrupted by " + request.requestId());
         }
 
         for (String sentence : sentences) {
-            speechSessionCoordinator.appendSentence(key, sentence);
+            speechSessionCoordinator.appendSentence(batch.ref(), sentence);
         }
         if (batch.ended()) {
-            speechSessionCoordinator.end(key);
-            finishSpeechStream(key);
+            speechSessionCoordinator.end(batch.ref());
+            finishSpeechStream(batch.ref());
         }
         publishSpeechTerminations();
         scheduleNextSpeechSentence();
@@ -515,21 +538,30 @@ public final class TtsRuntime implements TtsPlaybackListener {
     }
 
     public TtsControlResult stopAll(String reason) {
-        boolean cancelledPreview = modelLifecycleCoordinator.cancelPreparingPreview();
-        int stopped = stopPlayback(reason);
-        return TtsControlResult.accepted(TtsControlAction.STOP_ALL, stopped + (cancelledPreview ? 1 : 0));
+        synchronized (speechInputLock) {
+            boolean cancelledPreview = modelLifecycleCoordinator.cancelPreparingPreview();
+            int stopped = stopPlaybackLocked(reason);
+            return TtsControlResult.accepted(TtsControlAction.STOP_ALL,
+                    stopped + (cancelledPreview ? 1 : 0));
+        }
     }
 
     private int stopPlayback(String reason) {
+        synchronized (speechInputLock) {
+            return stopPlaybackLocked(reason);
+        }
+    }
+
+    private int stopPlaybackLocked(String reason) {
         int synthesisTasks = synthesisTaskCoordinator.cancelAll(reason);
         int speechSessions = speechContexts.size();
         // Cancel through the per-session path so every caller gets its terminal status and an open
         // stream keeps a barrier: a chunk arriving after STOP must not start a headless sentence.
-        for (TtsSpeechSessionKey key : List.copyOf(speechContexts.keySet())) {
-            cancelSpeechSession(key, reason);
+        for (TtsSpeechSessionRef ref : List.copyOf(speechContexts.keySet())) {
+            cancelSpeechSession(ref, reason);
         }
-        for (TtsSpeechSessionKey key : speechInputAssembler.openKeys()) {
-            markStreamDropped(key);
+        for (TtsSpeechSessionRef ref : speechInputAssembler.openRefs()) {
+            markStreamDropped(ref);
         }
         speechInputAssembler.clear();
         speechSessionCoordinator.clear();
@@ -548,18 +580,49 @@ public final class TtsRuntime implements TtsPlaybackListener {
         return speechSessions + synthesisTasks;
     }
 
-    private void markStreamDropped(TtsSpeechSessionKey key) {
-        if (key == null) {
+    private void markStreamDropped(TtsSpeechSessionRef ref) {
+        if (ref == null) {
             return;
         }
-        synchronized (droppedStreams) {
+        synchronized (speechInputLock) {
+            TtsSpeechSessionKey key = ref.key();
             droppedStreams.remove(key);
-            droppedStreams.add(key);
-            Iterator<TtsSpeechSessionKey> oldest = droppedStreams.iterator();
+            droppedStreams.put(key, ref);
+            Iterator<TtsSpeechSessionKey> oldest = droppedStreams.keySet().iterator();
             while (droppedStreams.size() > MAX_DROPPED_STREAMS && oldest.hasNext()) {
                 oldest.next();
                 oldest.remove();
             }
+        }
+    }
+
+    private boolean isStreamDropped(TtsSpeechSessionKey key) {
+        synchronized (speechInputLock) {
+            return droppedStreams.containsKey(key);
+        }
+    }
+
+    private boolean isStreamDropped(TtsSpeechSessionRef ref) {
+        if (ref == null) {
+            return false;
+        }
+        synchronized (speechInputLock) {
+            return ref.equals(droppedStreams.get(ref.key()));
+        }
+    }
+
+    private void clearDroppedStream(TtsSpeechSessionRef ref) {
+        if (ref == null) {
+            return;
+        }
+        synchronized (speechInputLock) {
+            droppedStreams.remove(ref.key(), ref);
+        }
+    }
+
+    private void clearDroppedStreams() {
+        synchronized (speechInputLock) {
+            droppedStreams.clear();
         }
     }
 
@@ -571,8 +634,11 @@ public final class TtsRuntime implements TtsPlaybackListener {
      * @param now current time; a test can pass a future instant instead of waiting
      */
     void reapIdleStreams(long now) {
-        for (TtsSpeechSessionKey key : speechInputAssembler.idleKeys(now, STREAM_IDLE_TIMEOUT_MILLIS)) {
-            closeIdleStream(key);
+        synchronized (speechInputLock) {
+            for (TtsSpeechSessionRef ref : speechInputAssembler.idleRefs(now, STREAM_IDLE_TIMEOUT_MILLIS)) {
+                speechInputAssembler.endIfIdle(ref, now, STREAM_IDLE_TIMEOUT_MILLIS)
+                        .ifPresent(batch -> closeIdleStream(ref, batch));
+            }
         }
     }
 
@@ -580,35 +646,36 @@ public final class TtsRuntime implements TtsPlaybackListener {
      * Ends an idle stream the way its own end packet would: buffered text is flushed and spoken, the
      * session completes, and the key becomes reusable.
      */
-    private void closeIdleStream(TtsSpeechSessionKey key) {
-        TtsSpeechInputAssembler.Batch batch = speechInputAssembler.endStream(key);
+    private void closeIdleStream(TtsSpeechSessionRef ref, TtsSpeechInputAssembler.Batch batch) {
         Map<TtsTextNormalizer.Script, Integer> removed = new EnumMap<>(TtsTextNormalizer.Script.class);
         boolean spoke = false;
         for (String sentence : batch.sentences()) {
             TtsTextNormalizer.Result normalized = normalizeSpeechResult(sentence);
             mergeRemoved(removed, normalized);
             if (!normalized.text().isBlank()) {
-                speechSessionCoordinator.appendSentence(key, normalized.text());
+                speechSessionCoordinator.appendSentence(ref, normalized.text());
                 spoke = true;
             }
         }
-        // The flushed tail counts like any other packet; the stream record is still open until finish.
-        speechInputAssembler.noteScriptLoss(key, removed, spoke);
-        speechSessionCoordinator.end(key);
-        finishSpeechStream(key);
+        // The flushed tail counts like any other packet; its record remains available until finish.
+        speechInputAssembler.noteScriptLoss(ref, removed, spoke);
+        speechSessionCoordinator.end(ref);
+        finishSpeechStream(ref);
         publishSpeechTerminations();
         scheduleNextSpeechSentence();
         scheduleSpeechPreparation();
     }
 
     private TtsControlResult interruptActive(String reason) {
-        TtsSpeechSessionKey key = speechSessionCoordinator.activeKey().orElse(null);
-        if (key == null) {
-            publishPlaybackState();
-            return TtsControlResult.accepted(TtsControlAction.STOP_CURRENT, 0);
+        synchronized (speechInputLock) {
+            TtsSpeechSessionRef ref = speechSessionCoordinator.activeRef().orElse(null);
+            if (ref == null) {
+                publishPlaybackState();
+                return TtsControlResult.accepted(TtsControlAction.STOP_CURRENT, 0);
+            }
+            cancelSpeechSessionLocked(ref, reason);
+            return TtsControlResult.accepted(TtsControlAction.STOP_CURRENT, 1);
         }
-        cancelSpeechSession(key, reason);
-        return TtsControlResult.accepted(TtsControlAction.STOP_CURRENT, 1);
     }
 
     public TtsControlResult stopCurrent(String reason) {
@@ -616,6 +683,12 @@ public final class TtsRuntime implements TtsPlaybackListener {
     }
 
     public TtsControlResult stopRequest(String requestId, String reason) {
+        synchronized (speechInputLock) {
+            return stopRequestLocked(requestId, reason);
+        }
+    }
+
+    private TtsControlResult stopRequestLocked(String requestId, String reason) {
         if (requestId == null || requestId.isBlank()) {
             TtsFailure failure = TtsFailure.of(TtsFailureCode.INVALID_REQUEST, "TTS request id is empty");
             lastFailure.set(failure);
@@ -624,7 +697,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
         int cancelledSynthesisTasks = synthesisTaskCoordinator.stopRequest(requestId, reason);
         String normalized = requestId.trim();
         String groupPrefix = normalized.endsWith(":") ? normalized : normalized + ":";
-        List<TtsSpeechSessionKey> matching = speechContexts.entrySet().stream()
+        List<TtsSpeechSessionRef> matching = speechContexts.entrySet().stream()
                 .filter(entry -> {
                     TtsRequest request = entry.getValue().request;
                     return request.requestId().equals(normalized)
@@ -644,6 +717,12 @@ public final class TtsRuntime implements TtsPlaybackListener {
     }
 
     public TtsControlResult stopSource(TtsRequestSource source, String reason) {
+        synchronized (speechInputLock) {
+            return stopSourceLocked(source, reason);
+        }
+    }
+
+    private TtsControlResult stopSourceLocked(TtsRequestSource source, String reason) {
         if (source == null || source.equals(TtsRequestSource.UNKNOWN)) {
             TtsFailure failure = TtsFailure.of(TtsFailureCode.INVALID_REQUEST, "TTS source is invalid");
             lastFailure.set(failure);
@@ -651,7 +730,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
         }
         boolean cancelledPreview = TtsRequestSource.PREVIEW.equals(source)
                 && modelLifecycleCoordinator.cancelPreparingPreview();
-        List<TtsSpeechSessionKey> matching = speechContexts.entrySet().stream()
+        List<TtsSpeechSessionRef> matching = speechContexts.entrySet().stream()
                 .filter(entry -> entry.getValue().request.source().equals(source))
                 .map(Map.Entry::getKey)
                 .toList();
@@ -764,13 +843,15 @@ public final class TtsRuntime implements TtsPlaybackListener {
         }
         if (outcome == IAudioBridge.PlaybackOutcome.FAILED && !session.isTerminal()) {
             var work = sentenceWorks.get(session);
-            var context = work == null ? null : speechContexts.get(work.sessionKey());
+            var context = work == null ? null : speechContexts.get(work.sessionRef());
             TtsFailure failure = TtsFailure.of(TtsFailureCode.PLAYBACK_FAILED, TtsFailureCode.PLAYBACK_FAILED.name());
             if (context != null) {
-                failSpeechSession(session, work, context, failure);
-                return;
+                if (failSpeechSession(session, work, context, failure)) {
+                    return;
+                }
+            } else {
+                failSession(session, failure);
             }
-            failSession(session, failure);
         }
         TtsSpeechSessionCoordinator.SentenceWork work = sentenceWorks.remove(session);
         if (work != null) {
@@ -781,8 +862,10 @@ public final class TtsRuntime implements TtsPlaybackListener {
             scheduleNextSpeechSentence();
             return;
         }
-        sessionManager.complete(session);
-        sessionStatusPublisher.accept(session);
+        boolean completed = sessionManager.completeIfTracked(session);
+        if (completed) {
+            sessionStatusPublisher.accept(session);
+        }
         playbackController.clearIfActive(session);
         if (!playbackController.isBusy()) {
             playbackBufferTracker.clear();
@@ -803,7 +886,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
             return;
         }
         TtsSpeechSessionCoordinator.SentenceWork work = next.get();
-        SpeechContext context = speechContexts.get(work.sessionKey());
+        SpeechContext context = speechContexts.get(work.sessionRef());
         if (context == null) {
             speechSessionCoordinator.complete(work);
             publishSpeechTerminations();
@@ -866,7 +949,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
             ).mode();
             boolean playbackAlreadyBusy = playbackController.activeSession() != null;
             playbackController.begin(session, sampleRate);
-            publishRequestStatus(work.sessionKey(), context.request, TtsRequestStatus.PLAYING, "");
+            publishRequestStatus(work.sessionRef(), context.request, TtsRequestStatus.PLAYING, "");
             if (!playbackAlreadyBusy) {
                 playbackBufferTracker.begin(sampleRate);
             }
@@ -889,7 +972,9 @@ public final class TtsRuntime implements TtsPlaybackListener {
             }
         } catch (Throwable t) {
             TtsFailure failure = TtsRuntimeFailurePolicy.classify(TtsFailureCode.SYNTHESIS_FAILED, t);
-            failSpeechSession(session, work, context, failure);
+            if (!failSpeechSession(session, work, context, failure)) {
+                return;
+            }
             env.diagnostics().publish(DiagnosticEvent.now(
                     TtsModuleId.VALUE,
                     "SYNTHESIS_FAILED",
@@ -931,7 +1016,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
             return;
         }
         TtsSpeechSessionCoordinator.SentenceWork work = reserved.get();
-        SpeechContext context = speechContexts.get(work.sessionKey());
+        SpeechContext context = speechContexts.get(work.sessionRef());
         if (context == null) {
             return;
         }
@@ -973,7 +1058,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
                         TtsFailure.of(TtsFailureCode.SYNTHESIS_ENGINE_UNAVAILABLE, "TTS synthesis engine is unavailable"));
                 return;
             }
-            PreparedAudioSink sink = new PreparedAudioSink(mode);
+            PreparedAudioSink sink = new PreparedAudioSink(mode, session::isTerminal);
             synthesisEngine.synthesize(session.request(), sink);
             if (session.isTerminal()) {
                 return;
@@ -982,7 +1067,8 @@ public final class TtsRuntime implements TtsPlaybackListener {
             preparedSpeech.put(work, prepared);
             if (!speechSessionCoordinator.markReservedReady(work)) {
                 preparedSpeech.remove(work, prepared);
-                session.cancel("TTS_SPEECH_RESERVATION_INACTIVE");
+                sessionManager.cancel(session, "TTS_SPEECH_RESERVATION_INACTIVE")
+                        .ifPresent(sessionStatusPublisher);
                 return;
             }
             scheduleNextSpeechSentence();
@@ -1007,7 +1093,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
         playbackController.enqueue(session);
         boolean playbackAlreadyBusy = playbackController.activeSession() != null;
         playbackController.begin(session, prepared.sampleRate());
-        publishRequestStatus(work.sessionKey(), context.request, TtsRequestStatus.PLAYING, "");
+        publishRequestStatus(work.sessionRef(), context.request, TtsRequestStatus.PLAYING, "");
         if (!playbackAlreadyBusy) {
             playbackBufferTracker.begin(prepared.sampleRate());
         }
@@ -1022,31 +1108,51 @@ public final class TtsRuntime implements TtsPlaybackListener {
         scheduleSpeechPreparation();
     }
 
-    private void failSpeechSession(
+    private boolean failSpeechSession(
             TtsSession session,
             TtsSpeechSessionCoordinator.SentenceWork work,
             SpeechContext context,
             TtsFailure failure
     ) {
-        failSession(session, failure);
+        synchronized (speechInputLock) {
+            return failSpeechSessionLocked(session, work, context, failure);
+        }
+    }
+
+    private boolean failSpeechSessionLocked(
+            TtsSession session,
+            TtsSpeechSessionCoordinator.SentenceWork work,
+            SpeechContext context,
+            TtsFailure failure
+    ) {
+        synchronized (context) {
+            if (context.isTerminal() || !sessionManager.failIfTracked(session, failure)) {
+                return false;
+            }
+            context.publishStatus(TtsRequestStatus.FAILED, () -> publishRequestStatusPayload(
+                    work.sessionRef().key(),
+                    context.request,
+                    TtsRequestStatus.FAILED,
+                    failure.code().name()
+            ));
+            speechContexts.remove(work.sessionRef(), context);
+        }
+        lastFailure.set(failure);
+        sessionStatusPublisher.accept(session);
+        publishPlaybackState();
         sentenceWorks.remove(session);
         workSessions.remove(work, session);
         playbackController.cancel(session, failure.message());
-        if (speechInputAssembler.isOpen(work.sessionKey())) {
-            markStreamDropped(work.sessionKey());
+        if (speechInputAssembler.isOpen(work.sessionRef())) {
+            markStreamDropped(work.sessionRef());
         }
-        speechInputAssembler.cancel(work.sessionKey());
-        speechContexts.remove(work.sessionKey(), context);
-        publishRequestStatus(
-                work.sessionKey(),
-                context.request,
-                TtsRequestStatus.FAILED,
-                failure.code().name()
-        );
+        speechInputAssembler.cancel(work.sessionRef());
         fail(context.onFailure, failure);
-        speechSessionCoordinator.cancel(work.sessionKey());
+        cancelPreparedSpeech(work.sessionRef(), "TTS speech session failed");
+        speechSessionCoordinator.cancel(work.sessionRef());
         speechSessionCoordinator.drainTerminations();
         scheduleNextSpeechSentence();
+        return true;
     }
 
     private void cancelSentenceWork(TtsSpeechSessionCoordinator.SentenceWork work, String reason) {
@@ -1060,7 +1166,14 @@ public final class TtsRuntime implements TtsPlaybackListener {
         sentenceWorks.remove(session);
         preparedSpeech.remove(work);
         preparingSpeech.remove(work);
-        sessionManager.cancel(session.request().requestId(), reason);
+        SpeechContext context = speechContexts.get(work.sessionRef());
+        if (context == null) {
+            sessionManager.cancel(session, reason);
+        } else {
+            synchronized (context) {
+                sessionManager.cancel(session, reason);
+            }
+        }
         playbackController.cancel(session, reason);
         sessionStatusPublisher.accept(session);
         synthesisScheduler.interrupt(work);
@@ -1068,63 +1181,80 @@ public final class TtsRuntime implements TtsPlaybackListener {
         publishPlaybackState();
     }
 
-    private void cancelSpeechSession(TtsSpeechSessionKey key, String reason) {
-        if (key == null) {
+    private void cancelSpeechSession(TtsSpeechSessionRef ref, String reason) {
+        synchronized (speechInputLock) {
+            cancelSpeechSessionLocked(ref, reason);
+        }
+    }
+
+    private void cancelSpeechSessionLocked(TtsSpeechSessionRef ref, String reason) {
+        if (ref == null) {
             return;
         }
-        boolean openStream = speechInputAssembler.isOpen(key);
-        speechInputAssembler.cancel(key);
+        boolean openStream = speechInputAssembler.isOpen(ref);
+        speechInputAssembler.cancel(ref);
         if (openStream) {
-            markStreamDropped(key);
+            markStreamDropped(ref);
         } else {
-            droppedStreams.remove(key);
+            clearDroppedStream(ref);
         }
-        workSessions.entrySet().stream()
-                .filter(entry -> entry.getKey().sessionKey().equals(key))
-                .map(Map.Entry::getKey)
-                .findFirst()
-                .ifPresent(work -> cancelSentenceWork(work, reason));
-        speechSessionCoordinator.cancel(key);
+        cancelPreparedSpeech(ref, reason);
+        speechSessionCoordinator.cancel(ref);
         publishSpeechTerminations();
         scheduleNextSpeechSentence();
     }
 
     private void publishSpeechTerminations() {
+        synchronized (speechInputLock) {
+            publishSpeechTerminationsLocked();
+        }
+    }
+
+    private void publishSpeechTerminationsLocked() {
         for (TtsSpeechSessionCoordinator.Termination termination : speechSessionCoordinator.drainTerminations()) {
+            TtsSpeechSessionRef ref = termination.sessionRef();
             if (termination.reason() == TtsSpeechSessionCoordinator.TerminationReason.CANCELLED) {
-                cancelPreparedSpeech(termination.sessionKey(), "TTS speech session cancelled");
-                boolean droppedBeforeTermination = droppedStreams.contains(termination.sessionKey());
-                boolean openStream = speechInputAssembler.isOpen(termination.sessionKey());
-                speechInputAssembler.cancel(termination.sessionKey());
+                cancelPreparedSpeech(ref, "TTS speech session cancelled");
+                boolean droppedBeforeTermination = isStreamDropped(ref);
+                boolean openStream = speechInputAssembler.isOpen(ref);
+                speechInputAssembler.cancel(ref);
                 if (openStream || droppedBeforeTermination) {
-                    markStreamDropped(termination.sessionKey());
+                    markStreamDropped(ref);
                 } else {
-                    droppedStreams.remove(termination.sessionKey());
+                    clearDroppedStream(ref);
                 }
             }
-            SpeechContext context = speechContexts.remove(termination.sessionKey());
+            SpeechContext context = speechContexts.get(ref);
             if (context == null) {
                 continue;
             }
-            if (termination.reason() == TtsSpeechSessionCoordinator.TerminationReason.COMPLETED) {
-                publishRequestStatus(termination.sessionKey(), context.request, TtsRequestStatus.COMPLETED, "");
+            TtsRequestStatus terminalStatus = termination.reason() == TtsSpeechSessionCoordinator.TerminationReason.COMPLETED
+                    ? TtsRequestStatus.COMPLETED
+                    : TtsRequestStatus.CANCELLED;
+            synchronized (context) {
+                if (!context.publishStatus(terminalStatus, () -> publishRequestStatusPayload(
+                        ref.key(),
+                        context.request,
+                        terminalStatus,
+                        terminalStatus == TtsRequestStatus.CANCELLED ? TtsFailureCode.CANCELLED.name() : ""
+                ))) {
+                    speechContexts.remove(ref, context);
+                    continue;
+                }
+                speechContexts.remove(ref, context);
+            }
+            if (terminalStatus == TtsRequestStatus.COMPLETED) {
                 complete(context.onComplete);
             } else {
                 TtsFailure failure = TtsFailure.of(TtsFailureCode.CANCELLED, "TTS speech session cancelled");
-                publishRequestStatus(
-                        termination.sessionKey(),
-                        context.request,
-                        TtsRequestStatus.CANCELLED,
-                        failure.code().name()
-                );
                 fail(context.onFailure, failure);
             }
         }
     }
 
-    private void cancelPreparedSpeech(TtsSpeechSessionKey key, String reason) {
+    private void cancelPreparedSpeech(TtsSpeechSessionRef ref, String reason) {
         List<TtsSpeechSessionCoordinator.SentenceWork> works = workSessions.keySet().stream()
-                .filter(work -> work.sessionKey().equals(key))
+                .filter(work -> work.sessionRef().equals(ref))
                 .toList();
         for (TtsSpeechSessionCoordinator.SentenceWork work : works) {
             cancelSentenceWork(work, reason);
@@ -1132,20 +1262,59 @@ public final class TtsRuntime implements TtsPlaybackListener {
     }
 
     private void publishRequestStatus(
+            TtsSpeechSessionRef ref,
+            TtsRequest request,
+            TtsRequestStatus status,
+            String failureCode
+    ) {
+        if (ref == null || request == null || status == null) {
+            return;
+        }
+        SpeechContext context = speechContexts.get(ref);
+        if (context == null) {
+            return;
+        }
+        context.publishStatus(status, () -> publishRequestStatusPayload(
+                ref.key(),
+                request.requestId(),
+                status,
+                failureCode
+        ));
+    }
+
+    private void publishStandaloneRequestStatus(
             TtsSpeechSessionKey key,
             TtsRequest request,
             TtsRequestStatus status,
             String failureCode
     ) {
-        if (key == null || request == null || status == null) {
-            return;
+        if (key != null && request != null && status != null) {
+            publishRequestStatusPayload(key, request.requestId(), status, failureCode);
         }
-        SpeechContext context = speechContexts.get(key);
-        if (context != null && !context.transition(status)) {
+    }
+
+    private void publishRequestStatusPayload(
+            TtsSpeechSessionKey key,
+            TtsRequest request,
+            TtsRequestStatus status,
+            String failureCode
+    ) {
+        if (key != null && request != null) {
+            publishRequestStatusPayload(key, request.requestId(), status, failureCode);
+        }
+    }
+
+    private void publishRequestStatusPayload(
+            TtsSpeechSessionKey key,
+            String requestId,
+            TtsRequestStatus status,
+            String failureCode
+    ) {
+        if (key == null || requestId == null || status == null) {
             return;
         }
         requestStatusPublisher.accept(TtsRequestStatusPayload.now(
-                request.requestId(),
+                requestId,
                 key.sourceId(),
                 key.sessionId(),
                 key.turnId(),
@@ -1198,11 +1367,15 @@ public final class TtsRuntime implements TtsPlaybackListener {
         sessionStatusPublisher.accept(session);
     }
 
-    private void failSession(TtsSession session, TtsFailure failure) {
-        lastFailure.set(failure == null ? TtsFailure.of(TtsFailureCode.UNKNOWN, "") : failure);
-        sessionManager.fail(session, failure);
+    private boolean failSession(TtsSession session, TtsFailure failure) {
+        TtsFailure effectiveFailure = failure == null ? TtsFailure.of(TtsFailureCode.UNKNOWN, "") : failure;
+        if (!sessionManager.failIfTracked(session, effectiveFailure)) {
+            return false;
+        }
+        lastFailure.set(effectiveFailure);
         sessionStatusPublisher.accept(session);
         publishPlaybackState();
+        return true;
     }
 
     private void publishPlaybackState() {
@@ -1251,6 +1424,11 @@ public final class TtsRuntime implements TtsPlaybackListener {
         }
 
         @Override
+        public boolean isCancellationRequested() {
+            return session.isTerminal();
+        }
+
+        @Override
         public void accept(byte[] audio) {
             if (playbackController.feed(session, audio)) {
                 playbackBufferTracker.recordPcm16Mono(audio);
@@ -1275,10 +1453,12 @@ public final class TtsRuntime implements TtsPlaybackListener {
 
     private final class PreparedAudioSink implements TtsAudioSink {
         private final TtsSynthesisMode mode;
+        private final BooleanSupplier cancellationRequested;
         private final List<byte[]> audio = new ArrayList<>();
 
-        private PreparedAudioSink(TtsSynthesisMode mode) {
+        private PreparedAudioSink(TtsSynthesisMode mode, BooleanSupplier cancellationRequested) {
             this.mode = mode == null ? TtsSynthesisMode.FULL : mode;
+            this.cancellationRequested = cancellationRequested;
         }
 
         @Override
@@ -1291,6 +1471,11 @@ public final class TtsRuntime implements TtsPlaybackListener {
         @Override
         public TtsSynthesisMode preferredSynthesisMode() {
             return mode;
+        }
+
+        @Override
+        public boolean isCancellationRequested() {
+            return cancellationRequested.getAsBoolean();
         }
 
         @Override
@@ -1399,12 +1584,12 @@ public final class TtsRuntime implements TtsPlaybackListener {
      * <p>The record and its lifetime belong to the assembler, which also owns the stream: a cancelled or
      * dropped stream takes its record with it, so there is nothing here to keep in sync.</p>
      */
-    private void finishSpeechStream(TtsSpeechSessionKey key) {
-        TtsSpeechInputAssembler.ScriptLoss loss = speechInputAssembler.scriptLoss(key);
+    private void finishSpeechStream(TtsSpeechSessionRef ref) {
+        TtsSpeechInputAssembler.ScriptLoss loss = speechInputAssembler.scriptLoss(ref);
         if (loss.silent()) {
             publishScriptFiltered(loss.removedCharacters());
         }
-        speechInputAssembler.finish(key);
+        speechInputAssembler.finish(ref);
     }
 
     private String activeModelName() {
@@ -1445,7 +1630,7 @@ public final class TtsRuntime implements TtsPlaybackListener {
             this.onFailure = onFailure;
         }
 
-        private synchronized boolean transition(TtsRequestStatus next) {
+        private synchronized boolean publishStatus(TtsRequestStatus next, Runnable publish) {
             if (next == lastStatus) {
                 return false;
             }
@@ -1455,7 +1640,16 @@ public final class TtsRuntime implements TtsPlaybackListener {
                 return false;
             }
             lastStatus = next;
+            if (publish != null) {
+                publish.run();
+            }
             return true;
+        }
+
+        private synchronized boolean isTerminal() {
+            return lastStatus == TtsRequestStatus.COMPLETED
+                    || lastStatus == TtsRequestStatus.CANCELLED
+                    || lastStatus == TtsRequestStatus.FAILED;
         }
     }
 }

@@ -24,33 +24,49 @@ public final class TtsSession {
         return state;
     }
 
-    public void transition(TtsSessionState state) {
+    public synchronized void transition(TtsSessionState state) {
         if (state == null || isTerminal()) {
             return;
         }
         this.state = state;
     }
 
-    public void complete() {
-        if (!isTerminal()) {
-            this.state = TtsSessionState.COMPLETED;
-        }
+    public synchronized void complete() {
+        tryComplete();
     }
 
-    public void fail(TtsFailure failure) {
+    synchronized boolean tryComplete() {
+        if (!isTerminal()) {
+            this.state = TtsSessionState.COMPLETED;
+            return true;
+        }
+        return false;
+    }
+
+    public synchronized void fail(TtsFailure failure) {
+        tryFail(failure);
+    }
+
+    synchronized boolean tryFail(TtsFailure failure) {
         if (isTerminal()) {
-            return;
+            return false;
         }
         this.failure = failure == null ? TtsFailure.of(TtsFailureCode.UNKNOWN, "") : failure;
         this.state = TtsSessionState.FAILED;
+        return true;
     }
 
-    public void cancel(String reason) {
+    public synchronized void cancel(String reason) {
+        tryCancel(reason);
+    }
+
+    synchronized boolean tryCancel(String reason) {
         if (isTerminal()) {
-            return;
+            return false;
         }
         this.failure = TtsFailure.of(TtsFailureCode.CANCELLED, reason == null ? "" : reason);
         this.state = TtsSessionState.CANCELLED;
+        return true;
     }
 
     public boolean isTerminal() {

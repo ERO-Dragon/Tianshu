@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.echo.synthesis.cloud;
 
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 
 /**
  * Streams the encoded audio of one utterance.
@@ -17,7 +18,18 @@ public interface CloudTtsTransport extends AutoCloseable {
      * @throws com.rheinmetal.tianshu.echo.runtime.TtsFailureException when the provider refuses or
      *         the connection fails; the code carries which of those happened
      */
-    void speak(TtsCloudProfile profile, String text, Consumer<byte[]> onEncodedAudio);
+    /** Speaks one request and observes the caller's cancellation state between blocking transport operations. */
+    void speak(
+            TtsCloudProfile profile,
+            String text,
+            Consumer<byte[]> onEncodedAudio,
+            BooleanSupplier cancellationRequested
+    );
+
+    /** Keeps direct callers source-compatible while making cancellation observation part of the transport contract. */
+    default void speak(TtsCloudProfile profile, String text, Consumer<byte[]> onEncodedAudio) {
+        speak(profile, text, onEncodedAudio, () -> false);
+    }
 
     /** Aborts the utterance that is in flight; safe to call when nothing is running. */
     void cancel();

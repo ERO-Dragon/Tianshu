@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.echo.synthesis;
 import com.rheinmetal.tianshu.api.IGameEnvironment;
 import com.rheinmetal.tianshu.echo.runtime.TtsFailureCode;
 import com.rheinmetal.tianshu.echo.runtime.TtsFailureException;
+import com.rheinmetal.tianshu.echo.runtime.TtsRuntimeFailurePolicy;
 import com.rheinmetal.tianshu.echo.synthesis.cloud.CloudTtsBackend;
 import com.rheinmetal.tianshu.echo.synthesis.cloud.EdgeTtsCredentials;
 import com.rheinmetal.tianshu.echo.synthesis.cloud.EdgeTtsTransport;
@@ -118,7 +119,12 @@ public final class TtsEngineProvider {
             // From here on the candidate is the lane's backend, so the release below must not close it.
             adopted = true;
             if (previous != null) {
-                previous.shutdown();
+                try {
+                    previous.shutdown();
+                } catch (Throwable failure) {
+                    TtsRuntimeFailurePolicy.rethrowFatal(failure);
+                    env.error("tts.backend.previous_backend_release_failed", failure);
+                }
             }
             return new Load(candidate.backend(), Outcome.RELOADED);
         } catch (Throwable failure) {
@@ -139,11 +145,12 @@ public final class TtsEngineProvider {
     }
 
     private void releaseCurrent() {
-        if (backend != null) {
-            backend.shutdown();
-            backend = null;
-        }
+        TtsBackend previous = backend;
+        backend = null;
         loadedSelection = null;
+        if (previous != null) {
+            previous.shutdown();
+        }
     }
 
     private void releaseCandidate(TtsBackend candidate, Throwable pending) {

@@ -10,9 +10,10 @@ import com.rheinmetal.tianshu.echo.synthesis.TtsCodecExecution;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
-import java.util.concurrent.ThreadLocalRandom;
 
 public class MossTtsService implements AutoCloseable {
     private static final int MAX_CONTEXT_TOKENS = 75;
@@ -99,6 +100,13 @@ public class MossTtsService implements AutoCloseable {
         return audioCodec.encodePromptAudioCodes(wavPath);
     }
 
+    public List<List<Integer>> encodePromptAudioCodes(
+            Path wavPath,
+            BooleanSupplier cancellationRequested
+    ) throws Exception {
+        return audioCodec.encodePromptAudioCodes(wavPath, cancellationRequested);
+    }
+
     public List<String> listBuiltinVoiceNames() {
         JsonObject manifest = modelRuntime.manifest();
         JsonArray voices = manifest.has("builtin_voices")
@@ -175,6 +183,13 @@ public class MossTtsService implements AutoCloseable {
     }
     public DecodeResult decodeFullAudio(List<List<Integer>> generatedFrames) throws Exception {
         return audioCodec.decodeFullAudio(generatedFrames);
+    }
+
+    public DecodeResult decodeFullAudio(
+            List<List<Integer>> generatedFrames,
+            BooleanSupplier cancellationRequested
+    ) throws Exception {
+        return audioCodec.decodeFullAudio(generatedFrames, cancellationRequested);
     }
 
     public float[][] synthesizeToWaveform(String text, List<List<Integer>> promptAudioCodes) throws Exception {
@@ -443,7 +458,20 @@ public class MossTtsService implements AutoCloseable {
             return new SynthesisResult(new float[][]{new float[0]}, textTokenIds.length, 0, elapsedMillis(startNanos), generateMillis, 0, degenerate);
         }
         long decodeStartNanos = System.nanoTime();
-        DecodeResult decodeResult = decodeFullAudio(generatedFrames);
+        DecodeResult decodeResult;
+        try {
+            decodeResult = decodeFullAudio(generatedFrames, cancellationRequested);
+        } catch (CancellationException cancelled) {
+            return new SynthesisResult(
+                    new float[][]{new float[0]},
+                    textTokenIds.length,
+                    generatedFrames.size(),
+                    elapsedMillis(startNanos),
+                    generateMillis,
+                    elapsedMillis(decodeStartNanos),
+                    degenerate
+            );
+        }
         long decodeMillis = elapsedMillis(decodeStartNanos);
         int sampleRate = getSampleRate();
         int keepSamples = Math.max(1, sampleRate / 5);

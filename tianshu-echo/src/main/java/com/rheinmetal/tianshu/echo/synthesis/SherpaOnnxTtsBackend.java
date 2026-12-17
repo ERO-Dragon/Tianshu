@@ -10,6 +10,7 @@ import com.rheinmetal.tianshu.echo.runtime.TtsRequest;
 import com.rheinmetal.tianshu.echo.runtime.TtsRuntimeFailurePolicy;
 
 import java.nio.file.Path;
+import java.util.function.BooleanSupplier;
 
 public final class SherpaOnnxTtsBackend implements LocalTtsBackend {
     private final IGameEnvironment env;
@@ -75,21 +76,25 @@ public final class SherpaOnnxTtsBackend implements LocalTtsBackend {
 
     @Override
     public synchronized void synthesize(TtsRequest request, TtsAudioSink sink) {
+        if (sink.isCancellationRequested()) {
+            return;
+        }
         OfflineTts current = tts;
         if (!initialized || current == null) {
             throw new IllegalStateException("Sherpa ONNX TTS backend is not initialized");
         }
         interrupted = false;
+        BooleanSupplier cancelled = () -> interrupted || sink.isCancellationRequested();
         float speed = request.voiceProfile().speed();
         int speakerId = request.voiceProfile().speakerId();
         env.info("Sherpa ONNX TTS synthesis started: " + request.text() + " (speed=" + speed + ", speaker=" + speakerId + ")");
         try {
             if (backendType == TtsBackendType.SHERPA_POCKET) {
-                synthesizePocket(current, request, sink);
+                synthesizePocket(current, request, sink, cancelled);
                 return;
             }
             current.generateWithCallback(request.text(), speakerId, speed, samples -> {
-                if (interrupted) {
+                if (cancelled.getAsBoolean()) {
                     return 0;
                 }
                 byte[] pcm = TtsPcm16AudioConverter.fromMonoFloat(samples);
@@ -98,7 +103,7 @@ public final class SherpaOnnxTtsBackend implements LocalTtsBackend {
                 }
                 return 1;
             });
-            if (interrupted) {
+            if (cancelled.getAsBoolean()) {
                 env.info("Sherpa ONNX TTS synthesis interrupted: " + request.text());
             } else {
                 env.info("Sherpa ONNX TTS synthesis completed: " + request.text());
@@ -110,26 +115,39 @@ public final class SherpaOnnxTtsBackend implements LocalTtsBackend {
         }
     }
 
-    private void synthesizePocket(OfflineTts current, TtsRequest request, TtsAudioSink sink) throws Exception {
+    private void synthesizePocket(
+            OfflineTts current,
+            TtsRequest request,
+            TtsAudioSink sink,
+            BooleanSupplier cancelled
+    ) throws Exception {
         TtsVoiceProfile voice = request.voiceProfile();
         GenerationConfig generation = new GenerationConfig();
         float[] inline = voice.referenceAudio();
+        if (cancelled.getAsBoolean()) {
+            return;
+        }
         if (inline.length > 0) {
             generation.setReferenceAudio(inline);
             generation.setReferenceSampleRate(voice.referenceSampleRate());
         } else {
             Path path = voice.voiceSample().isBlank() ? defaultReferencePath
                     : Path.of(voice.voiceSample()).toAbsolutePath().normalize();
-            TtsReferenceAudio reference = path.equals(defaultReferencePath) ? defaultReference : audioLoader.loadMono(path);
+            TtsReferenceAudio reference = path.equals(defaultReferencePath)
+                    ? defaultReference
+                    : audioLoader.loadMono(path, cancelled);
             if (reference.isEmpty()) throw new IllegalArgumentException("Empty Pocket TTS reference audio");
             generation.setReferenceAudio(reference.samples());
             generation.setReferenceSampleRate(reference.sampleRate());
         }
+        if (cancelled.getAsBoolean()) {
+            return;
+        }
         // Keep native synthesis at its natural pace and use the same pitch-preserving tempo as Chinese Pocket.
-        var output = new TtsWaveformOutput(sink, sampleRate, request, TtsSynthesisMode.STREAMING, () -> interrupted);
+        var output = new TtsWaveformOutput(sink, sampleRate, request, TtsSynthesisMode.STREAMING, cancelled);
         current.generateWithConfigAndCallback(request.text(), generation, samples -> {
             output.write(samples);
-            return interrupted ? 0 : 1;
+            return cancelled.getAsBoolean() ? 0 : 1;
         });
         output.finish();
     }
@@ -142,14 +160,20 @@ public final class SherpaOnnxTtsBackend implements LocalTtsBackend {
     @Override
     public synchronized void shutdown() {
         interrupted = true;
-        if (tts != null) {
-            tts.release();
-            tts = null;
-        }
+        OfflineTts current = tts;
+        tts = null;
         backendType = null;
         defaultReference = null;
         defaultReferencePath = null;
         initialized = false;
         sampleRate = 0;
+        if (current != null) {
+            try {
+                current.release();
+            } catch (Throwable failure) {
+                TtsRuntimeFailurePolicy.rethrowFatal(failure);
+                env.error("Sherpa ONNX TTS backend shutdown failed", failure);
+            }
+        }
     }
 }

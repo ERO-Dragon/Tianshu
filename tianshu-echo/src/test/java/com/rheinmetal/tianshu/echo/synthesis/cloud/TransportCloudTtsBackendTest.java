@@ -4,11 +4,14 @@ import com.rheinmetal.tianshu.echo.runtime.TtsFailureCode;
 import com.rheinmetal.tianshu.echo.runtime.TtsFailureException;
 import com.rheinmetal.tianshu.echo.runtime.TtsRequest;
 import com.rheinmetal.tianshu.echo.runtime.TtsVoiceProfile;
+import com.rheinmetal.tianshu.echo.synthesis.TtsAudioSink;
 import com.rheinmetal.tianshu.protocol.Priority;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -91,6 +94,91 @@ class TransportCloudTtsBackendTest {
     }
 
     @Test
+    void aSinkFailureIsNotMisreportedAsAnInvalidProviderResponse() {
+        FakeTransport transport = new FakeTransport(List.of(new byte[]{1}));
+        TransportCloudTtsBackend backend = new TransportCloudTtsBackend(transport, new DoublingDecoder());
+        backend.initialize(PROFILE);
+        TtsFailureException sinkFailure = new TtsFailureException(TtsFailureCode.PLAYBACK_FAILED, "sink failed");
+
+        TtsFailureException thrown = assertThrows(TtsFailureException.class,
+                () -> backend.synthesize(request("hello"), chunk -> { throw sinkFailure; }));
+
+        assertEquals(TtsFailureCode.PLAYBACK_FAILED, thrown.code());
+    }
+
+    @Test
+    void anUtteranceWithNoEncodedAudioIsReportedAsAnInvalidResponse() {
+        FakeTransport transport = new FakeTransport(List.of());
+        TransportCloudTtsBackend backend = new TransportCloudTtsBackend(transport, new DoublingDecoder());
+        backend.initialize(PROFILE);
+
+        TtsFailureException thrown = assertThrows(TtsFailureException.class,
+                () -> backend.synthesize(request("hello"), ignored -> { }));
+
+        assertEquals(TtsFailureCode.CLOUD_INVALID_RESPONSE, thrown.code());
+    }
+
+    @Test
+    void anAlreadyCancelledSinkDoesNotStartACloudRequest() {
+        FakeTransport transport = new FakeTransport(List.of(new byte[]{1}));
+        TransportCloudTtsBackend backend = new TransportCloudTtsBackend(transport, new DoublingDecoder());
+        backend.initialize(PROFILE);
+        TtsAudioSink sink = new TtsAudioSink() {
+            @Override
+            public void accept(byte[] audio) {
+                throw new AssertionError("cancelled audio must never reach the sink");
+            }
+
+            @Override
+            public boolean isCancellationRequested() {
+                return true;
+            }
+        };
+
+        backend.synthesize(request("hello"), sink);
+
+        assertEquals(0, transport.speakCalls);
+    }
+
+    @Test
+    void cancellationFromTheSinkStopsFurtherEncodedChunks() {
+        FakeTransport transport = new FakeTransport(List.of(new byte[]{1}, new byte[]{2}));
+        TransportCloudTtsBackend backend = new TransportCloudTtsBackend(transport, new DoublingDecoder());
+        backend.initialize(PROFILE);
+        AtomicBoolean cancelled = new AtomicBoolean();
+        List<byte[]> pcm = new ArrayList<>();
+        TtsAudioSink sink = new TtsAudioSink() {
+            @Override
+            public void accept(byte[] audio) {
+                pcm.add(audio);
+                cancelled.set(true);
+            }
+
+            @Override
+            public boolean isCancellationRequested() {
+                return cancelled.get();
+            }
+        };
+
+        backend.synthesize(request("hello"), sink);
+
+        assertEquals(1, pcm.size());
+    }
+
+    @Test
+    void encodedAudioThatProducesNoPcmIsReportedAsAnInvalidResponse() {
+        FakeTransport transport = new FakeTransport(List.of(new byte[]{1}));
+        Mp3Decoder silentDecoder = (encoded, pcmSink) -> { };
+        TransportCloudTtsBackend backend = new TransportCloudTtsBackend(transport, silentDecoder);
+        backend.initialize(PROFILE);
+
+        TtsFailureException thrown = assertThrows(TtsFailureException.class,
+                () -> backend.synthesize(request("hello"), ignored -> { }));
+
+        assertEquals(TtsFailureCode.CLOUD_INVALID_RESPONSE, thrown.code());
+    }
+
+    @Test
     void interruptStopsTheTransportAndDropsLaterAudio() {
         FakeTransport transport = new FakeTransport(List.of(new byte[]{1}, new byte[]{2}));
         List<byte[]> pcm = new ArrayList<>();
@@ -102,6 +190,34 @@ class TransportCloudTtsBackendTest {
 
         assertTrue(transport.cancelled, "interrupt has to reach the provider, not only the sink");
         assertTrue(pcm.isEmpty(), "audio arriving after the interrupt must not be played");
+    }
+
+    @Test
+    void interruptWithoutAnActiveRequestDoesNotCancelTheNextRequest() {
+        FakeTransport transport = new FakeTransport(List.of(new byte[]{7}));
+        TransportCloudTtsBackend backend = new TransportCloudTtsBackend(transport, new DoublingDecoder());
+        backend.initialize(PROFILE);
+
+        backend.interrupt();
+        List<byte[]> pcm = new ArrayList<>();
+        backend.synthesize(request("hello"), pcm::add);
+
+        assertEquals(0, transport.cancelCalls);
+        assertEquals(1, pcm.size());
+        assertArrayEquals(new byte[]{7, 7}, pcm.get(0));
+    }
+
+    @Test
+    void aTransportFailureAfterInterruptDoesNotTurnCancellationIntoAnError() {
+        FakeTransport transport = new FakeTransport(List.of(new byte[]{1}));
+        transport.failureAfterChunk = new IllegalStateException("socket closed");
+        TransportCloudTtsBackend backend = new TransportCloudTtsBackend(transport, new DoublingDecoder());
+        backend.initialize(PROFILE);
+        transport.beforeChunk = backend::interrupt;
+
+        backend.synthesize(request("hello"), ignored -> { });
+
+        assertTrue(transport.cancelled);
     }
 
     @Test
@@ -181,7 +297,9 @@ class TransportCloudTtsBackendTest {
         private int speakCalls;
         private volatile boolean cancelled;
         private boolean closed;
+        private int cancelCalls;
         private TtsFailureException failure;
+        private RuntimeException failureAfterChunk;
         private Runnable beforeChunk;
 
         private FakeTransport(List<byte[]> chunks) {
@@ -189,24 +307,41 @@ class TransportCloudTtsBackendTest {
         }
 
         @Override
-        public void speak(TtsCloudProfile profile, String text, Consumer<byte[]> onEncodedAudio) {
+        public void speak(
+                TtsCloudProfile profile,
+                String text,
+                Consumer<byte[]> onEncodedAudio,
+                BooleanSupplier cancellationRequested
+        ) {
             speakCalls++;
             spokenProfile = profile;
             spokenText = text;
+            if (cancelled || cancellationRequested.getAsBoolean()) {
+                return;
+            }
             if (failure != null) {
                 throw failure;
             }
             for (byte[] chunk : chunks) {
+                if (cancelled || cancellationRequested.getAsBoolean()) {
+                    return;
+                }
                 if (beforeChunk != null) {
                     beforeChunk.run();
                 }
                 emitted.add(chunk);
-                onEncodedAudio.accept(chunk);
+                if (!cancelled && !cancellationRequested.getAsBoolean()) {
+                    onEncodedAudio.accept(chunk);
+                }
+                if (failureAfterChunk != null) {
+                    throw failureAfterChunk;
+                }
             }
         }
 
         @Override
         public void cancel() {
+            cancelCalls++;
             cancelled = true;
         }
 

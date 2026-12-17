@@ -18,6 +18,8 @@ import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisMode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 /**
  * Chinese Pocket-TTS backend. Complete-result delivery synthesizes one waveform; streaming delivery
@@ -92,26 +94,35 @@ public final class PocketTtsBackend implements LocalTtsBackend {
 
     @Override
     public synchronized void synthesize(TtsRequest request, TtsAudioSink sink) {
+        if (sink.isCancellationRequested()) {
+            return;
+        }
         PocketTtsService current = service;
         if (!initialized || current == null) {
             throw new IllegalStateException("Pocket-TTS backend is not initialized");
         }
         interrupted = false;
+        BooleanSupplier cancelled = () -> isInterrupted() || sink.isCancellationRequested();
         TtsVoiceProfile voice = request.voiceProfile();
         try {
             boolean stream = sink.preferredSynthesisMode() == TtsSynthesisMode.STREAMING && codecExecution != null;
             var output = new TtsWaveformOutput(sink, sampleRate, request,
-                    stream ? TtsSynthesisMode.STREAMING : TtsSynthesisMode.FULL, this::isInterrupted);
-            float[][] conditioning = voiceConditioning(current, voice);
+                    stream ? TtsSynthesisMode.STREAMING : TtsSynthesisMode.FULL, cancelled);
+            float[][] conditioning = voiceConditioning(current, voice, cancelled);
+            PocketModelRuntime.throwIfCancelled(cancelled);
             if (stream) {
-                current.synthesizeStreaming(request.text(), conditioning, output::write, this::isInterrupted);
+                current.synthesizeStreaming(request.text(), conditioning, output::write, cancelled);
             } else {
-                float[][] audio = current.synthesizeToWaveform(request.text(), conditioning, this::isInterrupted);
+                float[][] audio = current.synthesizeToWaveform(request.text(), conditioning, cancelled);
                 output.write(TtsPcm16AudioConverter.downmixToMono(audio));
             }
             output.finish();
         } catch (TtsFailureException failure) {
             throw failure;
+        } catch (CancellationException cancellation) {
+            if (!cancelled.getAsBoolean()) {
+                throw cancellation;
+            }
         } catch (Throwable failure) {
             TtsRuntimeFailurePolicy.rethrowFatal(failure);
             env.error("Pocket-TTS synthesis failed requestId=" + request.requestId(), failure);
@@ -120,24 +131,36 @@ public final class PocketTtsBackend implements LocalTtsBackend {
     }
 
     private float[][] voiceConditioning(PocketTtsService current, TtsVoiceProfile voice) throws Exception {
+        return voiceConditioning(current, voice, () -> false);
+    }
+
+    private float[][] voiceConditioning(
+            PocketTtsService current,
+            TtsVoiceProfile voice,
+            BooleanSupplier cancelled
+    ) throws Exception {
+        PocketModelRuntime.throwIfCancelled(cancelled);
+        float[] referenceAudio = voice.referenceAudio();
+        if (referenceAudio.length > 0) {
+            int sampleRate = voice.referenceSampleRate();
+            VoiceKey key = new VoiceKey("", referenceAudio.length, sampleRate, Arrays.hashCode(referenceAudio));
+            if (key.equals(cachedVoiceKey) && cachedVoiceConditioning != null) {
+                return cachedVoiceConditioning;
+            }
+            float[][] conditioning = current.prepareVoice(referenceAudio, sampleRate, cancelled);
+            PocketModelRuntime.throwIfCancelled(cancelled);
+            cachedVoiceKey = key;
+            cachedVoiceConditioning = conditioning;
+            return conditioning;
+        }
         if (voice.voiceSample() != null && !voice.voiceSample().isBlank()) {
             Path path = Path.of(voice.voiceSample()).toAbsolutePath().normalize();
             VoiceKey key = new VoiceKey(path.toString(), Files.size(path), Files.getLastModifiedTime(path).toMillis(), 0);
             if (key.equals(cachedVoiceKey) && cachedVoiceConditioning != null) {
                 return cachedVoiceConditioning;
             }
-            float[][] conditioning = current.prepareVoice(path);
-            cachedVoiceKey = key;
-            cachedVoiceConditioning = conditioning;
-            return conditioning;
-        }
-        if (voice.referenceAudio().length > 0) {
-            int hash = Arrays.hashCode(voice.referenceAudio()) * 31 + voice.referenceSampleRate();
-            VoiceKey key = new VoiceKey("", 0L, 0L, hash);
-            if (key.equals(cachedVoiceKey) && cachedVoiceConditioning != null) {
-                return cachedVoiceConditioning;
-            }
-            float[][] conditioning = current.prepareVoice(voice.referenceAudio(), voice.referenceSampleRate());
+            float[][] conditioning = current.prepareVoice(path, cancelled);
+            PocketModelRuntime.throwIfCancelled(cancelled);
             cachedVoiceKey = key;
             cachedVoiceConditioning = conditioning;
             return conditioning;

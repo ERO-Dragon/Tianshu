@@ -13,21 +13,48 @@ class TtsSpeechSessionCoordinatorTest {
     @Test
     void existingSessionIsNotAdmittedAgain() {
         TtsSpeechSessionCoordinator coordinator = new TtsSpeechSessionCoordinator();
-        TtsSpeechSessionKey key = key("module.dubhe", 1L);
+        TtsSpeechSessionRef ref = ref("module.dubhe", 1L, 1L);
 
         assertEquals(TtsSpeechSessionCoordinator.AdmissionState.ACCEPTED,
-                coordinator.admit(key, TtsPlaybackPlacement.QUEUE_AFTER_SESSION).state());
+                coordinator.admit(ref, TtsPlaybackPlacement.QUEUE_AFTER_SESSION).state());
         assertEquals(TtsSpeechSessionCoordinator.AdmissionState.EXISTING,
-                coordinator.admit(key, TtsPlaybackPlacement.CANCEL_SESSION_AND_PLAY).state());
-        assertFalse(coordinator.admit(key, TtsPlaybackPlacement.CANCEL_SESSION_AND_PLAY).cancelledSentence());
+                coordinator.admit(ref, TtsPlaybackPlacement.CANCEL_SESSION_AND_PLAY).state());
+        assertFalse(coordinator.admit(ref, TtsPlaybackPlacement.CANCEL_SESSION_AND_PLAY).cancelledSentence());
+    }
+
+    @Test
+    void staleSessionReferenceCannotAffectAReopenedLogicalKey() {
+        TtsSpeechSessionCoordinator coordinator = new TtsSpeechSessionCoordinator();
+        TtsSpeechSessionKey key = key("module.dubhe", 1L);
+
+        TtsSpeechSessionRef firstRef = ref(key, 1L);
+        coordinator.admit(firstRef, TtsPlaybackPlacement.QUEUE_AFTER_SESSION);
+        coordinator.appendSentence(firstRef, "first");
+        coordinator.end(firstRef);
+        TtsSpeechSessionCoordinator.SentenceWork firstWork = coordinator.poll().orElseThrow();
+        coordinator.complete(firstWork);
+        assertEquals(firstRef, coordinator.drainTerminations().getFirst().sessionRef());
+
+        TtsSpeechSessionRef reopenedRef = ref(key, 2L);
+        coordinator.admit(reopenedRef, TtsPlaybackPlacement.QUEUE_AFTER_SESSION);
+        assertTrue(reopenedRef.generation() > firstRef.generation());
+
+        coordinator.appendSentence(firstRef, "stale");
+        coordinator.end(firstRef);
+        assertFalse(coordinator.cancel(firstRef));
+        coordinator.appendSentence(reopenedRef, "reopened");
+
+        TtsSpeechSessionCoordinator.SentenceWork reopenedWork = coordinator.poll().orElseThrow();
+        assertEquals(reopenedRef, reopenedWork.sessionRef());
+        assertEquals("reopened", reopenedWork.text());
     }
 
     @Test
     void nestedSentenceInterruptionResumesCThenBThenA() {
         TtsSpeechSessionCoordinator coordinator = new TtsSpeechSessionCoordinator();
-        TtsSpeechSessionKey a = key("a", 1L);
-        TtsSpeechSessionKey b = key("b", 2L);
-        TtsSpeechSessionKey c = key("c", 3L);
+        TtsSpeechSessionRef a = ref("a", 1L, 1L);
+        TtsSpeechSessionRef b = ref("b", 2L, 2L);
+        TtsSpeechSessionRef c = ref("c", 3L, 3L);
 
         coordinator.admit(a, TtsPlaybackPlacement.QUEUE_AFTER_SESSION);
         coordinator.appendSentence(a, "A1");
@@ -71,10 +98,10 @@ class TtsSpeechSessionCoordinatorTest {
     @Test
     void dropIfBusyDropsWholeNewSession() {
         TtsSpeechSessionCoordinator coordinator = new TtsSpeechSessionCoordinator();
-        coordinator.admit(key("a", 1L), TtsPlaybackPlacement.QUEUE_AFTER_SESSION);
+        coordinator.admit(ref("a", 1L, 1L), TtsPlaybackPlacement.QUEUE_AFTER_SESSION);
 
         TtsSpeechSessionCoordinator.Admission result = coordinator.admit(
-                key("b", 2L),
+                ref("b", 2L, 2L),
                 TtsPlaybackPlacement.DROP_IF_BUSY
         );
 
@@ -84,9 +111,9 @@ class TtsSpeechSessionCoordinatorTest {
     @Test
     void sentenceBoundaryInsertionRemainsAttachedToAdmissionTarget() {
         TtsSpeechSessionCoordinator coordinator = new TtsSpeechSessionCoordinator();
-        TtsSpeechSessionKey a = key("a", 1L);
-        TtsSpeechSessionKey b = key("b", 2L);
-        TtsSpeechSessionKey c = key("c", 3L);
+        TtsSpeechSessionRef a = ref("a", 1L, 1L);
+        TtsSpeechSessionRef b = ref("b", 2L, 2L);
+        TtsSpeechSessionRef c = ref("c", 3L, 3L);
 
         coordinator.admit(a, TtsPlaybackPlacement.QUEUE_AFTER_SESSION);
         coordinator.appendSentence(a, "A1");
@@ -117,9 +144,9 @@ class TtsSpeechSessionCoordinatorTest {
     @Test
     void cancellingSuspendedSessionPromotesItsAfterSessionChildren() {
         TtsSpeechSessionCoordinator coordinator = new TtsSpeechSessionCoordinator();
-        TtsSpeechSessionKey a = key("a", 1L);
-        TtsSpeechSessionKey b = key("b", 2L);
-        TtsSpeechSessionKey c = key("c", 3L);
+        TtsSpeechSessionRef a = ref("a", 1L, 1L);
+        TtsSpeechSessionRef b = ref("b", 2L, 2L);
+        TtsSpeechSessionRef c = ref("c", 3L, 3L);
 
         coordinator.admit(a, TtsPlaybackPlacement.QUEUE_AFTER_SESSION);
         coordinator.appendSentence(a, "A1");
@@ -142,41 +169,43 @@ class TtsSpeechSessionCoordinatorTest {
     void urgentPlacementsShareTheSameSessionCapacity() {
         TtsSpeechSessionCoordinator coordinator = new TtsSpeechSessionCoordinator();
         assertEquals(TtsSpeechSessionCoordinator.AdmissionState.ACCEPTED,
-                coordinator.admit(key("active", 1L), TtsPlaybackPlacement.QUEUE_AFTER_SESSION).state());
+                coordinator.admit(ref("active", 1L, 1L), TtsPlaybackPlacement.QUEUE_AFTER_SESSION).state());
         for (int index = 0; index < 8; index++) {
             assertEquals(TtsSpeechSessionCoordinator.AdmissionState.ACCEPTED,
-                    coordinator.admit(key("session-" + index, index + 2L),
+                    coordinator.admit(ref("session-" + index, index + 2L, index + 2L),
                             TtsPlaybackPlacement.INSERT_AFTER_SENTENCE).state());
         }
 
         assertEquals(TtsSpeechSessionCoordinator.AdmissionState.REJECTED,
-                coordinator.admit(key("overflow", 10L),
+                coordinator.admit(ref("overflow", 10L, 10L),
                         TtsPlaybackPlacement.CANCEL_SESSION_AND_PLAY).state());
     }
 
     @Test
     void cancellingAttachedChildRemovesParentReferenceAndEmitsOneTermination() {
         TtsSpeechSessionCoordinator coordinator = new TtsSpeechSessionCoordinator();
-        TtsSpeechSessionKey a = key("a", 1L);
-        TtsSpeechSessionKey b = key("b", 2L);
+        TtsSpeechSessionRef a = ref("a", 1L, 1L);
+        TtsSpeechSessionRef b = ref("b", 2L, 2L);
 
+        TtsSpeechSessionRef aRef = a;
         coordinator.admit(a, TtsPlaybackPlacement.QUEUE_AFTER_SESSION);
         coordinator.appendSentence(a, "A1");
         coordinator.end(a);
         TtsSpeechSessionCoordinator.SentenceWork a1 = coordinator.poll().orElseThrow();
+        TtsSpeechSessionRef bRef = b;
         coordinator.admit(b, TtsPlaybackPlacement.INSERT_AFTER_SESSION);
         coordinator.appendSentence(b, "B1");
         coordinator.end(b);
 
         assertTrue(coordinator.cancel(b));
         assertEquals(List.of(new TtsSpeechSessionCoordinator.Termination(
-                b,
+                bRef,
                 TtsSpeechSessionCoordinator.TerminationReason.CANCELLED
         )), coordinator.drainTerminations());
         coordinator.complete(a1);
         assertTrue(coordinator.poll().isEmpty());
         assertEquals(List.of(new TtsSpeechSessionCoordinator.Termination(
-                a,
+                aRef,
                 TtsSpeechSessionCoordinator.TerminationReason.COMPLETED
         )), coordinator.drainTerminations());
     }
@@ -184,8 +213,8 @@ class TtsSpeechSessionCoordinatorTest {
     @Test
     void contextualReservationKeepsPlaybackBoundaryAndResumesAfterInsertion() {
         TtsSpeechSessionCoordinator coordinator = new TtsSpeechSessionCoordinator();
-        TtsSpeechSessionKey a = key("a", 1L);
-        TtsSpeechSessionKey b = key("b", 2L);
+        TtsSpeechSessionRef a = ref("a", 1L, 1L);
+        TtsSpeechSessionRef b = ref("b", 2L, 2L);
 
         coordinator.admit(a, TtsPlaybackPlacement.QUEUE_AFTER_SESSION);
         coordinator.appendSentence(a, "A1.");
@@ -209,6 +238,14 @@ class TtsSpeechSessionCoordinatorTest {
         assertEquals("B1.", b1.text());
         coordinator.complete(b1);
         assertEquals(prepared, coordinator.poll().orElseThrow());
+    }
+
+    private static TtsSpeechSessionRef ref(String source, long sessionId, long generation) {
+        return ref(key(source, sessionId), generation);
+    }
+
+    private static TtsSpeechSessionRef ref(TtsSpeechSessionKey key, long generation) {
+        return new TtsSpeechSessionRef(key, generation);
     }
 
     private static TtsSpeechSessionKey key(String source, long sessionId) {
