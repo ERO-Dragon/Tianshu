@@ -39,6 +39,8 @@ public final class BuiltinServerTools {
         server.accept(new BodyPlaceTool());
         server.accept(new BodyPlaceLineTool());
         server.accept(new BodyListTool());
+        server.accept(new BodySpawnTool());
+        server.accept(new BodyReleaseTool());
         server.accept(new BodyMoveTool());
         server.accept(new BodyRouteTool());
         server.accept(new BodyInputTool());

@@ -2,9 +2,7 @@ package com.rheinmetal.tianshu.client.tool;
 
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.entity.EntityActor;
-import com.rheinmetal.tianshu.api.entity.MoveMode;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
-import com.rheinmetal.tianshu.api.entity.EntityCapability;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolCategory;
@@ -23,12 +21,7 @@ public final class BodyListTool implements TianshuTool<JsonObject, BodyListTool.
 
     public static final ToolId ID = ToolId.of("minecraft", "entity.list");
 
-    /** One row per body; the capability names are the platform's, not the carrier's. */
-    public record Row(String id, boolean operator, String dimension, double x, double y, double z,
-                      List<String> capabilities, List<String> nativeMovementModes) {
-    }
-
-    public record Result(List<Row> bodies) {
+    public record Result(List<BodyView> bodies) {
     }
 
     @Override
@@ -43,7 +36,7 @@ public final class BodyListTool implements TianshuTool<JsonObject, BodyListTool.
 
     @Override
     public String description() {
-        return "Lists the agent bodies on the server: id, position and what each can do.";
+        return "Lists the agent bodies on the server: id, owner, position and what each can do.";
     }
 
     @Override
@@ -72,13 +65,9 @@ public final class BodyListTool implements TianshuTool<JsonObject, BodyListTool.
             return CompletableFuture.failedFuture(new ToolException(ToolError.NO_PERMISSION,
                     "body.list runs for a player, an agent or a body"));
         }
-        List<Row> rows = new ArrayList<>();
+        List<BodyView> rows = new ArrayList<>();
         for (EntityActor body : EntityActors.list()) {
-            rows.add(new Row(body.id(), body.operator(), body.position().dimension(),
-                    body.position().x(), body.position().y(), body.position().z(),
-                    body.capabilities().stream().map(EntityCapability::name).sorted().toList(),
-                    body.nativeMovementModes().stream().filter(mode -> mode != MoveMode.ANY)
-                            .map(MoveMode::name).sorted().toList()));
+            rows.add(BodyView.of(body));
         }
         return CompletableFuture.completedFuture(new Result(List.copyOf(rows)));
     }
