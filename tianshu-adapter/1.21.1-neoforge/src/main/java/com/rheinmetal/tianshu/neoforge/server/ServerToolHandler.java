@@ -173,7 +173,8 @@ public final class ServerToolHandler {
             registrations.port(RecipeAvailabilityPort.class, new CraftAvailableSource(event.getServer()));
             registrations.port(EntityMotionPort.class, new MotionRouter());
             registrations.port(EntityActionPort.class, new ActionRouter());
-            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(event.getServer())));
+            registrations.port(EntityQueryPort.class,
+                    new QueryRouter(new BodyQuerySource(event.getServer(), bodies)));
             registrations.port(EntityItemPort.class, new ItemRouter(new AgentItemSource(event.getServer(), bodies)));
             registrations.port(EntityItemUsePort.class, new UseItemRouter());
             registrations.port(EntityUsePort.class, new EntityUseRouter());

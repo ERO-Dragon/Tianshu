@@ -32,7 +32,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Marker;
 import net.minecraft.world.entity.EntityType;
@@ -1169,7 +1168,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         BodyState state = bodies.get(id);
         if (state != null && state.kind() == BodyKind.HUMAN) {
             return state.entity() instanceof ServerPlayer player && !player.isRemoved()
-                    ? player.getItemBySlot(mcSlot(slot)) : ItemStack.EMPTY;
+                    ? player.getItemBySlot(McSlots.of(slot)) : ItemStack.EMPTY;
         }
         EnumMap<EntitySlot, ItemStack> slots = equipment.get(id);
         return slots == null ? ItemStack.EMPTY : slots.getOrDefault(slot, ItemStack.EMPTY);
@@ -1184,7 +1183,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
         if (state.kind() == BodyKind.HUMAN) {
             if (state.entity() instanceof ServerPlayer player && !player.isRemoved()) {
-                player.setItemSlot(mcSlot(slot), stack == null ? ItemStack.EMPTY : stack.copy());
+                player.setItemSlot(McSlots.of(slot), stack == null ? ItemStack.EMPTY : stack.copy());
             }
             return;
         }
@@ -1207,19 +1206,8 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return;
         }
         for (EntitySlot slot : EntitySlot.values()) {
-            living.setItemSlot(mcSlot(slot), equipment(state.id().toString(), slot));
+            living.setItemSlot(McSlots.of(slot), equipment(state.id().toString(), slot));
         }
-    }
-
-    private static EquipmentSlot mcSlot(EntitySlot slot) {
-        return switch (slot) {
-            case MAIN_HAND -> EquipmentSlot.MAINHAND;
-            case OFF_HAND -> EquipmentSlot.OFFHAND;
-            case HEAD -> EquipmentSlot.HEAD;
-            case CHEST -> EquipmentSlot.CHEST;
-            case LEGS -> EquipmentSlot.LEGS;
-            case FEET -> EquipmentSlot.FEET;
-        };
     }
 
     /** Adds items to a body's inventory, stacking first; returns how many fit. */

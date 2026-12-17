@@ -7,6 +7,7 @@ import com.rheinmetal.tianshu.api.game.BlockInspectResult;
 import com.rheinmetal.tianshu.api.game.EnergyView;
 import com.rheinmetal.tianshu.api.game.FluidTankView;
 import com.rheinmetal.tianshu.api.game.InventoryEntry;
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -111,7 +112,7 @@ public final class BlockInspectSource implements BlockInspectPort {
                 continue;
             }
             ResourceLocation key = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            entries.add(new InventoryEntry(slot, key == null ? "" : key.toString(), stack.getCount()));
+            entries.add(new InventoryEntry(ItemSlot.of(slot), key == null ? "" : key.toString(), stack.getCount()));
         }
         return entries;
     }

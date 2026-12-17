@@ -6,10 +6,10 @@ import com.rheinmetal.tianshu.api.entity.BlockHit;
 import com.rheinmetal.tianshu.api.entity.EntityHit;
 import com.rheinmetal.tianshu.api.entity.ScanRequest;
 import com.rheinmetal.tianshu.api.entity.ScanResult;
-import com.rheinmetal.tianshu.api.game.InventoryEntry;
 import com.rheinmetal.tianshu.api.game.InventorySnapshot;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
+import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -20,9 +20,9 @@ import java.util.UUID;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The 1.21.1 perception: nearby blocks, nearby entities and the actor's own 36 main slots.
+ * The 1.21.1 perception: nearby blocks, nearby entities, and what the actor carries and wears.
  *
  * <p>Reads only. The radius and the result count are clamped so a scan can never turn into a full-chunk walk, and
  * only loaded positions are read: an unloaded area is absent from the result rather than generated on demand.</p>
@@ -40,12 +40,13 @@ public final class BodyQuerySource implements EntityQueryPort {
 
     private static final int MAX_RADIUS = 16;
     private static final int MAX_LIMIT = 256;
-    private static final int MAIN_SLOTS = 36;
 
     private final MinecraftServer server;
+    private final BodyRegistry bodies;
 
-    public BodyQuerySource(MinecraftServer server) {
+    public BodyQuerySource(MinecraftServer server, BodyRegistry bodies) {
         this.server = server;
+        this.bodies = bodies;
     }
 
     @Override
@@ -147,16 +148,24 @@ public final class BodyQuerySource implements EntityQueryPort {
         if (inventory == null) {
             throw new ToolException(ToolError.UNAVAILABLE, "that agent body has no inventory");
         }
-        List<InventoryEntry> slots = new ArrayList<>();
-        for (int slot = 0; slot < MAIN_SLOTS; slot++) {
-            ItemStack stack = inventory.getItem(slot);
-            if (stack.isEmpty()) {
-                continue;
-            }
-            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            slots.add(new InventoryEntry(slot, id == null ? "" : id.toString(), stack.getCount()));
+        if (holder.living() == null) {
+            throw new ToolException(ToolError.UNAVAILABLE, "that agent body is no longer in the world");
         }
-        return new InventorySnapshot(List.copyOf(slots));
+        return InventorySnapshots.of(inventory, holder.living(), activeSlot(holder, actor));
+    }
+
+    /**
+     * Which hotbar slot the actor is holding.
+     *
+     * <p>A carrier that really is a player object keeps this in its own inventory, because the game moves it; a body the
+     * platform creates keeps it in the registry, because nothing in the game knows about it. Asking the right one is the
+     * whole difference — a single source would have to be wrong for one of them.</p>
+     */
+    private int activeSlot(ToolActor holder, ActorRef actor) {
+        if (holder.living() instanceof ServerPlayer player) {
+            return player.getInventory().selected;
+        }
+        return bodies.activeSlot(actor.id());
     }
 
     private static TagKey<Block> blockTag(String filter) {

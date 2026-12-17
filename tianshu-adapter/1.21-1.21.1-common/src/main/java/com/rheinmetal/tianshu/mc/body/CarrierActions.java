@@ -66,7 +66,7 @@ public final class CarrierActions implements EntityActions {
         this.appearance = new BodyAppearanceSource(bodies);
         this.action = new AgentActionSource(server, bodies);
         this.items = new AgentItemSource(server, bodies);
-        this.query = new BodyQuerySource(server);
+        this.query = new BodyQuerySource(server, bodies);
         this.placement = new BlockPlaceSource(server, bodies);
         this.interaction = new BlockInteractSource(server, bodies);
         this.craft = new CraftSource(server);
