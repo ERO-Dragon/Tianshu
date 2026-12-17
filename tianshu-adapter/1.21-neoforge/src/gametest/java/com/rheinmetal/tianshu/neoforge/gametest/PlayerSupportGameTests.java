@@ -92,6 +92,15 @@ import java.util.concurrent.atomic.AtomicReference;
 @GameTestHolder(TianshuGameTests.MOD_ID)
 @PrefixGameTestTemplate(false)
 public final class PlayerSupportGameTests {
+    /**
+     * The plaza fixture is a few blocks tall and its ground sits where a test may have just built: clearing the stand
+     * and the head cell is what every spawn here needs, so a body is never asked to stand inside a block.
+     */
+    private static void clearSpawnColumn(net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.Vec3 at) {
+        var stand = BlockPos.containing(at);
+        level.setBlockAndUpdate(stand, Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(stand.above(), Blocks.AIR.defaultBlockState());
+    }
     private static final String PLAZA = "plaza";
     /** Long enough for a furnace to finish one item (200 ticks) with room for the round trips around it. */
     private static final int MACHINE_TICKS = 600;
@@ -344,6 +353,7 @@ public final class PlayerSupportGameTests {
             }
         }
         BlockPos at = helper.absolutePos(new BlockPos(0, 1, 1));
+        clearSpawnColumn(helper.getLevel(), new net.minecraft.world.phys.Vec3(at.getX() + 0.5D, at.getY(), at.getZ() + 0.5D));
         String dimension = helper.getLevel().dimension().location().toString();
         ActorPosition start = new ActorPosition(dimension, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
         ActorPosition end = new ActorPosition(dimension, start.x() + 2, start.y(), start.z());
@@ -381,6 +391,7 @@ public final class PlayerSupportGameTests {
         ServerPlayer player = mockPlayer(helper);
         EntitySpawnPort spawn = port(EntitySpawnPort.class, helper);
         BlockPos at = helper.absolutePos(new BlockPos(0, 1, 0));
+        clearSpawnColumn(helper.getLevel(), new net.minecraft.world.phys.Vec3(at.getX() + 0.5D, at.getY(), at.getZ() + 0.5D));
         EntityActor body;
         try {
             body = spawn.spawn(TianshuGameTests.MOD_ID, "custom",

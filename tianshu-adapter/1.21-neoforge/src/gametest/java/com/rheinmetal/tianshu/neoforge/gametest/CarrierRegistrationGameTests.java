@@ -49,12 +49,22 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder(TianshuGameTests.MOD_ID)
 @PrefixGameTestTemplate(false)
 public final class CarrierRegistrationGameTests {
+    /**
+     * The plaza fixture is a few blocks tall and its ground sits where a test may have just built: clearing the stand
+     * and the head cell is what every spawn here needs, so a body is never asked to stand inside a block.
+     */
+    private static void clearSpawnColumn(net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.Vec3 at) {
+        var stand = BlockPos.containing(at);
+        level.setBlockAndUpdate(stand, Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(stand.above(), Blocks.AIR.defaultBlockState());
+    }
 
     @GameTest(template = "plaza")
     public void playerBodyJoinsAndLeavesThePlayerList(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
         var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        clearSpawnColumn(level, pos);
         var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
         var id = UUID.fromString(body.id());
@@ -94,6 +104,7 @@ public final class CarrierRegistrationGameTests {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
         var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        clearSpawnColumn(level, pos);
         var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
         var id = UUID.fromString(body.id());
@@ -139,6 +150,7 @@ public final class CarrierRegistrationGameTests {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
         var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        clearSpawnColumn(level, pos);
         var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
         try {
@@ -178,6 +190,7 @@ public final class CarrierRegistrationGameTests {
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        clearSpawnColumn(level, start);
         var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
         var targetPos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(9, 5, 1)));
@@ -211,6 +224,7 @@ public final class CarrierRegistrationGameTests {
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        clearSpawnColumn(level, start);
         var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
         var forward = new com.rheinmetal.tianshu.api.entity.BodyInput(1.0F, 0.0F, 0.0F, false, false, false);
@@ -248,6 +262,7 @@ public final class CarrierRegistrationGameTests {
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        clearSpawnColumn(level, start);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
                 new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
         var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(11, 5, 11)));
@@ -403,6 +418,7 @@ public final class CarrierRegistrationGameTests {
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        clearSpawnColumn(level, start);
         var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
         var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(38, 5, 6)));
         var target = new ActorPosition(at.dimension(), goal.x, goal.y, goal.z);
@@ -453,6 +469,7 @@ public final class CarrierRegistrationGameTests {
         var hole = helper.absolutePos(new BlockPos(2, 4, 1));
         level.setBlockAndUpdate(hole, Blocks.AIR.defaultBlockState());
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        clearSpawnColumn(level, start);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom",
                 new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
         bodies.state(body.id()).orElseThrow().inventory()
@@ -492,6 +509,7 @@ public final class CarrierRegistrationGameTests {
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        clearSpawnColumn(level, start);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom",
                 new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
         bodies.state(body.id()).orElseThrow().inventory()
@@ -584,6 +602,7 @@ public final class CarrierRegistrationGameTests {
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        clearSpawnColumn(level, start);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
                 new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
         bodies.driveInput(body.id(), new com.rheinmetal.tianshu.api.entity.BodyInput(
@@ -626,6 +645,7 @@ public final class CarrierRegistrationGameTests {
             }
         }
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        clearSpawnColumn(level, start);
         var at = new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom", at).join();
         var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
@@ -737,6 +757,7 @@ public final class CarrierRegistrationGameTests {
             }
         }
         var feet = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
+        clearSpawnColumn(level, feet);
         var at = new ActorPosition(level.dimension().location().toString(), feet.x, feet.y, feet.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
         var actor = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
@@ -769,6 +790,7 @@ public final class CarrierRegistrationGameTests {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
         var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        clearSpawnColumn(level, pos);
         var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "marker", at).join();
         var id = UUID.fromString(body.id());
@@ -822,6 +844,7 @@ public final class CarrierRegistrationGameTests {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
         var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        clearSpawnColumn(level, pos);
         var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom", at).join();
         var id = UUID.fromString(body.id());
