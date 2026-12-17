@@ -37,7 +37,7 @@ public final class InventoryInspectTool implements TianshuTool<EmptyArgs, Invent
     @Override
     public String description() {
         return "Lists what the player carries and wears: hotbar and backpack slots by index, equipment by position, "
-                + "and which hotbar slot is selected.";
+                + "and which carried slot is selected.";
     }
 
     @Override

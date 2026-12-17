@@ -163,6 +163,61 @@ class AgentBodiesTest {
         assertEquals(ToolError.UNAVAILABLE, refusal.code());
     }
 
+    /**
+     * The listing and the detail are one capability, not two.
+     *
+     * <p>A carrier that could be listed but not read would answer "an iron pickaxe in slot 0" and then refuse to say
+     * how much life was left in it. The gate is the declared capability, so removing {@code INVENTORY} has to close
+     * both doors at once — and declaring it has to open both.</p>
+     */
+    @Test
+    void theListingAndTheDetailAreGatedByTheSameCapability() {
+        EntityActors.register(new EntityProvider() {
+            @Override
+            public Optional<EntityActor> resolve(String id) {
+                return "bag".equals(id) ? Optional.of(body("bag", Set.of(), "maid")) : Optional.empty();
+            }
+
+            @Override
+            public Optional<EntityActions> actions(String id) {
+                return "bag".equals(id) ? Optional.of(new EntityActions() {
+                    @Override
+                    public Optional<EntityQueryPort> query() {
+                        return Optional.of(new EntityQueryPort() {
+                            @Override
+                            public java.util.concurrent.CompletableFuture<ScanResult> scan(ActorRef actor,
+                                                                                          ScanRequest request) {
+                                throw new AssertionError("this test only reads the inventory");
+                            }
+
+                            @Override
+                            public java.util.concurrent.CompletableFuture<com.rheinmetal.tianshu.api.game.InventorySnapshot>
+                            inventory(ActorRef actor) {
+                                throw new AssertionError("the capability check has to run before the port");
+                            }
+                        });
+                    }
+
+                    @Override
+                    public Optional<com.rheinmetal.tianshu.api.game.ItemInspectPort> itemInspect() {
+                        return Optional.of((actor, request) -> {
+                            throw new AssertionError("the capability check has to run before the port");
+                        });
+                    }
+                }) : Optional.empty();
+            }
+        });
+        var actions = EntityActors.actions(ActorRef.body("bag", ToolCaller.mod("maid")));
+
+        var listing = assertThrows(java.util.concurrent.CompletionException.class, () -> actions.inventory().join());
+        var detail = assertThrows(java.util.concurrent.CompletionException.class,
+                () -> actions.inspect(new com.rheinmetal.tianshu.api.game.ItemInspectRequest(
+                        com.rheinmetal.tianshu.api.game.ItemSlot.of(0))).join());
+
+        assertEquals(ToolError.UNSUPPORTED_ACTOR, ((ToolException) listing.getCause()).code());
+        assertEquals(ToolError.UNSUPPORTED_ACTOR, ((ToolException) detail.getCause()).code());
+    }
+
     private static EntityActor body(String id, Set<EntityCapability> capabilities) {
         return body(id, capabilities, "");
     }

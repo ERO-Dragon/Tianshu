@@ -64,8 +64,8 @@ public final class ItemInspectTool implements TianshuTool<ItemInspectTool.Args, 
         properties.add("slot", BodyToolSchemas.integer(
                 "Carried slot index, as inventory.inspect reports it; give this or equip"));
         properties.add("equip", BodyToolSchemas.text(
-                "Equipment position to read: " + com.rheinmetal.tianshu.api.entity.EntitySlot.wireNameList()
-                        + "; give this or slot"));
+                "Equipment position to read: " + com.rheinmetal.tianshu.api.game.ItemSlot.readablePositions()
+                        + "; give this or slot. The main hand is activeSlot, so read it by slot"));
         return BodyToolSchemas.object(properties);
     }
 

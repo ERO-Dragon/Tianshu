@@ -10,6 +10,8 @@ import com.rheinmetal.tianshu.api.game.ContainerTransferResult;
 import com.rheinmetal.tianshu.api.game.CraftRequest;
 import com.rheinmetal.tianshu.api.game.CraftResult;
 import com.rheinmetal.tianshu.api.game.InventorySnapshot;
+import com.rheinmetal.tianshu.api.game.ItemInspectRequest;
+import com.rheinmetal.tianshu.api.game.ItemInspectResult;
 import com.rheinmetal.tianshu.api.game.MachineOpRequest;
 import com.rheinmetal.tianshu.api.game.MachineOpResult;
 import com.rheinmetal.tianshu.api.tool.BodyAutonomy;
@@ -95,8 +97,21 @@ public final class BodyActions {
         return call(entry -> port(entry, EntityActions::query).scan(actor, request));
     }
 
+    /**
+     * What the body carries, behind {@code entity.inventory}.
+     *
+     * <p>Sits behind the same {@code INVENTORY} capability as the detail read: a carrier that may be listed but not read
+     * would answer "an iron pickaxe in slot 0" and then refuse to say how much life is left in it, which is the pair
+     * this platform has spent enough effort making consistent to leave half-checked.</p>
+     */
     public CompletableFuture<InventorySnapshot> inventory() {
-        return call(entry -> port(entry, EntityActions::query).inventory(actor));
+        return call(entry -> port(entry, EntityActions::query, EntityCapability.INVENTORY).inventory(actor));
+    }
+
+    /** One stack inside the body, with the numbers a decision needs. See {@link EntityActions#itemInspect()}. */
+    public CompletableFuture<ItemInspectResult> inspect(ItemInspectRequest request) {
+        return call(entry -> port(entry, EntityActions::itemInspect, EntityCapability.INVENTORY)
+                .inspect(actor, request));
     }
 
     public CompletableFuture<ActorStatus> status() {

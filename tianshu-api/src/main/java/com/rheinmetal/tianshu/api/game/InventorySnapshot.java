@@ -13,8 +13,8 @@ import java.util.List;
  * <p>Only occupied slots appear. An empty equipment position is absent rather than a stack of zero: "no chestplate" and
  * "a chestplate with nothing in it" are different facts, and the second one does not exist.</p>
  *
- * @param activeSlot the hotbar index the body is holding, or {@code -1} when it holds nothing; the main hand is this
- *                   pointer, not a fourth position
+ * @param activeSlot the carried-slot index the body is holding, or {@code -1} when it holds nothing; the main hand is
+ *                   this pointer, not a fourth position, and what it points at may sit in either carried list
  * @param hotbar     carried hotbar slots, by index
  * @param backpack   carried storage slots, by index
  * @param equipment  worn and off-hand items, by equipment position
@@ -34,14 +34,28 @@ public record InventorySnapshot(
         equipment = equipment == null ? List.of() : List.copyOf(equipment);
     }
 
-    /** True when the body holds nothing in its main hand. */
+    /** True when the body holds nothing: no active slot, or one that points at an empty one. */
     public boolean emptyHanded() {
-        return activeSlot < 0;
+        return mainHand().isEmpty();
     }
 
-    /** The stack the main hand points at, or empty when it points at nothing or at an empty slot. */
+    /**
+     * The stack the main hand points at, or empty when there is nothing in it.
+     *
+     * <p>The pointer is a container index, so what it holds may be in either carried list — a body told to hold slot 12
+     * holds an item from its backpack. Looking only at the hotbar reported an empty hand while the body was mining with
+     * that very pickaxe.</p>
+     */
     public java.util.Optional<InventoryEntry> mainHand() {
+        if (activeSlot < 0) {
+            return java.util.Optional.empty();
+        }
         for (InventoryEntry entry : hotbar) {
+            if (entry.index() == activeSlot) {
+                return java.util.Optional.of(entry);
+            }
+        }
+        for (InventoryEntry entry : backpack) {
             if (entry.index() == activeSlot) {
                 return java.util.Optional.of(entry);
             }

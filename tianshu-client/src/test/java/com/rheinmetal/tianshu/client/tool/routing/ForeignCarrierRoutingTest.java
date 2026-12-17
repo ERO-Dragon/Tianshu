@@ -19,10 +19,15 @@ import com.rheinmetal.tianshu.api.entity.ScanRequest;
 import com.rheinmetal.tianshu.api.entity.ScanResult;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.game.InventorySnapshot;
+import com.rheinmetal.tianshu.api.game.ItemInspectPort;
+import com.rheinmetal.tianshu.api.game.ItemInspectRequest;
+import com.rheinmetal.tianshu.api.game.ItemInspectResult;
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.client.tool.BodyMoveTool;
+import com.rheinmetal.tianshu.client.tool.BodyItemInspectTool;
 import com.rheinmetal.tianshu.client.tool.BodyOperations;
 import com.rheinmetal.tianshu.client.tool.BodyScanTool;
 import com.rheinmetal.tianshu.client.tool.ClientTools;
@@ -49,6 +54,7 @@ class ForeignCarrierRoutingTest {
 
     private final AtomicBoolean scanned = new AtomicBoolean();
     private final AtomicBoolean moved = new AtomicBoolean();
+    private final AtomicBoolean inspected = new AtomicBoolean();
 
     @BeforeEach
     void setUp() {
@@ -78,7 +84,7 @@ class ForeignCarrierRoutingTest {
 
                     @Override
                     public Set<EntityCapability> capabilities() {
-                        return Set.of(EntityCapability.MOVE);
+                        return Set.of(EntityCapability.MOVE, EntityCapability.INVENTORY);
                     }
                 });
             }
@@ -100,7 +106,14 @@ class ForeignCarrierRoutingTest {
             }
         }));
         TianshuRuntimePorts.register(EntityMotionPort.class, new MotionRouter());
+        TianshuRuntimePorts.register(ItemInspectPort.class, new ItemInspectRouter(new ItemInspectPort() {
+            @Override
+            public CompletableFuture<ItemInspectResult> inspect(ActorRef actor, ItemInspectRequest request) {
+                throw new AssertionError("the platform reader must not answer for a foreign body");
+            }
+        }));
         TianshuTools.register(new BodyScanTool());
+        TianshuTools.register(new BodyItemInspectTool());
         TianshuTools.register(new BodyMoveTool());
         TianshuTools.setEnabled(BodyMoveTool.ID, true);
     }
@@ -108,6 +121,7 @@ class ForeignCarrierRoutingTest {
     @AfterEach
     void clean() {
         TianshuTools.unregister(BodyScanTool.ID);
+        TianshuTools.unregister(BodyItemInspectTool.ID);
         TianshuTools.unregister(BodyMoveTool.ID);
         ClientTools.unregisterForTests();
         TianshuRuntimePorts.clear();
@@ -153,6 +167,20 @@ class ForeignCarrierRoutingTest {
                     }
                 });
             }
+
+            @Override
+            public Optional<ItemInspectPort> itemInspect() {
+                return Optional.of((actor, request) -> {
+                    inspected.set(true);
+                    if (!ItemSlot.of(0).equals(request.at())) {
+                        return CompletableFuture.completedFuture(
+                                ItemInspectResult.failure(request.at(), "the slot is empty"));
+                    }
+                    return CompletableFuture.completedFuture(new ItemInspectResult(
+                            ItemSlot.of(0), "minecraft:iron_pickaxe", 1, 1, true, 12, 250, 238,
+                            "", List.of(), List.of(), "read"));
+                });
+            }
         };
     }
 
@@ -178,5 +206,20 @@ class ForeignCarrierRoutingTest {
 
         assertFalse(refused.get("ok").getAsBoolean());
         assertEquals("UNAVAILABLE", refused.get("code").getAsString());
+    }
+
+    /**
+     * A carrier that reports its slots has to answer for them too: the detail read is routed to the provider, not to the
+     * platform's own reader, which knows nothing about this body.
+     */
+    @Test
+    void aForeignProviderAnswersItsOwnItemDetail() throws Exception {
+        JsonObject read = envelope(BodyItemInspectTool.ID, "{\"body\":\"foreign-1\",\"slot\":0}");
+
+        assertTrue(read.get("ok").getAsBoolean(), read.toString());
+        assertTrue(inspected.get());
+        JsonObject result = read.getAsJsonObject("result");
+        assertEquals("minecraft:iron_pickaxe", result.get("itemId").getAsString());
+        assertEquals(238, result.get("remainingDurability").getAsInt());
     }
 }

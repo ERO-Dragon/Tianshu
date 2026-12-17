@@ -33,7 +33,14 @@ public record ItemSlot(Integer index, String equip) {
             EntitySlot named = EntitySlot.fromWireName(equip);
             if (named == null) {
                 throw new IllegalArgumentException("unknown equipment position: " + equip
-                        + " (expected " + EntitySlot.wireNameList() + ")");
+                        + " (expected " + readablePositions() + ")");
+            }
+            if (named == EntitySlot.MAIN_HAND) {
+                // The main hand is not a storage position: it is the pointer an inventory read reports as activeSlot.
+                // Accepting a second name for it is how a read answers "an item is in your hand" while the body is
+                // mining with a different one.
+                throw new IllegalArgumentException("the main hand is the active slot, not a position: give its "
+                        + "container index from activeSlot, or name one of " + readablePositions());
             }
             equip = named.wireName();
         } else {
@@ -50,6 +57,20 @@ public record ItemSlot(Integer index, String equip) {
     }
 
     /**
+     * The positions an item can be read at, in one sentence for a schema or an error message.
+     *
+     * <p>Generated from the enum minus the main hand, so what the tools advertise and what they accept cannot drift: the
+     * main hand is the active slot, not a position, and a schema that offered it would be teaching a name the platform
+     * refuses.</p>
+     */
+    public static String readablePositions() {
+        return java.util.Arrays.stream(EntitySlot.values())
+                .filter(slot -> slot != EntitySlot.MAIN_HAND)
+                .map(EntitySlot::wireName)
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /**
      * The same, from the two arguments a tool receives: a container index or an equipment position, exactly one.
      *
      * @throws IllegalArgumentException when neither or both are given, which the tool reports as bad arguments
@@ -61,7 +82,7 @@ public record ItemSlot(Integer index, String equip) {
         }
         if (index == null && !hasEquip) {
             throw new IllegalArgumentException("give a container slot or an equipment position: "
-                    + EntitySlot.wireNameList() + " are the positions");
+                    + readablePositions() + " are the positions");
         }
         return hasEquip ? new ItemSlot(null, equip) : new ItemSlot(index, null);
     }

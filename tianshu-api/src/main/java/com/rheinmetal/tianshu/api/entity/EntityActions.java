@@ -6,6 +6,7 @@ import com.rheinmetal.tianshu.api.game.BlockMachinePort;
 import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.ContainerTransferPort;
 import com.rheinmetal.tianshu.api.game.CraftPort;
+import com.rheinmetal.tianshu.api.game.ItemInspectPort;
 
 import java.util.Optional;
 
@@ -53,6 +54,17 @@ public interface EntityActions {
 
     /** Scanning and reading the carrier's inventory, behind {@code body.scan} and {@code body.inventory}. */
     default Optional<EntityQueryPort> query() {
+        return Optional.empty();
+    }
+
+    /**
+     * Reading one item inside the carrier, behind {@code entity.item.inspect}.
+     *
+     * <p>Separate from {@link #query()} because a listing is one question and "what is this stack, exactly" is another:
+     * durability, enchantments and components live in the carrier's own storage, which only it can answer for. A carrier
+     * that reports slots but not this leaves the model able to see an item and unable to judge it.</p>
+     */
+    default Optional<ItemInspectPort> itemInspect() {
         return Optional.empty();
     }
 

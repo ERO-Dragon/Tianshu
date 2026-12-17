@@ -37,7 +37,7 @@ public final class BodyInventoryTool implements TianshuTool<BodyInventoryTool.Ar
     @Override
     public String description() {
         return "Lists what a body carries and wears: hotbar and backpack slots by index, equipment by position, "
-                + "and which hotbar slot it is holding.";
+                + "and which carried slot it is holding.";
     }
 
     @Override
