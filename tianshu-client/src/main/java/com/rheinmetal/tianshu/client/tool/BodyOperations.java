@@ -17,7 +17,7 @@ import java.util.function.Supplier;
  * Per-body operation state: at most one long world-writing operation per body, plus the cancellation signal of the
  * call that owns it.
  *
- * <p>Long operations (walking, mining, held use, collect, follow, sequence) acquire before touching the world and
+ * <p>Long operations (walking, mining, held use, collect, follow) acquire before touching the world and
  * release when their future finishes. Adapters poll {@link #cancelled(String)} inside their tick loops, which is how
  * a client-side cancel or timeout reaches a server-side loop.</p>
  *

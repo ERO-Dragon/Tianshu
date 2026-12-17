@@ -53,6 +53,5 @@ public final class BuiltinServerTools {
         server.accept(new BodyGiveTool());
         server.accept(new EntityUseTool());
         server.accept(new BodyItemUseTool());
-        server.accept(new BodySequenceTool());
     }
 }
