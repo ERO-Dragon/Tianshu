@@ -16,6 +16,7 @@ import com.rheinmetal.tianshu.api.game.BlockMachinePort;
 import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.ContainerTransferPort;
 import com.rheinmetal.tianshu.api.game.CraftPort;
+import com.rheinmetal.tianshu.api.game.ItemInspectPort;
 import com.rheinmetal.tianshu.mc.tool.ActorStatusSource;
 import com.rheinmetal.tianshu.mc.tool.AgentItemSource;
 import com.rheinmetal.tianshu.mc.tool.AgentItemUseSource;
@@ -25,6 +26,7 @@ import com.rheinmetal.tianshu.mc.tool.BlockPlaceSource;
 import com.rheinmetal.tianshu.mc.tool.BodyQuerySource;
 import com.rheinmetal.tianshu.mc.tool.ContainerTransferSource;
 import com.rheinmetal.tianshu.mc.tool.CraftSource;
+import com.rheinmetal.tianshu.mc.tool.ItemInspectSource;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.LivingEntity;
 
@@ -53,6 +55,7 @@ public final class CarrierActions implements EntityActions {
     private final BlockMachinePort machine;
     private final EntityItemUsePort itemUse;
     private final EntityUsePort entityUse;
+    private final ItemInspectPort itemInspect;
 
     public CarrierActions(MinecraftServer server, BodyRegistry bodies,
                           com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
@@ -74,6 +77,9 @@ public final class CarrierActions implements EntityActions {
         this.machine = new BlockMachineSource(server);
         this.itemUse = new AgentItemUseSource(server, bodies);
         this.entityUse = new AgentEntityUseSource(bodies);
+        // One item read for every carrier kind: the platform's own reader is what a created body answers with, and a
+        // module that keeps its items elsewhere answers with its own port instead.
+        this.itemInspect = new ItemInspectSource(server);
     }
 
     @Override
@@ -104,6 +110,11 @@ public final class CarrierActions implements EntityActions {
     @Override
     public Optional<EntityQueryPort> query() {
         return Optional.of(query);
+    }
+
+    @Override
+    public Optional<ItemInspectPort> itemInspect() {
+        return Optional.of(itemInspect);
     }
 
     @Override

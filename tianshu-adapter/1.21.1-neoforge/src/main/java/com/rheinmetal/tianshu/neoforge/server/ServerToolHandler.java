@@ -61,6 +61,7 @@ import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import com.rheinmetal.tianshu.client.tool.routing.ActionRouter;
 import com.rheinmetal.tianshu.client.tool.routing.CraftRouter;
+import com.rheinmetal.tianshu.client.tool.routing.ItemInspectRouter;
 import com.rheinmetal.tianshu.client.tool.routing.UseItemRouter;
 import com.rheinmetal.tianshu.client.tool.routing.EntityUseRouter;
 import com.rheinmetal.tianshu.client.tool.routing.InteractRouter;
@@ -165,7 +166,8 @@ public final class ServerToolHandler {
                     new TransferRouter(new ContainerTransferSource(event.getServer(), blockProbe)));
             registrations.port(BlockMachinePort.class, new MachineRouter(new BlockMachineSource(event.getServer())));
             registrations.port(EntityInspectPort.class, new EntityInspectSource(event.getServer()));
-            registrations.port(ItemInspectPort.class, new ItemInspectSource(event.getServer()));
+            registrations.port(ItemInspectPort.class,
+                    new ItemInspectRouter(new ItemInspectSource(event.getServer())));
             registrations.port(BlockInspectPort.class,
                     new BlockInspectSource(event.getServer(), blockProbe));
             registrations.port(ActorStatusPort.class, new ActorStatusSource(event.getServer()));

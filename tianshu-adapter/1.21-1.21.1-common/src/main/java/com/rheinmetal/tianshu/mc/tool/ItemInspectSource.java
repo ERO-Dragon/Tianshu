@@ -65,8 +65,12 @@ public final class ItemInspectSource implements ItemInspectPort {
             if (inventory == null) {
                 return ItemInspectResult.failure(at, "that agent body has no inventory");
             }
-            if (at.index() >= inventory.getContainerSize()) {
-                return ItemInspectResult.failure(at, "that slot does not exist");
+            // A player's container also holds the five worn slots; they are not carried, and reaching them by number
+            // would be the second way to name a helmet that this addressing exists to avoid.
+            int carried = Math.min(InventorySnapshots.MAIN_SLOTS, inventory.getContainerSize());
+            if (at.index() >= carried) {
+                return ItemInspectResult.failure(at, "that slot is not carried: indices stop at "
+                        + (InventorySnapshots.MAIN_SLOTS - 1) + "; worn items are named, e.g. equip=chest");
             }
             stack = inventory.getItem(at.index());
         }

@@ -155,17 +155,20 @@ public final class BodyQuerySource implements EntityQueryPort {
     }
 
     /**
-     * Which hotbar slot the actor is holding.
+     * Which container slot the actor is holding.
      *
-     * <p>A carrier that really is a player object keeps this in its own inventory, because the game moves it; a body the
-     * platform creates keeps it in the registry, because nothing in the game knows about it. Asking the right one is the
-     * whole difference — a single source would have to be wrong for one of them.</p>
+     * <p>For a body the registry is the one source: an action reads its held item from the slot the registry names, so
+     * the read has to name the same slot. A human body is a player object, and asking the game for its selected slot
+     * instead was enough to make "what am I holding" disagree with "what am I mining with".</p>
+     *
+     * <p>A real player keeps its own pointer, because the game moves it — a server-side read of a player that answered
+     * "nothing in hand" would be its own kind of wrong.</p>
      */
     private int activeSlot(ToolActor holder, ActorRef actor) {
-        if (holder.living() instanceof ServerPlayer player) {
-            return player.getInventory().selected;
+        if (actor.kind() == ActorRef.Kind.BODY) {
+            return bodies.activeSlot(actor.id());
         }
-        return bodies.activeSlot(actor.id());
+        return holder.living() instanceof ServerPlayer player ? player.getInventory().selected : -1;
     }
 
     private static TagKey<Block> blockTag(String filter) {

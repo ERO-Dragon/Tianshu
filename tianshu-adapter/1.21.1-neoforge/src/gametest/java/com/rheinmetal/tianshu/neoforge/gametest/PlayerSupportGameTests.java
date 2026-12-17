@@ -35,6 +35,7 @@ import com.rheinmetal.tianshu.api.game.EntityInspectResult;
 import com.rheinmetal.tianshu.api.game.ItemInspectPort;
 import com.rheinmetal.tianshu.api.game.ItemInspectRequest;
 import com.rheinmetal.tianshu.api.game.ItemInspectResult;
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.game.BlockInteractRequest;
 import com.rheinmetal.tianshu.api.game.CraftPort;
 import com.rheinmetal.tianshu.api.game.CraftableRecipe;
@@ -488,7 +489,7 @@ public final class PlayerSupportGameTests {
                         helper.fail("expected two occupied slots, got " + result.items().size() + ": " + result.items());
                         return;
                     }
-                    if (!result.items().stream().anyMatch(entry -> entry.slot() == 0
+                    if (!result.items().stream().anyMatch(entry -> entry.index() == 0
                             && "minecraft:diamond".equals(entry.itemId()) && entry.count() == 5)) {
                         helper.fail("the diamonds in slot 0 were not reported: " + result.items());
                         return;
@@ -769,7 +770,8 @@ public final class PlayerSupportGameTests {
         pickaxe.setDamageValue(3);
         player.getInventory().setItem(0, pickaxe);
         AtomicReference<ItemInspectResult> itemRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(0)).whenComplete((read, error) -> itemRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(0)))
+                .whenComplete((read, error) -> itemRead.set(read));
         if (itemRead.get() == null || !itemRead.get().read()) {
             helper.fail("the pickaxe could not be inspected: "
                     + (itemRead.get() == null ? "no answer" : itemRead.get().message()));
@@ -788,9 +790,21 @@ public final class PlayerSupportGameTests {
 
         // An empty slot is a refusal with a reason, not a stack with no name.
         AtomicReference<ItemInspectResult> emptyRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(5)).whenComplete((read, error) -> emptyRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(5)))
+                .whenComplete((read, error) -> emptyRead.set(read));
         if (emptyRead.get() == null || emptyRead.get().read() || emptyRead.get().message().isBlank()) {
             helper.fail("an empty slot did not come back as a refusal with a reason");
+            return;
+        }
+
+        // A player's container has 41 slots, but only 36 are carried: reaching the worn ones by number would be the
+        // second way to name a helmet, so the read has to refuse the index and point at the name.
+        AtomicReference<ItemInspectResult> wornRead = new AtomicReference<>();
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(39)))
+                .whenComplete((read, error) -> wornRead.set(read));
+        if (wornRead.get() == null || wornRead.get().read() || !wornRead.get().message().contains("not carried")) {
+            helper.fail("a worn slot was reachable by index: "
+                    + (wornRead.get() == null ? "no answer" : wornRead.get().message()));
             return;
         }
         // Every read here completes inline on this thread (server.execute runs the task when it is already the server

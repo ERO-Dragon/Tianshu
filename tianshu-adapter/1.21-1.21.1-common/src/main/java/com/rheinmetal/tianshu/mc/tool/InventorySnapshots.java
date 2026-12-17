@@ -28,7 +28,8 @@ final class InventorySnapshots {
 
     /** Hotbar slots come first in the vanilla container, then storage. */
     private static final int HOTBAR_SLOTS = 9;
-    private static final int MAIN_SLOTS = 36;
+    /** Carried slots stop here; what a body wears is named rather than numbered. */
+    static final int MAIN_SLOTS = 36;
 
     /** What is worn or held off-hand, in a fixed order so the list reads the same every time. */
     private static final List<EntitySlot> WORN = List.of(

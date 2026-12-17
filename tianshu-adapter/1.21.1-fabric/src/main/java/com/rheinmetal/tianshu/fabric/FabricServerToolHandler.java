@@ -51,6 +51,7 @@ import com.rheinmetal.tianshu.mc.tool.LootQuerySource;
 import com.rheinmetal.tianshu.mc.tool.ServerRecipeQuerySource;
 import com.rheinmetal.tianshu.client.tool.routing.ActionRouter;
 import com.rheinmetal.tianshu.client.tool.routing.CraftRouter;
+import com.rheinmetal.tianshu.client.tool.routing.ItemInspectRouter;
 import com.rheinmetal.tianshu.client.tool.routing.UseItemRouter;
 import com.rheinmetal.tianshu.client.tool.routing.EntityUseRouter;
 import com.rheinmetal.tianshu.client.tool.routing.InteractRouter;
@@ -126,7 +127,7 @@ public final class FabricServerToolHandler {
             registrations.port(ContainerTransferPort.class, new TransferRouter(new ContainerTransferSource(server, blockProbe)));
             registrations.port(BlockMachinePort.class, new MachineRouter(new BlockMachineSource(server)));
             registrations.port(EntityInspectPort.class, new EntityInspectSource(server));
-            registrations.port(ItemInspectPort.class, new ItemInspectSource(server));
+            registrations.port(ItemInspectPort.class, new ItemInspectRouter(new ItemInspectSource(server)));
             registrations.port(BlockInspectPort.class,
                     new BlockInspectSource(server, blockProbe));
             registrations.port(ActorStatusPort.class, new ActorStatusSource(server));
