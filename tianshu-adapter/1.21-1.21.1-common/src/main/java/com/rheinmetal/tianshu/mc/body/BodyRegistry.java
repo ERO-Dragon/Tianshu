@@ -20,6 +20,7 @@ import com.rheinmetal.tianshu.api.entity.EntityProvider;
 import com.rheinmetal.tianshu.api.entity.EntityAccess;
 import com.rheinmetal.tianshu.api.entity.EntityCapability;
 import com.rheinmetal.tianshu.api.entity.EntitySlot;
+import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.mc.host.ServerTicks;
@@ -249,9 +250,15 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     @Override
-    public CompletableFuture<EntityActor> spawn(BodyController controller, String kind,
-            ActorPosition position) {
+    public CompletableFuture<EntityActor> spawn(BodyController controller, String kind, ActorPosition position) {
+        return spawn(controller, kind, position, CancellationSignal.NEVER);
+    }
+
+    @Override
+    public CompletableFuture<EntityActor> spawn(BodyController controller, String kind, ActorPosition position,
+                                                 CancellationSignal cancellation) {
         return supplyOnServer(() -> {
+            cancellation.throwIfCancelled();
             String moduleId = controller.moduleId();
             IdSegments.require(moduleId, "body", "owner module");
             BodyCarriers.Carrier carrier = BodyCarriers.resolve(moduleId, kind);
@@ -266,13 +273,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         });
     }
 
-    /**
-     * Takes every body this module owns out of the world, on the server thread.
-     *
-     * <p>Called while a module stops, which may happen off the server thread (a client disconnect tears the runtime
-     * down), so the work is handed to the server instead of blocking the caller. The bodies are discarded rather than
-     * killed, for the same reason a module's own release discards them: withdrawing one's NPC is not a player death.</p>
-     */
     @Override
     public void withdrawAll(String moduleId) {
         if (moduleId == null || moduleId.isBlank()) {
@@ -280,12 +280,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
         Runnable withdraw = () -> {
             for (BodyState state : List.copyOf(bodies.values())) {
-                if (!moduleId.equals(state.ownerModule())) {
-                    continue;
+                if (moduleId.equals(state.ownerModule())) {
+                    despawn(state);
                 }
-                // The same teardown a module's own release uses, so a player body leaves through the player list here
-                // too instead of this loop needing its own copy of the rule.
-                despawn(state.id().toString());
             }
         };
         if (server.isSameThread()) {
@@ -302,7 +299,13 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     @Override
     public CompletableFuture<Void> release(BodyController controller, String bodyId) {
+        return release(controller, bodyId, CancellationSignal.NEVER);
+    }
+
+    @Override
+    public CompletableFuture<Void> release(BodyController controller, String bodyId, CancellationSignal cancellation) {
         return runOnServer(() -> {
+            cancellation.throwIfCancelled();
             UUID id = parse(bodyId);
             BodyState state = id == null ? null : bodies.get(id);
             if (state == null) {
@@ -312,9 +315,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             if (refusal.isPresent()) {
                 throw refusal.get();
             }
-            // One teardown path: despawn already knows that a player body leaves through the player list, and a
-            // second copy here is how that rule got missed the first time.
-            despawn(bodyId);
+            if (!despawn(state)) {
+                throw BodyFailure.BODY_UNLOADED.exception();
+            }
         });
     }
 
@@ -391,14 +394,17 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     /** Removes the carrier from the world; returns false when the id is not a live body. */
     public boolean despawn(String bodyId) {
-        UUID id = parse(bodyId);
-        BodyState state = id == null ? null : bodies.get(id);
-        if (state == null) {
+        return state(bodyId).map(this::despawn).orElse(false);
+    }
+
+    private boolean despawn(BodyState state) {
+        // A custom carrier in an unloaded chunk is still saved by Minecraft. Keep its UUID for reattachment.
+        if (!state.present()) {
             return false;
         }
         if (state.kind() == BodyKind.HUMAN) {
-            PlayerBodies.release(server.getPlayerList(), id);
-        } else if (state.loaded()) {
+            PlayerBodies.release(server.getPlayerList(), state.id());
+        } else if (state.kind() == BodyKind.CUSTOM) {
             state.entity().discard();
         }
         forget(state.id());
@@ -1373,7 +1379,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             @Override
             public ActorPosition position() {
                 Vec3 at = state.position();
-                return new ActorPosition(state.level().dimension().location().toString(), at.x, at.y, at.z);
+                return new ActorPosition(state.dimensionId(), at.x, at.y, at.z);
             }
 
             @Override

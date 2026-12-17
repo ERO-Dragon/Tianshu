@@ -96,11 +96,16 @@ public final class PlayerSupportGameTests {
     /** Long enough for a furnace to finish one item (200 ticks) with room for the round trips around it. */
     private static final int MACHINE_TICKS = 600;
 
+    // The structure block is at Y=0. The template places the stone floor one block above it.
+    private static BlockPos onPlaza(int x, int z) {
+        return new BlockPos(x, 2, z);
+    }
+
     @GameTest(template = PLAZA, timeoutTicks = 200)
     public void placingABlockPutsItInTheWorld(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         player.getInventory().add(new ItemStack(Items.DIRT, 8));
-        BlockPos target = new BlockPos(2, 1, 2);
+        BlockPos target = onPlaza(2, 2);
         BlockPos targetAbsolute = helper.absolutePos(target);
         BlockPlacePort port = port(BlockPlacePort.class, helper);
 
@@ -142,7 +147,7 @@ public final class PlayerSupportGameTests {
     @GameTest(template = PLAZA, timeoutTicks = 200)
     public void transferringFromAContainerMovesTheStack(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos chest = new BlockPos(1, 1, 1);
+        BlockPos chest = onPlaza(1, 1);
         helper.setBlock(chest, Blocks.CHEST);
         BaseContainerBlockEntity container = helper.getBlockEntity(chest);
         container.setItem(0, new ItemStack(Items.DIAMOND, 5));
@@ -188,7 +193,7 @@ public final class PlayerSupportGameTests {
     @GameTest(template = PLAZA, timeoutTicks = 200)
     public void craftingAtATableConsumesTheIngredients(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        helper.setBlock(new BlockPos(1, 1, 1), Blocks.CRAFTING_TABLE);
+        helper.setBlock(onPlaza(1, 1), Blocks.CRAFTING_TABLE);
         player.getInventory().add(new ItemStack(Items.OAK_PLANKS, 4));
         CraftPort port = port(CraftPort.class, helper);
 
@@ -231,7 +236,7 @@ public final class PlayerSupportGameTests {
     @GameTest(template = PLAZA, timeoutTicks = MACHINE_TICKS)
     public void aFurnaceBurnsFuelIntoOutput(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos furnace = new BlockPos(1, 1, 1);
+        BlockPos furnace = onPlaza(1, 1);
         helper.setBlock(furnace, Blocks.FURNACE);
         player.getInventory().add(new ItemStack(Items.COAL, 4));
         player.getInventory().add(new ItemStack(Items.RAW_IRON, 2));
@@ -295,7 +300,7 @@ public final class PlayerSupportGameTests {
     @GameTest(template = PLAZA, timeoutTicks = 200)
     public void interactingWithABlockTogglesIt(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos pos = new BlockPos(1, 1, 1);
+        BlockPos pos = onPlaza(1, 1);
         // The lever is given its whole state on purpose: setBlock with the default state puts a wall lever in the air,
         // which drops off before the interaction ever runs and would look like a failure of the port.
         helper.setBlock(pos, Blocks.LEVER.defaultBlockState()
@@ -336,14 +341,7 @@ public final class PlayerSupportGameTests {
 
     @GameTest(template = PLAZA, timeoutTicks = 200)
     public void walkerReachesBothEndsOfAFlatPath(GameTestHelper helper) {
-        for (int x = 0; x <= 2; x++) {
-            for (int z = 0; z <= 2; z++) {
-                helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
-                helper.setBlock(new BlockPos(x, 1, z), Blocks.AIR);
-                helper.setBlock(new BlockPos(x, 2, z), Blocks.AIR);
-            }
-        }
-        BlockPos at = helper.absolutePos(new BlockPos(0, 1, 1));
+        BlockPos at = helper.absolutePos(onPlaza(0, 1));
         String dimension = helper.getLevel().dimension().location().toString();
         ActorPosition start = new ActorPosition(dimension, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
         ActorPosition end = new ActorPosition(dimension, start.x() + 2, start.y(), start.z());
@@ -380,7 +378,7 @@ public final class PlayerSupportGameTests {
     public void aBodyUsesTheItemInItsHand(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         EntitySpawnPort spawn = port(EntitySpawnPort.class, helper);
-        BlockPos at = helper.absolutePos(new BlockPos(0, 1, 0));
+        BlockPos at = helper.absolutePos(onPlaza(0, 0));
         EntityActor body;
         try {
             body = spawn.spawn(TianshuGameTests.MOD_ID, "custom",
@@ -452,7 +450,7 @@ public final class PlayerSupportGameTests {
     @GameTest(template = PLAZA, timeoutTicks = 200)
     public void inspectingABlockReadsWhatItHoldsWithoutOpeningIt(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos chest = new BlockPos(1, 1, 1);
+        BlockPos chest = onPlaza(1, 1);
         helper.setBlock(chest, Blocks.CHEST);
         BaseContainerBlockEntity container = helper.getBlockEntity(chest);
         container.setItem(0, new ItemStack(Items.DIAMOND, 5));
@@ -611,7 +609,7 @@ public final class PlayerSupportGameTests {
         ServerPlayer player = mockPlayer(helper);
         WorldLocatePort port = port(WorldLocatePort.class, helper);
         ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
-        String here = helper.getLevel().getBiome(helper.absolutePos(new BlockPos(0, 1, 0))).unwrapKey()
+        String here = helper.getLevel().getBiome(helper.absolutePos(onPlaza(0, 0))).unwrapKey()
                 .map(key -> key.location().toString())
                 .orElse("");
 
@@ -953,7 +951,7 @@ public final class PlayerSupportGameTests {
         // the level spawn would be refused for the wrong reason. Creative is the other half of that: in creative nothing
         // is consumed, so "did the item actually leave the inventory" would pass without the item ever leaving.
         player.setGameMode(GameType.SURVIVAL);
-        BlockPos stand = helper.absolutePos(new BlockPos(0, 1, 0));
+        BlockPos stand = helper.absolutePos(onPlaza(0, 0));
         player.moveTo(stand.getX() + 0.5D, stand.getY(), stand.getZ() + 0.5D, 0.0F, 0.0F);
         return player;
     }
