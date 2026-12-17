@@ -14,7 +14,7 @@ import java.util.List;
  * spelling out, because "is this enchanted" is a decision, not a curiosity.</p>
  */
 public record ItemInspectResult(
-        int slot,
+        ItemSlot at,
         String itemId,
         int count,
         int maxStackSize,
@@ -28,6 +28,9 @@ public record ItemInspectResult(
         String message) {
 
     public ItemInspectResult {
+        if (at == null) {
+            throw new IllegalArgumentException("a read result names the slot it read");
+        }
         itemId = itemId == null ? "" : itemId;
         customName = customName == null ? "" : customName;
         enchantments = enchantments == null ? List.of() : List.copyOf(enchantments);
@@ -36,8 +39,8 @@ public record ItemInspectResult(
     }
 
     /** A refusal: nothing was read, and the message says why. */
-    public static ItemInspectResult failure(int slot, String message) {
-        return new ItemInspectResult(slot, "", 0, 0, false, 0, 0, 0, "", List.of(), List.of(), message);
+    public static ItemInspectResult failure(ItemSlot at, String message) {
+        return new ItemInspectResult(at, "", 0, 0, false, 0, 0, 0, "", List.of(), List.of(), message);
     }
 
     /** True when a stack was read. An empty slot is a refusal, not a stack with no name. */

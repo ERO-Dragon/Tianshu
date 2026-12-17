@@ -5,10 +5,12 @@ import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityQueryPort;
+import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.entity.ScanResult;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.game.InventoryEntry;
 import com.rheinmetal.tianshu.api.game.InventorySnapshot;
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
@@ -66,8 +68,10 @@ class BodyInventoryToolTest {
             @Override
             public CompletableFuture<InventorySnapshot> inventory(ActorRef actor) {
                 seen.set(actor);
-                return CompletableFuture.completedFuture(
-                        new InventorySnapshot(List.of(new InventoryEntry(0, "minecraft:stone", 12))));
+                return CompletableFuture.completedFuture(new InventorySnapshot(0,
+                        List.of(new InventoryEntry(ItemSlot.of(0), "minecraft:stone", 12)),
+                        List.of(),
+                        List.of(new InventoryEntry(ItemSlot.of(EntitySlot.CHEST), "minecraft:iron_chestplate", 1))));
             }
         });
         enable();
@@ -77,9 +81,14 @@ class BodyInventoryToolTest {
 
         assertTrue(result.get("ok").getAsBoolean());
         assertEquals(ActorRef.Kind.BODY, seen.get().kind());
+        JsonObject read = result.getAsJsonObject("result");
+        assertEquals(0, read.get("activeSlot").getAsInt());
         assertEquals("minecraft:stone",
-                result.getAsJsonObject("result").getAsJsonArray("slots").get(0).getAsJsonObject()
-                        .get("itemId").getAsString());
+                read.getAsJsonArray("hotbar").get(0).getAsJsonObject().get("itemId").getAsString());
+        // Worn items are reported as positions, never as more slot numbers.
+        assertEquals("chest",
+                read.getAsJsonArray("equipment").get(0).getAsJsonObject()
+                        .getAsJsonObject("at").get("equip").getAsString());
     }
 
     @Test

@@ -15,7 +15,7 @@ import java.lang.reflect.Type;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * What the local player is carrying, as a list of occupied slots.
+ * What the local player is carrying and wearing: hotbar, backpack and equipment, with the held pointer.
  *
  * <p>This is the client's own inventory, which the game already keeps in memory; other players' inventories are
  * server state and deliberately out of scope here.</p>
@@ -36,7 +36,8 @@ public final class InventoryInspectTool implements TianshuTool<EmptyArgs, Invent
 
     @Override
     public String description() {
-        return "Lists the local player's occupied inventory slots with item ids and stack sizes.";
+        return "Lists what the player carries and wears: hotbar and backpack slots by index, equipment by position, "
+                + "and which hotbar slot is selected.";
     }
 
     @Override

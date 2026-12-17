@@ -11,9 +11,9 @@
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"blockId":"minecraft:chest","blockEntityId":"minecraft:chest","state":{"facing":"north"},"items":[{"slot":0,"itemId":"minecraft:iron_ingot","count":12}],"fluids":[],"energy":{"stored":0,"capacity":0},"message":""}}
+{"ok":true,"result":{"blockId":"minecraft:chest","blockEntityId":"minecraft:chest","state":{"facing":"north"},"items":[{"at":{"index":0},"itemId":"minecraft:iron_ingot","count":12}],"fluids":[],"energy":{"stored":0,"capacity":0},"message":""}}
 ```
 
-用 state 判断状态，用 items 查看物品；能量与流体信息取决于方块。
+用 state 判断状态，用 items 查看物品（`at.index` 是容器里的槽位号）；能量与流体信息取决于方块。
 
 空位置也会照实回答：`blockId` 为 `minecraft:air`，`items` 与 `fluids` 为空，`message` 说明那里是空的。要判「挖掉之后是不是空了」，比对 `blockId` 即可，不必匹配文字。

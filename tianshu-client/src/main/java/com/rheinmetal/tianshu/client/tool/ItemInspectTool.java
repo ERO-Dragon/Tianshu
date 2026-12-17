@@ -19,14 +19,14 @@ import java.util.concurrent.CompletableFuture;
  * <p>Player side of the split pair; {@link BodyItemInspectTool} is the body side. The world operation itself lives in
  * {@link ItemInspectOps}: this tool only adapts its arguments and calls in.</p>
  *
- * <p>{@code body.inventory} says "slot 0 holds minecraft:iron_pickaxe, 1"; this says whether that pickaxe is about to
+ * <p>{@code inventory.inspect} says "slot 0 holds minecraft:iron_pickaxe, 1"; this says whether that pickaxe is about to
  * break and what is attached to it. A caller choosing what to equip needs the second half, and without it the first
  * broken tool is the notification.</p>
  */
 public final class ItemInspectTool implements TianshuTool<ItemInspectTool.Args, ItemInspectResult> {
 
-    /** {@code slot} is a main-inventory index, the one {@code body.inventory} reports. */
-    public record Args(int slot) {
+    /** Exactly one of {@code slot} and {@code equip}, the same address {@code inventory.inspect} reports. */
+    public record Args(Integer slot, String equip) {
     }
 
     public static final ToolId ID = ToolId.of("minecraft", "item.inspect");
@@ -61,7 +61,11 @@ public final class ItemInspectTool implements TianshuTool<ItemInspectTool.Args, 
     @Override
     public JsonObject argsSchema() {
         JsonObject properties = new JsonObject();
-        properties.add("slot", BodyToolSchemas.integer("Main-inventory slot index, as body.inventory reports it"));
+        properties.add("slot", BodyToolSchemas.integer(
+                "Carried slot index, as inventory.inspect reports it; give this or equip"));
+        properties.add("equip", BodyToolSchemas.text(
+                "Equipment position to read: " + com.rheinmetal.tianshu.api.entity.EntitySlot.wireNameList()
+                        + "; give this or slot"));
         return BodyToolSchemas.object(properties);
     }
 
@@ -69,12 +73,18 @@ public final class ItemInspectTool implements TianshuTool<ItemInspectTool.Args, 
     public CompletableFuture<ItemInspectResult> invoke(ToolContext context, Args args) {
         if (args == null) {
             return CompletableFuture.failedFuture(new ToolException(ToolError.INVALID_ARGS,
-                    "item.inspect needs a slot"));
+                    "item.inspect needs a slot or an equipment position"));
         }
         ActorScope scope = ActorScope.player(context.caller());
         if (scope.refusal().isPresent()) {
             return CompletableFuture.failedFuture(scope.refusal().get());
         }
-        return ItemInspectOps.inspect(scope.actor(), args.slot());
+        com.rheinmetal.tianshu.api.game.ItemSlot at;
+        try {
+            at = ItemInspectOps.slotOf(args.slot(), args.equip());
+        } catch (ToolException malformed) {
+            return CompletableFuture.failedFuture(malformed);
+        }
+        return ItemInspectOps.inspect(scope.actor(), at);
     }
 }

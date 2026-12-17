@@ -16,7 +16,7 @@ import com.rheinmetal.tianshu.api.tool.ToolId;
 import java.lang.reflect.Type;
 import java.util.concurrent.CompletableFuture;
 
-/** Reads the actor's own inventory; for a body this is its carried slots, not the local player's. */
+/** Reads the actor's own storage; for a body this is its carried slots and what it wears, not the local player's. */
 public final class BodyInventoryTool implements TianshuTool<BodyInventoryTool.Args, InventorySnapshot> {
 
     public static final ToolId ID = ToolId.of("minecraft", "entity.inventory");
@@ -36,7 +36,8 @@ public final class BodyInventoryTool implements TianshuTool<BodyInventoryTool.Ar
 
     @Override
     public String description() {
-        return "Lists the actor's carried items: slot, item id and count.";
+        return "Lists what a body carries and wears: hotbar and backpack slots by index, equipment by position, "
+                + "and which hotbar slot it is holding.";
     }
 
     @Override

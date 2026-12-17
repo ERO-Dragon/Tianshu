@@ -91,7 +91,7 @@ class BodyScanToolTest {
 
             @Override
             public CompletableFuture<InventorySnapshot> inventory(ActorRef actor) {
-                return CompletableFuture.completedFuture(new InventorySnapshot(List.of()));
+                return CompletableFuture.completedFuture(new InventorySnapshot(-1, List.of(), List.of(), List.of()));
             }
         });
         enable();

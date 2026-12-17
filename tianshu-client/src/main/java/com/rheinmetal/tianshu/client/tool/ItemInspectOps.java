@@ -5,6 +5,7 @@ import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.game.ItemInspectPort;
 import com.rheinmetal.tianshu.api.game.ItemInspectRequest;
 import com.rheinmetal.tianshu.api.game.ItemInspectResult;
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 
@@ -21,15 +22,31 @@ final class ItemInspectOps {
     private ItemInspectOps() {
     }
 
-    static CompletableFuture<ItemInspectResult> inspect(ActorRef actor, int slot) {
-        ItemInspectRequest request = new ItemInspectRequest(slot);
+    static CompletableFuture<ItemInspectResult> inspect(ActorRef actor, ItemSlot at) {
+        ItemInspectRequest request = new ItemInspectRequest(at);
         return TianshuRuntimePorts.find(ItemInspectPort.class)
                 .map(port -> port.inspect(actor, request)
                         .thenCompose(result -> result.read()
                                 ? CompletableFuture.completedFuture(result)
                                 : CompletableFuture.failedFuture(new ToolException(ToolError.INVALID_ARGS,
-                                        result.message().isBlank() ? "the slot could not be read" : result.message()))))
+                                        result.message().isBlank()
+                                                ? at.describe() + " could not be read"
+                                                : result.message()))))
                 .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
                         "item inspection is only available on the server")));
+    }
+
+    /**
+     * The address a tool's two arguments name.
+     *
+     * @throws ToolException {@code INVALID_ARGS} when neither or both were given, which is a malformed call rather than a
+     *         refusal from the world
+     */
+    static ItemSlot slotOf(Integer index, String equip) {
+        try {
+            return ItemSlot.of(index, equip);
+        } catch (IllegalArgumentException malformed) {
+            throw new ToolException(ToolError.INVALID_ARGS, malformed.getMessage());
+        }
     }
 }

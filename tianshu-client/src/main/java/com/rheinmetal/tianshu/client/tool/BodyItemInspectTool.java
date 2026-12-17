@@ -14,15 +14,15 @@ import java.util.concurrent.CompletableFuture;
  * Reads one stack in a body's inventory: durability, components, custom name.
  *
  * <p>Body side of the split pair; {@link ItemInspectTool} is the player side. The world operation itself lives in
- * {@link ItemInspectOps}: this tool only adapts its arguments and calls in. The slot index means the body's own
- * inventory, so the actor is not optional here.</p>
+ * {@link ItemInspectOps}: this tool only adapts its arguments and calls in. The address means the body's own inventory,
+ * so the actor is not optional here.</p>
  */
 public final class BodyItemInspectTool implements TianshuTool<BodyItemInspectTool.Args, ItemInspectResult> {
 
     public static final ToolId ID = ToolId.of("minecraft", "entity.item.inspect");
 
-    /** {@code slot} is a main-inventory index, the one {@code body.inventory} reports. */
-    public record Args(String body, int slot) {
+    /** Exactly one of {@code slot} and {@code equip}, the same address {@code entity.inventory} reports. */
+    public record Args(String body, Integer slot, String equip) {
     }
 
     @Override
@@ -55,7 +55,11 @@ public final class BodyItemInspectTool implements TianshuTool<BodyItemInspectToo
     public JsonObject argsSchema() {
         JsonObject properties = new JsonObject();
         properties.add("body", BodyToolSchemas.body());
-        properties.add("slot", BodyToolSchemas.integer("Main-inventory slot index, as body.inventory reports it"));
+        properties.add("slot", BodyToolSchemas.integer(
+                "Carried slot index, as entity.inventory reports it; give this or equip"));
+        properties.add("equip", BodyToolSchemas.text(
+                "Equipment position to read: " + com.rheinmetal.tianshu.api.entity.EntitySlot.wireNameList()
+                        + "; give this or slot"));
         return BodyToolSchemas.object(properties);
     }
 
@@ -65,6 +69,17 @@ public final class BodyItemInspectTool implements TianshuTool<BodyItemInspectToo
         if (scope.refusal().isPresent()) {
             return CompletableFuture.failedFuture(scope.refusal().get());
         }
-        return ItemInspectOps.inspect(scope.actor(), args.slot());
+        if (args == null) {
+            return CompletableFuture.failedFuture(new com.rheinmetal.tianshu.api.tool.ToolException(
+                    com.rheinmetal.tianshu.api.tool.ToolError.INVALID_ARGS,
+                    "entity.item.inspect needs a slot or an equipment position"));
+        }
+        com.rheinmetal.tianshu.api.game.ItemSlot at;
+        try {
+            at = ItemInspectOps.slotOf(args.slot(), args.equip());
+        } catch (com.rheinmetal.tianshu.api.tool.ToolException malformed) {
+            return CompletableFuture.failedFuture(malformed);
+        }
+        return ItemInspectOps.inspect(scope.actor(), at);
     }
 }
