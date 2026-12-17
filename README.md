@@ -98,4 +98,4 @@
 
 代码以 **GNU 宽通用公共许可证第 3 版（LGPL-3.0）** 发布：许可全文见 [LICENSE](LICENSE)，其中援引的 GPL-3.0 全文见 [COPYING](COPYING)。`libs/` 下的第三方模型与工具保留各自许可，不因本仓库的 LGPL 声明而改变（MOSS-TTS-Nano、pocket-tts-zh-4l-onnx 为 Apache-2.0；llama.cpp、BGE-M3 为 MIT），以各自上游为准。
 
-当前平台：**NeoForge 1.20.1–26.4、Fabric 1.20–26.4**，每个 Minecraft 版本一个包；功能模组是通用 jar。
+当前支持的版本与加载器组合见[版本矩阵](doc/工程/多加载器与多版本.md)。每个组合单独出包；功能模组是通用 jar。1.20.1 的 `-neoforge` 适配器实际面向 Forge 47。
