@@ -88,11 +88,24 @@
     "engine": "zonos3",
     "lang": ["zh", "en", "ja", "ko", "fr", "de", "es", "it", "pt"],
     "supportedScripts": ["LATIN", "HAN", "HIRAGANA", "KATAKANA", "HANGUL"],
+    "modelFiles": [
+      "onnx/lm.onnx",
+      "onnx/lm.onnx.data",
+      "onnx/codec_decoder.onnx",
+      "onnx/speaker.onnx",
+      "onnx/MODEL.json",
+      "assets/config.json",
+      "assets/tokenizer.json",
+      "steering/controls.json",
+      "steering/directions.npz",
+      "assets/voices.safetensors",
+      "assets/voices.json"
+    ],
     "supportsVoiceClone": true,
     "synthesisQualityScore": 9,
     "performanceScore": 4,
     "recommendationScore": 8,
-    "size": 1414379812,
+    "size": 1415802686,
     "downloadUri": null
   }
 ]

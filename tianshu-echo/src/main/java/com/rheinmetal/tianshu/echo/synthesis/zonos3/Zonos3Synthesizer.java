@@ -14,16 +14,44 @@ import java.util.function.BooleanSupplier;
  * output stage.</p>
  */
 public final class Zonos3Synthesizer implements AutoCloseable {
-    /** One utterance with the two inputs a voice contributes: the reference embedding and the panel's slider values. */
-    public record Request(String text, float[] speakerEmbedding, Map<String, Float> controls, double cfgScale, long seed,
-                          int maxFrames) {
+    /**
+     * One utterance and the inputs a voice contributes.
+     *
+     * <p>A voice arrives one of two ways, never both: a reference clip is embedded into the speaker row, while a
+     * built-in voice brings the release's own codec codes and is used as a reference prefix. The second form is what
+     * the built-in voices are for, and it is why the codes are a request input rather than something read here.</p>
+     *
+     * @param speakerEmbedding the clip's speaker vector, or {@code null}
+     * @param referenceCodes   the built-in voice's codes, {@code [frames][codebooks]}, or {@code null}
+     */
+    public record Request(
+            String text,
+            float[] speakerEmbedding,
+            Map<String, Float> controls,
+            double cfgScale,
+            long seed,
+            int maxFrames,
+            int[][] referenceCodes
+    ) {
         public Request {
             controls = controls == null ? Map.of() : Map.copyOf(controls);
         }
+
+        public Request(String text, float[] speakerEmbedding, Map<String, Float> controls, double cfgScale, long seed,
+                       int maxFrames) {
+            this(text, speakerEmbedding, controls, cfgScale, seed, maxFrames, null);
+        }
     }
 
-    /** @param pcm mono float samples at {@link #sampleRate()} */
-    public record Output(float[] pcm, int sampleRate, int frames, long seed) {
+    /**
+     * @param pcm             mono float samples at {@link #sampleRate()}
+     * @param ignoredControls directions the request asked for but had no speaker to move, reported rather than thrown
+     *                        so a control-only request carrying identity axes still speaks
+     */
+    public record Output(float[] pcm, int sampleRate, int frames, long seed, java.util.List<String> ignoredControls) {
+        public Output {
+            ignoredControls = ignoredControls == null ? java.util.List.of() : java.util.List.copyOf(ignoredControls);
+        }
     }
 
     /** The checkpoint has no phoneme tokens; these markers belong to a sibling vocabulary. */
@@ -71,7 +99,7 @@ public final class Zonos3Synthesizer implements AutoCloseable {
         }
         String text = normalize(request.text());
         Zonos3Steering.Result adjusted = steering == null
-                ? new Zonos3Steering.Result(request.speakerEmbedding(), null)
+                ? new Zonos3Steering.Result(request.speakerEmbedding(), null, java.util.List.of())
                 : steering.apply(request.speakerEmbedding(), request.controls());
         double cfgScale = request.cfgScale();
         if (!Double.isFinite(cfgScale) || cfgScale < 0.0) {
@@ -81,7 +109,7 @@ public final class Zonos3Synthesizer implements AutoCloseable {
         Zonos3Prompt prompt = prompts.build(
                 text,
                 adjusted.speakerVector(),
-                null,
+                request.referenceCodes(),
                 null,
                 config.generation().silencePrefillFrames(),
                 cfgScale != 1.0
@@ -101,11 +129,11 @@ public final class Zonos3Synthesizer implements AutoCloseable {
                 config.lm().eoaId()
         );
         if (take.codes().length == 0) {
-            return new Output(new float[0], config.samplingRate(), 0, request.seed());
+            return new Output(new float[0], config.samplingRate(), 0, request.seed(), adjusted.ignored());
         }
         float[] audio = codec.decode(take.codes());
         audio = outputStage(audio);
-        return new Output(audio, config.samplingRate(), take.codes().length, request.seed());
+        return new Output(audio, config.samplingRate(), take.codes().length, request.seed(), adjusted.ignored());
     }
 
     /**

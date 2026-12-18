@@ -59,13 +59,30 @@ public final class Zonos3Steering {
     }
 
     /**
-     * @param speakerVector the moved speaker vector, or {@code null} when no control touched the voice
+     * @param speakerVector the vector to condition on — the clip's own when no control moved it — or {@code null}
+     *                      when the request brought no clip at all
      * @param delivery      the hidden-state delta, or {@code null} when no control touched the delivery
+     * @param ignored       directions whose only destination is the speaker, dropped because the request had no clip
      */
-    public record Result(float[] speakerVector, Delivery delivery) {
+    public record Result(float[] speakerVector, Delivery delivery, List<String> ignored) {
+        public Result {
+            ignored = ignored == null ? List.of() : List.copyOf(ignored);
+        }
     }
 
-    private record Control(String id, double low, double high, Map<String, Double> toward, Map<String, Double> away) {
+    /**
+     * One declared control.
+     *
+     * @param movesSpeaker whether any of its directions edits the speaker, which is what makes it an identity axis
+     */
+    private record Control(
+            String id,
+            double low,
+            double high,
+            Map<String, Double> toward,
+            Map<String, Double> away,
+            boolean movesSpeaker
+    ) {
     }
 
     private record Release(int onset, int ramp, double hold, Set<String> exempt) {
@@ -156,7 +173,10 @@ public final class Zonos3Steering {
             JsonArray safe = control.getAsJsonArray("safe");
             JsonObject map = control.getAsJsonObject("map");
             controls.add(new Control(id, safe.get(0).getAsDouble(), safe.get(1).getAsDouble(),
-                    weights(map.getAsJsonObject("+"), controlsJson), weights(map.getAsJsonObject("-"), controlsJson)));
+                    weights(map.getAsJsonObject("+"), controlsJson), weights(map.getAsJsonObject("-"), controlsJson),
+                    // Whether a control is an identity axis is a property of the checkpoint, read from the directions
+                    // it maps to, so a release that regroups its axes needs no change here.
+                    movesSpeaker(map, speakerDirections)));
         }
 
         JsonObject releaseJson = section(root, "release", controlsJson);
@@ -190,14 +210,34 @@ public final class Zonos3Steering {
         return ids;
     }
 
-    /** The directions a control value of {@code value} moves, summed: {@code |value| * weight} per direction. */
-    public Map<String, Double> doses(Map<String, Float> values) {
-        for (String id : values.keySet()) {
-            if (controls.stream().noneMatch(control -> control.id().equals(id))) {
-                throw new IllegalArgumentException("unknown voice control '" + id + "'; this checkpoint declares "
-                        + controlIds());
+    /**
+     * The controls that do not move the speaker, which is what a request cloning a clip may still apply.
+     *
+     * <p>Dropping them here rather than rejecting them keeps the panel's stored values intact: a value chosen in
+     * control-only mode survives a switch to podcast mode without taking effect, which is what the panel promises.</p>
+     */
+    public Map<String, Float> withoutIdentityControls(Map<String, Float> values) {
+        if (values == null || values.isEmpty()) {
+            return Map.of();
+        }
+        requireDeclared(values);
+        Map<String, Float> kept = new LinkedHashMap<>();
+        for (Map.Entry<String, Float> entry : values.entrySet()) {
+            boolean identity = controls.stream()
+                    .filter(control -> control.id().equals(entry.getKey()))
+                    .findFirst()
+                    .map(Control::movesSpeaker)
+                    .orElse(false);
+            if (!identity) {
+                kept.put(entry.getKey(), entry.getValue());
             }
         }
+        return kept;
+    }
+
+    /** The directions a control value of {@code value} moves, summed: {@code |value| * weight} per direction. */
+    public Map<String, Double> doses(Map<String, Float> values) {
+        requireDeclared(values);
         Map<String, Double> doses = new LinkedHashMap<>();
         for (Control control : controls) {
             Float requested = values.get(control.id());
@@ -228,7 +268,11 @@ public final class Zonos3Steering {
     }
 
     /**
-     * @param speakerEmbedding the reference clip's embedding, or {@code null} when the request has no clip
+     * Applies the controls to whatever the request was filtered down to.
+     *
+     * @param speakerEmbedding the reference clip's embedding, or {@code null} when the request has no clip; an
+     *                         identity direction is then ignored rather than rejected, because a control-only request
+     *                         may legitimately carry one without having anything to move
      * @param values           the panel's slider values, keyed by control id
      */
     public Result apply(float[] speakerEmbedding, Map<String, Float> values) {
@@ -239,14 +283,15 @@ public final class Zonos3Steering {
         float[] released = new float[hiddenDimension];
         boolean touchedSpeaker = false;
         boolean touchedHidden = false;
+        List<String> ignored = new ArrayList<>();
         for (Map.Entry<String, Double> entry : doses.entrySet()) {
             String direction = entry.getKey();
             double dose = entry.getValue();
             float[] vector = vectors.get(direction);
             if (speakerDirections.contains(direction)) {
                 if (moved == null) {
-                    throw new IllegalArgumentException("editing '" + direction
-                            + "' needs a speaker: this request has no reference audio");
+                    ignored.add(direction);
+                    continue;
                 }
                 for (int index = 0; index < moved.length; index++) {
                     moved[index] = (float) (moved[index] + dose * vector[index]);
@@ -278,7 +323,34 @@ public final class Zonos3Steering {
         Delivery delivery = touchedHidden
                 ? new Delivery(constant, released, release.onset(), release.ramp(), release.hold())
                 : null;
-        return new Result(touchedSpeaker ? moved : null, delivery);
+        // Preserve the caller's speaker even when the selected controls only affect hidden state, or when no
+        // controls were selected at all. Returning null here would silently turn a cloned voice into an
+        // unconditioned voice whenever steering is enabled.
+        return new Result(moved, delivery, ignored);
+    }
+
+    private void requireDeclared(Map<String, Float> values) {
+        for (String id : values.keySet()) {
+            if (controls.stream().noneMatch(control -> control.id().equals(id))) {
+                throw new IllegalArgumentException("unknown voice control '" + id + "'; this checkpoint declares "
+                        + controlIds());
+            }
+        }
+    }
+
+    /** Whether any direction a control maps to edits the speaker. */
+    private static boolean movesSpeaker(JsonObject map, Set<String> speakerDirections) {
+        for (String side : List.of("+", "-")) {
+            if (!map.has(side) || !map.get(side).isJsonObject()) {
+                continue;
+            }
+            for (String direction : map.getAsJsonObject(side).keySet()) {
+                if (speakerDirections.contains(direction)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static double norm(float[] values) {

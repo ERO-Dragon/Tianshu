@@ -34,7 +34,7 @@ public final class Zonos3ModelRuntime implements AutoCloseable {
         this.environment = environment;
     }
 
-    public static Zonos3ModelRuntime open(Zonos3ModelFiles files, int intraOpThreads) throws OrtException {
+    public static Zonos3ModelRuntime open(Zonos3ModelFiles files, int intraOpThreads) {
         Zonos3ModelRuntime runtime = new Zonos3ModelRuntime(files, OrtEnvironment.getEnvironment());
         try {
             runtime.sessions.put(Graph.LM, runtime.create(files.lm(), intraOpThreads));
@@ -42,9 +42,26 @@ public final class Zonos3ModelRuntime implements AutoCloseable {
             runtime.sessions.put(Graph.SPEAKER, runtime.create(files.speaker(), intraOpThreads));
         } catch (OrtException failure) {
             runtime.close();
-            throw failure;
+            throw explain(failure);
         }
         return runtime;
+    }
+
+    /**
+     * Names the one mismatch that reads as a generic load failure.
+     *
+     * <p>The graphs are exported against a newer ONNX Runtime than 1.24, and a Foundry that carries the older native
+     * library fails with "API version [23] not available" — true, but it says nothing about what to install. The
+     * dependency range already asks for 1.1.2; when a shadowed or downgraded native library defeats that, this is the
+     * message that identifies it.</p>
+     */
+    private static IllegalStateException explain(OrtException failure) {
+        String message = String.valueOf(failure.getMessage());
+        String hint = message.contains("API version")
+                ? "ZONOS3 needs ONNX Runtime 1.32 (Foundry 1.1.2 or newer); the native library on the classpath is "
+                + "older: "
+                : "ZONOS3 could not open one of its graphs: ";
+        return new IllegalStateException(hint + message, failure);
     }
 
     public OrtSession session(Graph graph) {

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -91,7 +92,9 @@ class Zonos3SteeringTest {
     }
 
     @Test
-    void refusesSpeakerEditsWithoutAReferenceClip() throws Exception {
+    void anIdentityControlWithoutAClipIsReportedRatherThanThrown() throws Exception {
+        // A control-only request may carry identity axes it has nothing to apply them to; speaking is still correct,
+        // and the caller needs to know which of them did nothing.
         Path modelDir = Zonos3Fixtures.modelDirectory();
         assumeTrue(modelDir != null, "set -Dzonos3.model to the release directory to check voice control");
         Zonos3ModelFiles files = Zonos3ModelFiles.resolve(modelDir);
@@ -101,9 +104,9 @@ class Zonos3SteeringTest {
                 files.steering("controls.json"), files.steering("directions.npz"),
                 config.samplingRate() / (double) config.codec().hop());
 
-        var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-                () -> steering.apply(null, Map.of("gender", 1.0f)));
-        assertTrue(failure.getMessage().contains("no reference audio"), failure.getMessage());
+        Zonos3Steering.Result result = steering.apply(null, Map.of("gender", 1.0f));
+        assertNull(result.speakerVector(), "nothing moved the speaker");
+        assertEquals(List.of("identity.gender"), result.ignored(), "the direction that had nowhere to go is named");
     }
 
     @Test
@@ -127,6 +130,35 @@ class Zonos3SteeringTest {
     }
 
     @Test
+    void aClonedVoiceKeepsOnlyTheControlsThatDoNotMoveTheSpeaker() throws Exception {
+        Path modelDir = Zonos3Fixtures.modelDirectory();
+        assumeTrue(modelDir != null, "set -Dzonos3.model to the release directory to check voice control");
+        Zonos3ModelFiles files = Zonos3ModelFiles.resolve(modelDir);
+        assumeTrue(Files.isRegularFile(files.steering("controls.json")), "this model ships no steering tables");
+        Zonos3Config config = Zonos3Fixtures.config(files);
+        Zonos3Steering steering = Zonos3Steering.load(config,
+                files.steering("controls.json"), files.steering("directions.npz"),
+                config.samplingRate() / (double) config.codec().hop());
+
+        // Two axes that move the speaker (gender, pitch) and two that only move the delivery or the mood.
+        Map<String, Float> requested = new LinkedHashMap<>();
+        requested.put("gender", 1.0f);
+        requested.put("pitch", -0.5f);
+        requested.put("pace", 1.0f);
+        requested.put("angry", 1.0f);
+
+        Map<String, Float> kept = steering.withoutIdentityControls(requested);
+        assertEquals(List.of("pace", "angry"), List.copyOf(kept.keySet()),
+                "the axes that would pull the voice away from the clip are dropped");
+        assertEquals(Map.of("pace", 1.0f, "angry", 1.0f), kept, "the surviving values are untouched");
+
+        float[] base = Zonos3Fixtures.floats("steering-speaker-base.f32");
+        Zonos3Steering.Result result = steering.apply(base, kept);
+        assertArrayEquals(base, result.speakerVector(), "delivery and mood retain the reference speaker");
+        assertNotNull(result.delivery(), "the requested delivery and mood affect the hidden state");
+    }
+
+    @Test
     void aRequestWithoutControlsChangesNothing() throws Exception {
         Path modelDir = Zonos3Fixtures.modelDirectory();
         assumeTrue(modelDir != null, "set -Dzonos3.model to the release directory to check voice control");
@@ -140,7 +172,8 @@ class Zonos3SteeringTest {
         float[] base = Zonos3Fixtures.floats("steering-speaker-base.f32");
         float[] original = base.clone();
         Zonos3Steering.Result result = steering.apply(base, Map.of());
-        assertNull(result.speakerVector(), "no control touched the voice");
+        assertNotNull(result.speakerVector(), "the base speaker survives when no control touched the voice");
+        assertArrayEquals(original, result.speakerVector(), "the embedding is unchanged when no control is selected");
         assertNull(result.delivery(), "no control touched the delivery");
         assertArrayEquals(original, base, "the caller's embedding is left alone");
     }

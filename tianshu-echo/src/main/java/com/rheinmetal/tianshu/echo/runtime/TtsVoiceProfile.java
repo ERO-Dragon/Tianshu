@@ -7,10 +7,13 @@ import java.util.Map;
 /**
  * What a request asks the voice to be.
  *
- * <p>Three ways of describing a voice travel together because a backend may honour one and not the others: a
+ * <p>Four ways of describing a voice travel together because a backend may honour one and not the others: a name, a
  * reference clip it clones from, a set of named controls it steers, and a speaking rate every backend applies. The
- * seven-argument and four-argument forms stay for the callers that carry no controls, so adding a control surface did
- * not force every construction site to learn about it.</p>
+ * component order and the mode follow the ZONOS3 backend's design: {@code controls} first, then the mode that decides
+ * which of them take effect.</p>
+ *
+ * <p>The seven-argument and four-argument forms stay for the callers that carry no controls, so adding a control
+ * surface did not force every construction site to learn about it.</p>
  */
 public record TtsVoiceProfile(
         String voiceId,
@@ -20,11 +23,11 @@ public record TtsVoiceProfile(
         float[] referenceAudio,
         int referenceSampleRate,
         String referenceText,
-        TtsVoiceMode mode,
-        Map<String, Float> controls
+        Map<String, Float> controls,
+        ZonosVoiceMode mode
 ) {
     public TtsVoiceProfile(String voiceId, float speed, int speakerId, String voiceSample) {
-        this(voiceId, speed, speakerId, voiceSample, new float[0], 1, "", null, Map.of());
+        this(voiceId, speed, speakerId, voiceSample, new float[0], 1, "", Map.of(), null);
     }
 
     public TtsVoiceProfile(
@@ -36,7 +39,7 @@ public record TtsVoiceProfile(
             int referenceSampleRate,
             String referenceText
     ) {
-        this(voiceId, speed, speakerId, voiceSample, referenceAudio, referenceSampleRate, referenceText, null, Map.of());
+        this(voiceId, speed, speakerId, voiceSample, referenceAudio, referenceSampleRate, referenceText, Map.of(), null);
     }
 
     public TtsVoiceProfile {
@@ -56,15 +59,21 @@ public record TtsVoiceProfile(
             });
         }
         controls = Collections.unmodifiableMap(normalized);
-        mode = mode == null ? TtsVoiceMode.impliedBy(referenceAudio, controls) : mode;
+        // A stored voice entry carries a path, not samples, so the path has to count when inferring the mode.
+        mode = mode == null ? ZonosVoiceMode.impliedBy(referenceAudio, voiceSample, controls) : mode;
     }
 
     public static TtsVoiceProfile defaults() {
-        return new TtsVoiceProfile("", 1.0f, 0, "", new float[0], 1, "", TtsVoiceMode.TEXT, Map.of());
+        return new TtsVoiceProfile("", 1.0f, 0, "", new float[0], 1, "", Map.of(), ZonosVoiceMode.TEXT_ONLY);
     }
 
     @Override
     public float[] referenceAudio() {
         return referenceAudio.clone();
+    }
+
+    /** Whether this profile names a clip at all, decoded or still on disk. */
+    public boolean hasReferenceClip() {
+        return referenceAudio.length > 0 || !voiceSample.isBlank();
     }
 }
