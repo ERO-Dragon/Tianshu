@@ -168,6 +168,13 @@ final class TtsAdaptiveSynthesisPolicy {
         return text.toString();
     }
 
+    /**
+     * Whether this backend produces audio while it generates.
+     *
+     * <p>Autoregressive is not the same question. ZONOS3 is autoregressive and reports itself as such, but its vocoder
+     * decodes a sentence in one pass, so nothing can be played until the sentence is finished; asking it for streaming
+     * would only rename the wait.</p>
+     */
     private static boolean isStreamingAutoregressive(TtsBackendSnapshot backend) {
         return backend != null
                 && (backend.backendType() == TtsBackendType.MOSS || backend.backendType() == TtsBackendType.POCKET)

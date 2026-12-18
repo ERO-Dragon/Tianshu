@@ -190,7 +190,7 @@ public final class TtsEngineProvider {
                 CloudTtsBackendSelection cloud = (CloudTtsBackendSelection) selection;
                 yield new Candidate(created, () -> created.initialize(cloud.profile()));
             }
-            case SHERPA, SHERPA_POCKET, MOSS, POCKET -> {
+            case SHERPA, SHERPA_POCKET, MOSS, POCKET, ZONOS3 -> {
                 LocalTtsBackendSelection local = (LocalTtsBackendSelection) selection;
                 TtsBackend created = createBackend(local.backendType());
                 yield new Candidate(created, () -> ((LocalTtsBackend) created).initialize(local.model()));
@@ -205,6 +205,7 @@ public final class TtsEngineProvider {
         return switch (backendType) {
             case MOSS -> new MossTtsBackend(env, codecExecution);
             case POCKET -> new com.rheinmetal.tianshu.echo.synthesis.pocket.PocketTtsBackend(env, codecExecution);
+            case ZONOS3 -> new Zonos3TtsBackend(env);
             case SHERPA, SHERPA_POCKET -> new SherpaOnnxTtsBackend(env);
             case CLOUD -> new TransportCloudTtsBackend(
                     new EdgeTtsTransport(EdgeTtsCredentials::current, new JdkEdgeTtsConnectionFactory()),

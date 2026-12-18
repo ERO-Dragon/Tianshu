@@ -79,5 +79,20 @@
     "recommendationScore": 10,
     "size": 233494513,
     "downloadUri": null
+  },
+  {
+    "name": "ZONOS3-Mini-ONNX-int4",
+    "displayName": "ZONOS3 Mini (int4)",
+    "author": "Zyphra / RheinMetal",
+    "id": "RheinMetal/ZONOS3-Mini-ONNX-int4",
+    "engine": "zonos3",
+    "lang": ["zh", "en", "ja", "ko", "fr", "de", "es", "it", "pt"],
+    "supportedScripts": ["LATIN", "HAN", "HIRAGANA", "KATAKANA", "HANGUL"],
+    "supportsVoiceClone": true,
+    "synthesisQualityScore": 9,
+    "performanceScore": 4,
+    "recommendationScore": 8,
+    "size": 1414379812,
+    "downloadUri": null
   }
 ]

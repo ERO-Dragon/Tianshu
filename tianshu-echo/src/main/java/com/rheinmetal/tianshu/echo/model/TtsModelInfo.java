@@ -26,6 +26,7 @@ public class TtsModelInfo {
     public static final String ENGINE_PIPER = "piper";
     public static final String ENGINE_POCKET = "pocket";
     public static final String ENGINE_VITS = "vits";
+    public static final String ENGINE_ZONOS3 = "zonos3";
     private static final int DEFAULT_SCORE = 6;
 
     public String author;
@@ -106,6 +107,7 @@ public class TtsModelInfo {
         if (engine != null && !engine.isBlank()) return engine;
         if (name == null) return ENGINE_VITS;
         String lower = name.toLowerCase();
+        if (lower.contains(ENGINE_ZONOS3)) return ENGINE_ZONOS3;
         if (lower.contains(ENGINE_MOSS)) return ENGINE_MOSS;
         if (lower.contains(ENGINE_POCKET)) return ENGINE_POCKET;
         if (lower.contains(ENGINE_PIPER)) return ENGINE_PIPER;
@@ -174,7 +176,7 @@ public class TtsModelInfo {
     public boolean supportsVoiceClone() {
         if (supportsVoiceClone != null) return supportsVoiceClone;
         String engineType = getEngineType();
-        return ENGINE_MOSS.equals(engineType) || ENGINE_POCKET.equals(engineType);
+        return ENGINE_MOSS.equals(engineType) || ENGINE_POCKET.equals(engineType) || ENGINE_ZONOS3.equals(engineType);
     }
 
     /*
@@ -216,6 +218,17 @@ public class TtsModelInfo {
     public static boolean isModelDirectoryComplete(TtsModelInfo info, Path dir) {
         if (info == null || !Files.isDirectory(dir)) return false;
         String engineType = info.getEngineType();
+        if (ENGINE_ZONOS3.equals(engineType)) {
+            // The layout, the tokenizer and the checkpoint's own configuration are what this engine needs, and the
+            // backend's file resolver is the single place that knows them, so completeness is asked there rather than
+            // restated as a file list here.
+            try {
+                com.rheinmetal.tianshu.echo.synthesis.zonos3.Zonos3ModelFiles.resolve(dir);
+                return true;
+            } catch (IOException incomplete) {
+                return false;
+            }
+        }
         if (ENGINE_MOSS.equals(engineType)) {
             return mossManifestComplete(dir);
         }

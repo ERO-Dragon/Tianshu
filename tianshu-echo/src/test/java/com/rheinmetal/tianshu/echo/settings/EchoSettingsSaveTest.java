@@ -218,7 +218,7 @@ class EchoSettingsSaveTest {
             List<com.rheinmetal.tianshu.echo.model.TtsModelInfo> models =
                     (List<com.rheinmetal.tianshu.echo.model.TtsModelInfo>) catalog.list().items().get();
             assertEquals(List.of("PocketTTS-ZH-6L-ONNX", "MOSS-TTS-Nano-100M-ONNX",
-                            "vits-melo-tts-zh_en", "PocketTTS-EN-ONNX"),
+                            "ZONOS3-Mini-ONNX-int4", "vits-melo-tts-zh_en", "PocketTTS-EN-ONNX"),
                     models.stream().map(model -> model.name).toList(),
                     "没有排序控件时列表按推荐优先排好，而不是目录文件顺序");
         }

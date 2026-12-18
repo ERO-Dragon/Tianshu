@@ -1,0 +1,1 @@
+{"sourceRate":24000,"sampleRate":16000,"numMelBins":80,"frameLengthMs":25.0,"frameShiftMs":10.0,"waveformScale":32768.0,"maxSeconds":60.0,"embedDim":192,"samples":60000,"resampledSamples":40000,"frames":248,"featDim":80,"secondSampleRate":16000}

@@ -588,6 +588,8 @@ public class TtsModelService {
                 downloadArchiveModel(task, info, stagingDir, callback);
             } else if (TtsModelInfo.ENGINE_MOSS.equals(info.getEngineType())) {
                 downloadMossModel(task, info, stagingDir, callback);
+            } else if (TtsModelInfo.ENGINE_ZONOS3.equals(info.getEngineType())) {
+                downloadZonos3Model(task, info, stagingDir, callback);
             } else {
                 downloadSherpaModel(task, info, stagingDir, callback);
             }
@@ -650,6 +652,26 @@ public class TtsModelService {
                 });
         task.session().awaitReady();
         emitProgress(task, callback, ModelDownloadStage.MATERIALIZING, 0, "model.materialize");
+    }
+
+    /**
+     * Downloads the ZONOS3 repository and then checks every file against the release's published digests.
+     *
+     * <p>The repository is served through a store that can hand back a truncated large file with the right name, which
+     * a file list cannot detect and the loader would only discover as a confusing runtime failure. The manifest ships
+     * with the model, so the check belongs here, once, rather than on every start.</p>
+     */
+    private void downloadZonos3Model(
+            DownloadTask task,
+            TtsModelInfo info,
+            Path modelDir,
+            ModelDownloadCallback callback
+    ) throws Exception {
+        downloadSherpaModel(task, info, modelDir, callback);
+        task.session().awaitReady();
+        // Verification runs inside the "installing" stage the file download already reported: it is the closing step
+        // of the same download, and a stage of its own would need a player-facing label for a window this short.
+        com.rheinmetal.tianshu.echo.synthesis.zonos3.Zonos3ModelFiles.resolve(modelDir).verifyDigests();
     }
 
     private void downloadArchiveModel(DownloadTask task, TtsModelInfo info, Path modelDir, ModelDownloadCallback callback) throws Exception {
@@ -1041,5 +1063,3 @@ public class TtsModelService {
         }
     }
 }
-
-
