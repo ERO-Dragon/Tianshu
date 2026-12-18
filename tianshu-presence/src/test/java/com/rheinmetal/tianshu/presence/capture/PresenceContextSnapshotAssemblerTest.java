@@ -22,6 +22,7 @@ import com.rheinmetal.tianshu.presence.model.PresenceInventoryItem;
 import com.rheinmetal.tianshu.presence.model.PresencePlayerStatus;
 import com.rheinmetal.tianshu.presence.model.PresencePotionEffect;
 import com.rheinmetal.tianshu.presence.model.PresenceScreenKind;
+import com.rheinmetal.tianshu.presence.model.PresenceTargetKind;
 import com.rheinmetal.tianshu.presence.model.PresenceTargetSnapshot;
 import com.rheinmetal.tianshu.presence.model.PresenceWorldEnvironment;
 import org.junit.jupiter.api.Test;
@@ -63,6 +64,8 @@ final class PresenceContextSnapshotAssemblerTest {
         assertTrue(snapshot.attackKeyDown());
         assertTrue(snapshot.sneaking());
         assertTarget(snapshot.crosshairTarget());
+        assertEquals(PresenceTargetKind.ENTITY, snapshot.crosshairTarget().kind());
+        assertTrue(snapshot.crosshairTarget().blockId().isBlank());
         assertPlayerStatus(snapshot.playerStatus());
         assertEnvironment(snapshot.worldEnvironment());
         assertInventory(snapshot.inventoryItems());
@@ -103,11 +106,32 @@ final class PresenceContextSnapshotAssemblerTest {
         RecordingPort port = new RecordingPort();
 
         assembler.assemble(port, null);
-        assertEquals(Set.of("playerId", "captureInteraction"), Set.copyOf(port.calls));
+        assertEquals(Set.of("playerId", "captureInteraction", "captureBlockTarget"), Set.copyOf(port.calls));
 
         port.calls.clear();
         assembler.assemble(port, Set.of());
-        assertEquals(Set.of("playerId", "captureInteraction"), Set.copyOf(port.calls));
+        assertEquals(Set.of("playerId", "captureInteraction", "captureBlockTarget"), Set.copyOf(port.calls));
+    }
+
+    @Test
+    void blockHitMapsItsIdAndCoordinatesIntoTheInteractionSnapshot() {
+        RecordingPort port = new RecordingPort();
+        port.crosshairTarget = GameTarget.EMPTY;
+        port.blockTarget = new GameBlockTarget("minecraft:stone", "Stone", 1, 64, -3, true);
+
+        PresenceTargetSnapshot target = assembler.assemble(port, Set.of(PresenceContextGroup.INTERACTION_CONTEXT))
+                .crosshairTarget();
+
+        assertEquals(PresenceTargetKind.BLOCK, target.kind());
+        assertTrue(target.present());
+        assertEquals("minecraft:stone", target.blockId());
+        assertEquals("Stone", target.blockDisplayName());
+        assertEquals(1, target.blockX());
+        assertEquals(64, target.blockY());
+        assertEquals(-3, target.blockZ());
+        assertTrue(target.entityId().isEmpty());
+        assertTrue(target.entityTypeId().isEmpty());
+        assertTrue(port.calls.contains("captureBlockTarget"));
     }
 
     @Test
@@ -178,6 +202,8 @@ final class PresenceContextSnapshotAssemblerTest {
     private static final class RecordingPort implements ClientGameContextPort {
         private final List<String> calls = new ArrayList<>();
         private boolean empty;
+        private GameTarget crosshairTarget = new GameTarget("entity-1", "minecraft:zombie", "Zombie", 3.5D, true);
+        private GameBlockTarget blockTarget = GameBlockTarget.EMPTY;
 
         @Override
         public String playerId() {
@@ -198,7 +224,7 @@ final class PresenceContextSnapshotAssemblerTest {
                     "minecraft:diamond_sword",
                     "Diamond Sword",
                     List.of("minecraft:diamond_sword", "minecraft:shield"),
-                    new GameTarget("entity-1", "minecraft:zombie", "Zombie", 3.5D, true),
+                    empty ? GameTarget.EMPTY : crosshairTarget,
                     true,
                     true,
                     true,
@@ -253,9 +279,7 @@ final class PresenceContextSnapshotAssemblerTest {
         @Override
         public GameBlockTarget captureBlockTarget() {
             calls.add("captureBlockTarget");
-            return empty
-                    ? GameBlockTarget.EMPTY
-                    : new GameBlockTarget("minecraft:stone", "Stone", 1, 64, 1, true);
+            return empty ? GameBlockTarget.EMPTY : blockTarget;
         }
 
         @Override

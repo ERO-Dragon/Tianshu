@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.presence.capture;
 
 import com.rheinmetal.tianshu.client.host.game.ClientGameContextPort;
+import com.rheinmetal.tianshu.client.host.game.GameBlockTarget;
 import com.rheinmetal.tianshu.client.host.game.GameEffect;
 import com.rheinmetal.tianshu.client.host.game.GameEquipment;
 import com.rheinmetal.tianshu.client.host.game.GameInteractionContext;
@@ -43,6 +44,7 @@ public final class PresenceContextSnapshotAssembler {
                 ? port.captureInteraction()
                 : GameInteractionContext.empty();
         GameInteractionContext interaction = includeInteraction ? metadata : GameInteractionContext.empty();
+        GameBlockTarget blockTarget = includeInteraction ? port.captureBlockTarget() : GameBlockTarget.EMPTY;
         GamePlayerStatus status = requested.contains(PresenceContextGroup.PLAYER_STATUS)
                 ? port.capturePlayerStatus()
                 : GamePlayerStatus.EMPTY;
@@ -66,7 +68,7 @@ public final class PresenceContextSnapshotAssembler {
                 interaction.heldItemId(),
                 interaction.heldItemDisplayName(),
                 interaction.equippedItemIds(),
-                target(interaction.crosshair()),
+                target(interaction.crosshair(), blockTarget),
                 interaction.useKeyDown(),
                 interaction.attackKeyDown(),
                 interaction.sneaking(),
@@ -92,17 +94,20 @@ public final class PresenceContextSnapshotAssembler {
         };
     }
 
-    private PresenceTargetSnapshot target(GameTarget target) {
-        if (target == null || !target.present()) {
+    private PresenceTargetSnapshot target(GameTarget entityTarget, GameBlockTarget blockTarget) {
+        if (entityTarget != null && entityTarget.present()) {
+            return PresenceTargetSnapshot.entity(
+                    entityTarget.entityId(),
+                    entityTarget.entityTypeId(),
+                    entityTarget.displayName(),
+                    entityTarget.distance()
+            );
+        }
+        if (blockTarget == null || !blockTarget.present()) {
             return PresenceTargetSnapshot.empty();
         }
-        return new PresenceTargetSnapshot(
-                target.entityId(),
-                target.entityTypeId(),
-                target.displayName(),
-                target.distance(),
-                true
-        );
+        return PresenceTargetSnapshot.block(blockTarget.blockId(), blockTarget.blockDisplayName(),
+                blockTarget.x(), blockTarget.y(), blockTarget.z());
     }
 
     private PresenceEquipment equipment(GameEquipment equipment) {

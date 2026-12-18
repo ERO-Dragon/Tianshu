@@ -96,7 +96,7 @@ public final class PresenceClientRuntime {
         syncReplyGate(System.currentTimeMillis());
         tickSubscription.close();
         tickSubscription = NO_TICK;
-        interactionContextWatcher.reset();
+        interactionContextWatcher.stopWorldSession();
         partnerStore.clear();
         eventCollector.stopWorldSession();
         activityTracker.stopWorldSession();

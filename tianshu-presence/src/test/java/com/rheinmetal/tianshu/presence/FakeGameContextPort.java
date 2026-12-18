@@ -32,6 +32,7 @@ public final class FakeGameContextPort implements ClientGameContextPort {
     private Supplier<GameEquipment> equipment = () -> GameEquipment.EMPTY;
     private Supplier<List<GameEffect>> effects = List::of;
     private Supplier<GameWorldEnvironment> environment = () -> GameWorldEnvironment.EMPTY;
+    private Supplier<GameBlockTarget> blockTarget = () -> GameBlockTarget.EMPTY;
     private RuntimeException failure;
 
     public FakeGameContextPort playerId(String value) {
@@ -66,6 +67,11 @@ public final class FakeGameContextPort implements ClientGameContextPort {
 
     public FakeGameContextPort environment(Supplier<GameWorldEnvironment> value) {
         this.environment = value == null ? () -> GameWorldEnvironment.EMPTY : value;
+        return this;
+    }
+
+    public FakeGameContextPort blockTarget(Supplier<GameBlockTarget> value) {
+        this.blockTarget = value == null ? () -> GameBlockTarget.EMPTY : value;
         return this;
     }
 
@@ -129,7 +135,7 @@ public final class FakeGameContextPort implements ClientGameContextPort {
     @Override
     public GameBlockTarget captureBlockTarget() {
         record("blockTarget");
-        return GameBlockTarget.EMPTY;
+        return nullSafe(blockTarget.get(), GameBlockTarget.EMPTY);
     }
 
     @Override

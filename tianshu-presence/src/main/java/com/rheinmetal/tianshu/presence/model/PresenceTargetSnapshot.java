@@ -1,28 +1,131 @@
 package com.rheinmetal.tianshu.presence.model;
 
 public record PresenceTargetSnapshot(
+        PresenceTargetKind kind,
         String entityId,
         String entityTypeId,
         String displayName,
         double distance,
-        boolean crosshairTarget
+        boolean crosshairTarget,
+        String blockId,
+        String blockDisplayName,
+        int blockX,
+        int blockY,
+        int blockZ
 ) {
+    /** Keeps the pre-target-kind entity constructor available to existing callers. */
+    public PresenceTargetSnapshot(
+            String entityId,
+            String entityTypeId,
+            String displayName,
+            double distance,
+            boolean crosshairTarget
+    ) {
+        this(
+                legacyKind(entityId, entityTypeId, crosshairTarget),
+                entityId,
+                entityTypeId,
+                displayName,
+                distance,
+                crosshairTarget,
+                "",
+                "",
+                0,
+                0,
+                0
+        );
+    }
+
     public PresenceTargetSnapshot {
+        kind = kind == null ? PresenceTargetKind.NONE : kind;
         entityId = clean(entityId);
         entityTypeId = clean(entityTypeId);
         displayName = clean(displayName);
-        distance = Math.max(0.0D, distance);
+        distance = Double.isFinite(distance) ? Math.max(0.0D, distance) : 0.0D;
+        blockId = clean(blockId);
+        blockDisplayName = clean(blockDisplayName);
+        switch (kind) {
+            case NONE -> {
+                entityId = "";
+                entityTypeId = "";
+                displayName = "";
+                distance = 0.0D;
+                crosshairTarget = false;
+                blockId = "";
+                blockDisplayName = "";
+                blockX = 0;
+                blockY = 0;
+                blockZ = 0;
+            }
+            case BLOCK -> {
+                entityId = "";
+                entityTypeId = "";
+                displayName = "";
+                distance = 0.0D;
+                crosshairTarget = false;
+            }
+            case ENTITY -> {
+                blockId = "";
+                blockDisplayName = "";
+                blockX = 0;
+                blockY = 0;
+                blockZ = 0;
+            }
+        }
     }
 
     public static PresenceTargetSnapshot empty() {
-        return new PresenceTargetSnapshot("", "", "", 0.0D, false);
+        return new PresenceTargetSnapshot(PresenceTargetKind.NONE, "", "", "", 0.0D, false,
+                "", "", 0, 0, 0);
+    }
+
+    public static PresenceTargetSnapshot entity(
+            String entityId,
+            String entityTypeId,
+            String displayName,
+            double distance
+    ) {
+        return new PresenceTargetSnapshot(PresenceTargetKind.ENTITY, entityId, entityTypeId, displayName, distance,
+                true, "", "", 0, 0, 0);
+    }
+
+    public static PresenceTargetSnapshot block(String blockId, String displayName, int x, int y, int z) {
+        return new PresenceTargetSnapshot(PresenceTargetKind.BLOCK, "", "", "", 0.0D, false,
+                blockId, displayName, x, y, z);
     }
 
     public boolean present() {
-        return !entityId.isBlank() || !entityTypeId.isBlank();
+        return kind != PresenceTargetKind.NONE;
+    }
+
+    /** The legacy flag continues to mean that the target is an entity. */
+    public boolean sameInteractionTarget(PresenceTargetSnapshot other) {
+        if (other == null || kind != other.kind) {
+            return false;
+        }
+        return switch (kind) {
+            case NONE -> true;
+            case BLOCK -> blockId.equals(other.blockId)
+                    && blockX == other.blockX
+                    && blockY == other.blockY
+                    && blockZ == other.blockZ;
+            case ENTITY -> entityId.equals(other.entityId)
+                    && entityTypeId.equals(other.entityTypeId)
+                    && crosshairTarget == other.crosshairTarget;
+        };
+    }
+
+    private static PresenceTargetKind legacyKind(String entityId, String entityTypeId, boolean crosshairTarget) {
+        return crosshairTarget || hasText(entityId) || hasText(entityTypeId)
+                ? PresenceTargetKind.ENTITY
+                : PresenceTargetKind.NONE;
     }
 
     private static String clean(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 }
