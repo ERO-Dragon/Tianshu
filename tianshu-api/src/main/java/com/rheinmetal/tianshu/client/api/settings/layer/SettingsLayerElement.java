@@ -4,10 +4,13 @@ import com.rheinmetal.tianshu.client.api.settings.SettingsButtonStyle;
 import com.rheinmetal.tianshu.client.api.text.UiText;
 
 import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.DoubleConsumer;
+import java.util.function.DoubleSupplier;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -24,6 +27,9 @@ public sealed interface SettingsLayerElement permits
         SettingsLayerElement.Text,
         SettingsLayerElement.List,
         SettingsLayerElement.Checks,
+        SettingsLayerElement.Form,
+        SettingsLayerElement.Select,
+        SettingsLayerElement.Slider,
         SettingsLayerElement.Actions,
         SettingsLayerElement.Status {
 
@@ -140,6 +146,97 @@ public sealed interface SettingsLayerElement permits
                 String current = term.get();
                 return current == null ? "" : current;
             }
+        }
+    }
+
+    /**
+     * A scrolling viewport between fixed layer controls. Its children are ordinary controls, not
+     * additional viewports. Keep the same children until a structural change requires re-layout.
+     */
+    record Form(String id, Supplier<java.util.List<SettingsLayerElement>> contents) implements SettingsLayerElement {
+        public Form {
+            id = SettingsLayerModel.requireId(id);
+            contents = contents == null ? java.util.List::of : contents;
+        }
+
+        public java.util.List<SettingsLayerElement> elements() {
+            java.util.List<SettingsLayerElement> current = contents.get();
+            if (current == null || current.isEmpty()) {
+                return java.util.List.of();
+            }
+            return current.stream().filter(java.util.Objects::nonNull).toList();
+        }
+    }
+
+    /** Options use stable ids. The labeler translates those ids only for display. */
+    record Select(String id, UiText label, Supplier<String> value, Supplier<java.util.List<String>> options,
+                  Consumer<String> setter, Function<String, UiText> labeler) implements SettingsLayerElement {
+        public Select {
+            id = SettingsLayerModel.requireId(id);
+            label = label == null ? UiText.literal("") : label;
+            value = value == null ? () -> "" : value;
+            options = options == null ? java.util.List::of : options;
+            setter = setter == null ? ignored -> { } : setter;
+            labeler = labeler == null ? UiText::literal : labeler;
+        }
+
+        public Select(String id, UiText label, Supplier<String> value, Supplier<java.util.List<String>> options,
+                      Consumer<String> setter) {
+            this(id, label, value, options, setter, UiText::literal);
+        }
+
+        public String currentValue() {
+            String current = value.get();
+            return current == null ? "" : current;
+        }
+
+        /** Snapshot for a newly opened picker, in source order. */
+        public java.util.List<String> availableOptions() {
+            java.util.List<String> source = options.get();
+            if (source == null || source.isEmpty()) {
+                return java.util.List.of();
+            }
+            LinkedHashSet<String> available = new LinkedHashSet<>();
+            for (String option : source) {
+                if (option != null && !option.isBlank()) {
+                    available.add(option);
+                }
+            }
+            return java.util.List.copyOf(available);
+        }
+    }
+
+    /**
+     * A linear slider in display units. The optional recommended interval only controls the marks and
+     * warning. The full range remains selectable, and the caller owns any mapping to model units.
+     */
+    record Slider(String id, UiText label, DoubleSupplier value, double min, double max, DoubleConsumer setter,
+                  double safeMin, double safeMax, UiText warning) implements SettingsLayerElement {
+        public Slider {
+            id = SettingsLayerModel.requireId(id);
+            label = label == null ? UiText.literal("") : label;
+            value = value == null ? () -> min : value;
+            setter = setter == null ? ignored -> { } : setter;
+            warning = warning == null ? UiText.literal("") : warning;
+            if (!Double.isFinite(max - min) || max <= min) {
+                throw new IllegalArgumentException("Slider needs a finite positive range");
+            }
+            if (!(min <= safeMin && safeMin <= safeMax && safeMax <= max)) {
+                throw new IllegalArgumentException("Recommended interval must be inside the slider range");
+            }
+        }
+
+        public Slider(String id, UiText label, DoubleSupplier value, double min, double max, DoubleConsumer setter) {
+            this(id, label, value, min, max, setter, min, max, null);
+        }
+
+        public double currentValue() {
+            double current = value.getAsDouble();
+            return Double.isFinite(current) ? Math.max(min, Math.min(max, current)) : min;
+        }
+
+        public boolean hasSafeRange() {
+            return safeMin > min || safeMax < max;
         }
     }
 

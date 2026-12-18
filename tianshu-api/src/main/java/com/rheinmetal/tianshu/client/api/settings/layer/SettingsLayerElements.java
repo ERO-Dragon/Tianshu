@@ -6,6 +6,8 @@ import com.rheinmetal.tianshu.client.api.text.UiText;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.DoubleConsumer;
+import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -44,6 +46,31 @@ public final class SettingsLayerElements {
     public static SettingsLayerElement.Check check(String id, UiText label, BooleanSupplier selected,
                                                     Consumer<Boolean> setSelected) {
         return new SettingsLayerElement.Check(id, label, selected, setSelected);
+    }
+
+    /** A scrollable form whose values remain live through their own suppliers. */
+    public static SettingsLayerElement.Form form(String id, Supplier<List<SettingsLayerElement>> contents) {
+        return new SettingsLayerElement.Form(id, contents);
+    }
+
+    /** A selector whose option ids are their display names. */
+    public static SettingsLayerElement.Select select(String id, UiText label, Supplier<String> value,
+                                                     Supplier<List<String>> options, Consumer<String> setter) {
+        return new SettingsLayerElement.Select(id, label, value, options, setter);
+    }
+
+    /** A continuous value without a safety interval. */
+    public static SettingsLayerElement.Slider slider(String id, UiText label, DoubleSupplier value,
+                                                     double min, double max, DoubleConsumer setter) {
+        return new SettingsLayerElement.Slider(id, label, value, min, max, setter);
+    }
+
+    /** A continuous value with an optional recommended interval. */
+    public static SettingsLayerElement.Slider slider(String id, UiText label, DoubleSupplier value,
+                                                     double min, double max, DoubleConsumer setter,
+                                                     double safeMin, double safeMax, UiText warning) {
+        return new SettingsLayerElement.Slider(id, label, value, min, max, setter,
+                safeMin, safeMax, warning);
     }
 
     /** A row of buttons. */

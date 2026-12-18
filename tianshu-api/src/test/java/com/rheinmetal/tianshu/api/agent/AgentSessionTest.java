@@ -1,13 +1,19 @@
 package com.rheinmetal.tianshu.api.agent;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.capability.CapabilityBinding;
 import com.rheinmetal.tianshu.api.capability.CapabilityCatalog;
+import com.rheinmetal.tianshu.api.capability.CapabilityChange;
 import com.rheinmetal.tianshu.api.capability.CapabilityDescriptor;
 import com.rheinmetal.tianshu.api.capability.CapabilityId;
+import com.rheinmetal.tianshu.api.capability.CapabilityKind;
+import com.rheinmetal.tianshu.api.capability.CapabilitySharing;
 import com.rheinmetal.tianshu.api.capability.CapabilitySubscription;
 import com.rheinmetal.tianshu.api.capability.CapabilitySubscriptions;
-import com.rheinmetal.tianshu.api.capability.CapabilityKind;
+import com.rheinmetal.tianshu.api.capability.WorkflowDeclaration;
+import com.rheinmetal.tianshu.api.capability.WorkflowInstaller;
+import com.rheinmetal.tianshu.api.capability.WorkflowStep;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
@@ -15,11 +21,14 @@ import com.rheinmetal.tianshu.api.tool.ToolCategory;
 import com.rheinmetal.tianshu.api.tool.ToolContext;
 import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolPermission;
+import com.rheinmetal.tianshu.api.tool.ToolPolicy;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
+import com.rheinmetal.tianshu.api.tool.ToolSpec;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -43,7 +52,7 @@ class AgentSessionTest {
 
     @Test
     void theSessionComposesDiscoveryInvocationReadsAndChanges() throws Exception {
-        TianshuTools.registerBuiltin(new SessionTool());
+        TianshuTools.registerBuiltin(new SessionTool(ToolPolicy.forCategory(ToolCategory.LOCAL)));
         CapabilityCatalog.register(new CapabilityDescriptor(SKILL, CapabilityKind.SKILL, CapabilityBinding.LOCAL,
                         "a test skill", ToolSide.CLIENT, ToolPermission.EVERYONE, "test", shared()),
                 (context, args) -> {
@@ -82,11 +91,94 @@ class AgentSessionTest {
         }
     }
 
-    private record SessionTool() implements TianshuTool<JsonObject, JsonObject> {
+    @Test
+    void discoveryPreservesSubSecondLimits() {
+        assertToolWait(750L, 1L, false);
+    }
 
-        @Override
-        public ToolId id() {
-            return TOOL;
+    @Test
+    void discoveryNeverShortensALongActionWhenDisplayingSeconds() {
+        assertToolWait(70_001L, 71L, true);
+    }
+
+    @Test
+    void aWorkflowAdvertisesItsCallLimitAlongsideAtomicTools() {
+        AgentSession session = AgentSession.server(ToolCaller.agent(false));
+        WorkflowDeclaration plan = new WorkflowDeclaration(CapabilityId.parse(TOOL.toString()), "Gather",
+                List.of(WorkflowStep.of("scan", "test:scan")), 40, false);
+        Runnable remove = WorkflowInstaller.install(plan, session.caller().id(), ToolSide.SERVER, ToolPermission.EVERYONE);
+        try {
+            ToolPolicy policy = CapabilityCatalog.registeredTool(TOOL).tool().policy();
+            assertWaitPolicy(session, policy.timeoutMillis(), TimeUnit.MILLISECONDS.toSeconds(policy.timeoutMillis()), true);
+        } finally {
+            remove.run();
+        }
+    }
+
+    @Test
+    void workflowWaitTracksLateDependenciesAcrossAllDiscoveryPaths() {
+        AgentSession session = AgentSession.server(ToolCaller.agent(false));
+        var actionId = ToolId.of("test", "mine");
+        var action = new SessionTool(actionId, ToolPolicy.forCategory(ToolCategory.SERVER_READ).withTimeout(70_001L));
+        WorkflowDeclaration plan = new WorkflowDeclaration(CapabilityId.parse(TOOL.toString()), "Gather",
+                List.of(WorkflowStep.of(actionId.toString()).costing(5)), 5, false);
+        Runnable remove = WorkflowInstaller.install(plan, session.caller().id(), ToolSide.SERVER, ToolPermission.EVERYONE);
+        List<Long> updates = new ArrayList<>();
+        Runnable unsubscribe = session.onChange(change -> {
+            if (change.action() == CapabilityChange.Action.UPDATED && change.descriptor().id().equals(plan.id())) {
+                updates.add(change.descriptor().attributes().get("timeoutMillis").getAsLong());
+            }
+        });
+        try {
+            var initial = CapabilityCatalog.find(plan.id()).orElseThrow();
+            long before = initial.attributes().get("timeoutMillis").getAsLong();
+            TianshuTools.register(action, session.caller().id(), CapabilitySharing.NONE);
+            long after = CapabilityCatalog.registeredTool(TOOL).tool().policy().timeoutMillis();
+            assertTrue(after > action.policy().timeoutMillis());
+            assertWaitPolicy(session, after, TimeUnit.MILLISECONDS.toSeconds(after), true);
+            assertEquals(before, initial.attributes().get("timeoutMillis").getAsLong());
+            assertEquals(after, CapabilityCatalog.find(plan.id()).orElseThrow().attributes().get("timeoutMillis").getAsLong());
+
+            TianshuTools.unregister(action);
+            assertWaitPolicy(session, before, TimeUnit.MILLISECONDS.toSeconds(before), true);
+            assertEquals(List.of(after, before), updates);
+        } finally {
+            unsubscribe.run();
+            TianshuTools.unregister(action);
+            remove.run();
+        }
+    }
+
+    private static void assertToolWait(long millis, long seconds, boolean cancelable) {
+        TianshuTools.registerBuiltin(new SessionTool(
+                ToolPolicy.forCategory(ToolCategory.LOCAL).withTimeout(millis).withCancelable(cancelable)));
+        CapabilitySubscriptions.declare("tianshu", CapabilitySubscription.everythingFrom("test"));
+        assertWaitPolicy(AgentSession.client(ToolCaller.agent(false)), millis, seconds, cancelable);
+    }
+
+    private static void assertWaitPolicy(AgentSession session, long millis, long seconds, boolean cancelable) {
+        ToolSpec tool = session.tools().stream().filter(spec -> spec.id().equals(TOOL)).findFirst().orElseThrow();
+        assertEquals(millis, tool.timeoutMillis());
+        assertEquals(cancelable, tool.cancelable());
+
+        JsonObject document = session.describe();
+        for (String section : List.of("tools", "capabilities")) {
+            JsonObject row = document.getAsJsonArray(section).asList().stream()
+                    .map(JsonElement::getAsJsonObject)
+                    .filter(entry -> TOOL.toString().equals(entry.get("id").getAsString()))
+                    .findFirst().orElseThrow();
+            assertEquals(millis, row.get("timeoutMillis").getAsLong());
+            assertEquals(cancelable, row.get("cancelable").getAsBoolean());
+            if (section.equals("capabilities")) {
+                assertEquals(seconds, row.get("waitLimitSeconds").getAsLong());
+            }
+        }
+    }
+
+    private record SessionTool(ToolId id, ToolPolicy policy) implements TianshuTool<JsonObject, JsonObject> {
+
+        private SessionTool(ToolPolicy policy) {
+            this(TOOL, policy);
         }
 
         @Override

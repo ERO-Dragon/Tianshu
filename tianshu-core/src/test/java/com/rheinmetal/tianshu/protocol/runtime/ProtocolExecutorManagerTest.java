@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -86,7 +87,39 @@ class ProtocolExecutorManagerTest {
         assertEquals(ProtocolTaskState.RUNNING, running.state());
         assertEquals(ProtocolTaskState.QUEUED, queued.state());
         assertEquals(ProtocolTaskState.REJECTED, overflow.state());
+        assertEquals(ProtocolTaskState.REJECTED, overflow.settlement().toCompletableFuture().join());
         release.countDown();
+    }
+
+    @Test
+    void settlementReportsQueuedCancellationOnceAndCannotBeCompletedByTheCaller() throws Exception {
+        CountDownLatch firstStarted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ProtocolTaskSpec serial = spec("settlement-cancel", Priority.NORMAL, 1, 1);
+
+        ProtocolTaskHandle running = executors.submit(serial, () -> {
+            firstStarted.countDown();
+            release.await(2, TimeUnit.SECONDS);
+            return null;
+        });
+        assertTrue(firstStarted.await(2, TimeUnit.SECONDS));
+        ProtocolTaskHandle queued = executors.submit(serial, () -> {});
+        var settlement = queued.settlement();
+        CompletableFuture<ProtocolTaskState> callerView = settlement.toCompletableFuture();
+        assertTrue(callerView.complete(ProtocolTaskState.COMPLETED));
+        assertFalse(settlement.toCompletableFuture().isDone(),
+                "completing a CompletableFuture copy must not mutate the manager's settlement");
+
+        assertTrue(queued.cancel("cancel queued"));
+        assertEquals(ProtocolTaskState.CANCELLED, settlement.toCompletableFuture().get(2, TimeUnit.SECONDS));
+        assertEquals(ProtocolTaskState.COMPLETED, callerView.join());
+
+        running.cancel("cancel running");
+        assertFalse(running.settlement().toCompletableFuture().isDone(),
+                "running work settles only after its body releases the execution slot");
+        release.countDown();
+        assertEquals(ProtocolTaskState.CANCELLED,
+                running.settlement().toCompletableFuture().get(2, TimeUnit.SECONDS));
     }
 
     @Test

@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.api.capability.CapabilityChange;
 import com.rheinmetal.tianshu.api.capability.CapabilityDescriptor;
 import com.rheinmetal.tianshu.api.capability.CapabilityExposure;
 import com.rheinmetal.tianshu.api.capability.CapabilityId;
+import com.rheinmetal.tianshu.api.capability.CapabilityKind;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCallHandle;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
@@ -29,8 +30,10 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class AgentSession {
 
-    /** Bumped when the shape of {@link #describe()} changes. */
+    /** Bumped for incompatible changes to {@link #describe()}. */
     public static final String PROTOCOL = "tianshu.agent/1";
+
+    private static final List<String> WAIT_FIELDS = List.of("timeoutMillis", "waitLimitSeconds", "cancelable");
 
     private final ToolCaller caller;
     private final ToolSide side;
@@ -92,6 +95,8 @@ public final class AgentSession {
             row.addProperty("category", spec.category().name());
             row.addProperty("description", spec.description());
             row.addProperty("enabled", spec.enabled());
+            row.addProperty("timeoutMillis", spec.timeoutMillis());
+            row.addProperty("cancelable", spec.cancelable());
             if (spec.argsSchema() != null) {
                 row.add("argsSchema", spec.argsSchema());
             }
@@ -108,7 +113,15 @@ public final class AgentSession {
             object.addProperty("description", row.description());
             object.addProperty("permission", row.permission().name());
             // Present for tools; an agent needs "exists but is switched off" to be distinguishable from "absent".
-            object.addProperty("enabled", enabledOf(row));
+            JsonObject attributes = row.attributes();
+            object.addProperty("enabled", enabledOf(attributes));
+            if (row.kind().isTool() || CapabilityKind.WORKFLOW.equals(row.kind())) {
+                for (String field : WAIT_FIELDS) {
+                    if (attributes.has(field)) {
+                        object.add(field, attributes.get(field));
+                    }
+                }
+            }
             capabilityRows.add(object);
         }
         document.add("capabilities", capabilityRows);
@@ -148,8 +161,8 @@ public final class AgentSession {
     }
 
     /** {@code attributes.enabled} when a tool published one; anything else means "not switched off". */
-    private static boolean enabledOf(CapabilityDescriptor descriptor) {
-        JsonElement value = descriptor.attributes().get("enabled");
+    private static boolean enabledOf(JsonObject attributes) {
+        JsonElement value = attributes.get("enabled");
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) {
             return true;
         }

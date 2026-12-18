@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -179,17 +181,21 @@ public final class ProtocolExecutorManager implements ModuleExecutionAccess, Aut
         if (!handle.settled.compareAndSet(false, true)) {
             return;
         }
-        activeHandles.remove(handle);
-        Runnable release = handle.releaseGroup;
-        Runnable action = handle.onSettled;
-        handle.releaseGroup = null;
-        handle.onSettled = null;
-        handle.onPrevented = null;
-        if (release != null) {
-            release.run();
-        }
-        if (action != null) {
-            action.run();
+        try {
+            activeHandles.remove(handle);
+            Runnable release = handle.releaseGroup;
+            Runnable action = handle.onSettled;
+            handle.releaseGroup = null;
+            handle.onSettled = null;
+            handle.onPrevented = null;
+            if (release != null) {
+                release.run();
+            }
+            if (action != null) {
+                action.run();
+            }
+        } finally {
+            handle.settlement.complete(handle.state());
         }
     }
 
@@ -453,6 +459,8 @@ public final class ProtocolExecutorManager implements ModuleExecutionAccess, Aut
         private final ProtocolTaskSpec spec;
         private final AtomicReference<ProtocolTaskState> state = new AtomicReference<>(ProtocolTaskState.ACCEPTED);
         private final AtomicReference<Throwable> failureCause = new AtomicReference<>();
+        private final CompletableFuture<ProtocolTaskState> settlement = new CompletableFuture<>();
+        private final CompletionStage<ProtocolTaskState> settlementView = settlement.minimalCompletionStage();
         private volatile Future<?> future;
         /** Set once by {@code settle}: the handle's life ends exactly one way, whoever gets there first. */
         private final AtomicBoolean settled = new AtomicBoolean();
@@ -517,6 +525,11 @@ public final class ProtocolExecutorManager implements ModuleExecutionAccess, Aut
         @Override
         public Optional<Throwable> failureCause() {
             return Optional.ofNullable(failureCause.get());
+        }
+
+        @Override
+        public CompletionStage<ProtocolTaskState> settlement() {
+            return settlementView;
         }
 
         @Override

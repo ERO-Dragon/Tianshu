@@ -5,6 +5,7 @@ import com.rheinmetal.tianshu.client.api.text.UiText;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -14,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -51,6 +53,56 @@ final class SettingsLayerModelTest {
         withNull.add(SettingsLayerElements.status("status", () -> UiText.literal("s")));
         SettingsLayerModel model = SettingsLayerModel.of(TITLE, withNull);
         assertEquals(1, model.elements().size(), "a null element is dropped instead of drawn");
+    }
+
+    @Test
+    void changingASliderValueKeepsTheFormStructureAndAllowsLeavingTheRecommendedRange() {
+        AtomicReference<Double> value = new AtomicReference<>(0.0);
+        var slider = SettingsLayerElements.slider("control", TITLE, value::get, -100, 100, value::set,
+                -100, 40, UiText.key("warning"));
+        var contents = new AtomicReference<>(List.<SettingsLayerElement>of(slider));
+        var form = SettingsLayerElements.form("body", contents::get);
+        List<SettingsLayerElement> original = form.elements();
+        assertTrue(slider.hasSafeRange());
+        slider.setter().accept(80);
+        assertEquals(80, slider.currentValue());
+        assertEquals(original, form.elements());
+        value.set(120.0);
+        assertEquals(100, slider.currentValue());
+        assertEquals(120.0, value.get(), "reading the slider must never write back");
+        contents.set(List.of());
+        assertTrue(form.elements().isEmpty());
+        assertEquals(List.of(slider), original);
+    }
+
+    @Test
+    void sliderRejectsInvalidRangesAndHandlesInvalidLiveValues() {
+        var slider = SettingsLayerElements.slider("rate", TITLE, () -> Double.NaN, 0.5, 2, ignored -> { });
+        assertFalse(slider.hasSafeRange());
+        assertEquals(0.5, slider.currentValue());
+        assertThrows(IllegalArgumentException.class, () ->
+                SettingsLayerElements.slider("x", TITLE, null, 1, 1, null));
+        assertThrows(IllegalArgumentException.class, () ->
+                SettingsLayerElements.slider("x", TITLE, null, 0, 1, null, 0, Double.NaN, null));
+        assertThrows(IllegalArgumentException.class, () ->
+                SettingsLayerElements.slider("x", TITLE, null, 0, 1, null, -1, 0, null));
+    }
+
+    @Test
+    void pickerKeepsStableIdsWhenLabelsAreTranslatedAndTheSourceChanges() {
+        AtomicReference<String> selected = new AtomicReference<>("one");
+        var options = new ArrayList<>(List.of("one", "", "two", "one"));
+        options.add(null);
+        var picker = new SettingsLayerElement.Select("picker", TITLE, selected::get, () -> options,
+                selected::set, key -> UiText.key("name." + key));
+        var snapshot = picker.availableOptions();
+        assertEquals(List.of("one", "two"), snapshot);
+        picker.setter().accept(snapshot.get(1));
+        assertEquals("two", picker.currentValue());
+        assertEquals("name.two", picker.labeler().apply(picker.currentValue()).value());
+        options.clear();
+        assertEquals(List.of("one", "two"), snapshot);
+        assertEquals(List.of(), picker.availableOptions());
     }
 
     @Test
