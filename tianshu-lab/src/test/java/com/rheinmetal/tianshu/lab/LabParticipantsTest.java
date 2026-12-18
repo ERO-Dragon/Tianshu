@@ -12,9 +12,12 @@ import com.rheinmetal.tianshu.protocol.CompletionPolicy;
 import com.rheinmetal.tianshu.protocol.PacketType;
 import com.rheinmetal.tianshu.protocol.PayloadType;
 import com.rheinmetal.tianshu.protocol.Priority;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextAvailability;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextSnapshot;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueCrosshairTarget;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueEntityRef;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueInteractionHints;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueScreenKind;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueClaim;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueClaimConditionType;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueClaimSource;
@@ -110,12 +113,7 @@ class LabParticipantsTest {
         List<DialogueParticipantDescriptor> participants = List.of(alpha, beta, gamma);
 
         DialogueInteractionHints held = new DialogueInteractionHints("minecraft:diamond", true, false, false, 2.0D);
-        DialogueContextSnapshot crosshair = new DialogueContextSnapshot(
-                "local",
-                "minecraft:overworld",
-                List.of(new DialogueEntityRef("entity-1", "minecraft:cow", "Cow", 2.0D, true)),
-                List.of(),
-                java.util.Map.of());
+        DialogueContextSnapshot crosshair = lookingAt(new DialogueEntityRef("entity-1", "minecraft:cow", "Cow", 2.0D, true));
         List<DialogueClaim> claims = claimEngine.collectLocalClaims(
                 participants, input(held, crosshair, List.of()));
 
@@ -145,10 +143,7 @@ class LabParticipantsTest {
     @Test
     void aCrosshairFilterDoesNotClaimForAnotherEntityType() {
         DialogueParticipantDescriptor cowOnly = LabParticipants.alpha("Alpha", List.of("minecraft:cow"), DialogueHoldTier.TEN_SECONDS);
-        DialogueContextSnapshot pig = new DialogueContextSnapshot(
-                "local", "minecraft:overworld",
-                List.of(new DialogueEntityRef("entity-2", "minecraft:pig", "Pig", 2.0D, true)),
-                List.of(), java.util.Map.of());
+        DialogueContextSnapshot pig = lookingAt(new DialogueEntityRef("entity-2", "minecraft:pig", "Pig", 2.0D, true));
 
         assertTrue(claimEngine.collectLocalClaims(
                 List.of(cowOnly), input(DialogueInteractionHints.empty(), pig, List.of())).isEmpty());
@@ -161,6 +156,12 @@ class LabParticipantsTest {
         assertTrue(validator.validate(LabParticipants.alpha("A", List.of(), DialogueHoldTier.TEN_SECONDS)).accepted());
         assertTrue(validator.validate(LabParticipants.beta("B", "minecraft:diamond", DialogueHoldTier.TEN_SECONDS)).accepted());
         assertTrue(validator.validate(LabParticipants.gamma("G", List.of("伽马"), DialogueHoldTier.TEN_SECONDS)).accepted());
+    }
+
+    private static DialogueContextSnapshot lookingAt(DialogueEntityRef target) {
+        return new DialogueContextSnapshot("local", "minecraft:overworld", List.of(target), List.of(),
+                java.util.Map.of(), DialogueCrosshairTarget.entity(target), DialogueContextAvailability.AVAILABLE,
+                System.currentTimeMillis(), 0L, DialogueScreenKind.NONE);
     }
 
     private DialogueArbitrationInput input(DialogueInteractionHints hints, DialogueContextSnapshot snapshot,

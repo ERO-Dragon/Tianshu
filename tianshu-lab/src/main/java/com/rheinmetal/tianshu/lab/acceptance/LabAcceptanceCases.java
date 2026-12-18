@@ -159,6 +159,8 @@ public final class LabAcceptanceCases {
         cases.add(breakingABlockLeavesAReceipt());
         cases.add(anEmptyPickupExplainsItself());
         cases.add(aRefusedWalkKeepsItsReceipt());
+        cases.add(twoSubjectsPerceiveDifferentTargets());
+        cases.add(boundedScansReportTheirCost());
         cases.add(aBodyRefusesAnUnregisteredBody());
         cases.add(theAdapterTakesTheBodyTypeDeclarationsAtStartup());
         cases.add(anActionReachesTheServerAndComesBackExecuted());
@@ -3375,6 +3377,197 @@ public final class LabAcceptanceCases {
                 unregister.run();
             }
         });
+    }
+
+    // ---------------------------------------------------------------- ACC-PER-1/2: perception
+
+    /** The four horizontal neighbours a placed target may take around a body, nearest side first. */
+    private static final int[][] PERCEPTION_SPOTS = {{2, 0, 0}, {-2, 0, 0}, {0, 0, 2}, {0, 0, -2}};
+
+    /**
+     * Two subjects, two targets: each answers about its own, and the body walks to the one that was named.
+     *
+     * <p>This is the platform half of "the player points at one tree and the body is next to another". The player's
+     * crosshair travels through presence and the dialogue delivery, which the intake and presence cases cover; what
+     * is checked here is that a caller can tell two subjects apart — the same scan returns the ground under
+     * <em>this</em> body, gaze answers what <em>this</em> body looks at, and a move goes to the named coordinates
+     * rather than to whatever was nearest.</p>
+     *
+     * <p>No block is placed: a superflat world already has ground under every body, so the case needs no operator
+     * switch and no item in anyone's hand.</p>
+     */
+    private static AcceptanceCase twoSubjectsPerceiveDifferentTargets() {
+        return receiptCase("ACC-PER-1", "two subjects look at different blocks and the body walks to the named one",
+                (fixtures, caller, first, firstAt) -> {
+                    String second = fixtures.spawnViaTool(caller, ToolSide.CLIENT,
+                            bodyAt(DECLARED_BODY_TYPE, firstAt.dimension(),
+                                    Math.floor(firstAt.x()) + 9.5D, firstAt.y(), Math.floor(firstAt.z()) + 9.5D),
+                            firstAt.dimension());
+                    ActorPosition secondAt = AcceptanceEnvironment.awaitLanding(second);
+                    int[] near = groundUnder(firstAt);
+                    int[] own = groundUnder(secondAt);
+                    String ground = bodyBlockAt(first, caller, near);
+                    if ("minecraft:air".equals(ground) || !ground.equals(bodyBlockAt(second, caller, own))) {
+                        throw new ToolExercises.NotApplicable("the two bodies do not stand on the same kind of ground");
+                    }
+                    if (near[0] == own[0] && near[1] == own[1] && near[2] == own[2]) {
+                        throw new ToolExercises.NotApplicable("the two bodies stand on the same block");
+                    }
+                    int[] named = groundNear(second, caller, own);
+                    if (named[0] == near[0] && named[1] == near[1] && named[2] == near[2]) {
+                        throw new ToolExercises.NotApplicable("no other ground block beside the second body");
+                    }
+
+                    JsonObject firstScan = scanOf(caller, first, ground, 4);
+                    JsonArray firstHits = firstScan.getAsJsonArray("blocks");
+                    if (!anySpot(firstHits, near) || anySpot(firstHits, own) || anySpot(firstHits, named)) {
+                        throw new AssertionError("the first body should only see the ground under itself, got "
+                                + firstScan);
+                    }
+                    JsonObject secondScan = scanOf(caller, second, ground, 4);
+                    if (!anySpot(secondScan.getAsJsonArray("blocks"), own)
+                            || anySpot(secondScan.getAsJsonArray("blocks"), near)) {
+                        throw new AssertionError("the second body should see its own ground and not the first's: "
+                                + secondScan);
+                    }
+                    if (doubleOf(firstHits.get(0).getAsJsonObject(), "distance")
+                            > doubleOf(firstHits.get(firstHits.size() - 1).getAsJsonObject(), "distance")) {
+                        throw new AssertionError("scan results are not ordered by distance: " + firstScan);
+                    }
+
+                    // Gaze is checked by the adapter's ray gametest, where the world can be arranged for it; here
+                    // the point is that the two subjects answer from their own positions and that the walk goes to
+                    // the coordinates that were named rather than to the nearest hit.
+                    JsonObject gaze = resultOf(callPaced(tool("entity.gaze"), args("body", first, "maxDistance", 16),
+                            caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+                    if (gaze.get("hit").getAsBoolean() && !"BLOCK".equals(stringOf(gaze.getAsJsonObject("target"), "kind"))
+                            && !"ENTITY".equals(stringOf(gaze.getAsJsonObject("target"), "kind"))) {
+                        throw new AssertionError("a gaze hit must name a block or an entity: " + gaze);
+                    }
+
+                    JsonObject moved = resultOf(callPaced(tool("entity.move"),
+                            args("body", first, "x", named[0] + 0.5D, "y", named[1] + 1.0D, "z", named[2] + 0.5D,
+                                    "dimension", firstAt.dimension()),
+                            caller, ToolSide.CLIENT, MINE_BREAK_TIMEOUT_SECONDS));
+                    String walkOutcome = stringOf(moved, "outcome");
+                    if (!"DONE".equals(walkOutcome) && !"NO_EFFECT".equals(walkOutcome)) {
+                        throw new AssertionError("the first body could not walk to the named ground " + describe(named)
+                                + ": " + moved);
+                    }
+                    ActorPosition landed = AcceptanceEnvironment.awaitLanding(first);
+                    double toNamed = Math.sqrt(Math.pow(landed.x() - (named[0] + 0.5D), 2.0D)
+                            + Math.pow(landed.z() - (named[2] + 0.5D), 2.0D));
+                    if (toNamed > 2.5D) {
+                        throw new AssertionError("the body ended " + toNamed + " blocks from the named ground "
+                                + describe(named) + ", at " + describe(new int[]{(int) Math.floor(landed.x()),
+                                (int) Math.floor(landed.y()), (int) Math.floor(landed.z())}));
+                    }
+                    return "verified ground " + describe(near) + " for one body, " + describe(own) + " and "
+                            + describe(named) + " for the second, and a walk to " + describe(named);
+                });
+    }
+
+    /** The block a body stands on; a superflat world puts ground there, so no case has to place one. */
+    private static int[] groundUnder(ActorPosition at) {
+        return new int[]{(int) Math.floor(at.x()), (int) Math.floor(at.y()) - 1, (int) Math.floor(at.z())};
+    }
+
+    /** A second ground block beside the body, chosen from the four horizontal neighbours. */
+    private static int[] groundNear(String body, ToolCaller reader, int[] own) throws Exception {
+        for (int[] offset : PERCEPTION_SPOTS) {
+            int[] spot = {own[0] + offset[0], own[1], own[2] + offset[2]};
+            String block = bodyBlockAt(body, reader, spot);
+            if (!"minecraft:air".equals(block) && block.equals(bodyBlockAt(body, reader, own))) {
+                return spot;
+            }
+        }
+        throw new ToolExercises.NotApplicable("no second ground block beside the body");
+    }
+
+    private static JsonObject scanOf(ToolCaller caller, String body, String block, int radius) throws Exception {
+        JsonObject result = resultOf(callPaced(tool("entity.scan"),
+                args("body", body, "blocks", block, "radius", radius, "limit", 8),
+                caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+        if (result.getAsJsonObject("blockCoverage") == null || result.getAsJsonArray("blocks") == null) {
+            throw new AssertionError("a scan without coverage or hits cannot be read: " + result);
+        }
+        return result;
+    }
+    /**
+     * The scans a caller actually asks for, priced and explained, without freezing the server.
+     *
+     * <p>The numbers are recorded rather than asserted against a threshold: what matters to the design is that a
+     * bounded scan answers, says how much it examined, and leaves the server able to run the next call. A hard limit
+     * tuned on one machine would be a false promise on another.</p>
+     */
+    private static AcceptanceCase boundedScansReportTheirCost() {
+        return receiptCase("ACC-PER-2", "bounded scans report their cost and do not block the following call",
+                (fixtures, caller, body, at) -> {
+                    StringBuilder notes = new StringBuilder();
+                    long empty = timedScan(caller, body, args("body", body, "blocks", "minecraft:diamond_ore",
+                            "radius", 16, "limit", 16), page -> {
+                        if (!page.getAsJsonArray("blocks").isEmpty()) {
+                            throw new AssertionError("a superflat world has no diamond ore under a body");
+                        }
+                    }, notes, "empty");
+                    long dense = timedScan(caller, body, args("body", body, "blocks", "minecraft:grass_block",
+                            "radius", 8, "limit", 64), page -> {
+                        if (page.getAsJsonArray("blocks").isEmpty()) {
+                            throw new AssertionError("a flat world has grass under a body: " + page);
+                        }
+                    }, notes, "dense");
+                    long after = timedScan(caller, body, args("body", body, "blocks", "minecraft:grass_block",
+                            "radius", 2, "limit", 4), ignored -> { }, notes, "follow-up");
+                    if (empty > 5_000L || dense > 5_000L || after > 5_000L) {
+                        throw new AssertionError("a bounded scan took too long to answer: " + notes);
+                    }
+                    return notes.toString();
+                });
+    }
+
+    /** Times one scan, checks its coverage is reported, and keeps the numbers for the receipt line. */
+    private static long timedScan(ToolCaller caller, String body, JsonObject arguments,
+                                  java.util.function.Consumer<JsonObject> verify, StringBuilder notes, String label)
+            throws Exception {
+        long started = System.nanoTime();
+        JsonObject envelope = callPaced(tool("entity.scan"), arguments, caller, ToolSide.CLIENT,
+                MINE_CALL_TIMEOUT_SECONDS);
+        long elapsed = (System.nanoTime() - started) / 1_000_000L;
+        if (!okOf(envelope)) {
+            throw new AssertionError(label + " scan failed: " + shortEnvelope(envelope));
+        }
+        JsonObject result = resultOf(envelope);
+        verify.accept(result);
+        JsonObject coverage = result.getAsJsonObject("blockCoverage");
+        if (coverage == null || "UNKNOWN".equals(stringOf(coverage, "status"))) {
+            throw new AssertionError(label + " scan did not report its coverage: " + envelope);
+        }
+        notes.append(label).append(' ').append(elapsed).append("ms, ")
+                .append(stringOf(coverage, "status")).append(", candidates ")
+                .append(intOf(coverage, "candidatesExamined")).append(" of ")
+                .append(intOf(coverage, "candidateBudget")).append(", returned ")
+                .append(result.getAsJsonArray("blocks").size()).append("; ");
+        return elapsed;
+    }
+
+
+
+
+    private static boolean anySpot(JsonArray hits, int[] spot) {
+        for (var hit : hits) {
+            if (sameSpot(hit.getAsJsonObject(), spot)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean sameSpot(JsonObject hit, int[] spot) {
+        return intOf(hit, "x") == spot[0] && intOf(hit, "y") == spot[1] && intOf(hit, "z") == spot[2];
+    }
+
+    private static double doubleOf(JsonObject object, String field) {
+        return object != null && object.has(field) ? object.get(field).getAsDouble() : 0.0D;
     }
 
     // ---------------------------------------------------------------- ACC-MINE-1: mining results and long-action wait
