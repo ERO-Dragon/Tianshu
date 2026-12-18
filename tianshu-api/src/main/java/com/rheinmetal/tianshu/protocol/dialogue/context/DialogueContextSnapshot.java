@@ -15,6 +15,10 @@ public record DialogueContextSnapshot(
         long speechStartedAtMillis,
         DialogueScreenKind screenKind
 ) {
+    /**
+     * Creates a snapshot using the legacy field set. Availability remains {@link DialogueContextAvailability#UNKNOWN}
+     * because the supplied values do not establish whether the platform capture succeeded.
+     */
     public DialogueContextSnapshot(
             String playerId,
             String dimensionId,
@@ -23,7 +27,7 @@ public record DialogueContextSnapshot(
             Map<String, String> facts
     ) {
         this(playerId, dimensionId, entityRefs, equippedItemIds, facts,
-                inferTarget(entityRefs), inferAvailability(playerId, dimensionId, entityRefs, equippedItemIds, facts),
+                inferTarget(entityRefs), DialogueContextAvailability.UNKNOWN,
                 0L, 0L, DialogueScreenKind.NONE);
     }
 
@@ -66,26 +70,7 @@ public record DialogueContextSnapshot(
                 .orElseGet(DialogueCrosshairTarget::none);
     }
 
-    private static DialogueContextAvailability inferAvailability(
-            String playerId,
-            String dimensionId,
-            List<DialogueEntityRef> entityRefs,
-            List<String> equippedItemIds,
-            Map<String, String> facts
-    ) {
-        return hasText(playerId) || hasText(dimensionId)
-                || (entityRefs != null && !entityRefs.isEmpty())
-                || (equippedItemIds != null && !equippedItemIds.isEmpty())
-                || (facts != null && !facts.isEmpty())
-                ? DialogueContextAvailability.AVAILABLE
-                : DialogueContextAvailability.UNKNOWN;
-    }
-
     private static String sanitize(String value) {
         return value == null ? "" : value.trim();
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
     }
 }
