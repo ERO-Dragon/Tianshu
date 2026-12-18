@@ -1,44 +1,128 @@
-# Tianshu (天枢)
+# 🌌 Dubhe · 天枢
 
-Tianshu is the companion itself — the part that decides what to say. Each turn it looks at where you are standing, what is in your hand and how you are doing, remembers what you told it before, notices what just happened in the world, asks the model for an answer, and hands that answer to Echo to be spoken. It is not a command line and not a search box: you talk, it answers, like a person would.
+> The one that makes the call: it remembers this save, and it remembers what you just did.
 
-**Game versions**: unrestricted. Distributed as a single universal jar with both NeoForge and Fabric entrypoints; per-version compatibility is handled by Ferry.
-**Loaders**: NeoForge / Fabric
-**Runs with**: the Tianshu client, together with Weaving and Presence. Intake and Echo are optional.
-**Third-party integration**: other mods can ask questions, add context or publish events; see the [external integration guide](EXTERNAL_INTEGRATION_GUIDE.md).
+**NeoForge / Fabric · Minecraft 1.20.1 – 26.4 · Client only · 0.1.x**
 
 ---
 
-## What it gives you
+## 🧩 What it is
 
-- **It remembers you** — what you said, what you prefer, and the big things that happened in this world stay with it and come back when they matter.
-- **It knows the moment** — weather, the mob in front of you, the block you just picked up, the ore you are mining can all reach the conversation.
-- **It does not nag** — the world's noise is folded into the next reply instead of interrupting you.
-- **It speaks** — Echo reads the answer aloud, and you can follow along on screen.
-- **It is open** — other mods can talk to it, or hand it events worth announcing.
+The conversational agent of the Tianshu series.
 
-## How a reply is made
+Every turn it does four things: folds whatever the world just did into memory, recalls the relevant memories, looks at where you are and how you are doing, and hands the whole picture to Weaving as one question — then writes the answer into history and passes it to Presence to show and Echo to speak.
 
-1. You speak — typed or by voice — and the turn begins.
-2. Whatever the world just did is merged into memory first, so nothing you just saw is lost.
-3. It recalls relevant memories and takes a look at your current state.
-4. It turns all of that into one question and hands it to Weaving.
-5. The answer comes back, the body is written to history, and Echo speaks it.
+It is not a command line and not a search box: you talk, it answers, like a person. It also has **no body** — it will not mine, place blocks or attack for you; what it can do is bounded by Ferry's capabilities and tiers.
 
-## Memory
+> The Chinese name still borrows the series name, 天枢; in English this module is Dubhe. It is 0.1.x — events and skills are still being completed, and everything below is what works today.
 
-Short-term memory is the recent exchange; long-term memory is the notes, events and preferences it keeps for itself. Older material is compressed into summaries, so a long-lived world does not turn into an endless transcript. Memory is kept separate per save and per player.
+---
 
-## World events
+## ✨ Why it
 
-More than forty built-in events, from a change in weather to your first diamond, ranked by how much they matter. You choose what is spoken, what is only recorded, and what is ignored. The default is quiet: it speaks when there is something worth saying.
+- **It remembers this save** — recent turns, compressed summaries, extracted facts, and preferences you stated outright; preferences follow the player across saves.
+- **It knows the moment** — dimension, biome, weather, health, hunger, experience, inventory, equipment, potion effects, what your crosshair is on.
+- **It reacts to the world** — twenty-eight event kinds, from a rare find to a health scare, spoken only when worth it; quiet by default.
+- **It does not rush to speak** — events worth deferring wait a minute or two and merge into one voluntary turn instead of interrupting you on the spot.
+- **Answers when it can** — installed books first, then the Minecraft Wiki in your language; with no reliable source it says so.
+- **It can act** — through Ferry's tools and skills, read-only by default; a higher tier asks you once before doing anything real.
 
-## Delegation
+---
 
-When something on the field can do a job, Tianshu can hand a subtask off and fold the result into the reply — what you hear stays one coherent answer, not a stream of tool logs.
+## 🧠 Memory
 
-## License and credits
+- **Stored**: recent turns (within the keep window), block summaries, extracted facts with importance, preferences you stated.
+- **Location**: under `config/Tianshu/module/dubhe/cache/` — `worlds/<worldId>/` and `players/<playerId>/preferences.jsonl`.
+- **Separation**: memory per save; preferences per player UUID across saves.
+- **Growth**: older material is compressed into summaries at a window-relative watermark, so a long save does not become an endless transcript.
+- **Clearing**: no in-game button yet — quit, then delete `worlds/<worldId>/` (and `players/<playerId>/` for preferences).
 
-This mod is open source under the GNU Lesser General Public License v3.0 (© 2026 Ero-Dragon).
+---
 
-More: [architecture](tianshu-dubhe/doc/Dubhe_运行架构.md) · [context assembly](tianshu-dubhe/doc/Dubhe_上下文编排.md) · [memory strategy](tianshu-dubhe/doc/Dubhe_记忆策略.md) · [event system](tianshu-dubhe/doc/Dubhe_事件系统.md)
+## 📅 World events
+
+**28 kinds** in three rarity tiers (rare 6 / normal 10 / frequent 12), each mapping to one of five dispositions: **speak now**, **speak later**, **record only**, **fold into the next reply**, **drop**.
+
+A kind that repeats quickly is demoted automatically (3 hits in 30 s drops one tier, 6 drops two), so nothing turns into spam.
+
+The only player-facing switch today is "Allow interruption"; per-kind controls are not in the settings page yet.
+
+---
+
+## 🛠️ Skills
+
+| Skill | What it does |
+|---|---|
+| **task** | For "turn this pile into that" requests it prefers one ready-made combined tool over five atomic calls, and confirms read-only first when unsure |
+| **search** | Installed mod books first (Patchouli, read straight from the jar), then the wiki; if neither has it, it says so honestly |
+| **diplomacy** | Discovers, describes, submits and tracks tasks offered by other mods — it relays and follows up, it does not do their work |
+
+The default autonomy is **read-only**; the first time a higher tier is needed it asks once. Tools that require an operator are invisible to it.
+
+---
+
+## ⚙️ Settings
+
+Pause menu → "Tianshu Console" → "Dubhe"; the right column is the activity log plus the retry ledger (retry / ignore).
+
+| Setting | What it does | Default |
+|---|---|---|
+| Enabled | Master switch | On |
+| Speech reply | Speak answers through Echo | On |
+| Reply in chat | Also write answers into the chat box | Off |
+| Player bubble / partner bubble | Show the conversation in Presence's area | On |
+| Allow interruption | A new answer may cut off the one being spoken | On |
+| Text input | `H` opens the input bar | On |
+| Autonomy | How far tools may go | Read-only |
+
+Persona and prompts live under `config/Tianshu/module/dubhe/cache/shared/prompts/` and can be overridden per save.
+
+---
+
+## ❓ FAQ
+
+**It says nothing / gives no answer.**
+Check in order: Weaving's key and model, Echo's selected model, "Speech reply" on the Dubhe page, and whether Presence's HUD is on.
+
+**It is very quiet.**
+That is the default; it speaks only when it is worth it, and there is no verbosity control yet.
+
+**It remembered something wrong / too much.**
+Delete `worlds/<worldId>/` and re-enter; preferences live separately under `players/<playerId>/`.
+
+**It always says it cannot find the answer.**
+Chinese mod coverage is thin: with a book installed it uses that first; without a book or a wiki entry it will not invent one.
+
+**Does it know my coordinates?**
+No. Coordinates are not among the world facts it can read.
+
+**Can it do things for me?**
+It can do what Ferry publishes, within the autonomy tier and permissions. It has no body: it will not mine, place blocks or attack for you.
+
+---
+
+## 🔌 For mod authors
+
+- `DUBHE.EVENT_INPUT` — have Dubhe announce something with three fields (kind, behaviour, text); it normalizes to NFC, strips angle brackets and truncates to 120 characters.
+- `DUBHE.CONTEXT_INPUT` — feed context into the next turn without calling a model, occupying a session or going through arbitration.
+
+Dubhe publishes **no callable capability of its own** — it consumes capabilities, it does not provide them.
+
+---
+
+## 📚 Documentation
+
+- [Dubhe docs index](tianshu-dubhe/doc/Dubhe_文档索引.md)
+- [Runtime architecture](tianshu-dubhe/doc/Dubhe_运行架构.md) · [Context assembly](tianshu-dubhe/doc/Dubhe_上下文编排.md)
+- [Memory strategy](tianshu-dubhe/doc/Dubhe_记忆策略.md) · [Event system](tianshu-dubhe/doc/Dubhe_事件系统.md)
+- [Agent and skills](tianshu-dubhe/doc/Dubhe_Agent与技能.md) · [Search](tianshu-dubhe/doc/Dubhe_搜索.md) · [External interfaces](tianshu-dubhe/doc/Dubhe_对外接口.md)
+
+---
+
+## 📄 License
+
+LGPL-3.0, © 2026 Ero-Dragon.
+
+---
+
+*It remembers. It answers.*
