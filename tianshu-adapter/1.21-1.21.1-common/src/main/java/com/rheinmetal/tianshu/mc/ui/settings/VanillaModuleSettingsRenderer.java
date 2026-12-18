@@ -16,7 +16,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
 import java.util.List;
@@ -29,14 +28,6 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
-    /**
-     * Longest text a single-line entry may hold.
-     *
-     * <p>Minecraft's {@code EditBox} defaults to 32 characters, which silently truncates anything
-     * longer — an API key is longer than that, so leaving the default in place turns a correctly
-     * pasted credential into a rejected one with no visible cause.
-     */
-    private static final int TEXT_ENTRY_MAX_LENGTH = 512;
     private static final int ROW_LABEL_MIN_WIDTH = 88;
     private static final ControlSizing SWITCH_CONTROL = new ControlSizing(48, 56, 60);
     private static final ControlSizing SELECT_CONTROL = new ControlSizing(72, 96, 112);
@@ -272,20 +263,16 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         Component labelComponent = safeComponent(text.label(), Component.empty());
         addIfVisible(new SettingsTextWidget(contentX(), label.screenY(), contentWidth(), SettingsLayoutMetrics.LABEL_HEIGHT, labelComponent, active ? 0xA0A0A0 : 0x606060), label, active);
         SettingsLayoutItem item = layout.row();
-        EditBox box = new EditBox(font, contentX(), item.screenY(), Math.min(360, contentWidth()), SettingsLayoutMetrics.CONTROL_HEIGHT, labelComponent);
-        box.setMaxLength(TEXT_ENTRY_MAX_LENGTH);
-        box.setValue(safeGet(text.getter(), ""));
-        box.setResponder(value -> text.setter().accept(value));
+        SettingsEditBox box = new SettingsEditBox(font, contentX(), item.screenY(), Math.min(360, contentWidth()),
+                labelComponent, safeGet(text.getter(), ""), text.setter());
         addIfVisible(box, item, active);
         layout.gap();
     }
 
     private void renderCompactTextEntry(SettingsTemplateModel.TextEntry text, boolean active, SettingsLayoutItem item, int buttonX, int buttonWidth) {
         Component labelComponent = safeComponent(text.label(), Component.empty());
-        EditBox box = new EditBox(font, buttonX, item.screenY(), buttonWidth, SettingsLayoutMetrics.CONTROL_HEIGHT, labelComponent);
-        box.setMaxLength(TEXT_ENTRY_MAX_LENGTH);
-        box.setValue(safeGet(text.getter(), ""));
-        box.setResponder(value -> text.setter().accept(value));
+        SettingsEditBox box = new SettingsEditBox(font, buttonX, item.screenY(), buttonWidth,
+                labelComponent, safeGet(text.getter(), ""), text.setter());
         addIfVisible(box, item, active);
     }
 
