@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.BlockMachinePort;
 import com.rheinmetal.tianshu.api.game.MachineOpRequest;
 import com.rheinmetal.tianshu.api.game.MachineOpResult;
@@ -50,7 +51,13 @@ public final class BlockMachineSource implements BlockMachinePort {
 
     @Override
     public CompletableFuture<MachineOpResult> operate(ActorRef actor, MachineOpRequest request) {
-        return CompletableFuture.supplyAsync(() -> operateNow(actor, request), server);
+        return CompletableFuture.supplyAsync(() -> {
+            ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+            ActionReports.Capture before = ActionReports.capture(actor, holder);
+            MachineOpResult result = operateNow(actor, request);
+            return result.withReport(ActionReports.exactAfter(actor, holder, before,
+                    result.moved() > 0 ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT, result.message()));
+        }, server);
     }
 
     private MachineOpResult operateNow(ActorRef actor, MachineOpRequest request) {

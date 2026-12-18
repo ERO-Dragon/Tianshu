@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
 import com.rheinmetal.tianshu.api.game.BlockPlaceResult;
@@ -21,6 +22,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -83,6 +85,7 @@ public final class BlockPlaceSource implements BlockPlacePort {
                     : "the player is not online");
         }
         try (context) {
+            ActionReports.Capture beforeCapture = ActionReports.capture(actor, holder);
             // A block is placed with what the hand holds, and a hand only ever holds a hotbar slot. A stack that
             // arrived in the main inventory - a pickup lands wherever the inventory finds room - is moved into the
             // body's own hotbar and selected, which is exactly what a player does before placing; otherwise vanilla
@@ -103,17 +106,28 @@ public final class BlockPlaceSource implements BlockPlacePort {
             BlockState before = holder.level().getBlockState(placed);
             InteractionResult outcome = blockItem.useOn(placeContext);
             context.commit();
-            if (!outcome.consumesAction()) {
-                return failure("the placement had no effect");
-            }
-            BlockState state = holder.level().getBlockState(placed);
-            if (state == before) {
-                return failure("the item was used but no block appeared at the target");
-            }
-            ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-            return new BlockPlaceResult(id == null ? "" : id.toString(),
-                    placed.getX(), placed.getY(), placed.getZ(), true, "placed");
+            BlockState state = holder.level().hasChunkAt(placed) ? holder.level().getBlockState(placed) : null;
+            BlockPlaceResult result = placement(placed, before, state, outcome);
+            return result.withReport(ActionReports.onBlock(actor,
+                    result.placed() ? ActionOutcome.DONE : ActionOutcome.FAILED, result.message(), beforeCapture,
+                    ActionReports.capture(actor, holder), placed, before, state, List.of()).exact());
         }
+    }
+
+    private static BlockPlaceResult placement(BlockPos placed, BlockState before, BlockState state,
+                                              InteractionResult outcome) {
+        if (!outcome.consumesAction()) {
+            return failure("the placement had no effect");
+        }
+        if (state == null) {
+            return failure("that chunk is not loaded");
+        }
+        if (state == before) {
+            return failure("the item was used but no block appeared at the target");
+        }
+        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        return new BlockPlaceResult(id == null ? "" : id.toString(),
+                placed.getX(), placed.getY(), placed.getZ(), true, "placed");
     }
 
     /** The slot the stack has to be in for vanilla to see it in the main hand: a hotbar slot, selected. */

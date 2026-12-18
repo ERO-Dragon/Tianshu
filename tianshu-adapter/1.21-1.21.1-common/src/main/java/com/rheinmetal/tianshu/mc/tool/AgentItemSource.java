@@ -1,21 +1,24 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.DropResult;
 import com.rheinmetal.tianshu.api.entity.EntityItemPort;
 import com.rheinmetal.tianshu.api.entity.EntitySlot;
-import com.rheinmetal.tianshu.api.entity.DropResult;
 import com.rheinmetal.tianshu.api.entity.EquipRequest;
 import com.rheinmetal.tianshu.api.entity.EquipResult;
 import com.rheinmetal.tianshu.api.entity.PickedItem;
 import com.rheinmetal.tianshu.api.entity.PickupResult;
+import com.rheinmetal.tianshu.api.game.ActionReport;
+import com.rheinmetal.tianshu.api.game.DroppedItem;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
@@ -25,18 +28,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * The 1.21.1 pickup: collected dropped stacks merge into the actor's 36 main slots.
- *
- * <p>It stops at the first stack that does not fit rather than shuffling items around, and reports exactly what it
- * took; partial collection is a normal result, an empty result means nothing was in reach.</p>
- */
+/** Server-side equipment and transfers between an actor's inventory and the world. */
 public final class AgentItemSource implements EntityItemPort {
 
     private static final int MAX_RADIUS = 8;
-    private static final int MAIN_SLOTS = 36;
+    private static final int MAIN_SLOTS = InventorySnapshots.MAIN_SLOTS;
     /** How close a receiver has to be for a body to hand something over. */
     private static final double REACH = 4.0D;
 
@@ -50,62 +49,62 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<EquipResult> equip(ActorRef actor, EquipRequest request) {
-        return CompletableFuture.supplyAsync(() -> equipNow(actor, request), server);
+        return CompletableFuture.supplyAsync(() -> {
+            if (actor.kind() != ActorRef.Kind.BODY) {
+                throw new ToolException(ToolError.INVALID_ARGS, "equipping is a body concept");
+            }
+            ToolActor holder = requireInventory(actor);
+            ActionReports.Capture before = ActionReports.capture(actor, holder);
+            EntitySlot target = request.target();
+            boolean changed = target == EntitySlot.MAIN_HAND
+                    ? holder.activeSlot() != request.inventorySlot()
+                    : request.inventorySlot() >= 0 || !bodies.equipment(actor.id(), target).isEmpty();
+            EquipResult result = equipNow(actor, request);
+            ActionOutcome outcome = changed ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT;
+            String detail = result.inventorySlot() < 0 ? "cleared " + target.wireName()
+                    : "equipped " + result.itemId() + " to " + target.wireName();
+            return result.withReport(ActionReports.exactAfter(actor, holder, before, outcome, detail));
+        }, server);
     }
 
     private EquipResult equipNow(ActorRef actor, EquipRequest request) {
-        if (actor.kind() != ActorRef.Kind.BODY) {
-            throw new ToolException(ToolError.INVALID_ARGS, "equipping is a body concept");
-        }
         BodyRegistry.BodyState state = bodies.state(actor.id()).orElseThrow(() -> new ToolException(
                 ToolError.UNAVAILABLE, "the agent body is not present"));
         Container inventory = state.inventory();
-        if (inventory == null) {
-            throw new ToolException(ToolError.UNAVAILABLE, "that agent body has no inventory");
-        }
         int slot = request.inventorySlot();
         EntitySlot target = request.target();
-        if (slot < -1 || slot >= MAIN_SLOTS) {
-            throw new ToolException(ToolError.INVALID_ARGS, "slot must be -1 or 0..35");
-        }
+        ItemStack from = slot == -1 ? ItemStack.EMPTY : occupiedSlot(inventory, slot);
         if (target == EntitySlot.MAIN_HAND) {
             if (!bodies.setActiveSlot(actor.id(), slot)) {
                 throw new ToolException(ToolError.UNAVAILABLE, "the agent body is not present");
             }
-            if (slot < 0) {
-                bodies.applyEquipment(state);
-                return new EquipResult(EntitySlot.MAIN_HAND, -1, "", 0);
+        } else {
+            ItemStack previous = bodies.equipment(actor.id(), target);
+            if (slot >= 0) {
+                inventory.setItem(slot, previous.copy());
+                inventory.setChanged();
+            } else if (!previous.isEmpty()) {
+                // Clearing an equipment slot must move its entire stack or leave it equipped.
+                if (Inventories.roomFor(inventory, previous, MAIN_SLOTS) < previous.getCount()) {
+                    throw new ToolException(ToolError.FAILED, "no room in the body inventory");
+                }
+                Inventories.add(inventory, previous, MAIN_SLOTS);
             }
-            ItemStack stack = inventory.getItem(slot);
-            bodies.applyEquipment(state);
-            return new EquipResult(EntitySlot.MAIN_HAND, slot, itemId(stack), stack.getCount());
+            bodies.setEquipment(actor.id(), target, from);
         }
-        if (slot < 0) {
-            ItemStack current = bodies.equipment(actor.id(), target);
-            if (current.isEmpty()) {
-                return new EquipResult(target, -1, "", 0);
-            }
-            // Ask for the room before moving anything. `add` places whatever fits, so checking its result
-            // afterwards leaves the partial move in the inventory while the equipment slot still holds the full
-            // stack: the items would be duplicated instead of the equip failing.
-            if (Inventories.roomFor(inventory, current, MAIN_SLOTS) < current.getCount()) {
-                throw new ToolException(ToolError.FAILED, "no room in the body inventory");
-            }
-            Inventories.add(inventory, current, MAIN_SLOTS);
-            bodies.setEquipment(actor.id(), target, ItemStack.EMPTY);
-            bodies.applyEquipment(state);
-            return new EquipResult(target, -1, "", 0);
-        }
-        ItemStack from = inventory.getItem(slot);
-        if (from.isEmpty()) {
-            throw new ToolException(ToolError.INVALID_ARGS, "that inventory slot is empty");
-        }
-        ItemStack previous = bodies.equipment(actor.id(), target);
-        bodies.setEquipment(actor.id(), target, from);
-        inventory.setItem(slot, previous.isEmpty() ? ItemStack.EMPTY : previous.copy());
-        inventory.setChanged();
         bodies.applyEquipment(state);
         return new EquipResult(target, slot, itemId(from), from.getCount());
+    }
+
+    private static ItemStack occupiedSlot(Container inventory, int slot) {
+        if (slot < 0 || slot >= MAIN_SLOTS) {
+            throw new ToolException(ToolError.INVALID_ARGS, "slot must be 0..35");
+        }
+        ItemStack stack = inventory.getItem(slot);
+        if (stack.isEmpty()) {
+            throw new ToolException(ToolError.INVALID_ARGS, "that inventory slot is empty");
+        }
+        return stack;
     }
 
     private static String itemId(ItemStack stack) {
@@ -115,149 +114,152 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<DropResult> drop(ActorRef actor, int slot, int count) {
-        return CompletableFuture.supplyAsync(() -> dropNow(actor, slot, count), server);
-    }
-
-    private DropResult dropNow(ActorRef actor, int slot, int count) {
-        BodyRegistry.BodyState state = bodies.state(actor.id()).orElseThrow(() -> new ToolException(
-                ToolError.UNAVAILABLE, "the agent body is not present"));
-        Container inventory = state.inventory();
-        if (inventory == null) {
-            throw new ToolException(ToolError.UNAVAILABLE, "that agent body has no inventory");
-        }
-        if (slot < 0 || slot >= MAIN_SLOTS) {
-            throw new ToolException(ToolError.INVALID_ARGS, "slot must be 0..35");
-        }
-        ItemStack stack = inventory.getItem(slot);
-        if (stack.isEmpty()) {
-            throw new ToolException(ToolError.INVALID_ARGS, "that inventory slot is empty");
-        }
-        return transferToGround(inventory, stack, count, state.level(), state.position());
+        return CompletableFuture.supplyAsync(() -> dropNow(actor, slot, count, null), server);
     }
 
     @Override
     public CompletableFuture<DropResult> handTo(ActorRef actor, int slot, int count, String target) {
-        return CompletableFuture.supplyAsync(() -> handToNow(actor, slot, count, target), server);
-    }
-
-    private DropResult handToNow(ActorRef actor, int slot, int count, String target) {
-        BodyRegistry.BodyState state = bodies.state(actor.id()).orElseThrow(() -> new ToolException(
-                ToolError.UNAVAILABLE, "the agent body is not present"));
-        Container inventory = state.inventory();
-        if (inventory == null) {
-            throw new ToolException(ToolError.UNAVAILABLE, "that agent body has no inventory");
-        }
-        if (slot < 0 || slot >= MAIN_SLOTS) {
-            throw new ToolException(ToolError.INVALID_ARGS, "slot must be 0..35");
-        }
-        ItemStack stack = inventory.getItem(slot);
-        if (stack.isEmpty()) {
-            throw new ToolException(ToolError.INVALID_ARGS, "that inventory slot is empty");
-        }
-        net.minecraft.world.entity.Entity receiver = receiver(state, target);
-        return transferToGround(inventory, stack, count, state.level(), receiver.position());
-    }
-
-    /** The player or entity a hand-over is aimed at, refused when absent or out of the body's reach. */
-    private net.minecraft.world.entity.Entity receiver(BodyRegistry.BodyState state, String target) {
         String wanted = target == null ? "" : target.trim();
+        return CompletableFuture.supplyAsync(() -> dropNow(actor, slot, count, wanted), server);
+    }
+
+    private DropResult dropNow(ActorRef actor, int slot, int count, String target) {
+        if (actor.kind() != ActorRef.Kind.BODY) {
+            throw new ToolException(ToolError.UNAVAILABLE, "the agent body is not present");
+        }
+        ToolActor holder = requireInventory(actor);
+        Container inventory = holder.inventory();
+        ItemStack stack = occupiedSlot(inventory, slot);
+        Vec3 position = target == null ? holder.position() : receiver(holder, target).position();
+        ActionReports.Capture before = ActionReports.capture(actor, holder);
+        int moved = count <= 0 ? stack.getCount() : Math.min(count, stack.getCount());
+        ItemStack dropped = stack.copyWithCount(moved);
+        DroppedItem item;
+        stack.shrink(moved);
+        try {
+            inventory.setChanged();
+            item = ToolActors.dropAt(holder.level(), position, dropped).item();
+        } catch (RuntimeException | Error failure) {
+            stack.grow(moved);
+            Inventories.undo(failure, inventory::setChanged);
+            throw failure;
+        }
+        String detail = "dropped " + item.count() + " " + item.itemId();
+        ActionReport report = ActionReports.of(ActionReports.subjectOf(actor), ActionOutcome.DONE, detail, before,
+                ActionReports.capture(actor, holder), List.of(item), List.of()).exact();
+        return new DropResult(item.itemId(), item.count(), report);
+    }
+
+    /** A hand-over places an item at the receiver's feet in the same level. */
+    private Entity receiver(ToolActor holder, String wanted) {
         if (wanted.isEmpty()) {
             throw new ToolException(ToolError.INVALID_ARGS, "handTo needs a player name or an entity id");
         }
-        net.minecraft.world.entity.Entity found = server.getPlayerList().getPlayerByName(wanted);
+        Entity found = server.getPlayerList().getPlayerByName(wanted);
         if (found == null) {
             try {
-                found = state.level().getEntity(java.util.UUID.fromString(wanted));
+                found = holder.level().getEntity(UUID.fromString(wanted));
             } catch (IllegalArgumentException notAUuid) {
                 found = null;
             }
         }
-        if (found == null) {
+        if (found == null || found.isRemoved() || found.level() != holder.level()) {
             throw new ToolException(ToolError.INVALID_ARGS, "no player or entity named " + wanted + " in this level");
         }
-        if (state.position().distanceTo(found.position()) > REACH) {
+        if (holder.position().distanceToSqr(found.position()) > REACH * REACH) {
             throw new ToolException(ToolError.INVALID_ARGS,
                     "that receiver is out of reach; a body hands things over at arm's length");
         }
         return found;
     }
 
-    private static DropResult transferToGround(Container inventory, ItemStack source, int count,
-                                               ServerLevel level, Vec3 position) {
-        int moved = count <= 0 ? source.getCount() : Math.min(count, source.getCount());
-        String itemId = itemId(source);
-        ItemStack dropped = source.copyWithCount(moved);
-        ItemEntity entity = new ItemEntity(level, position.x, position.y + 0.5D, position.z, dropped);
-
-        source.shrink(moved);
-        try {
-            inventory.setChanged();
-            if (!level.addFreshEntity(entity)) {
-                throw new ToolException(ToolError.FAILED, "the dropped item could not be added to the world");
-            }
-        } catch (RuntimeException | Error failure) {
-            try {
-                entity.discard();
-            } catch (RuntimeException | Error cleanup) {
-                if (cleanup != failure) {
-                    failure.addSuppressed(cleanup);
-                }
-            }
-            source.grow(moved);
-            try {
-                inventory.setChanged();
-            } catch (RuntimeException | Error cleanup) {
-                if (cleanup != failure) {
-                    failure.addSuppressed(cleanup);
-                }
-            }
-            throw failure;
-        }
-        return new DropResult(itemId, moved);
-    }
-
-    @Override
-    public CompletableFuture<PickupResult> pickup(ActorRef actor, int radius) {
-        return CompletableFuture.supplyAsync(() -> pickupNow(actor, radius), server);
-    }
-
-    private PickupResult pickupNow(ActorRef actor, int radius) {
+    private ToolActor requireInventory(ActorRef actor) {
         ToolActor holder = ToolActors.resolve(server, actor).orElseThrow(() -> new ToolException(
                 ToolError.UNAVAILABLE, actor.kind() == ActorRef.Kind.BODY
                         ? "the agent body is not present"
                         : "the player is not online"));
-        Container inventory = holder.inventory();
-        if (inventory == null) {
+        if (holder.inventory() == null) {
             throw new ToolException(ToolError.UNAVAILABLE, "that agent body has no inventory");
         }
-        int reach = Math.max(1, Math.min(radius, MAX_RADIUS));
-        double reachSquared = (double) reach * reach;
-        AABB area = AABB.ofSize(holder.position(), reach * 2.0, reach * 2.0, reach * 2.0);
-        Map<String, Integer> collected = new LinkedHashMap<>();
-        for (ItemEntity drop : holder.level().getEntitiesOfClass(ItemEntity.class, area,
-                candidate -> !candidate.isRemoved())) {
-            if (drop.position().distanceToSqr(holder.position()) > reachSquared) {
-                continue;
+        return holder;
+    }
+
+    @Override
+    public CompletableFuture<PickupResult> pickup(ActorRef actor, int radius) {
+        return CompletableFuture.supplyAsync(() -> {
+            ToolActor holder = requireInventory(actor);
+            ActionReports.Capture before = ActionReports.capture(actor, holder);
+            int reach = Math.max(1, Math.min(radius, MAX_RADIUS));
+            Vec3 center = holder.position();
+            AABB area = AABB.ofSize(center, reach * 2.0, reach * 2.0, reach * 2.0);
+            Pickup pickup = new Pickup(holder.inventory());
+            for (ItemEntity drop : holder.level().getEntitiesOfClass(ItemEntity.class, area)) {
+                if (drop.isRemoved() || drop.position().distanceToSqr(center) > reach * reach) {
+                    continue;
+                }
+                ItemStack stack = drop.getItem();
+                int moved = pickup.store(stack);
+                if (moved == 0) {
+                    continue;
+                }
+                if (moved == stack.getCount()) {
+                    drop.discard();
+                } else {
+                    drop.setItem(stack.copyWithCount(stack.getCount() - moved));
+                }
             }
-            ItemStack stack = drop.getItem();
+            PickupResult result = pickup.result();
+            if (!result.items().isEmpty()) {
+                InventorySync.inventoryChanged(holder);
+            }
+            ActionOutcome outcome = result.items().isEmpty() ? ActionOutcome.NO_EFFECT : ActionOutcome.DONE;
+            return result.withReport(ActionReports.exactAfter(actor, holder, before, outcome, pickup.detail(reach)));
+        }, server);
+    }
+
+    /** A pack with no empty slots may still accept items that merge with a later stack. */
+    static final class Pickup {
+        private final Container inventory;
+        private final Map<String, Integer> collected = new LinkedHashMap<>();
+        private int pickedStacks;
+        private int remainingStacks;
+
+        Pickup(Container inventory) {
+            this.inventory = inventory;
+        }
+
+        int store(ItemStack stack) {
             if (stack.isEmpty()) {
-                continue;
+                return 0;
             }
             int moved = Inventories.add(inventory, stack, MAIN_SLOTS);
-            if (moved <= 0) {
-                break;
+            if (moved < stack.getCount()) {
+                remainingStacks++;
             }
-            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            collected.merge(id == null ? "" : id.toString(), moved, Integer::sum);
-            stack.shrink(moved);
-            if (stack.isEmpty()) {
-                drop.discard();
-            } else {
-                drop.setItem(stack);
+            if (moved > 0) {
+                pickedStacks++;
+                collected.merge(itemId(stack), moved, Integer::sum);
             }
+            return moved;
         }
-        List<PickedItem> items = new ArrayList<>();
-        collected.forEach((itemId, count) -> items.add(new PickedItem(itemId, count)));
-        return new PickupResult(List.copyOf(items));
+
+        PickupResult result() {
+            List<PickedItem> items = new ArrayList<>();
+            collected.forEach((itemId, count) -> items.add(new PickedItem(itemId, count)));
+            PickupResult.Reason reason = items.isEmpty()
+                    ? PickupResult.Reason.NOTHING_IN_RANGE : PickupResult.Reason.NONE;
+            if (remainingStacks > 0) {
+                reason = PickupResult.Reason.NO_SPACE;
+            }
+            return new PickupResult(items, null, reason);
+        }
+
+        String detail(int reach) {
+            if (remainingStacks > 0) {
+                return "the inventory has no room for the " + remainingStacks + " stack(s) nearby";
+            }
+            return pickedStacks == 0 ? "nothing was within " + reach + " block(s)"
+                    : pickedStacks + " stack(s) picked up";
+        }
     }
 }

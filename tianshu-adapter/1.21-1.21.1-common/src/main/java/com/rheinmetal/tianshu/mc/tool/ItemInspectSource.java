@@ -6,18 +6,10 @@ import com.rheinmetal.tianshu.api.game.ItemInspectRequest;
 import com.rheinmetal.tianshu.api.game.ItemInspectResult;
 import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.mc.body.McSlots;
-import net.minecraft.core.component.DataComponentType;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.enchantment.ItemEnchantments;
-
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -77,48 +69,8 @@ public final class ItemInspectSource implements ItemInspectPort {
         if (stack.isEmpty()) {
             return ItemInspectResult.failure(at, at.equipped() ? "nothing is worn there" : "the slot is empty");
         }
-        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        boolean damageable = stack.isDamageableItem();
-        int damage = stack.getDamageValue();
-        int maxDamage = stack.getMaxDamage();
-        return new ItemInspectResult(
-                at,
-                itemId == null ? "" : itemId.toString(),
-                stack.getCount(),
-                stack.getMaxStackSize(),
-                damageable,
-                damage,
-                maxDamage,
-                damageable ? Math.max(0, maxDamage - damage) : 0,
-                stack.has(DataComponents.CUSTOM_NAME) ? stack.getHoverName().getString() : "",
-                enchantmentsOf(stack),
-                componentsOf(stack),
-                "read");
+        // One read for the tool and for the action reports, so "durability 238" cannot mean two different things.
+        return ItemReads.of(stack, at);
     }
 
-    private static List<String> enchantmentsOf(ItemStack stack) {
-        ItemEnchantments enchantments = stack.get(DataComponents.ENCHANTMENTS);
-        if (enchantments == null || enchantments.isEmpty()) {
-            return List.of();
-        }
-        List<String> ids = new ArrayList<>();
-        for (var enchantment : enchantments.keySet()) {
-            ResourceLocation id = enchantment.unwrapKey().map(key -> key.location()).orElse(null);
-            if (id != null) {
-                ids.add(id + " " + enchantments.getLevel(enchantment));
-            }
-        }
-        return ids;
-    }
-
-    private static List<String> componentsOf(ItemStack stack) {
-        List<String> ids = new ArrayList<>();
-        for (DataComponentType<?> type : stack.getComponents().keySet()) {
-            ResourceLocation id = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
-            if (id != null) {
-                ids.add(id.toString());
-            }
-        }
-        return ids;
-    }
 }

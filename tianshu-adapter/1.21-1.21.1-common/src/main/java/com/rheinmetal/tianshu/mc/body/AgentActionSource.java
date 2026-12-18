@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import com.rheinmetal.tianshu.mc.TickAction;
+import com.rheinmetal.tianshu.client.tool.BodyOperations;
 
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
@@ -10,6 +11,10 @@ import com.rheinmetal.tianshu.api.entity.BlockTarget;
 import com.rheinmetal.tianshu.api.entity.EntityTarget;
 import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.api.game.DroppedItem;
+import com.rheinmetal.tianshu.mc.tool.ActionReports;
+import com.rheinmetal.tianshu.mc.tool.ToolActor;
+import com.rheinmetal.tianshu.mc.tool.ToolActors;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -25,6 +30,8 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -32,7 +39,7 @@ import java.util.concurrent.CompletableFuture;
  * The 1.21.1 world actions: break a block, strike an entity.
  *
  * <p>Breaking is progressive, like a player: each server tick adds the block's destroy progress for the equipped
- * item, the tool wears as it is used, and the call completes only when the block actually breaks — or when the block
+ * item, the tool wears on a successful break, and the call completes only when the block actually breaks — or when the block
  * changes, the body moves out of reach, or the mine times out. Striking stays single-hit; an equipped item adds its
  * attack damage and wears one point per successful strike.</p>
  */
@@ -96,6 +103,8 @@ public final class AgentActionSource implements EntityActionPort {
         ResourceLocation id = BuiltInRegistries.BLOCK.getKey(initial.getBlock());
         String blockId = id == null ? "" : id.toString();
         int activeSlot = bodies.activeSlot(body.id().toString());
+        ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+        ActionReports.Capture before = ActionReports.capture(actor, holder);
         ActionContext context = ActionContext.hand(actor, bodies, activeSlot).orElse(null);
         if (context == null) {
             result.complete(ActionResult.rejected("the agent body is not present"));
@@ -115,13 +124,11 @@ public final class AgentActionSource implements EntityActionPort {
             private double progress = 0.0D;
             private int elapsed;
             private int stage = -1;
+            /** Stacks this break put on the ground, captured while they were created. */
+            private List<DroppedItem> dropped = List.of();
 
             @Override
             public void run() {
-                if (com.rheinmetal.tianshu.client.tool.BodyOperations.cancelled(actor.id())) {
-                    finish(ActionOutcome.REJECTED, "the call was cancelled");
-                    return;
-                }
                 if (body.entity() != carrier || carrier.isRemoved()) {
                     finish(ActionOutcome.REJECTED, "the body disappeared");
                     return;
@@ -148,8 +155,12 @@ public final class AgentActionSource implements EntityActionPort {
                     finish(ActionOutcome.REJECTED, "the block is out of reach");
                     return;
                 }
+                if (BodyOperations.cancelled(actor.id())) {
+                    finish(ActionOutcome.STOPPED, "the call was cancelled");
+                    return;
+                }
                 if (++elapsed >= MINE_TIMEOUT_TICKS) {
-                    finish(ActionOutcome.REJECTED, "mining timed out");
+                    finish(ActionOutcome.TIMED_OUT, "mining timed out");
                     return;
                 }
                 float added = current.getDestroyProgress(player, level, pos);
@@ -184,6 +195,7 @@ public final class AgentActionSource implements EntityActionPort {
                 ItemStack tool = player.getMainHandItem();
                 ItemStack lootTool = harvest ? tool.copy() : ItemStack.EMPTY;
                 var blockEntity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
+                Set<UUID> present = ActionReports.groundIds(level, Vec3.atCenterOf(pos), 2.0D);
                 if (!level.destroyBlock(pos, false, carrier)) {
                     return false;
                 }
@@ -192,11 +204,14 @@ public final class AgentActionSource implements EntityActionPort {
                 if (harvest) {
                     Block.dropResources(state, level, pos, blockEntity, carrier, lootTool);
                 }
+                dropped = ActionReports.newDrops(level, Vec3.atCenterOf(pos), 2.0D, present);
                 return true;
             }
 
             private void finish(ActionOutcome outcome, String detail) {
-                result.complete(new ActionResult(outcome, detail));
+                ActionReports.Capture after = ActionReports.capture(actor, holder);
+                result.complete(new ActionResult(outcome, detail, ActionReports.onBlock(actor, outcome, detail,
+                        before, after, level, pos, initial, dropped)));
             }
         };
         result.next(ticks, step);
@@ -224,13 +239,15 @@ public final class AgentActionSource implements EntityActionPort {
         if (body.position().distanceToSqr(victim.position()) > REACH_SQUARED) {
             return ActionResult.rejected("the target is out of reach");
         }
+        ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+        ActionReports.Capture before = ActionReports.capture(actor, holder);
         boolean struck = victim.hurt(victim.level().damageSources().mobAttack(attacker), attackDamageOf(activeItem(body)));
         if (struck) {
             wearActive(body);
         }
-        return struck
-                ? ActionResult.done("struck " + id)
-                : new ActionResult(ActionOutcome.NO_EFFECT, "the target was not affected");
+        ActionOutcome outcome = struck ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT;
+        String detail = struck ? "struck " + id : "the target was not affected";
+        return new ActionResult(outcome, detail, ActionReports.exactAfter(actor, holder, before, outcome, detail));
     }
 
     /** The item in the body's active slot, or empty when nothing is equipped. */
