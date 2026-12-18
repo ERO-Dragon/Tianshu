@@ -1,125 +1,60 @@
-# 🎮 天枢 (Tianshu) - Minecraft AI 助手
+# 🎮 Tianshu · 天枢
 
-> 语音在本机识别与合成，对话交给你自己配置的云端大模型；装好模组，按键说话就行。
+> A mod family that gives Minecraft its own AI ecosystem.
 
----
-
-## ✨ 为什么选择天枢？
-
-### 🎤 语音走本机
-
-听澜负责语音识别，回响负责语音合成，两者都跑在玩家自己的电脑上：
-
-- 🎙️ **麦克风音频不上传** — 识别在本机完成
-- 🔊 **回答在本机合成** — 合成语音不经过云端
-- 📦 **模型游戏内下载** — 不用装 Ollama、配 Docker、敲命令行
-
-### 🧠 大脑可替换
-
-对话推理由织言接入任意 OpenAI 兼容端点（默认 DeepSeek）：
-
-- 🔑 **用自己的 Key** — 在设置页填端点、Key、模型名即可
-- 🔄 **换模型不重装** — 换服务商或换模型只改设置
-- 💳 **只为用量付费** — 费用按所选服务商结算，天枢本身不收费
-
-### 🧩 装谁是谁
-
-- **舟楫**（基座）负责界面、按键、设置、世界状态和模组装载
-- 对话智能体 **天枢** 与四个能力模组（听澜 / 回响 / 织言 / 映迹）可按需安装
-- 删掉任一能力模组，天枢照常启动
-- 语音、打字两条输入通道
-
-舟楫可以只装在客户端，也可以只装在服务端。仅客户端安装时可用本地功能；双方都有兼容的工具目录通道时，可使用服务端工具。若服务器装了通过舟楫注册自定义 NPC 的内容模组，所有玩家还需安装该内容模组及其依赖的舟楫。
-
-### 💪 对性能负责
-
-- 语音模型在本机运行，占用取决于所选模型
-- 对话推理在云端，不占本地显存
-- 设置里可以换更小或更大的语音模型
+**NeoForge / Fabric · Minecraft 1.20.1 – 26.4**
 
 ---
 
-## 🎯 功能一览
+## 🧩 The series
 
-### 🎙️ 语音输入
+Tianshu is not a mod; it is the door into an ecosystem.
 
-- 按住语音键说话，松开提交识别
-- 支持多种语言
-- 自动修复游戏内物品、实体名称
+Every mod in the family owns exactly one job: one listens to you, one speaks the answer, one reaches the model, one draws the state on screen, one remembers you. They work together, and any subset of them works alone.
 
-### 💬 智能对话
-
-- 接入自己的大模型端点
-- 了解游戏内上下文（维度、血量、手持、准星等）
-- 多轮对话记忆与长期记忆
-- RAG：按当前游戏状态检索相关信息
-
-### 🔊 语音输出
-
-- 回复直接在本机合成语音
-- 支持多种声音风格
-- 高端模型支持音色克隆
-
-### ⌨️ 双输入
-
-- 不方便说话时，也可以打字对话
+The goal is plain — **let real AI capability grow inside Minecraft**, and keep it in the player's hands: speech runs on your own machine, models use your own account, and other mods can keep building on top.
 
 ---
 
-## 💡 我们的方式
+## 📦 What's in it now
 
-| | 天枢 |
+| Mod | What it does |
 |---|---|
-| 语音 | 本机识别 + 本机合成 |
-| 对话 | 云端大模型，OpenAI 兼容端点 |
-| 模型获取 | 语音模型游戏内下载；对话模型填端点与 Key |
-| 交互 | 语音为主，可打字 |
-| 费用 | 模组免费；对话按服务商计费 |
-| 隐私 | 音频不出本机；对话文本与必要上下文发送到所配置的端点 |
+| **[Ferry](../Tianshu-ferry/README.md)** 舟楫 | Base: console, keys, settings, HUD drawing, model downloads |
+| **Foundry** 百工 | Local inference runtime — engines only, no models |
+| **[Dubhe](../Tianshu-dubhe/README.md)** 天枢 | Conversational agent: remembers this save, decides what to say, can call tools |
+| **[Intake](../Tianshu-intake/README.md)** 听澜 | Local speech recognition, Minecraft term repair, dialogue arbitration |
+| **[Echo](../Tianshu-echo/README.md)** 回响 | Local speech synthesis with custom voices |
+| **[Weaving](../Tianshu-weaving/README.md)** 织言 | Model channel: any OpenAI-compatible endpoint, streamed |
+| **[Presence](../Tianshu-presence/README.md)** 映迹 | The orb and chat bubbles, world state and interaction context |
 
-> 天枢没有账号体系，也不上传诊断日志；发往模型端点的内容受该服务商的隐私政策约束。
-
----
-
-## 🛠️ 产品架构
-
-```
-玩家语音 / 打字
-      │
-      ▼
-听澜：语音识别 ─► 识意：文本修复 ─► 思衡：决定谁回答
-      │
-      ▼
-天枢：记忆 + 上下文 + 回答组织
-      │
-      ▼
-织言：云端大模型（OpenAI 兼容，流式）
-      │
-      ▼
-回响：本机语音合成 ─► 玩家听到
-```
-
-- **舟楫**：负责界面、按键、设置、世界状态与功能模组装载
-- **映迹**：独立功能模组，把世界状态整理成模块可用的事实，并画出游戏内 HUD
-- **本地运行时**：本地语音与向量模型随功能模组一起安装
-
-当前平台：**NeoForge 1.20.1–26.3、Fabric 1.20–26.3**，每个 Minecraft 版本一个包；功能模组是通用 jar。
+> Note: Dubhe's Chinese name still borrows the series name 天枢; the English name Dubhe keeps the two apart.
 
 ---
 
-## 📚 文档
+## 🌱 Where it grows
 
-- [文档索引](doc/README.md) — 架构、协议与各功能模块的唯一入口
-- 舟楫说明 — 基座提供什么、支持哪些版本、与功能模组的关系（在 `Tianshu-ferry` 工作区的 `tianshu-core/` 下）
-
----
-
-## 📄 许可证
-
-代码以 **GNU 宽通用公共许可证第 3 版（LGPL-3.0）** 发布：许可全文见 [LICENSE](LICENSE)，其中援引的 GPL-3.0 全文见 [COPYING](COPYING)。
-
-`libs/` 下的第三方模型与工具保留各自许可，不因本仓库的 LGPL 声明而改变（MOSS-TTS-Nano、pocket-tts-zh-4l-onnx 为 Apache-2.0；llama.cpp、BGE-M3 为 MIT），以各自上游为准。
+- **A new capability is a new mod.** The family keeps growing by dropping another jar into `mods/`; existing mods stay untouched.
+- **Open by design.** Other mods can publish capabilities into it, and read world state and events out of it.
+- **Free and open source.** Mods are LGPL-3.0 with no account; conversation costs land on whichever provider you choose.
 
 ---
 
-*让每个人都能在 Minecraft 里拥有自己的 AI 伙伴*
+## 📚 Documentation
+
+- [Documentation index](doc/README.md) — the single entry to architecture, protocols and module docs (in Chinese)
+- [Module architecture](doc/architecture/模块架构.md) — structure, dependencies, assembly and boundary gates (in Chinese)
+- [Ferry](../Tianshu-ferry/README.md) — what the base provides, where it stops, what is on by default
+- [中文版](README.zh-CN.md)
+
+---
+
+## 📄 License
+
+Code is published under the **GNU Lesser General Public License v3.0** (LGPL-3.0), © 2026 Ero-Dragon. Full text: [LICENSE](LICENSE); the GPL-3.0 it references: [COPYING](COPYING).
+
+Third-party models and tools under `libs/` keep their own licences, unaffected by this repository's LGPL declaration (MOSS-TTS-Nano and pocket-tts-zh-4l-onnx are Apache-2.0; llama.cpp and BGE-M3 are MIT).
+
+---
+
+*Let Minecraft grow its own AI ecosystem.*
