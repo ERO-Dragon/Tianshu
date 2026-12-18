@@ -85,12 +85,6 @@ public record DialogueArbitrationInput(
         if (!snapshot.playerId().isBlank()) {
             return snapshot;
         }
-        return new DialogueContextSnapshot(
-                playerId,
-                snapshot.dimensionId(),
-                snapshot.entityRefs(),
-                snapshot.equippedItemIds(),
-                snapshot.facts() == null ? Map.of() : snapshot.facts()
-        );
+        return snapshot.withPlayerId(playerId);
     }
 }

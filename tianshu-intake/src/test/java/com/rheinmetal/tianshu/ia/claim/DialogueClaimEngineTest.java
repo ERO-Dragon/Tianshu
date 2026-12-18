@@ -3,7 +3,11 @@ package com.rheinmetal.tianshu.ia.claim;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextFrame;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextSnapshot;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueEntityRef;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueBlockRef;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueCrosshairTarget;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueInteractionHints;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextAvailability;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueScreenKind;
 import com.rheinmetal.tianshu.ia.model.DialogueArbitrationInput;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueClaim;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueClaimCondition;
@@ -226,6 +230,36 @@ class DialogueClaimEngineTest {
         assertEquals(1, delivery.matchedEntityRefs().size());
         assertEquals("maid-uuid", delivery.matchedEntityRefs().get(0).entityId());
         assertEquals("touhou_little_maid:maid", delivery.matchedEntityRefs().get(0).entityTypeId());
+    }
+
+    @Test
+    void blockTargetDoesNotSatisfyCrosshairEntityClaim() {
+        DialogueClaimEngine engine = new DialogueClaimEngine();
+        DialogueParticipantDescriptor maid = descriptor(
+                "maid",
+                2,
+                DialogueClaimProfile.rules(DialogueClaimRule.any(
+                        "maid.crosshair", DialogueClaimCondition.crosshairEntity("touhou_little_maid:maid")))
+        );
+        DialogueContextSnapshot context = new DialogueContextSnapshot(
+                "player",
+                "minecraft:overworld",
+                List.of(new DialogueEntityRef("stale-id", "touhou_little_maid:maid", "酒狐", 4.0D, true)),
+                List.of(),
+                java.util.Map.of(),
+                DialogueCrosshairTarget.block(new DialogueBlockRef("minecraft:stone", "石头", 1, 64, 2)),
+                DialogueContextAvailability.AVAILABLE,
+                1_000L,
+                900L,
+                DialogueScreenKind.NONE
+        );
+
+        List<DialogueClaim> claims = engine.collectLocalClaims(
+                List.of(maid),
+                request(List.of(), List.of(), DialogueInteractionHints.empty(), context)
+        );
+
+        assertTrue(claims.isEmpty());
     }
 
     @Test

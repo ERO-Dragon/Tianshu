@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.ia.session;
 
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextFrame;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextAvailability;
 
 import java.time.Duration;
 import java.util.Comparator;
@@ -34,7 +35,7 @@ public final class DialogueContextFreezeStore {
         if (sourceSessionId <= 0L || frame == null) {
             return;
         }
-        contexts.put(sourceSessionId, new FrozenContext(frame, Math.max(0L, nowMillis)));
+        contexts.putIfAbsent(sourceSessionId, new FrozenContext(frame, Math.max(0L, nowMillis)));
         if (contexts.size() > MAX_CONTEXTS) {
             evictOldest();
         }
@@ -53,6 +54,22 @@ public final class DialogueContextFreezeStore {
     }
 
     /**
+     * Removes captured world facts from every in-flight frame while retaining its speech-start time and expiry.
+     * The explicit unavailable frame prevents a turn that finishes during world exit from reusing stale targets.
+     */
+    public void markWorldUnavailable(DialogueContextFrame unavailableFrame) {
+        if (unavailableFrame == null
+                || unavailableFrame.contextSnapshot().availability() != DialogueContextAvailability.WORLD_UNAVAILABLE) {
+            return;
+        }
+        contexts.replaceAll((sessionId, frozen) -> new FrozenContext(
+                unavailableFrame.withSpeechStartedAtMillis(
+                        frozen.frame().contextSnapshot().speechStartedAtMillis()),
+                frozen.frozenAtMillis()
+        ));
+    }
+
+    /**
      * The frame a marker should be computed from right now: the frozen frame while a speech turn is still in
      * flight, otherwise the caller's live frame.
      *
@@ -64,21 +81,6 @@ public final class DialogueContextFreezeStore {
                 .filter(context -> !context.expiredAt(nowMillis, retentionMillis))
                 .max(Comparator.comparingLong(FrozenContext::frozenAtMillis))
                 .map(FrozenContext::frame);
-    }
-
-    /**
-     * Consumes the newest in-flight frame, whatever its session id.
-     *
-     * <p>The fallback for a turn whose speech session id and arbitration request id do not line up: the
-     * single in-flight frame is still that turn's frame, and leaving it behind would pin the marker to a
-     * frame no arbitration will ever consume.</p>
-     */
-    public Optional<DialogueContextFrame> consumeNewest(long nowMillis) {
-        Optional<Long> newest = contexts.entrySet().stream()
-                .filter(entry -> !entry.getValue().expiredAt(nowMillis, retentionMillis))
-                .max(Comparator.comparingLong(entry -> entry.getValue().frozenAtMillis()))
-                .map(Map.Entry::getKey);
-        return newest.flatMap(sessionId -> consume(sessionId, nowMillis));
     }
 
     public Optional<DialogueContextFrame> consume(long sourceSessionId, long nowMillis) {
@@ -120,4 +122,5 @@ public final class DialogueContextFreezeStore {
         boolean expiredAt(long nowMillis, long retentionMillis) {
             return frozenAtMillis > 0L && nowMillis - frozenAtMillis > retentionMillis;
         }
-    }}
+    }
+}

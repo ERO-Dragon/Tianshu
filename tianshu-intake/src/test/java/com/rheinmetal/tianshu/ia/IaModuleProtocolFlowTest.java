@@ -22,6 +22,8 @@ import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueParticipantDescrip
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueSessionEventType;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueTurnProcessingPolicy;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueTriggerGroup;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextAvailability;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueTargetKind;
 import com.rheinmetal.tianshu.ia.contract.DialogueArbitrationRequestPayload;
 import com.rheinmetal.tianshu.ia.contract.DialogueArbitrationResultPayload;
 import com.rheinmetal.tianshu.ia.contract.DialogueDeliveryPayload;
@@ -45,6 +47,8 @@ import com.rheinmetal.tianshu.ia.contract.IrObjectMatch;
 import com.rheinmetal.tianshu.ia.contract.IrResultPayload;
 import com.rheinmetal.tianshu.ia.settings.IaDefaultOwnerSettings;
 import com.rheinmetal.tianshu.presence.model.PresenceScreenKind;
+import com.rheinmetal.tianshu.presence.model.PresenceContextAvailability;
+import com.rheinmetal.tianshu.presence.model.PresenceTargetSnapshot;
 import com.rheinmetal.tianshu.presence.payload.PresenceInteractionContextPayload;
 import com.rheinmetal.tianshu.presence.payload.PresencePartnerPayload;
 import com.rheinmetal.tianshu.protocol.DeliveryPolicy;
@@ -262,15 +266,18 @@ class IaModuleProtocolFlowTest {
         registerParticipant(participant("ax", "module.dubhe", "DUBHE.DIALOGUE_INPUT", 0, DialogueClaimProfile.DEFAULT_OWNER));
         // The digest is the only context a turn is arbitrated against now, so what the player was aiming at when the
         // speech started has to arrive as a push, not as an answer to a query.
-        publishInteractionContext("local", "minecraft:overworld", "主世界", "",
+        TianshuEnvelope interaction = publishInteractionContext("local", "minecraft:overworld", "主世界", "",
                 "maid-uuid", "touhou_little_maid:maid", "酒狐", 3.0D);
+        awaitSubscribers(interaction);
 
-        runtime.submit(EnvelopeBuilder.eventTopic(
+        TianshuEnvelope speech = EnvelopeBuilder.eventTopic(
                 "module.intake",
                 IntakeTopics.INPUT_ASR_SPEECH_ACTIVITY,
                 PayloadType.of("ASR_SPEECH_ACTIVITY"),
                 AsrSpeechActivityPayload.speaking(900L)
-        ).build());
+        ).build();
+        runtime.submit(speech);
+        awaitSubscribers(speech);
         runtime.submit(EnvelopeBuilder.eventTopic(
                 "module.ir",
                 IntakeTopics.IR_RESULT,
@@ -599,12 +606,180 @@ class IaModuleProtocolFlowTest {
     }
 
     /**
-     * A speech session id and its arbitration request id that disagree must still consume the one in-flight
-     * frame: falling back to live context silently would keep the marker pinned after the turn.
+     * A request with the wrong session id must not inherit another turn's frozen context. The unmatched speech
+     * frame remains owned by its own session until that session ends.
      */
     @Test
-    void aMismatchedRequestSessionStillConsumesTheFrozenFrame() throws Exception {
+    void aMismatchedRequestSessionDoesNotReceiveAnotherSessionsContext() throws Exception {
         markerAfterResolution(1L, 2L);
+    }
+
+    @Test
+    void aBlockTargetAndBothCaptureTimesReachOnlyTheWinningParticipant() throws Exception {
+        runtime = ProtocolBootstrap.create(Runnable::run);
+        installPresence(runtime);
+        installAsrRoutes(runtime);
+        registerInteractionContextTopic();
+        IaModule ia = new IaModule(runtime);
+        ia.register(new ModuleRegistrationContext(runtime, new ModuleServiceRegistry()));
+
+        RecordingHandler winnerDelivery = new RecordingHandler();
+        RecordingHandler otherDelivery = new RecordingHandler();
+        registerDelivery("module.lab.winner", "LAB.WINNER.DIALOGUE_INPUT", winnerDelivery);
+        registerDelivery("module.lab.other", "LAB.OTHER.DIALOGUE_INPUT", otherDelivery);
+        registerParticipant(participant(
+                "winner",
+                "module.lab.winner",
+                "LAB.WINNER.DIALOGUE_INPUT",
+                20,
+                DialogueClaimProfile.rules(DialogueClaimRule.any(
+                        "spoken",
+                        DialogueClaimCondition.wakeWord("help")
+                ))
+        ));
+        registerParticipant(participant(
+                "other",
+                "module.lab.other",
+                "LAB.OTHER.DIALOGUE_INPUT",
+                10,
+                DialogueClaimProfile.rules(DialogueClaimRule.any(
+                        "other.spoken",
+                        DialogueClaimCondition.wakeWord("else")
+                ))
+        ));
+
+        long sampleTime = System.currentTimeMillis() - 100L;
+        PresenceInteractionContextPayload blockContext = new PresenceInteractionContextPayload(
+                "player",
+                "minecraft:overworld",
+                "Overworld",
+                PresenceScreenKind.NONE,
+                "minecraft:iron_pickaxe",
+                "Iron Pickaxe",
+                List.of("minecraft:iron_helmet"),
+                "",
+                "",
+                "",
+                0.0D,
+                false,
+                false,
+                false,
+                sampleTime,
+                PresenceTargetSnapshot.block("minecraft:stone", "Stone", 2, 64, -3),
+                PresenceContextAvailability.AVAILABLE
+        );
+        TianshuEnvelope interaction = EnvelopeBuilder.eventTopic(
+                "module.presence",
+                PresenceTopics.INTERACTION_CONTEXT,
+                PresencePayloadTypes.INTERACTION_CONTEXT,
+                blockContext
+        ).build();
+        runtime.submit(interaction);
+        awaitSubscribers(interaction);
+
+        long speechStartedAtMillis = System.currentTimeMillis() - 10_000L;
+        TianshuEnvelope speech = new AsrProtocolAdapter(runtime).publishSpeechActivity(
+                new AsrSpeechActivityPayload(true, 91L, speechStartedAtMillis)
+        );
+        awaitSubscribers(speech);
+
+        TianshuEnvelope ir = EnvelopeBuilder.eventTopic(
+                "module.ir",
+                IntakeTopics.IR_RESULT,
+                PayloadType.of("IR_RESULT"),
+                new IrResultPayload(
+                        "help me",
+                        "help me",
+                        "help me",
+                        List.of(),
+                        List.of(new IrModuleMatch("module.lab.winner", "help", "help")),
+                        1,
+                        91L,
+                        System.currentTimeMillis()
+                )
+        ).build();
+        runtime.submit(ir);
+        await(() -> runtime.lifecycle().statusOf(ir.envelopeId()) == EnvelopeStatus.COMPLETED);
+
+        DialogueDeliveryPayload delivery = winnerDelivery.awaitPayload(DialogueDeliveryPayload.class);
+        assertTrue(otherDelivery.envelopes().isEmpty());
+        assertEquals(DialogueTargetKind.BLOCK, delivery.contextSnapshot().crosshairTarget().kind());
+        assertEquals("minecraft:stone", delivery.contextSnapshot().crosshairTarget().block().blockId());
+        assertEquals(2, delivery.contextSnapshot().crosshairTarget().block().x());
+        assertEquals(64, delivery.contextSnapshot().crosshairTarget().block().y());
+        assertEquals(-3, delivery.contextSnapshot().crosshairTarget().block().z());
+        assertEquals(DialogueContextAvailability.AVAILABLE, delivery.contextSnapshot().availability());
+        assertEquals(sampleTime, delivery.contextSnapshot().sampledAtMillis());
+        assertEquals(speechStartedAtMillis, delivery.contextSnapshot().speechStartedAtMillis());
+        assertEquals("Stone", delivery.displayNames().get("minecraft:stone"));
+    }
+
+    @Test
+    void leavingTheWorldClearsFrozenTargetsAndDeliversUnavailableContext() throws Exception {
+        runtime = ProtocolBootstrap.create(Runnable::run);
+        installPresence(runtime);
+        installAsrRoutes(runtime);
+        registerInteractionContextTopic();
+        IaModule ia = new IaModule(runtime);
+        ia.register(new ModuleRegistrationContext(runtime, new ModuleServiceRegistry()));
+
+        RecordingHandler deliveryHandler = new RecordingHandler();
+        registerDelivery("module.lab.winner", "LAB.WINNER.DIALOGUE_INPUT", deliveryHandler);
+        registerParticipant(participant(
+                "winner",
+                "module.lab.winner",
+                "LAB.WINNER.DIALOGUE_INPUT",
+                20,
+                DialogueClaimProfile.rules(DialogueClaimRule.any(
+                        "spoken",
+                        DialogueClaimCondition.wakeWord("help")
+                ))
+        ));
+
+        TianshuEnvelope oldWorldContext = publishInteractionContext(
+                "player", "minecraft:overworld", "", "minecraft:stick",
+                "cow-uuid", "minecraft:cow", "Cow", 2.0D);
+        awaitSubscribers(oldWorldContext);
+        long speechStartedAtMillis = System.currentTimeMillis();
+        TianshuEnvelope speech = new AsrProtocolAdapter(runtime).publishSpeechActivity(
+                new AsrSpeechActivityPayload(true, 92L, speechStartedAtMillis));
+        awaitSubscribers(speech);
+
+        long unavailableAtMillis = System.currentTimeMillis();
+        TianshuEnvelope worldUnavailable = EnvelopeBuilder.eventTopic(
+                "module.presence",
+                PresenceTopics.INTERACTION_CONTEXT,
+                PresencePayloadTypes.INTERACTION_CONTEXT,
+                PresenceInteractionContextPayload.empty(
+                        "player", PresenceContextAvailability.WORLD_UNAVAILABLE, unavailableAtMillis)
+        ).build();
+        runtime.submit(worldUnavailable);
+        awaitSubscribers(worldUnavailable);
+
+        TianshuEnvelope ir = EnvelopeBuilder.eventTopic(
+                "module.ir",
+                IntakeTopics.IR_RESULT,
+                PayloadType.of("IR_RESULT"),
+                new IrResultPayload(
+                        "help me",
+                        "help me",
+                        "help me",
+                        List.of(),
+                        List.of(new IrModuleMatch("module.lab.winner", "help", "help")),
+                        1,
+                        92L,
+                        System.currentTimeMillis()
+                )
+        ).build();
+        runtime.submit(ir);
+        await(() -> runtime.lifecycle().statusOf(ir.envelopeId()) == EnvelopeStatus.COMPLETED);
+
+        DialogueDeliveryPayload delivery = deliveryHandler.awaitPayload(DialogueDeliveryPayload.class);
+        assertEquals(DialogueContextAvailability.WORLD_UNAVAILABLE, delivery.contextSnapshot().availability());
+        assertEquals(DialogueTargetKind.NONE, delivery.contextSnapshot().crosshairTarget().kind());
+        assertTrue(delivery.contextSnapshot().entityRefs().isEmpty());
+        assertEquals(unavailableAtMillis, delivery.contextSnapshot().sampledAtMillis());
+        assertEquals(speechStartedAtMillis, delivery.contextSnapshot().speechStartedAtMillis());
     }
 
     /** Empty recognition ends the turn without an arbiter; its frame must be released, not held to retention. */
@@ -668,8 +843,9 @@ class IaModuleProtocolFlowTest {
         registerDelivery("module.lab.beta", "LAB.BETA.DIALOGUE_INPUT", betaDelivery);
 
         registerParticipant(participantHolding("alpha", "module.lab.alpha", "LAB.ALPHA.DIALOGUE_INPUT", 30,
-                DialogueClaimProfile.rules(DialogueClaimRule.any(
-                        "crosshair", DialogueClaimCondition.crosshairEntity())),
+                DialogueClaimProfile.rules(
+                        DialogueClaimRule.any("crosshair", DialogueClaimCondition.crosshairEntity()),
+                        DialogueClaimRule.any("spoken", DialogueClaimCondition.wakeWord("open"))),
                 DialogueHoldTier.TEN_SECONDS));
         registerParticipant(participantHolding("beta", "module.lab.beta", "LAB.BETA.DIALOGUE_INPUT", 20,
                 DialogueClaimProfile.rules(DialogueClaimRule.any(
@@ -677,14 +853,16 @@ class IaModuleProtocolFlowTest {
                 DialogueHoldTier.TEN_SECONDS));
 
         // Aim at the animal while holding a stick: alpha is the pre-winner.
-        publishInteractionContext("player", "minecraft:overworld", "", "minecraft:stick",
+        TianshuEnvelope initialContext = publishInteractionContext("player", "minecraft:overworld", "", "minecraft:stick",
                 "cow-uuid", "minecraft:cow", "Cow", 2.0D);
+        long sampledAtMillis = ((PresenceInteractionContextPayload) initialContext.payload()).occurredAtMillis();
         partnerEvents.awaitPayload(PresencePartnerPayload.class,
                 payload -> "alpha".equals(payload.participantId()));
 
         // Press V: the frame with the crosshair is frozen. The held item changes during the turn.
-        TianshuEnvelope speech = new AsrProtocolAdapter(runtime)
-                .publishSpeechActivity(AsrSpeechActivityPayload.speaking(speechSessionId));
+        long speechStartedAtMillis = System.currentTimeMillis();
+        TianshuEnvelope speech = new AsrProtocolAdapter(runtime).publishSpeechActivity(
+                new AsrSpeechActivityPayload(true, speechSessionId, speechStartedAtMillis));
         awaitSubscribers(speech);
         TianshuEnvelope diamond = publishInteractionContext("player", "minecraft:overworld", "",
                 "minecraft:diamond", "", "", "", 0.0D);
@@ -705,7 +883,7 @@ class IaModuleProtocolFlowTest {
                         "open the box",
                         "open the box",
                         List.of(),
-                        List.of(),
+                        List.of(new IrModuleMatch("module.lab.alpha", "open", "open")),
                         1,
                         requestSessionId,
                         System.currentTimeMillis()
@@ -714,7 +892,21 @@ class IaModuleProtocolFlowTest {
         runtime.submit(ir);
         await(() -> runtime.lifecycle().statusOf(ir.envelopeId()) == EnvelopeStatus.COMPLETED);
 
-        alphaDelivery.awaitPayload(DialogueDeliveryPayload.class);
+        DialogueDeliveryPayload delivery = alphaDelivery.awaitPayload(DialogueDeliveryPayload.class);
+        assertTrue(betaDelivery.envelopes().isEmpty());
+        if (speechSessionId == requestSessionId) {
+            assertEquals(DialogueTargetKind.ENTITY, delivery.contextSnapshot().crosshairTarget().kind());
+            assertEquals(sampledAtMillis, delivery.contextSnapshot().sampledAtMillis());
+            assertEquals(speechStartedAtMillis, delivery.contextSnapshot().speechStartedAtMillis());
+        } else {
+            assertEquals(DialogueTargetKind.NONE, delivery.contextSnapshot().crosshairTarget().kind());
+            assertEquals(DialogueContextAvailability.UNKNOWN, delivery.contextSnapshot().availability());
+            assertEquals(0L, delivery.contextSnapshot().sampledAtMillis());
+            assertEquals(0L, delivery.contextSnapshot().speechStartedAtMillis());
+            TianshuEnvelope silent = new AsrProtocolAdapter(runtime)
+                    .publishSpeechActivity(AsrSpeechActivityPayload.silent(speechSessionId));
+            awaitSubscribers(silent);
+        }
         PresencePartnerPayload afterResolution = partnerEvents.awaitPayload(
                 PresencePartnerPayload.class,
                 payload -> "beta".equals(payload.participantId()));
@@ -851,7 +1043,7 @@ class IaModuleProtocolFlowTest {
     }
 
     @Test
-    void aTurnWithoutAFrozenSpeechContextArbitratesAgainstTheNewestDigest() {
+    void aTurnWithoutAFrozenSpeechContextDoesNotUseTheNewestDigest() {
         runtime = ProtocolBootstrap.create(Runnable::run);
         installPresence(runtime);
         installAsrRoutes(runtime);
@@ -859,8 +1051,9 @@ class IaModuleProtocolFlowTest {
         IaModule ia = new IaModule(runtime);
         ia.register(new ModuleRegistrationContext(runtime, new ModuleServiceRegistry()));
         RecordingHandler maidDelivery = new RecordingHandler();
+        RecordingHandler axDelivery = new RecordingHandler();
         registerDelivery("module.maid", "MAID.DIALOGUE_INPUT", maidDelivery);
-        registerDelivery("module.dubhe", "DUBHE.DIALOGUE_INPUT", new RecordingHandler());
+        registerDelivery("module.dubhe", "DUBHE.DIALOGUE_INPUT", axDelivery);
         registerParticipant(participant(
                 "maid",
                 "module.maid",
@@ -871,7 +1064,7 @@ class IaModuleProtocolFlowTest {
                         DialogueClaimCondition.crosshairEntity("touhou_little_maid:maid")
                 ))
         ));
-        registerParticipant(participant("ax", "module.dubhe", "DUBHE.DIALOGUE_INPUT", 0, DialogueClaimProfile.DEFAULT_OWNER));
+        registerParticipant(factoryDefaultOwnerParticipant("ax", "module.dubhe", "DUBHE.DIALOGUE_INPUT"));
         publishInteractionContext("player", "minecraft:overworld", "主世界", "",
                 "maid-uuid", "touhou_little_maid:maid", "酒狐", 3.0D);
 
@@ -882,10 +1075,11 @@ class IaModuleProtocolFlowTest {
                 request("req-digest", "player", "turn-digest", 0L, "看看这个", List.of(), List.of())
         ).build());
 
-        DialogueDeliveryPayload delivery = maidDelivery.awaitPayload(DialogueDeliveryPayload.class);
+        DialogueDeliveryPayload delivery = axDelivery.awaitPayload(DialogueDeliveryPayload.class);
+        assertTrue(maidDelivery.envelopes().isEmpty());
         assertEquals("看看这个", delivery.repairedText());
-        assertEquals("maid-uuid", delivery.matchedEntityRefs().get(0).entityId());
-        assertEquals("酒狐", delivery.matchedEntityRefs().get(0).displayName());
+        assertEquals(DialogueContextAvailability.UNKNOWN, delivery.contextSnapshot().availability());
+        assertEquals(DialogueTargetKind.NONE, delivery.contextSnapshot().crosshairTarget().kind());
     }
 
     /** Presence owns its topics now; the kernel no longer registers them. */

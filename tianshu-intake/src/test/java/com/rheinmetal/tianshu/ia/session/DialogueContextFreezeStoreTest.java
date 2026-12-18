@@ -32,6 +32,34 @@ class DialogueContextFreezeStoreTest {
     }
 
     @Test
+    void duplicateSpeechStartDoesNotReplaceTheFirstFrozenFrame() {
+        DialogueContextFreezeStore store = new DialogueContextFreezeStore(Duration.ofSeconds(10));
+        DialogueContextFrame first = new DialogueContextFrame(
+                new DialogueInteractionHints("mod:first", false, false, false, 0.0D),
+                DialogueContextSnapshot.empty("player")
+        );
+        DialogueContextFrame duplicate = new DialogueContextFrame(
+                new DialogueInteractionHints("mod:second", false, false, false, 0.0D),
+                DialogueContextSnapshot.empty("player")
+        );
+
+        store.freeze(42L, first, 1_000L);
+        store.freeze(42L, duplicate, 1_100L);
+
+        assertEquals(first, store.consume(42L, 1_200L).orElseThrow());
+    }
+
+    @Test
+    void aDifferentSessionIdCannotConsumeAnotherTurnsFrame() {
+        DialogueContextFreezeStore store = new DialogueContextFreezeStore(Duration.ofSeconds(10));
+        DialogueContextFrame frame = DialogueContextFrame.empty("player");
+        store.freeze(42L, frame, 1_000L);
+
+        assertTrue(store.consume(43L, 1_100L).isEmpty());
+        assertEquals(frame, store.consume(42L, 1_200L).orElseThrow());
+    }
+
+    @Test
     void unconsumedSpeechContextExpiresAfterRetention() {
         DialogueContextFreezeStore store = new DialogueContextFreezeStore(Duration.ofSeconds(10));
         store.freeze(42L, DialogueContextFrame.empty("player"), 1_000L);

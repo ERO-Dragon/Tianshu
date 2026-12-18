@@ -1,8 +1,8 @@
 package com.rheinmetal.tianshu.ia.claim;
 
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextSnapshot;
-import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueEntityRef;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueInteractionHints;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueTargetKind;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueClaim;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueClaimCondition;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueClaimMode;
@@ -187,11 +187,11 @@ public final class DialogueClaimEngine {
     }
 
     private static List<String> crosshairEntityTypes(DialogueContextSnapshot context) {
-        return context.entityRefs().stream()
-                .filter(DialogueEntityRef::crosshairTarget)
-                .map(DialogueEntityRef::entityTypeId)
-                .filter(value -> value != null && !value.isBlank())
-                .toList();
+        if (context.crosshairTarget().kind() == DialogueTargetKind.ENTITY) {
+            String entityTypeId = context.crosshairTarget().entity().entityTypeId();
+            return entityTypeId.isBlank() ? List.of() : List.of(entityTypeId);
+        }
+        return List.of();
     }
 
     private static boolean matchesAny(List<String> expected, List<String> actual) {

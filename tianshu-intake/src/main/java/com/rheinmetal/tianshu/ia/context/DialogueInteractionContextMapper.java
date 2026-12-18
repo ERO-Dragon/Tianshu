@@ -2,9 +2,18 @@ package com.rheinmetal.tianshu.ia.context;
 
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextFrame;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextSnapshot;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueBlockRef;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueCrosshairTarget;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextAvailability;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueEntityRef;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueInteractionHints;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueScreenKind;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueTargetKind;
 import com.rheinmetal.tianshu.presence.payload.PresenceInteractionContextPayload;
+import com.rheinmetal.tianshu.presence.model.PresenceContextAvailability;
+import com.rheinmetal.tianshu.presence.model.PresenceScreenKind;
+import com.rheinmetal.tianshu.presence.model.PresenceTargetKind;
+import com.rheinmetal.tianshu.presence.model.PresenceTargetSnapshot;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,29 +32,72 @@ public final class DialogueInteractionContextMapper {
         if (payload == null) {
             return DialogueContextFrame.empty("");
         }
-        List<DialogueEntityRef> entityRefs = payload.crosshairHit()
-                ? List.of(new DialogueEntityRef(
-                        payload.crosshairEntityId(),
-                        payload.crosshairEntityTypeId(),
-                        payload.crosshairEntityDisplayName(),
-                        payload.crosshairDistance(),
-                        true))
+        PresenceTargetSnapshot sourceTarget = payload.crosshairTarget();
+        DialogueCrosshairTarget target = crosshairTarget(sourceTarget);
+        List<DialogueEntityRef> entityRefs = target.kind() == DialogueTargetKind.ENTITY
+                ? List.of(target.entity())
                 : List.of();
+        boolean entityTargeted = target.kind() == DialogueTargetKind.ENTITY;
         DialogueInteractionHints hints = new DialogueInteractionHints(
                 payload.heldItemId(),
-                payload.crosshairHit(),
+                entityTargeted,
                 payload.interactionKeyDown(),
                 payload.sneaking(),
-                payload.crosshairHit() ? payload.crosshairDistance() : 0.0D
+                entityTargeted ? target.entity().distance() : 0.0D
         );
         DialogueContextSnapshot snapshot = new DialogueContextSnapshot(
                 payload.playerId(),
                 payload.dimensionId(),
                 entityRefs,
                 payload.equippedItemIds(),
-                Map.of()
+                Map.of(),
+                target,
+                availability(payload.availability()),
+                payload.occurredAtMillis(),
+                0L,
+                screenKind(payload.screenKind())
         );
         return new DialogueContextFrame(hints, snapshot, displayNames(payload));
+    }
+
+    private static DialogueCrosshairTarget crosshairTarget(PresenceTargetSnapshot target) {
+        if (target == null) {
+            return DialogueCrosshairTarget.none();
+        }
+        return switch (target.kind()) {
+            case NONE -> DialogueCrosshairTarget.none();
+            case ENTITY -> DialogueCrosshairTarget.entity(new DialogueEntityRef(
+                    target.entityId(), target.entityTypeId(), target.displayName(), target.distance(), true));
+            case BLOCK -> DialogueCrosshairTarget.block(new DialogueBlockRef(
+                    target.blockId(), target.blockDisplayName(), target.blockX(), target.blockY(), target.blockZ()));
+        };
+    }
+
+    private static DialogueScreenKind screenKind(PresenceScreenKind screenKind) {
+        if (screenKind == null) {
+            return DialogueScreenKind.NONE;
+        }
+        return switch (screenKind) {
+            case NONE -> DialogueScreenKind.NONE;
+            case PAUSE -> DialogueScreenKind.PAUSE;
+            case CHAT -> DialogueScreenKind.CHAT;
+            case INVENTORY -> DialogueScreenKind.INVENTORY;
+            case CONTAINER -> DialogueScreenKind.CONTAINER;
+            case SETTINGS -> DialogueScreenKind.SETTINGS;
+            case OTHER -> DialogueScreenKind.OTHER;
+        };
+    }
+
+    private static DialogueContextAvailability availability(PresenceContextAvailability availability) {
+        if (availability == null) {
+            return DialogueContextAvailability.UNKNOWN;
+        }
+        return switch (availability) {
+            case UNKNOWN -> DialogueContextAvailability.UNKNOWN;
+            case AVAILABLE -> DialogueContextAvailability.AVAILABLE;
+            case WORLD_UNAVAILABLE -> DialogueContextAvailability.WORLD_UNAVAILABLE;
+            case CAPTURE_FAILED -> DialogueContextAvailability.CAPTURE_FAILED;
+        };
     }
 
     /**
@@ -59,7 +111,12 @@ public final class DialogueInteractionContextMapper {
         Map<String, String> names = new LinkedHashMap<>();
         pair(names, payload.dimensionId(), payload.dimensionDisplayName());
         pair(names, payload.heldItemId(), payload.heldItemDisplayName());
-        pair(names, payload.crosshairEntityTypeId(), payload.crosshairEntityDisplayName());
+        PresenceTargetSnapshot target = payload.crosshairTarget();
+        if (target != null && target.kind() == PresenceTargetKind.ENTITY) {
+            pair(names, target.entityTypeId(), target.displayName());
+        } else if (target != null && target.kind() == PresenceTargetKind.BLOCK) {
+            pair(names, target.blockId(), target.blockDisplayName());
+        }
         return Map.copyOf(names);
     }
 
