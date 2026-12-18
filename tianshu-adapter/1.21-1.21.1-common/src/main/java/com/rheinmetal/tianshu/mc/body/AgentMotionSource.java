@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.mc.tool.ToolActor;
 import com.rheinmetal.tianshu.mc.tool.ToolActors;
 
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
@@ -36,7 +37,7 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class AgentMotionSource implements EntityMotionPort {
 
-    private static final int WALK_TIMEOUT_TICKS = 600;
+    private static final int WALK_TIMEOUT_TICKS = ActionWaits.MOVE.actionTicks();
     /** Same threshold Promaid uses for "she has not moved for 40 ticks": stuck, not slowly progressing. */
     private static final int STALL_TICKS = 40;
 

@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.mc.tool;
 import com.rheinmetal.tianshu.mc.TickAction;
 
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
@@ -45,7 +46,7 @@ public final class AgentItemUseSource implements EntityItemUsePort {
     private static final double REACH_SQUARED = 36.0;
     private static final int BOW_LIKE_DURATION = 72_000;
     private static final int DEFAULT_BOW_HOLD_TICKS = 20;
-    private static final int SESSION_TIMEOUT_TICKS = 400;
+    private static final int SESSION_TIMEOUT_TICKS = ActionWaits.ITEM_USE.actionTicks();
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;

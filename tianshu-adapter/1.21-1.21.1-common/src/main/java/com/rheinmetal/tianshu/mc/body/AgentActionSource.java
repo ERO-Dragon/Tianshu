@@ -4,6 +4,7 @@ import com.rheinmetal.tianshu.mc.TickAction;
 import com.rheinmetal.tianshu.client.tool.BodyOperations;
 
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityActionPort;
@@ -47,7 +48,7 @@ public final class AgentActionSource implements EntityActionPort {
 
     private static final double REACH_SQUARED = 36.0;
     private static final float BASE_ATTACK_DAMAGE = 1.0F;
-    private static final int MINE_TIMEOUT_TICKS = 1200;
+    private static final int MINE_TIMEOUT_TICKS = ActionWaits.MINE.actionTicks();
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;
