@@ -29,7 +29,8 @@ public record WorkflowRun(
         JsonObject outputs,
         List<StepRecord> records,
         ToolError errorCode,
-        ActionReport report
+        ActionReport report,
+        boolean unconfirmed
 ) {
 
     /** How a node left the run: the reason the trace is readable without parsing the detail text. */
@@ -56,6 +57,13 @@ public record WorkflowRun(
 
     public WorkflowRun(CapabilityId workflow, int executedSteps, int totalSteps, boolean completed,
                        boolean cancelled, int failedStep, String failure, JsonObject outputs, List<StepRecord> records,
+                       ToolError errorCode, ActionReport report) {
+        this(workflow, executedSteps, totalSteps, completed, cancelled, failedStep, failure, outputs, records,
+                errorCode, report, false);
+    }
+
+    public WorkflowRun(CapabilityId workflow, int executedSteps, int totalSteps, boolean completed,
+                       boolean cancelled, int failedStep, String failure, JsonObject outputs, List<StepRecord> records,
                        ToolError errorCode) {
         this(workflow, executedSteps, totalSteps, completed, cancelled, failedStep, failure, outputs, records,
                 errorCode, null);
@@ -69,6 +77,9 @@ public record WorkflowRun(
 
     public WorkflowRun {
         Objects.requireNonNull(workflow, "workflow");
+        if (unconfirmed && (completed || cancelled || report != null)) {
+            throw new IllegalArgumentException("an unconfirmed action has no terminal receipt");
+        }
         failure = failure == null ? "" : failure;
         outputs = outputs == null ? new JsonObject() : outputs;
         records = records == null ? List.of() : List.copyOf(records);
@@ -80,8 +91,10 @@ public record WorkflowRun(
     }
 
     static WorkflowRun failedAt(CapabilityId workflow, int executed, int total, int step, String failure,
-                                JsonObject outputs, List<StepRecord> records, ToolError code, ActionReport report) {
-        return new WorkflowRun(workflow, executed, total, false, false, step, failure, outputs, records, code, report);
+                                JsonObject outputs, List<StepRecord> records, ToolError code,
+                                ActionReport report, boolean unconfirmed) {
+        return new WorkflowRun(workflow, executed, total, false, false, step, failure, outputs, records, code,
+                report, unconfirmed);
     }
 
     static WorkflowRun stoppedAt(CapabilityId workflow, int executed, int total, JsonObject outputs,

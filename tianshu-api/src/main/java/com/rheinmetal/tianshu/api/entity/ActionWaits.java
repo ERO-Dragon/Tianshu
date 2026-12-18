@@ -1,7 +1,6 @@
 package com.rheinmetal.tianshu.api.entity;
 
 import java.util.List;
-import java.util.Locale;
 
 /**
  * How long each long body action may take, in one table.
@@ -19,6 +18,8 @@ import java.util.Locale;
  */
 public final class ActionWaits {
 
+    private static final long MILLIS_PER_TICK = 50L;
+
     /** One action's budget, plus the wait that must outlast it. */
     public record Wait(String tool, long actionMillis, long toolMillis, boolean cancelable) {
 
@@ -26,8 +27,8 @@ public final class ActionWaits {
             if (tool == null || tool.isBlank()) {
                 throw new IllegalArgumentException("an action budget names its tool");
             }
-            if (actionMillis <= 0) {
-                throw new IllegalArgumentException("an action budget must be positive: " + actionMillis);
+            if (actionMillis <= 0 || actionMillis > Integer.MAX_VALUE * MILLIS_PER_TICK) {
+                throw new IllegalArgumentException("invalid action tick budget in milliseconds: " + actionMillis);
             }
             if (toolMillis <= actionMillis) {
                 // The whole point: the caller must still be waiting when the action decides it ran out of time.
@@ -38,22 +39,17 @@ public final class ActionWaits {
 
         /** The budget in server ticks, which is what the executor counts. */
         public int actionTicks() {
-            return (int) (actionMillis / 50L);
+            return (int) (1 + (actionMillis - 1) / MILLIS_PER_TICK);
         }
 
-        /** The budget in whole seconds, which is what a document says. */
+        /** The action budget rounded up to whole seconds. */
         public long actionSeconds() {
-            return actionMillis / 1_000L;
+            return 1L + (actionMillis - 1L) / 1_000L;
         }
 
-        /** The wait in whole seconds. */
+        /** The wait limit rounded up to whole seconds. */
         public long waitSeconds() {
-            return toolMillis / 1_000L;
-        }
-
-        /** The sentence a reference document uses, so the number in prose comes from this table too. */
-        public String documentedWait() {
-            return String.format(Locale.ROOT, "工具等待上限为 %d 秒", waitSeconds());
+            return 1L + (toolMillis - 1L) / 1_000L;
         }
     }
 

@@ -14,9 +14,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -91,7 +93,11 @@ class WorkflowGuardTest {
 
     @Test
     void aNodeThatStopsAnsweringFailsTheRunWithItsOwnName() {
-        register("test:stuck", (context, args) -> new CompletableFuture<>());
+        AtomicReference<CancellationSignal> stop = new AtomicReference<>();
+        register("test:stuck", (context, args) -> {
+            stop.set(context.cancellation());
+            return new CompletableFuture<>();
+        });
         WorkflowDeclaration plan = routed(WorkflowStep.of("stuck", "test:stuck").withTimeout(1).thenEnd());
 
         WorkflowRun run = run(plan);
@@ -99,6 +105,9 @@ class WorkflowGuardTest {
         assertFalse(run.ok());
         assertTrue(run.failure().contains("stuck"), run.failure());
         assertTrue(run.failure().contains("no answer within 1s"), run.failure());
+        assertTrue(run.unconfirmed(), "the action may still be running after its caller stopped waiting");
+        assertNull(run.report(), "a non-terminal action cannot supply a final report");
+        assertTrue(stop.get().isCancelled(), "the node deadline must reach the in-flight action");
     }
 
     @Test

@@ -17,9 +17,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Type;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,8 +29,8 @@ class ChannelTimeoutCancelTest {
 
     private static final ToolId SLOW = ToolId.of("tianshu", "test.slow");
 
-    private final List<String> cancelled = new CopyOnWriteArrayList<>();
-    private final List<ToolCaller> cancelCallers = new CopyOnWriteArrayList<>();
+    private final CompletableFuture<String> stopped = new CompletableFuture<>();
+    private final CompletableFuture<ToolCaller> stopCaller = new CompletableFuture<>();
 
     @AfterEach
     void clean() {
@@ -41,7 +40,7 @@ class ChannelTimeoutCancelTest {
     }
 
     @Test
-    void timeoutSendsTheReservedCancelCall() {
+    void timeoutRequestsCooperativeStopWithTheOriginalRequestId() throws Exception {
         TianshuTools.register(new TianshuTool<JsonObject, JsonObject>() {
             @Override
             public ToolId id() {
@@ -87,28 +86,20 @@ class ChannelTimeoutCancelTest {
         TianshuRuntimePorts.register(ToolTransport.class, new ToolTransport() {
             @Override
             public void send(String requestId, ToolId id, JsonElement args, ToolCaller caller, long timeoutMillis) {
-                if (ReservedToolCalls.CANCEL.equals(id) && args != null && args.isJsonObject()) {
-                    cancelled.add(args.getAsJsonObject().get("requestId").getAsString());
-                    cancelCallers.add(caller);
+                if (ReservedToolCalls.REQUEST_STOP.equals(id) && args != null && args.isJsonObject()) {
+                    stopped.complete(args.getAsJsonObject().get("requestId").getAsString());
+                    stopCaller.complete(caller);
                 }
             }
         });
         ConnectionToolChannel.install();
         ToolCaller caller = ToolCaller.player("player-1", true);
 
-        JsonObject envelope = TianshuTools.callJson(SLOW, new JsonObject(), caller, ToolSide.CLIENT).join();
+        JsonObject envelope = TianshuTools.callJson(SLOW, new JsonObject(), caller, ToolSide.CLIENT)
+                .get(2, TimeUnit.SECONDS);
         assertFalse(envelope.get("ok").getAsBoolean());
-
-        for (int waited = 0; waited < 100 && cancelled.isEmpty(); waited++) {
-            try {
-                Thread.sleep(10L);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        assertEquals(1, cancelled.size(), envelope.toString());
-        assertEquals(caller, cancelCallers.get(0));
-        assertTrue(cancelled.get(0).startsWith("tool-"));
+        String requestId = stopped.get(2, TimeUnit.SECONDS);
+        assertEquals(caller, stopCaller.get(2, TimeUnit.SECONDS));
+        assertTrue(requestId.startsWith("tool-"));
     }
 }

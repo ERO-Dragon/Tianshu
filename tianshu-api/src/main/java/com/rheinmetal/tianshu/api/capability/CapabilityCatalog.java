@@ -34,7 +34,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.UnaryOperator;
 
 /**
  * The capability table: one registry for tools, skills, resources, prompts and connectors (and whatever kind a
@@ -55,7 +54,7 @@ import java.util.function.UnaryOperator;
  */
 public final class CapabilityCatalog {
 
-    private static final long DEFAULT_TIMEOUT_MILLIS = 5_000L;
+    static final long DEFAULT_TIMEOUT_MILLIS = 5_000L;
 
     /**
      * A consumer's view of the table: the revision and the rows it belongs to, read as one.
@@ -72,7 +71,32 @@ public final class CapabilityCatalog {
         }
     }
 
-    private record Entry(CapabilityDescriptor descriptor, CapabilityHandler handler, TianshuTool<?, ?> tool) {
+    private record Entry(CapabilityDescriptor descriptor, CapabilityHandler handler, TianshuTool<?, ?> tool,
+                         ToolPolicy policy, WorkflowBudget.Estimate budget) implements WorkflowBudget.Dependency {
+        @Override
+        public WorkflowDeclaration workflow() {
+            return tool instanceof WorkflowTool workflow ? workflow.declaration() : null;
+        }
+
+        @Override
+        public long timeoutMillis() {
+            return policy == null ? timeoutOf(descriptor) : policy.timeoutMillis();
+        }
+
+        private Entry resolve(WorkflowBudget estimates) {
+            WorkflowDeclaration plan = workflow();
+            if (plan == null) {
+                return this;
+            }
+            var next = estimates.estimate(plan);
+            if (next.equals(budget)) {
+                return this;
+            }
+            ToolPolicy resolved = policy.withTimeout(next.callLimitMillis());
+            JsonObject attributes = descriptor.attributes();
+            describeWaiting(resolved, attributes);
+            return new Entry(descriptor.withAttributes(attributes), handler, tool, resolved, next);
+        }
     }
 
     /** The stored state: what a consumer sees, plus the handlers it may not. */
@@ -94,12 +118,19 @@ public final class CapabilityCatalog {
         private Table with(Entry added) {
             Map<CapabilityId, Entry> next = new LinkedHashMap<>(entries);
             next.put(added.descriptor().id(), added);
-            return new Table(revision + 1, ordered(next), Map.copyOf(next));
+            return revised(next);
         }
 
         private Table without(CapabilityId id) {
             Map<CapabilityId, Entry> next = new LinkedHashMap<>(entries);
             next.remove(id);
+            return revised(next);
+        }
+
+        /** Publish derived policy together with its dependencies, including late registrations and removals. */
+        private Table revised(Map<CapabilityId, Entry> next) {
+            var estimates = new WorkflowBudget(next::get);
+            next.replaceAll((id, entry) -> entry.resolve(estimates));
             return new Table(revision + 1, ordered(next), Map.copyOf(next));
         }
 
@@ -163,7 +194,7 @@ public final class CapabilityCatalog {
             throw new IllegalArgumentException("tools are registered through TianshuTools, not the capability table");
         }
         timeoutOf(descriptor);
-        add(new Entry(descriptor, handler, null));
+        add(new Entry(descriptor, handler, null, null, null));
     }
 
     public static final class DuplicateCapabilityException extends IllegalArgumentException {
@@ -189,24 +220,17 @@ public final class CapabilityCatalog {
             }
             next = current.with(entry);
         } while (!TABLE.compareAndSet(current, next));
-        notifyListeners(CapabilityChange.Action.ADDED, descriptor);
+        notifyListeners(CapabilityChange.Action.ADDED, next.entries.get(descriptor.id()).descriptor());
+        notifyWorkflowChanges(current, next);
     }
 
     /** Removes a capability; the entry disappears from every consumer's view immediately. */
     public static void unregister(CapabilityId id) {
-        CapabilityDescriptor removed = remove(id, null, false);
-        if (removed != null) {
-            notifyListeners(CapabilityChange.Action.REMOVED, removed);
-        }
+        remove(id, null, false);
     }
 
     public static boolean removeTool(ToolId id, TianshuTool<?, ?> expected) {
-        CapabilityDescriptor removed = remove(CapabilityId.of(id.namespace(), id.name()), expected, true);
-        if (removed == null) {
-            return false;
-        }
-        notifyListeners(CapabilityChange.Action.REMOVED, removed);
-        return true;
+        return remove(CapabilityId.of(id.namespace(), id.name()), expected, true);
     }
 
     public static RegisteredTool registeredTool(ToolId id) {
@@ -233,9 +257,12 @@ public final class CapabilityCatalog {
                 continue;
             }
             rows.add(row);
-            var tool = table.entries.get(row.id()).tool();
+            Entry entry = table.entries.get(row.id());
+            var tool = entry.tool();
             if (tool != null) {
-                tools.add(new ToolSpec(tool.id(), tool.category(), tool.description(), tool.argsSchema(), row.enabled()));
+                ToolPolicy policy = entry.policy();
+                tools.add(new ToolSpec(tool.id(), tool.category(), tool.description(), tool.argsSchema(),
+                        row.enabled(), policy.timeoutMillis(), policy.cancelable()));
             }
         }
         return new SessionView(revision, List.copyOf(rows), List.copyOf(tools));
@@ -392,8 +419,9 @@ public final class CapabilityCatalog {
         }
         CapabilityHandler handler = entry.handler();
         JsonObject safeArgs = args == null ? new JsonObject() : args;
-        CapabilityContext context = new CapabilityContext(caller, side, cancellation);
         CompletableFuture<JsonObject> answer = new CompletableFuture<>();
+        CapabilityContext context = new CapabilityContext(caller, side,
+                () -> answer.isDone() || cancellation.isCancelled());
         AtomicReference<CompletableFuture<JsonObject>> pending = new AtomicReference<>();
         FutureTask<Void> invocation = new FutureTask<>(() -> {
             if (cancellation.isCancelled()) {
@@ -460,20 +488,21 @@ public final class CapabilityCatalog {
             attributes.add("argsSchema", strictSchema(tool.argsSchema()));
         }
         attributes.addProperty("category", tool.category().name().toLowerCase(java.util.Locale.ROOT));
-        attributes.addProperty("enabled", tool.policy().enabledByDefault());
+        ToolPolicy policy = tool.policy();
+        attributes.addProperty("enabled", policy.enabledByDefault());
         describeAutonomy(tool, attributes);
-        describeWaiting(tool, attributes);
+        describeWaiting(policy, attributes);
         CapabilityDescriptor descriptor = new CapabilityDescriptor(
                 CapabilityId.parse(tool.id().toString()),
                 CapabilityKind.TOOL,
                 CapabilityBinding.LOCAL,
                 tool.description(),
                 tool.executionSide(),
-                tool.policy().permission(),
+                policy.permission(),
                 provider,
                 attributes
         );
-        add(new Entry(descriptor, null, tool));
+        add(new Entry(descriptor, null, tool, policy, null));
     }
 
     static void describeAutonomy(TianshuTool<?, ?> tool, JsonObject attributes) {
@@ -488,20 +517,24 @@ public final class CapabilityCatalog {
         }
     }
 
-    /**
-     * How long a call may take, and whether it can be stopped.
-     *
-     * <p>Published because a caller that has to budget — a workflow, above all — cannot discover a seventy-second wait
-     * by running into it. Seconds rather than millis: this is read by a model writing a plan, not by a timer.</p>
-     */
-    static void describeWaiting(TianshuTool<?, ?> tool, JsonObject attributes) {
-        ToolPolicy policy = tool.policy();
-        attributes.addProperty("waitLimitSeconds", Math.max(1L, policy.timeoutMillis() / 1_000L));
+    static WorkflowBudget.Estimate budgetFor(WorkflowDeclaration plan) {
+        Table table = TABLE.get();
+        Entry entry = table.entries.get(plan.id());
+        if (entry != null && entry.workflow() == plan) {
+            return entry.budget();
+        }
+        // Direct runs can supply their own declaration, including one with the id of an installed plan.
+        return new WorkflowBudget(table.entries::get).estimate(plan);
+    }
+
+    private static void describeWaiting(ToolPolicy policy, JsonObject attributes) {
+        attributes.addProperty("timeoutMillis", policy.timeoutMillis());
+        attributes.addProperty("waitLimitSeconds", 1L + (policy.timeoutMillis() - 1L) / 1_000L);
         attributes.addProperty("cancelable", policy.cancelable());
     }
 
-    static void publishWorkflow(CapabilityDescriptor descriptor, TianshuTool<?, ?> tool) {
-        add(new Entry(descriptor, null, tool));
+    static void publishWorkflow(CapabilityDescriptor descriptor, WorkflowTool tool) {
+        add(new Entry(descriptor, null, tool, tool.basePolicy(), null));
     }
 
     /**
@@ -547,11 +580,8 @@ public final class CapabilityCatalog {
                 return;
             }
             attributes.addProperty("enabled", enabled);
-            CapabilityDescriptor updated = new CapabilityDescriptor(entry.descriptor().id(),
-                    entry.descriptor().kind(), entry.descriptor().binding(), entry.descriptor().description(),
-                    entry.descriptor().side(), entry.descriptor().permission(), entry.descriptor().provider(),
-                    attributes);
-            Table next = current.with(new Entry(updated, entry.handler(), entry.tool()));
+            CapabilityDescriptor updated = entry.descriptor().withAttributes(attributes);
+            Table next = current.with(new Entry(updated, entry.handler(), entry.tool(), entry.policy(), entry.budget()));
             if (TABLE.compareAndSet(current, next)) {
                 notifyListeners(CapabilityChange.Action.UPDATED, updated);
                 return;
@@ -574,29 +604,34 @@ public final class CapabilityCatalog {
         }
     }
 
-    /** Applies one change atomically; callers notify listeners afterwards. */
-    private static void update(UnaryOperator<Table> change) {
+    private static boolean remove(CapabilityId id, TianshuTool<?, ?> expected, boolean toolOnly) {
         Table current;
         Table next;
+        Entry entry;
         do {
             current = TABLE.get();
-            next = change.apply(current);
+            entry = current.entries.get(id);
+            if (entry == null || (toolOnly && entry.tool() == null) || (expected != null && entry.tool() != expected)) {
+                return false;
+            }
+            next = current.without(id);
         } while (!TABLE.compareAndSet(current, next));
+        notifyListeners(CapabilityChange.Action.REMOVED, entry.descriptor());
+        notifyWorkflowChanges(current, next);
+        return true;
     }
 
-    /** @return the removed descriptor, or null when nothing was registered under that id */
-    private static CapabilityDescriptor remove(CapabilityId id, TianshuTool<?, ?> expected, boolean toolOnly) {
-        CapabilityDescriptor[] removed = new CapabilityDescriptor[1];
-        update(table -> {
-            Entry entry = table.entries.get(id);
-            if (entry == null || (toolOnly && entry.tool() == null) || (expected != null && entry.tool() != expected)) {
-                removed[0] = null;
-                return table;
+    private static void notifyWorkflowChanges(Table before, Table after) {
+        if (LISTENERS.isEmpty()) {
+            return;
+        }
+        for (var row : after.descriptors) {
+            Entry previous = before.entries.get(row.id());
+            if (previous != null && previous.budget() != null && previous.descriptor() != row
+                    && previous.timeoutMillis() != after.entries.get(row.id()).timeoutMillis()) {
+                notifyListeners(CapabilityChange.Action.UPDATED, row);
             }
-            removed[0] = entry.descriptor();
-            return table.without(id);
-        });
-        return removed[0];
+        }
     }
 
     private static void notifyListeners(CapabilityChange.Action action, CapabilityDescriptor descriptor) {
@@ -629,12 +664,7 @@ public final class CapabilityCatalog {
     }
 
     private static JsonObject failureOf(Throwable failure) {
-        Throwable cause = failure instanceof CompletionException && failure.getCause() != null
-                ? failure.getCause() : failure;
-        if (cause instanceof TimeoutException) {
-            return error("TIMEOUT", "the capability did not answer in time");
-        }
-        return TianshuTools.failureEnvelope(cause);
+        return TianshuTools.failureEnvelope(failure);
     }
 
     private static JsonObject error(String code, String message) {

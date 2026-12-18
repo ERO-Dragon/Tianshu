@@ -30,6 +30,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /**
  * The bridge from the registry to the server component.
@@ -46,11 +47,44 @@ public final class ConnectionToolChannel implements ServerToolChannel {
     private static final ConnectionToolChannel INSTANCE = new ConnectionToolChannel();
     private static final int MAX_PENDING = ToolConcurrency.MAX_PENDING;
     private static final int MAX_IN_FLIGHT_PER_CALLER = ToolConcurrency.MAX_IN_FLIGHT_PER_CALLER;
+    private static final BooleanSupplier NO_CANCELLATION = () -> false;
 
-    private record Pending(ToolCaller caller, ToolTransport transport, CompletableFuture<JsonElement> result) {
+    private static final class CallFuture extends CompletableFuture<JsonElement> {
+        private volatile BooleanSupplier requestCancellation = NO_CANCELLATION;
+
+        private void onCancellation(BooleanSupplier requestCancellation) {
+            this.requestCancellation = requestCancellation;
+        }
+
+        private void disableCancellation() {
+            requestCancellation = NO_CANCELLATION;
+        }
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            return !isDone() && requestCancellation.getAsBoolean() && super.cancel(mayInterruptIfRunning);
+        }
+    }
+
+    private record Pending(ToolCaller caller, ToolTransport transport, CallFuture result,
+                           CompletableFuture<JsonElement> response) {
+    }
+
+    private record StartedCall(CompletableFuture<JsonElement> result, BooleanSupplier cancelRequest,
+                               BooleanSupplier expireWait) implements ServerToolChannel.Call {
+        @Override
+        public boolean cancel() {
+            return cancelRequest.getAsBoolean();
+        }
+
+        @Override
+        public boolean timeout() {
+            return expireWait.getAsBoolean();
+        }
     }
 
     private final Map<String, Pending> pending = new HashMap<>();
+    private String connectionEpoch = UUID.randomUUID().toString();
 
     private ConnectionToolChannel() {
     }
@@ -69,19 +103,20 @@ public final class ConnectionToolChannel implements ServerToolChannel {
      */
     public static void abandonConnection(String message) {
         String reason = message == null || message.isBlank() ? "the connection ended" : message;
-        INSTANCE.failAll(new ToolException(ToolError.UNAVAILABLE, reason));
+        INSTANCE.failAll(ToolException.unconfirmed(ToolError.UNAVAILABLE, reason));
     }
 
     /** Drops the channel and fails every pending call with {@code UNSUPPORTED_SIDE}. */
     public static void uninstall() {
-        INSTANCE.failAll(new ToolException(ToolError.UNSUPPORTED_SIDE, "the server connection is closed"));
+        INSTANCE.failAll(ToolException.unconfirmed(ToolError.UNSUPPORTED_SIDE, "the server connection is closed"));
         TianshuTools.uninstallServerChannel();
     }
 
     /** The platform hands one result back. Unknown ids are ignored: they already timed out or were cancelled. */
     public static void complete(String requestId, JsonElement result) {
-        Pending call = INSTANCE.take(requestId);
+        Pending call = INSTANCE.claim(requestId, null);
         if (call != null) {
+            call.response().complete(result);
             call.result().complete(result);
         }
     }
@@ -127,14 +162,25 @@ public final class ConnectionToolChannel implements ServerToolChannel {
         fail(requestId, code, message, null);
     }
 
-    static void fail(String requestId, ToolError code, String message, ActionReport report) {
-        Pending call = INSTANCE.take(requestId);
-        if (call != null) {
-            call.result().completeExceptionally(BodyFailure.fromId(message)
-                    .filter(reason -> report == null && reason.code() == code)
-                    .<ToolException>map(BodyFailure::exception)
-                    .orElseGet(() -> ToolException.carrying(code, message == null ? code.name() : message, report)));
+    static void fail(String requestId, ToolError code, String message, JsonElement payload) {
+        Pending call = INSTANCE.claim(requestId, null);
+        if (call == null) {
+            return;
         }
+        String detail = message == null ? code.name() : message;
+        if (TianshuTools.isUnconfirmed(payload)) {
+            ToolException failure = ToolException.unconfirmed(code, detail);
+            call.response().completeExceptionally(failure);
+            call.result().completeExceptionally(failure);
+            return;
+        }
+        ActionReport report = TianshuTools.readActionReport(payload);
+        ToolException failure = BodyFailure.fromId(message)
+                .filter(reason -> report == null && reason.code() == code)
+                .<ToolException>map(BodyFailure::exception)
+                .orElseGet(() -> ToolException.carrying(code, detail, report));
+        call.response().completeExceptionally(failure);
+        call.result().completeExceptionally(failure);
     }
 
     /** True when the current session has a transport that can reach the server component. */
@@ -155,38 +201,60 @@ public final class ConnectionToolChannel implements ServerToolChannel {
     @Override
     public CompletableFuture<JsonElement> call(ToolId id, JsonElement args, ToolCaller caller, long timeoutMillis,
                                                CancellationSignal cancellation) {
-        return send("tool-" + UUID.randomUUID(), id, args, caller, timeoutMillis, cancellation);
+        return startCall("tool-" + UUID.randomUUID(), id, args, caller, timeoutMillis, cancellation).result();
     }
 
     @Override
     public CompletableFuture<JsonElement> call(String requestId, ToolId id, JsonElement args, ToolCaller caller,
                                                long timeoutMillis) {
-        return send(requestId, id, args, caller, timeoutMillis, CancellationSignal.NEVER);
+        return startCall(requestId, id, args, caller, timeoutMillis, CancellationSignal.NEVER).result();
     }
 
-    private CompletableFuture<JsonElement> send(String requestId, ToolId id, JsonElement args, ToolCaller caller,
-                                                long timeoutMillis, CancellationSignal cancellation) {
+    @Override
+    public CompletableFuture<JsonElement> call(String requestId, ToolId id, JsonElement args, ToolCaller caller,
+                                               long timeoutMillis, CancellationSignal cancellation) {
+        return startCall(requestId, id, args, caller, timeoutMillis, cancellation).result();
+    }
+
+    @Override
+    public ServerToolChannel.Call startCall(String requestId, ToolId id, JsonElement args, ToolCaller caller,
+                                            long timeoutMillis, CancellationSignal cancellation) {
+        return send(requestId, id, args, caller, timeoutMillis,
+                cancellation == null ? CancellationSignal.NEVER : cancellation);
+    }
+
+    private ServerToolChannel.Call send(String requestId, ToolId id, JsonElement args, ToolCaller caller,
+                                        long timeoutMillis, CancellationSignal cancellation) {
+        long startedAt = System.nanoTime();
         Optional<ToolTransport> transport = TianshuRuntimePorts.find(ToolTransport.class);
         if (transport.isEmpty() || !transport.get().available()) {
-            return CompletableFuture.failedFuture(
-                    new ToolException(ToolError.UNSUPPORTED_SIDE, "tool " + id + " needs the server component"));
+            return failedCall(new ToolException(ToolError.UNSUPPORTED_SIDE,
+                    "tool " + id + " needs the server component"));
         }
         if (requestId == null || requestId.length() > ToolWireLimits.MAX_REQUEST_ID) {
-            return CompletableFuture.failedFuture(new ToolException(ToolError.INVALID_ARGS, "invalid requestId"));
+            return failedCall(new ToolException(ToolError.INVALID_ARGS, "invalid requestId"));
         }
         var owner = caller.identity();
-        String wireId = wireId(owner, requestId);
+        String wireId;
         Pending call;
         synchronized (pending) {
+            if (!transport.get().available()) {
+                return failedCall(new ToolException(ToolError.UNSUPPORTED_SIDE,
+                        "tool " + id + " needs the server component"));
+            }
+            wireId = wireId(owner, requestId, connectionEpoch);
             Pending running = pending.get(wireId);
             if (running != null) {
-                return running.result();
+                return startedCall(wireId, running);
             }
             if (pending.size() >= MAX_PENDING || pending.values().stream()
                     .filter(p -> owner.equals(p.caller().identity())).count() >= MAX_IN_FLIGHT_PER_CALLER) {
-                return CompletableFuture.failedFuture(new ToolException(ToolError.BUSY, "too many calls in flight"));
+                return failedCall(new ToolException(ToolError.BUSY, "too many calls in flight"));
             }
-            call = new Pending(caller, transport.get(), new CompletableFuture<>());
+            call = new Pending(caller, transport.get(), new CallFuture(), new CompletableFuture<>());
+            Pending registered = call;
+            String registeredId = wireId;
+            call.result().onCancellation(() -> cancelPending(registeredId, registered, false));
             pending.put(wireId, call);
         }
         // A transport may synchronously deliver a reply. Never invoke it or a waiter's callbacks under the map lock.
@@ -195,14 +263,18 @@ public final class ConnectionToolChannel implements ServerToolChannel {
                 call.transport().send(wireId, id, args, caller, timeoutMillis);
             }
         } catch (ToolException refusal) {
-            call.result().completeExceptionally(refusal);
+            call.response().completeExceptionally(refusal);
         } catch (RuntimeException failure) {
-            call.result().completeExceptionally(
+            call.response().completeExceptionally(
                     new ToolException(ToolError.FAILED, "could not send the tool request", failure));
         }
+        long elapsed = System.nanoTime() - startedAt;
+        long remaining = TimeUnit.MILLISECONDS.toNanos(timeoutMillis) - Math.max(0L, elapsed);
+        call.response().copy().orTimeout(Math.max(0L, remaining), TimeUnit.NANOSECONDS)
+                .whenComplete((value, failure) -> finish(wireId, call, value, failure));
+        var requested = new AtomicBoolean();
         if (cancellation != CancellationSignal.NEVER && !call.result().isDone()) {
             // Poll only the local cancellation flag while this remote action owns its slot.
-            var requested = new AtomicBoolean();
             var watch = TickSignals.subscribe(TickSignals.TICK, ignored -> {
                 if (!call.result().isDone() && cancellation.isCancelled() && requested.compareAndSet(false, true)) {
                     sendControl(ReservedToolCalls.REQUEST_STOP, wireId, call);
@@ -211,22 +283,23 @@ public final class ConnectionToolChannel implements ServerToolChannel {
             call.result().whenComplete((reply, error) -> watch.close());
         }
         // Attach after send so even a concurrent cancellation is forwarded after the original packet.
-        call.result().orTimeout(timeoutMillis, TimeUnit.MILLISECONDS).whenComplete((value, failure) -> {
-            boolean removed;
-            synchronized (pending) {
-                removed = pending.remove(wireId, call);
-            }
-            if (removed && (call.result().isCancelled() || failure instanceof TimeoutException)) {
-                sendControl(ReservedToolCalls.CANCEL, wireId, call);
-            }
-        });
-        return call.result();
+        return startedCall(wireId, call);
+    }
+
+    private static ServerToolChannel.Call failedCall(ToolException failure) {
+        return new StartedCall(CompletableFuture.failedFuture(failure), NO_CANCELLATION, NO_CANCELLATION);
+    }
+
+    private static ServerToolChannel.Call startedCall(String wireId, Pending call) {
+        return new StartedCall(call.result(), () -> INSTANCE.cancelPending(wireId, call, true),
+                () -> INSTANCE.timeoutPending(wireId, call));
     }
 
     // Replies only carry the wire id. Qualify the caller's retry id before sending it so two modules
     // on one connection can choose the same id and each receive (or retry) its own reply.
-    private static String wireId(ToolCaller.Identity owner, String requestId) {
+    private static String wireId(ToolCaller.Identity owner, String requestId, String connectionEpoch) {
         JsonArray key = new JsonArray();
+        key.add(connectionEpoch);
         key.add(owner.kind().name());
         key.add(owner.id());
         key.add(owner.actingFor());
@@ -236,11 +309,42 @@ public final class ConnectionToolChannel implements ServerToolChannel {
 
     @Override
     public boolean cancel(String requestId, ToolCaller caller) {
-        Pending call;
-        synchronized (pending) {
-            call = pending.get(wireId(caller.identity(), requestId));
+        String target = currentWireId(requestId, caller);
+        return target != null && cancelPending(target, null, true);
+    }
+
+    @Override
+    public boolean timeout(String requestId, ToolCaller caller) {
+        String target = currentWireId(requestId, caller);
+        return target != null && timeoutPending(target, null);
+    }
+
+    private boolean timeoutPending(String wireId, Pending expected) {
+        Pending call = claim(wireId, expected);
+        if (call == null) {
+            return false;
         }
-        return call != null && !call.result().isDone() && call.result().cancel(false);
+        ToolException timeout = ToolException.unconfirmed(ToolError.TIMEOUT,
+                "the client stopped waiting before the action replied");
+        sendControl(ReservedToolCalls.REQUEST_STOP, wireId, call);
+        call.response().completeExceptionally(timeout);
+        call.result().completeExceptionally(timeout);
+        return true;
+    }
+
+    private boolean cancelPending(String wireId, Pending expected, boolean completeResult) {
+        Pending call = claim(wireId, expected);
+        if (call == null) {
+            return false;
+        }
+        sendControl(ReservedToolCalls.CANCEL, wireId, call);
+        var cancelled = new java.util.concurrent.CancellationException(
+                "the call was cancelled before the action replied");
+        call.response().completeExceptionally(cancelled);
+        if (completeResult) {
+            call.result().completeExceptionally(cancelled);
+        }
+        return true;
     }
 
     private static void sendControl(ToolId control, String wireId, Pending call) {
@@ -253,9 +357,44 @@ public final class ConnectionToolChannel implements ServerToolChannel {
         }
     }
 
-    private Pending take(String wireId) {
+    private String currentWireId(String requestId, ToolCaller caller) {
+        if (requestId == null || caller == null) {
+            return null;
+        }
         synchronized (pending) {
-            return pending.remove(wireId);
+            return wireId(caller.identity(), requestId, connectionEpoch);
+        }
+    }
+
+    private Pending claim(String wireId, Pending expected) {
+        synchronized (pending) {
+            Pending call = pending.get(wireId);
+            if (call == null || (expected != null && call != expected)) {
+                return null;
+            }
+            pending.remove(wireId);
+            call.result().disableCancellation();
+            return call;
+        }
+    }
+
+    private void finish(String wireId, Pending call, JsonElement value, Throwable failure) {
+        if (claim(wireId, call) == null) {
+            return;
+        }
+        Throwable cause = failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null
+                ? failure.getCause() : failure;
+        if (cause instanceof TimeoutException) {
+            // Remove the old wait and send the stop before waking callers that may retry this request id.
+            sendControl(ReservedToolCalls.REQUEST_STOP, wireId, call);
+            ToolException timeout = ToolException.unconfirmed(ToolError.TIMEOUT,
+                    "the client stopped waiting before the action replied");
+            call.response().completeExceptionally(timeout);
+            call.result().completeExceptionally(timeout);
+        } else if (failure != null) {
+            call.result().completeExceptionally(cause);
+        } else {
+            call.result().complete(value);
         }
     }
 
@@ -264,7 +403,12 @@ public final class ConnectionToolChannel implements ServerToolChannel {
         synchronized (pending) {
             abandoned = List.copyOf(pending.values());
             pending.clear();
+            connectionEpoch = UUID.randomUUID().toString();
         }
-        abandoned.forEach(call -> call.result().completeExceptionally(failure));
+        abandoned.forEach(call -> {
+            call.result().disableCancellation();
+            call.response().completeExceptionally(failure);
+            call.result().completeExceptionally(failure);
+        });
     }
 }

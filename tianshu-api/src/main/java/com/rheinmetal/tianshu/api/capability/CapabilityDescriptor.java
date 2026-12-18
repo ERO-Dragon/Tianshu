@@ -44,6 +44,10 @@ public record CapabilityDescriptor(
         return attributes.deepCopy();
     }
 
+    CapabilityDescriptor withAttributes(JsonObject updated) {
+        return new CapabilityDescriptor(id, kind, binding, description, side, permission, provider, updated);
+    }
+
     boolean enabled() {
         return attributes.get("enabled").getAsBoolean();
     }

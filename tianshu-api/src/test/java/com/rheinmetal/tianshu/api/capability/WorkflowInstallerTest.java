@@ -134,11 +134,14 @@ class WorkflowInstallerTest {
         });
         AtomicInteger calls = new AtomicInteger();
         registerStep("test:step-b", "provider-b", calls);
-        var plan = publish("test:chain", "deadline", 1, false, WorkflowStep.of(first.toString()), WorkflowStep.of("test:step-b"));
+        var plan = publish("test:chain", "deadline", 1, false,
+                WorkflowStep.of(first).withTimeout(1), WorkflowStep.of("test:step-b"));
         var answer = CapabilityCatalog.invoke(plan.id(), new JsonObject(), CALLER, ToolSide.SERVER);
         try {
             started.get(1, TimeUnit.SECONDS);
-            assertEquals("TIMEOUT", answer.get(4, TimeUnit.SECONDS).get("code").getAsString());
+            var timeout = answer.get(4, TimeUnit.SECONDS);
+            assertEquals("TIMEOUT", timeout.get("code").getAsString());
+            assertTrue(TianshuTools.isUnconfirmed(timeout));
         } finally {
             waiting.complete(ok());
         }

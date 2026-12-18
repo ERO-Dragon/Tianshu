@@ -1,9 +1,10 @@
 package com.rheinmetal.tianshu.client.tool;
 
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.game.ActionReport;
+import com.rheinmetal.tianshu.api.game.ActionSubject;
 import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
@@ -12,8 +13,10 @@ import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolCategory;
 import com.rheinmetal.tianshu.api.tool.ToolContext;
 import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolTransport;
+import com.rheinmetal.tianshu.api.tool.ToolPolicy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +24,10 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Type;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -31,20 +38,25 @@ class PlatformContractTest {
 
     private static final ToolId ECHO = ToolId.of("test", "contract.echo");
     private static final ToolId BLOCK = ToolId.of("test", "contract.block");
+    private final CompletableFuture<JsonObject> action = new CompletableFuture<>();
+    private final AtomicBoolean holdNextReply = new AtomicBoolean();
+    private final AtomicReference<ServerToolDispatch.Reply> heldReply = new AtomicReference<>();
 
     @BeforeEach
     void setUp() {
         TianshuTools.registerBuiltin(new ContractTool(ECHO, CompletableFuture.completedFuture(payload("pong"))));
-        TianshuTools.registerBuiltin(new ContractTool(BLOCK, new CompletableFuture<>()));
+        TianshuTools.registerBuiltin(new ContractTool(BLOCK, action));
+        var client = new ToolCallClient((requestId, id, args, module) -> {});
         TianshuRuntimePorts.register(ToolTransport.class, (requestId, id, args, caller, timeoutMillis) ->
                 ServerToolDispatch.respond(caller, requestId, id.toString(), args == null ? "{}" : args.toString())
                         .whenComplete((reply, failure) -> {
                             if (failure != null) {
                                 ConnectionToolChannel.fail(requestId, ToolError.FAILED, failure.getMessage());
-                            } else if (reply.ok()) {
-                                ConnectionToolChannel.complete(requestId, JsonParser.parseString(reply.valueJson()));
+                            } else if (holdNextReply.compareAndSet(true, false)) {
+                                heldReply.set(reply);
                             } else {
-                                ConnectionToolChannel.fail(requestId, code(reply.errorCode()), reply.message());
+                                client.receiveResult(reply.requestId(), reply.ok(), reply.valueJson(),
+                                        reply.errorCode(), reply.message());
                             }
                         }));
         ConnectionToolChannel.install();
@@ -71,7 +83,57 @@ class PlatformContractTest {
     }
 
     @Test
-    void cancellingAHandledCallStopsBothSides() throws Exception {
+    void aServerWaitTimeoutReachesTheClientAsUnconfirmed() throws Exception {
+        var waiting = TianshuTools.callJson(BLOCK, new JsonObject(), ToolCaller.agent(false));
+        action.completeExceptionally(new TimeoutException());
+        var failure = waiting.get(2, TimeUnit.SECONDS);
+        assertEquals("TIMEOUT", failure.get("code").getAsString());
+        assertTrue(TianshuTools.isUnconfirmed(failure));
+        assertFalse(failure.has("report"));
+    }
+
+    @Test
+    void aTimedOutWaitCanRetryTheCachedActionResultWithoutRunningTwice() throws Exception {
+        ToolId slowId = ToolId.of("test", "contract.slow");
+        var slow = new SlowContractTool(slowId);
+        TianshuTools.registerBuiltin(slow);
+        ToolCaller caller = ToolCaller.agent(false);
+        try {
+            holdNextReply.set(true);
+            ToolCallHandle first = TianshuTools.callHandled(slowId, new JsonObject(), caller,
+                    com.rheinmetal.tianshu.api.tool.ToolSide.CLIENT, "same-action");
+            CompletableFuture<JsonObject> retried = first.result().thenCompose(failure -> {
+                assertEquals("TIMEOUT", failure.get("code").getAsString());
+                assertTrue(TianshuTools.isUnconfirmed(failure));
+                assertTrue(heldReply.get() != null, "the server must have completed and cached the original action");
+
+                ToolCallHandle retry = TianshuTools.callHandled(slowId, new JsonObject(), caller,
+                        com.rheinmetal.tianshu.api.tool.ToolSide.CLIENT, "same-action");
+                return retry.result();
+            });
+
+            JsonObject result = retried.get(2, TimeUnit.SECONDS);
+            assertTrue(result.get("ok").getAsBoolean());
+            assertEquals("original action", result.getAsJsonObject("result").get("value").getAsString());
+            assertEquals(1, slow.calls.get());
+        } finally {
+            TianshuTools.unregister(slowId);
+        }
+    }
+
+    @Test
+    void aConfirmedActionTimeoutReachesTheClientWithItsReport() throws Exception {
+        var waiting = TianshuTools.callJson(BLOCK, new JsonObject(), ToolCaller.agent(false));
+        var report = ActionReport.of(ActionSubject.BODY, ActionOutcome.TIMED_OUT, "expired");
+        action.completeExceptionally(ToolException.carrying(ToolError.TIMEOUT, "expired", report));
+        var failure = waiting.get(2, TimeUnit.SECONDS);
+        assertEquals("TIMEOUT", failure.get("code").getAsString());
+        assertFalse(TianshuTools.isUnconfirmed(failure));
+        assertEquals(report, TianshuTools.readActionReport(failure.get("report")));
+    }
+
+    @Test
+    void cancellingAHandledCallEndsTheWaitWithoutConfirmingTheActionStopped() throws Exception {
         ToolCallHandle handle = TianshuTools.callHandled(BLOCK, new JsonObject(), ToolCaller.agent(false),
                 com.rheinmetal.tianshu.api.tool.ToolSide.CLIENT);
         assertFalse(handle.result().isDone());
@@ -80,20 +142,13 @@ class PlatformContractTest {
         JsonObject envelope = handle.result().get(2, TimeUnit.SECONDS);
         assertFalse(envelope.get("ok").getAsBoolean());
         assertEquals("CANCELLED", envelope.get("code").getAsString());
+        assertTrue(TianshuTools.isUnconfirmed(envelope));
     }
 
     private static JsonObject payload(String value) {
         JsonObject object = new JsonObject();
         object.addProperty("value", value);
         return object;
-    }
-
-    private static ToolError code(String raw) {
-        try {
-            return ToolError.valueOf(raw);
-        } catch (RuntimeException ignored) {
-            return ToolError.FAILED;
-        }
     }
 
     private record ContractTool(ToolId id, CompletableFuture<JsonObject> result)
@@ -122,6 +177,56 @@ class PlatformContractTest {
         @Override
         public CompletableFuture<JsonObject> invoke(ToolContext context, JsonObject args) {
             return result;
+        }
+    }
+
+    private static final class SlowContractTool implements TianshuTool<JsonObject, JsonObject> {
+        private final ToolId id;
+        private final AtomicInteger calls = new AtomicInteger();
+
+        private SlowContractTool(ToolId id) {
+            this.id = id;
+        }
+
+        @Override
+        public ToolId id() {
+            return id;
+        }
+
+        @Override
+        public ToolCategory category() {
+            return ToolCategory.SERVER_READ;
+        }
+
+        @Override
+        public String description() {
+            return "A delayed action used to verify request replay.";
+        }
+
+        @Override
+        public Type argsType() {
+            return JsonObject.class;
+        }
+
+        @Override
+        public Type resultType() {
+            return JsonObject.class;
+        }
+
+        @Override
+        public JsonObject argsSchema() {
+            return new JsonObject();
+        }
+
+        @Override
+        public ToolPolicy policy() {
+            return ToolPolicy.forCategory(category()).withTimeout(100L);
+        }
+
+        @Override
+        public CompletableFuture<JsonObject> invoke(ToolContext context, JsonObject args) {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(payload("original action"));
         }
     }
 }

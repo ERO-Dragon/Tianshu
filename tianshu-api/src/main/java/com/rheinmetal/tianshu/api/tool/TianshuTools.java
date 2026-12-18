@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 
 /**
  * The process-wide tool registry: one place where the kernel, feature modules and third-party mods publish a
@@ -213,7 +214,7 @@ public final class TianshuTools {
         return safe;
     }
 
-    /** Records the id the server's replay window is keyed by, so a caller that lost the answer can present it again. */
+    /** Correlates a server call with its handle, including when the outcome is unknown. */
     private static JsonObject withRequestId(JsonObject envelope, String requestId) {
         if (requestId != null && !requestId.isBlank()) {
             envelope.addProperty("requestId", requestId);
@@ -225,6 +226,7 @@ public final class TianshuTools {
                                                              ToolCaller caller, ToolSide side,
                                                              CancellationSignal cancellation, RunBudget budget) {
         ToolContext context = new ToolContext(caller, side, cancellation, budget);
+        context.cancellation().throwIfCancelled();
         CompletableFuture<JsonObject> result;
         if (tool.executionSide() == ToolSide.SERVER && side == ToolSide.CLIENT) {
             result = callOverChannel(tool.id(), args, context, tool.policy().timeoutMillis())
@@ -260,7 +262,7 @@ public final class TianshuTools {
         });
     }
 
-    /** A JSON call with a handle, so the caller can cancel an in-flight server call. */
+    /** A JSON call with a handle for requesting cancellation while the call is in flight. */
     public static ToolCallHandle callHandled(ToolId id, JsonElement args, ToolCaller caller, ToolSide side) {
         return callHandled(id, args, caller, side, null);
     }
@@ -268,11 +270,9 @@ public final class TianshuTools {
     /**
      * The same call, with the request id chosen by the caller.
      *
-     * <p>The server executes a {@code (caller, requestId)} pair once and replays the stored reply for a short window
-     * ({@link ServerToolDispatch}). Reuse the original handle id to retry the same operation.</p>
-     *
-     * <p>{@code requestId} is echoed into the envelope, including on failure, so a caller that never saw an answer —
-     * a timeout is the case that matters — can still learn which id to present.</p>
+     * <p>The server deduplicates a {@code (caller, requestId)} pair while the request is running or its reply
+     * is cached on this connection. Reusing an id after eviction or reconnection executes the operation again.
+     * The envelope echoes the request id even on failure.</p>
      *
      * @param requestId the id to present, or {@code null}/blank to mint a new one
      */
@@ -297,14 +297,26 @@ public final class TianshuTools {
                 String effectiveRequestId = requestId == null || requestId.isBlank()
                         ? "tool-" + UUID.randomUUID()
                         : requestId.trim();
-                var pending = channel.call(effectiveRequestId, id, safeArgs, caller, tool.policy().timeoutMillis());
-                var result = pending.handle((value, failure) -> withRequestId(withMetadata(failure == null
-                                ? successEnvelope(value)
-                                : failureEnvelope(translate(failure, id)), started), effectiveRequestId));
-                return new CallResult(effectiveRequestId, result, pending);
+                long timeoutMillis = tool.policy().timeoutMillis();
+                var channelCall = channel.startCall(effectiveRequestId, id, safeArgs, caller, timeoutMillis,
+                        CancellationSignal.NEVER);
+                var pending = channelCall.result();
+                var bounded = pending.copy().orTimeout(timeoutMillis, TimeUnit.MILLISECONDS);
+                var result = new CompletableFuture<JsonObject>();
+                bounded.whenComplete((value, failure) -> {
+                    if (isTimeout(failure)) {
+                        channelCall.timeout();
+                    }
+                    result.complete(withRequestId(withMetadata(failure == null
+                                    ? successEnvelope(value)
+                                    : failureEnvelope(translate(failure, id)), started), effectiveRequestId));
+                });
+                return new CallResult(effectiveRequestId, result, channelCall::cancel);
             }
-            return new CallResult("", executeJson(tool, safeArgs, caller, side, CancellationSignal.NEVER, null)
-                    .thenApply(envelope -> withMetadata(envelope, started)));
+            CancellationToken stop = tool.policy().cancelable() ? new CancellationToken() : null;
+            var result = executeJson(tool, safeArgs, caller, side, stop, null)
+                    .thenApply(envelope -> withMetadata(envelope, started));
+            return new CallResult("", result, stop == null ? null : stop::cancel);
         } catch (ToolException failure) {
             return new CallResult("", CompletableFuture.completedFuture(withMetadata(failureEnvelope(failure), started)));
         }
@@ -317,14 +329,14 @@ public final class TianshuTools {
     }
 
     private record CallResult(String requestId, CompletableFuture<JsonObject> result,
-                              CompletableFuture<JsonElement> pending) implements ToolCallHandle {
+                              BooleanSupplier requestStop) implements ToolCallHandle {
         private CallResult(String requestId, CompletableFuture<JsonObject> result) {
             this(requestId, result, null);
         }
 
         @Override
         public boolean cancel() {
-            return pending != null && !pending.isDone() && pending.cancel(false);
+            return requestStop != null && !result.isDone() && requestStop.getAsBoolean();
         }
     }
 
@@ -460,12 +472,16 @@ public final class TianshuTools {
                     new ToolException(ToolError.UNSUPPORTED_SIDE, "tool " + id + " needs the server component"));
         }
         JsonElement safeArgs = args == null ? new JsonObject() : args;
-        if (context.cancellation().isCancelled()) {
-            return CompletableFuture.failedFuture(new ToolException(ToolError.CANCELLED, "the call was cancelled"));
-        }
-        return channel.call(id, safeArgs, context.caller(), timeoutMillis, context.cancellation())
-                .orTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
-                .exceptionallyCompose(failure -> CompletableFuture.failedFuture(translate(failure, id)));
+        String requestId = "tool-" + UUID.randomUUID();
+        var channelCall = channel.startCall(requestId, id, safeArgs, context.caller(), timeoutMillis,
+                context.cancellation());
+        return channelCall.result().copy().orTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+                .exceptionallyCompose(failure -> {
+                    if (isTimeout(failure)) {
+                        channelCall.timeout();
+                    }
+                    return CompletableFuture.failedFuture(translate(failure, id));
+                });
     }
 
     @SuppressWarnings("unchecked")
@@ -492,7 +508,8 @@ public final class TianshuTools {
                     new ToolException(ToolError.FAILED, "tool " + tool.id() + " returned no future"));
         }
         long remaining = budget - (System.nanoTime() - started);
-        return future.orTimeout(Math.max(0, remaining), TimeUnit.NANOSECONDS)
+        // Only bound our wait. The provider owns the future and may still need to finish its cleanup.
+        return future.copy().orTimeout(Math.max(0, remaining), TimeUnit.NANOSECONDS)
                 .thenApply(value -> {
                     if (System.nanoTime() - started >= budget) {
                         throw translate(new TimeoutException(), tool.id());
@@ -503,20 +520,32 @@ public final class TianshuTools {
     }
 
     private static ToolException translate(Throwable failure, ToolId id) {
-        Throwable cause = failure instanceof CompletionException && failure.getCause() != null
-                ? failure.getCause() : failure;
+        Throwable cause = unwrap(failure);
         if (cause instanceof ToolException toolFailure) {
             return toolFailure;
         }
         if (cause instanceof CancellationException) {
-            return new ToolException(ToolError.CANCELLED, "the call was cancelled", cause);
+            return ToolException.unconfirmed(ToolError.CANCELLED, "the call was cancelled before the action replied");
         }
         if (cause instanceof TimeoutException) {
             // The caller gave up, not the action: nothing here says the work stopped.
             return ToolException.unconfirmed(ToolError.TIMEOUT, "tool " + id
-                    + " did not answer in time; the action may still be running — ask again with the same requestId");
+                    + " did not answer in time. The action may still be running. Check its state before retrying.");
         }
         return new ToolException(ToolError.FAILED, "tool " + id + " failed: " + cause, cause);
+    }
+
+    private static boolean isTimeout(Throwable failure) {
+        return unwrap(failure) instanceof TimeoutException;
+    }
+
+    private static Throwable unwrap(Throwable failure) {
+        Throwable cause = failure;
+        while ((cause instanceof CompletionException || cause instanceof java.util.concurrent.ExecutionException)
+                && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return cause;
     }
 
     private static JsonElement toJson(Object args) {
@@ -528,6 +557,15 @@ public final class TianshuTools {
         envelope.addProperty("ok", true);
         envelope.add("result", result == null ? new JsonObject() : result);
         return envelope;
+    }
+
+    /** True when a failure envelope or its wire payload explicitly marks the outcome as unknown. */
+    public static boolean isUnconfirmed(JsonElement value) {
+        if (value == null || !value.isJsonObject()) {
+            return false;
+        }
+        JsonElement flag = value.getAsJsonObject().get("unconfirmed");
+        return flag != null && flag.isJsonPrimitive() && flag.getAsJsonPrimitive().isBoolean() && flag.getAsBoolean();
     }
 
     /** Reads the optional report on a tool reply. An incompatible report must not hide the original error. */
@@ -554,8 +592,7 @@ public final class TianshuTools {
 
     /** Uses the same typed failure protocol for registered tools and direct capability handlers. */
     public static JsonObject failureEnvelope(Throwable failure) {
-        Throwable cause = failure instanceof CompletionException && failure.getCause() != null
-                ? failure.getCause() : failure;
+        Throwable cause = unwrap(failure);
         if (cause instanceof ToolException typed) {
             JsonObject envelope = errorEnvelope(typed.code(),
                     Objects.requireNonNullElse(typed.wireMessage(), typed.toString()));
@@ -565,10 +602,17 @@ public final class TianshuTools {
                 envelope.add("report", GSON.toJsonTree(typed.report()));
             }
             if (typed.unconfirmed()) {
-                // No report and no final answer: the caller should ask again, not act on an assumption.
                 envelope.addProperty("unconfirmed", true);
             }
             return envelope;
+        }
+        if (cause instanceof TimeoutException) {
+            return failureEnvelope(ToolException.unconfirmed(ToolError.TIMEOUT,
+                    "the capability did not answer in time"));
+        }
+        if (cause instanceof CancellationException) {
+            return failureEnvelope(ToolException.unconfirmed(ToolError.CANCELLED,
+                    "the capability was cancelled before it replied"));
         }
         String message = cause.getMessage() == null ? cause.toString() : cause.getMessage();
         return errorEnvelope(ToolError.FAILED, message);

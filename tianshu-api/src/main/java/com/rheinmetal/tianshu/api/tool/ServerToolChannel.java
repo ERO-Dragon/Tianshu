@@ -13,6 +13,17 @@ import java.util.concurrent.CompletableFuture;
  */
 public interface ServerToolChannel {
 
+    /** One started request, keeping its result and terminal controls tied to the same attempt. */
+    interface Call {
+        CompletableFuture<JsonElement> result();
+
+        /** Cancels this request when the channel supports it. */
+        boolean cancel();
+
+        /** Ends this wait at its deadline and requests a cooperative stop when supported. */
+        boolean timeout();
+    }
+
     /**
      * Whether a connection exists right now. The registry hides server tools while this is false, and answers
      * {@link ToolError#UNSUPPORTED_SIDE} for them, so a channel can stay installed across sessions.
@@ -38,6 +49,37 @@ public interface ServerToolChannel {
         return call(id, args, caller, timeoutMillis);
     }
 
+    /** Same call with a caller-chosen retry id and a cooperative stop signal. */
+    default CompletableFuture<JsonElement> call(String requestId, ToolId id, JsonElement args, ToolCaller caller,
+                                                 long timeoutMillis, CancellationSignal cancellation) {
+        return call(requestId, id, args, caller, timeoutMillis);
+    }
+
+    /**
+     * Starts a request and returns its terminal controls. The default implementation delegates controls by request id
+     * and caller. A channel that needs controls bound to the exact attempt must override this method.
+     */
+    default Call startCall(String requestId, ToolId id, JsonElement args, ToolCaller caller, long timeoutMillis,
+                           CancellationSignal cancellation) {
+        CompletableFuture<JsonElement> result = call(requestId, id, args, caller, timeoutMillis, cancellation);
+        return new Call() {
+            @Override
+            public CompletableFuture<JsonElement> result() {
+                return result;
+            }
+
+            @Override
+            public boolean cancel() {
+                return ServerToolChannel.this.cancel(requestId, caller);
+            }
+
+            @Override
+            public boolean timeout() {
+                return ServerToolChannel.this.timeout(requestId, caller);
+            }
+        };
+    }
+
     /** Same call with a caller-chosen retry id. Cancelling the returned future requests cancellation of that call. */
     default CompletableFuture<JsonElement> call(String requestId, ToolId id, JsonElement args, ToolCaller caller,
                                                 long timeoutMillis) {
@@ -46,6 +88,14 @@ public interface ServerToolChannel {
 
     /** Best effort; true when a pending call was found and failed with {@link ToolError#CANCELLED}. */
     default boolean cancel(String requestId, ToolCaller caller) {
+        return false;
+    }
+
+    /**
+     * Gives up this local wait after its deadline and asks the server to stop cooperatively.
+     * Implementations that own their timeout may already have completed this transition.
+     */
+    default boolean timeout(String requestId, ToolCaller caller) {
         return false;
     }
 }

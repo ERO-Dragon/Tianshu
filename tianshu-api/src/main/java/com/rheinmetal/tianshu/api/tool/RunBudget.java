@@ -69,6 +69,19 @@ public final class RunBudget {
         return new RunBudget(stepsLeft, deadlineNanos, depth + 1, owner);
     }
 
+    /** Bounds one node and its children without giving them a new step counter or extending the run. */
+    public RunBudget limitedToSeconds(int seconds) {
+        if (seconds <= 0) {
+            return this;
+        }
+        long now = System.nanoTime();
+        long limit = java.util.concurrent.TimeUnit.SECONDS.toNanos(seconds);
+        if (remainingNanos() <= limit) {
+            return this;
+        }
+        return new RunBudget(stepsLeft, now + limit, depth, owner);
+    }
+
     /** Spends one node from the shared count. False means the run is out of steps. */
     public boolean spendStep() {
         while (true) {

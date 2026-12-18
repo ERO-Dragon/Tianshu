@@ -101,6 +101,7 @@ class ServerToolDispatchTest {
         assertFalse(other.isDone());
         assertTrue(cancelledBy(first, "same"));
         assertEquals(ToolError.CANCELLED.name(), running.join().errorCode());
+        assertTrue(TianshuTools.isUnconfirmed(JsonParser.parseString(running.join().valueJson())));
         assertFalse(other.isDone());
         assertEquals(running.join(), ServerToolDispatch.respond(first, "same", BLOCKING.toString(), "{}").join());
         assertTrue(cancelledBy(second, "same"));

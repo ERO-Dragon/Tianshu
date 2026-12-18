@@ -11,7 +11,7 @@ import com.rheinmetal.tianshu.api.tool.RunBudget;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolError;
-import com.rheinmetal.tianshu.api.tool.ToolId;
+import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 
 import java.util.ArrayList;
@@ -19,6 +19,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -208,8 +210,6 @@ public final class WorkflowExecutor {
             if (initialFailure != null) return CompletableFuture.completedFuture(failed(index, node, executed, initialFailure));
             if (stop.isCancelled()) return CompletableFuture.completedFuture(stopped(executed));
             if (budget.expired()) return CompletableFuture.completedFuture(exhausted(index, executed));
-            String tooLong = doesNotFit(node);
-            if (tooLong != null) return CompletableFuture.completedFuture(failed(index, node, executed, tooLong, ToolError.TIMEOUT));
             String initialRoute = runEvents.take();
             if (initialRoute == null && local != null) initialRoute = local.take();
             if (initialRoute != null) {
@@ -217,17 +217,18 @@ public final class WorkflowExecutor {
                 records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), true, "", WorkflowRun.Exit.SKIPPED));
                 return advance(index, target(initialRoute), executed);
             }
+            String tooLong = doesNotFit(node);
+            if (tooLong != null) {
+                return CompletableFuture.completedFuture(failed(index, node, executed, tooLong, ToolError.TIMEOUT));
+            }
+            RunBudget nodeBudget = budget.limitedToSeconds(node.timeoutSeconds());
             CancellationSignal cancellation = session == null ? stop : () -> stop.isCancelled()
                     || runEvents.triggered() || (local != null && local.triggered());
-            var observation = new WorkflowNodeObservation(cancellation, budget);
-            var action = CapabilityCatalog.invoke(node.capability(), nodeArgs, caller, side, observation, budget);
-            var reply = action.copy();
-            long nodeLimit = node.timeoutSeconds() > 0
-                    ? TimeUnit.SECONDS.toNanos(node.timeoutSeconds()) : Long.MAX_VALUE;
-            long remaining = budget.remainingNanos();
-            long limit = Math.min(nodeLimit, remaining);
-            if (limit < Long.MAX_VALUE) {
-                reply.orTimeout(limit, TimeUnit.NANOSECONDS);
+            var observation = new WorkflowNodeObservation(cancellation, nodeBudget);
+            var reply = CapabilityCatalog.invoke(node.capability(), nodeArgs, caller, side, observation, nodeBudget).copy();
+            long remaining = nodeBudget.remainingNanos();
+            if (remaining < Long.MAX_VALUE) {
+                reply.orTimeout(remaining, TimeUnit.NANOSECONDS);
             }
             if (node.watched()) {
                 observation.start(heartbeat, node.watch(), probe, new CapabilityContext(caller, side, observation), reply);
@@ -240,14 +241,21 @@ public final class WorkflowExecutor {
                 String eventFailure = runEvents.failure();
                 if (eventFailure == null && local != null) eventFailure = local.failure();
                 interrupted |= eventRoute != null;
-                if (error instanceof TimeoutException) {
-                    String reason = nodeLimit <= remaining ? "no answer within " + node.timeoutSeconds() + "s"
-                            : "run '" + budget.owner() + "' ran out of time with " + seconds(remaining)
-                                    + "s left, and '" + node.name() + "' " + waitOf(node) + " may take up to "
-                                    + waitSeconds(node) + "s";
-                    return CompletableFuture.completedFuture(failed(index, node, executed, reason, ToolError.TIMEOUT));
+                Throwable cause = unwrap(error);
+                if (cause instanceof TimeoutException) {
+                    String reason = nodeBudget == budget ? "run '" + budget.owner() + "' ran out of time"
+                            : "no answer within " + node.timeoutSeconds() + "s";
+                    return CompletableFuture.completedFuture(failed(index, node, executed, reason, ToolError.TIMEOUT, true));
                 }
-                String refusal = refusalOf(answer, error);
+                String refusal = refusalOf(answer, cause);
+                ToolException typedFailure = cause instanceof ToolException typed ? typed : null;
+                ToolError code = ToolError.fromWire(field(answer, "code", ""),
+                        typedFailure == null ? ToolError.FAILED : typedFailure.code());
+                boolean unconfirmed = TianshuTools.isUnconfirmed(answer)
+                        || typedFailure != null && typedFailure.unconfirmed();
+                if (refusal != null && unconfirmed) {
+                    return CompletableFuture.completedFuture(failed(index, node, executed, refusal, code, true));
+                }
                 // A redirected node can supply facts to the recovery branch. Only normal completion applies updates.
                 if (refusal == null) {
                     state.putNodeResult(node.name(), resultOf(answer));
@@ -256,7 +264,6 @@ public final class WorkflowExecutor {
                     partial.add("report", answer.get("report"));
                     state.putNodeResult(node.name(), partial);
                 }
-                ToolError code = ToolError.fromWire(field(answer, "code", ""), ToolError.FAILED);
                 boolean confirmedStop = code == ToolError.CANCELLED;
                 if (refusal != null && !((interrupted || eventFailure != null || observation.failure() != null) && confirmedStop)) {
                     if (confirmedStop && stop.isCancelled()) {
@@ -303,7 +310,7 @@ public final class WorkflowExecutor {
                 return WorkflowRun.finished(plan.id(), executed, total, WorkflowBinder.outputs(plan, state, false), records);
             } catch (WorkflowBinder.BindingException missing) {
                 return WorkflowRun.failedAt(plan.id(), executed, total, records.get(records.size() - 1).index(), missing.getMessage(),
-                        WorkflowBinder.outputs(plan, state, true), records, ToolError.FAILED, terminalReport());
+                        WorkflowBinder.outputs(plan, state, true), records, ToolError.FAILED, terminalReport(), false);
             }
         }
 
@@ -342,10 +349,15 @@ public final class WorkflowExecutor {
         }
 
         private WorkflowRun failed(int index, WorkflowStep node, int executed, String reason, ToolError code) {
+            return failed(index, node, executed, reason, code, false);
+        }
+
+        private WorkflowRun failed(int index, WorkflowStep node, int executed, String reason, ToolError code,
+                                   boolean unconfirmed) {
             records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), false, reason));
             return WorkflowRun.failedAt(plan.id(), executed, total, index,
                     describe(index, node, reason), WorkflowBinder.outputs(plan, state, true), records, code,
-                    terminalReport());
+                    unconfirmed ? null : terminalReport(), unconfirmed);
         }
 
         private WorkflowRun exhausted(int index, int executed) {
@@ -366,27 +378,15 @@ public final class WorkflowExecutor {
             if (expected <= 0) {
                 return null;
             }
+            if (node.timeoutSeconds() > 0 && expected > node.timeoutSeconds()) {
+                return "expects " + expected + "s, exceeding its node limit of " + node.timeoutSeconds() + "s";
+            }
             long left = TimeUnit.NANOSECONDS.toSeconds(budget.remainingNanos());
             if (expected <= left) {
                 return null;
             }
-            return "node '" + node.name() + "' expects " + expected + "s, and the run '" + budget.owner()
+            return "expects " + expected + "s, and the run '" + budget.owner()
                     + "' has " + left + "s left";
-        }
-
-        /** What the capability behind this node is allowed to wait, when it says so. */
-        private long waitSeconds(WorkflowStep node) {
-            var capability = node.capability();
-            var entry = CapabilityCatalog.registeredTool(ToolId.of(capability.namespace(), capability.name()));
-            return entry == null ? -1L : entry.tool().policy().timeoutMillis() / 1_000L;
-        }
-
-        private String waitOf(WorkflowStep node) {
-            return waitSeconds(node) > 0 ? "the capability behind it" : "it";
-        }
-
-        private static String seconds(long nanos) {
-            return Long.toString(TimeUnit.NANOSECONDS.toSeconds(nanos));
         }
 
         private String describe(int index, WorkflowStep node, String reason) {
@@ -426,6 +426,15 @@ public final class WorkflowExecutor {
         String code = field(answer, "code", "FAILED");
         String message = field(answer, "message", field(answer, "error", ""));
         return message.isBlank() ? code : code + " " + message;
+    }
+
+    private static Throwable unwrap(Throwable failure) {
+        Throwable cause = failure;
+        while ((cause instanceof CompletionException || cause instanceof ExecutionException)
+                && cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        return cause;
     }
 
     private static String field(JsonObject answer, String name, String fallback) {

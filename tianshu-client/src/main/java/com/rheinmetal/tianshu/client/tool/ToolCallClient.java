@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.client.tool;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
-import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
@@ -74,8 +73,7 @@ public final class ToolCallClient implements ToolTransport {
         if (ok) {
             ConnectionToolChannel.complete(requestId, value);
         } else {
-            ConnectionToolChannel.fail(requestId, ToolError.fromWire(errorCode, ToolError.FAILED), message,
-                    TianshuTools.readActionReport(value));
+            ConnectionToolChannel.fail(requestId, ToolError.fromWire(errorCode, ToolError.FAILED), message, value);
         }
     }
 

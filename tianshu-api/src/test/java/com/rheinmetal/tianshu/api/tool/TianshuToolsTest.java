@@ -11,6 +11,9 @@ import com.rheinmetal.tianshu.api.capability.CapabilityCatalog;
 import com.rheinmetal.tianshu.api.capability.CapabilityDescriptor;
 import com.rheinmetal.tianshu.api.capability.CapabilityId;
 import com.rheinmetal.tianshu.api.capability.CapabilityKind;
+import com.rheinmetal.tianshu.api.capability.WorkflowDeclaration;
+import com.rheinmetal.tianshu.api.capability.WorkflowInstaller;
+import com.rheinmetal.tianshu.api.capability.WorkflowStep;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -245,14 +248,108 @@ class TianshuToolsTest {
     }
 
     @Test
-    void aToolThatNeverFinishesTimesOut() {
-        ToolId slow = ToolId.of("test", "slow");
-        TianshuTools.registerBuiltin(new SlowTool(slow));
+    void aCancelledLocalInvocationIsRefusedBeforeItStarts() {
+        TianshuTools.registerBuiltin(new EchoTool());
+        var args = JsonParser.parseString("{\"text\":\"ping\",\"count\":1}");
+        var reply = TianshuTools.callJson(ECHO, args, ToolCaller.agent(false), ToolSide.CLIENT, () -> true).join();
+        assertEquals("CANCELLED", reply.get("code").getAsString());
+        assertFalse(TianshuTools.isUnconfirmed(reply));
+    }
+
+    @Test
+    void aLocalStopWaitsForTheProvidersReceipt() {
+        var provider = new SlowTool(ToolPolicy.forCategory(ToolCategory.LOCAL).withCancelable(true));
+        TianshuTools.registerBuiltin(provider);
+        var handle = TianshuTools.callHandled(provider.id(), new JsonObject(), ToolCaller.agent(false), ToolSide.CLIENT);
+        assertTrue(handle.requestId().isEmpty());
+        assertTrue(handle.cancel());
+        assertTrue(provider.signal.isCancelled());
+        assertFalse(handle.cancel());
+        assertFalse(handle.result().isDone());
+        assertTrue(provider.result.completeExceptionally(new ToolException(ToolError.CANCELLED, "stopped")));
+        var receipt = handle.result().join();
+        assertEquals("CANCELLED", receipt.get("code").getAsString());
+        assertFalse(TianshuTools.isUnconfirmed(receipt));
+        assertFalse(handle.cancel());
+    }
+
+    @Test
+    void aLocalActionMayFinishSuccessfullyAfterAStopRequest() {
+        var provider = new SlowTool(ToolPolicy.forCategory(ToolCategory.LOCAL).withCancelable(true));
+        TianshuTools.registerBuiltin(provider);
+        var handle = TianshuTools.callHandled(provider.id(), new JsonObject(), ToolCaller.agent(false), ToolSide.SERVER);
+        assertTrue(handle.cancel());
+        assertTrue(provider.result.complete(new Answer("finished", 1)));
+        assertEquals("finished", handle.result().join().getAsJsonObject("result").get("text").getAsString());
+    }
+
+    @Test
+    void aLocalToolThatCannotStopKeepsRunning() {
+        var provider = new SlowTool(ToolPolicy.forCategory(ToolCategory.LOCAL));
+        TianshuTools.registerBuiltin(provider);
+        var handle = TianshuTools.callHandled(provider.id(), new JsonObject(), ToolCaller.agent(false), ToolSide.CLIENT);
+        assertFalse(handle.cancel());
+        assertFalse(provider.signal.isCancelled());
+        assertTrue(provider.result.complete(new Answer("finished", 1)));
+        assertTrue(handle.result().join().get("ok").getAsBoolean());
+    }
+
+    @Test
+    void aLocalWorkflowStopsItsActiveNodeAndSkipsTheNextOne() {
+        CapabilitySubscriptions.declare("anothermod",
+                CapabilitySubscription.everythingFrom(CapabilitySharing.BASE_PROVIDER));
+        var provider = new SlowTool(ToolPolicy.forCategory(ToolCategory.LOCAL).withCancelable(true));
+        TianshuTools.registerBuiltin(provider);
+        var caller = ToolCaller.mod("anothermod");
+        var first = WorkflowStep.of("first", provider.id().toString());
+        var second = WorkflowStep.of("second", provider.id().toString());
+        var plan = new WorkflowDeclaration(CapabilityId.parse("test:chain"), "run twice",
+                List.of(first, second), 1, false);
+        Runnable remove = WorkflowInstaller.install(plan, CapabilitySharing.BASE_PROVIDER, ToolSide.SERVER,
+                ToolPermission.EVERYONE, CapabilitySharing.ALL);
+        try {
+            var handle = TianshuTools.callHandled(ToolId.parse(plan.id().toString()), new JsonObject(), caller,
+                    ToolSide.SERVER);
+            assertTrue(handle.cancel());
+            assertTrue(provider.signal.isCancelled());
+            assertFalse(handle.result().isDone());
+            assertTrue(provider.result.complete(new Answer("finished", 1)));
+            var receipt = handle.result().join();
+            assertEquals("CANCELLED", receipt.get("code").getAsString());
+            assertFalse(TianshuTools.isUnconfirmed(receipt));
+            assertEquals(1, provider.calls);
+        } finally {
+            remove.run();
+        }
+    }
+
+    @Test
+    void aHandledCallIsBoundedEvenWhenTheChannelDoesNotTimeItOut() throws Exception {
+        ToolId read = ToolId.of("test", "read");
+        TianshuTools.registerBuiltin(new FixedResultTool(read, ToolCategory.SERVER_READ, "unused",
+                ToolPolicy.forCategory(ToolCategory.SERVER_READ).withTimeout(100)));
+        TianshuTools.installServerChannel((id, args, caller, timeout) -> new CompletableFuture<>());
+        var args = JsonParser.parseString("{\"text\":\"ping\",\"count\":1}");
+        var handle = TianshuTools.callHandled(read, args, ToolCaller.agent(false), ToolSide.CLIENT);
+        var failure = handle.result().get(2, TimeUnit.SECONDS);
+        assertEquals("TIMEOUT", failure.get("code").getAsString());
+        assertTrue(TianshuTools.isUnconfirmed(failure));
+        assertEquals(handle.requestId(), failure.get("requestId").getAsString());
+    }
+
+    @Test
+    void aWaitTimeoutLeavesTheProviderFreeToFinish() {
+        var provider = new SlowTool(ToolPolicy.forCategory(ToolCategory.LOCAL).withTimeout(100));
+        ToolId slow = provider.id();
+        TianshuTools.registerBuiltin(provider);
         ToolHandle<Query, Answer> handle = TianshuTools.handle(slow, Query.class, Answer.class);
         try {
             ExecutionException failure = assertThrows(ExecutionException.class,
                     () -> handle.call(new Query("x", 1), ToolCaller.agent(false)).get(2, TimeUnit.SECONDS));
-            assertEquals(ToolError.TIMEOUT, ((ToolException) failure.getCause()).code());
+            ToolException timeout = assertInstanceOf(ToolException.class, failure.getCause());
+            assertEquals(ToolError.TIMEOUT, timeout.code());
+            assertTrue(timeout.unconfirmed());
+            assertTrue(provider.result.complete(new Answer("late", 1)));
         } finally {
             TianshuTools.unregister(slow);
         }
@@ -434,15 +531,18 @@ class TianshuToolsTest {
     }
 
     private static final class SlowTool implements TianshuTool<Query, Answer> {
-        private final ToolId id;
+        private final ToolPolicy policy;
+        private final CompletableFuture<Answer> result = new CompletableFuture<>();
+        private CancellationSignal signal;
+        private int calls;
 
-        SlowTool(ToolId id) {
-            this.id = id;
+        SlowTool(ToolPolicy policy) {
+            this.policy = policy;
         }
 
         @Override
         public ToolId id() {
-            return id;
+            return ToolId.of("test", "slow");
         }
 
         @Override
@@ -452,7 +552,7 @@ class TianshuToolsTest {
 
         @Override
         public String description() {
-            return "Never answers; a test double.";
+            return "Waits for a test-controlled result.";
         }
 
         @Override
@@ -467,12 +567,14 @@ class TianshuToolsTest {
 
         @Override
         public ToolPolicy policy() {
-            return ToolPolicy.forCategory(ToolCategory.LOCAL).withTimeout(100);
+            return policy;
         }
 
         @Override
         public CompletableFuture<Answer> invoke(ToolContext context, Query args) {
-            return new CompletableFuture<>();
+            signal = context.cancellation();
+            calls++;
+            return result;
         }
     }
 }

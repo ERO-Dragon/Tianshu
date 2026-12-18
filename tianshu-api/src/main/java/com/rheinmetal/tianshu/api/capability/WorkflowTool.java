@@ -31,14 +31,13 @@ import java.util.concurrent.CompletableFuture;
 final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
 
     private final WorkflowDeclaration plan;
-    private final ToolPermission permission;
-
+    private final ToolPolicy basePolicy;
     private final ToolSide side;
 
     WorkflowTool(WorkflowDeclaration plan, ToolPermission permission, ToolSide side) {
         this.plan = plan;
-        this.permission = permission;
         this.side = side;
+        this.basePolicy = TianshuTool.super.policy().withPermission(permission).withCancelable(true);
     }
 
     WorkflowDeclaration declaration() {
@@ -63,11 +62,13 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
         return plan.changesWorld() ? ToolCategory.SERVER_WRITE : ToolCategory.SERVER_READ;
     }
 
+    ToolPolicy basePolicy() {
+        return basePolicy;
+    }
+
     @Override
     public ToolPolicy policy() {
-        // The tier decides the switch here too: a plan that stays inside survival is on, one that reaches for FULL
-        // is off until an operator opens it. The declarer may still tighten the permission.
-        return TianshuTool.super.policy().withPermission(permission).withTimeout(WorkflowBudget.timeFor(plan).toMillis());
+        return basePolicy.withTimeout(CapabilityCatalog.budgetFor(plan).callLimitMillis());
     }
 
     @Override
@@ -130,7 +131,10 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
 
     private static JsonObject resultOf(WorkflowRun run) {
         if (!run.completed()) {
-            throw ToolException.carrying(run.errorCode(), run.workflow() + " " + run.failure(), run.report());
+            String reason = run.workflow() + " " + run.failure();
+            throw run.unconfirmed()
+                    ? ToolException.unconfirmed(run.errorCode(), reason)
+                    : ToolException.carrying(run.errorCode(), reason, run.report());
         }
         JsonObject result = new JsonObject();
         result.addProperty("workflow", run.workflow().toString());

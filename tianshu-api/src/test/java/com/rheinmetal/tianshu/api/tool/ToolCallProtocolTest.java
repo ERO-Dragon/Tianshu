@@ -49,6 +49,13 @@ class ToolCallProtocolTest {
     }
 
     @Test
+    void legacyToolSpecsUseTheDefaultWaitWithoutPromisingCancellation() {
+        ToolSpec spec = new ToolSpec(ToolId.of("test", "one"), ToolCategory.LOCAL, "does one", null, true);
+        assertEquals(ToolPolicy.DEFAULT_TIMEOUT_MILLIS, spec.timeoutMillis());
+        assertFalse(spec.cancelable());
+    }
+
+    @Test
     void theCatalogueListsOnlyEnabledTools() {
         ToolSpec enabled = new ToolSpec(ToolId.of("test", "one"), ToolCategory.LOCAL, "does one", new JsonObject(), true);
         ToolSpec disabled = new ToolSpec(ToolId.of("test", "two"), ToolCategory.LOCAL, "does two", null, false);

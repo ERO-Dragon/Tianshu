@@ -7,6 +7,8 @@ import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolPermission;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
+import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +18,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -70,6 +73,19 @@ class WorkflowNestingTest {
     }
 
     @Test
+    void wrappedExecutionFailuresKeepTheirToolError() {
+        register("test:step", (context, args) -> CompletableFuture.failedFuture(
+                new ExecutionException(new ToolException(ToolError.NO_PERMISSION, "provider denied the action"))));
+        var plan = new WorkflowDeclaration(CapabilityId.parse("test:outer"), "wrapped failure",
+                List.of(WorkflowStep.of("attempt", "test:step")), Map.of(), 5, false);
+
+        WorkflowRun result = WorkflowExecutor.run(plan, CALLER, ToolSide.SERVER, CancellationSignal.NEVER).join();
+
+        assertEquals(ToolError.NO_PERMISSION, result.errorCode());
+        assertTrue(result.failure().contains("provider denied the action"));
+    }
+
+    @Test
     void thePublishedEntryBudgetsForItsDeclaredChild() {
         register("test:step", (context, args) -> answer("{\"n\":1}"));
         var inner = new WorkflowDeclaration(CapabilityId.parse("test:inner"), "child",
@@ -88,6 +104,47 @@ class WorkflowNestingTest {
             removeParent.run();
             removeChild.run();
         }
+    }
+
+    @Test
+    void nestingSharesTheLongActionsTimeAllowanceWithoutMultiplyingIt() {
+        var step = CapabilityId.parse("test:step");
+        JsonObject attributes = new JsonObject();
+        attributes.addProperty("timeoutMillis", 70_001L);
+        CapabilityCatalog.register(new CapabilityDescriptor(step, CapabilityKind.RESOURCE, CapabilityBinding.LOCAL,
+                "slow action", ToolSide.SERVER, ToolPermission.EVERYONE, "provider-a", attributes),
+                (context, args) -> answer("{}"));
+        var inner = new WorkflowDeclaration(CapabilityId.parse("test:inner"), "child",
+                List.of(WorkflowStep.of(step).costing(5)), 5, false);
+        var outer = new WorkflowDeclaration(CapabilityId.parse("test:outer"), "parent",
+                List.of(WorkflowStep.of("test:inner").costing(5)), 5, false);
+        WorkflowInstaller.install(inner, "provider-a", ToolSide.SERVER, ToolPermission.EVERYONE);
+        var budget = CapabilityCatalog.budgetFor(outer);
+        assertEquals(2, budget.steps());
+        assertEquals(71, budget.workSeconds());
+        assertEquals(CapabilityCatalog.budgetFor(inner).time(), budget.time());
+        assertTrue(WorkflowBudget.forPlan(outer).remainingNanos() > Duration.ofSeconds(70).toNanos());
+
+        var limited = new WorkflowDeclaration(outer.id(), "short parent",
+                List.of(WorkflowStep.of("test:inner").withTimeout(3)), 1, false);
+        assertEquals(3, CapabilityCatalog.budgetFor(limited).workSeconds());
+    }
+
+    @Test
+    void oversizedWaitsStayFiniteForBothTheRunAndItsReceipt() {
+        var step = CapabilityId.parse("test:step");
+        JsonObject attributes = new JsonObject();
+        attributes.addProperty("timeoutMillis", Long.MAX_VALUE);
+        CapabilityCatalog.register(new CapabilityDescriptor(step, CapabilityKind.RESOURCE, CapabilityBinding.LOCAL,
+                "slow action", ToolSide.SERVER, ToolPermission.EVERYONE, "provider-a", attributes),
+                (context, args) -> answer("{}"));
+        var plan = new WorkflowDeclaration(CapabilityId.parse("test:outer"), "oversized",
+                List.of(WorkflowStep.of(step)), 1, false);
+        var budget = CapabilityCatalog.budgetFor(plan);
+        long receipt = Duration.ofMillis(budget.callLimitMillis()).toNanos();
+        assertTrue(receipt > budget.time().toNanos());
+        long remaining = WorkflowBudget.forPlan(plan).remainingNanos();
+        assertTrue(remaining > 0 && remaining < receipt);
     }
 
     @Test

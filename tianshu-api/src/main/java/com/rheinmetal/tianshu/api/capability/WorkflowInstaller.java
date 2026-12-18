@@ -38,7 +38,7 @@ public final class WorkflowInstaller {
 
         WorkflowTool tool = new WorkflowTool(plan, effective, side == null ? ToolSide.SERVER : side);
         JsonObject attributes = new JsonObject();
-        attributes.addProperty("enabled", tool.policy().enabledByDefault());
+        attributes.addProperty("enabled", tool.basePolicy().enabledByDefault());
         CapabilityCatalog.describeAutonomy(tool, attributes);
         attributes.addProperty("steps", plan.stepCount());
         // The step list travels with the row so the composition can be read without running it: "what does this

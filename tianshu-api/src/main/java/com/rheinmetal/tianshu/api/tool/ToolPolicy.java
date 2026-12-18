@@ -38,7 +38,7 @@ public record ToolPolicy(boolean enabledByDefault, ToolPermission permission, lo
 
     /** The three-field form, for the tools whose work cannot be stopped once it started. */
     public ToolPolicy(boolean enabledByDefault, ToolPermission permission, long timeoutMillis) {
-        this(enabledByDefault, permission, timeoutMillis, true);
+        this(enabledByDefault, permission, timeoutMillis, false);
     }
 
     public ToolPolicy withTimeout(long millis) {

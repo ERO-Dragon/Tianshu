@@ -40,9 +40,8 @@ public class ToolException extends RuntimeException {
     /**
      * The caller stopped waiting, and nobody knows whether the work finished.
      *
-     * <p>Distinct from an action reporting its own expiry: there the work is over and the report says how far it got.
-     * Here the world may still be changing, so a retry has to be the <em>same</em> request rather than a new one —
-     * sending a second mine because the first answer was late is how one block becomes two.</p>
+     * <p>An action reporting its own expiry can supply a final report. When the outcome is unknown,
+     * check the world before repeating a write, even if the original request id is available.</p>
      */
     public static ToolException unconfirmed(ToolError code, String message) {
         return new ToolException(code, message, null, null, true);
@@ -53,7 +52,7 @@ public class ToolException extends RuntimeException {
         return unconfirmed;
     }
 
-    /** What the action left behind, or null when it never started. */
+    /** What the action left behind, or null when no report is available. */
     public ActionReport report() {
         return report;
     }

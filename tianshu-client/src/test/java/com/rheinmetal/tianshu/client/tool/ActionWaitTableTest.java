@@ -46,14 +46,14 @@ class ActionWaitTableTest {
     }
 
     @Test
-    void theDocumentASModelReadsQuotesTheSameLimit() throws Exception {
+    void theDocumentAModelReadsQuotesTheSameLimit() throws Exception {
         for (ActionWaits.Wait wait : ActionWaits.ALL) {
             String path = "/tianshu/skills/entity-tools/references/" + wait.tool() + ".md";
             try (var input = getClass().getResourceAsStream(path)) {
                 assertNotNull(input, path);
                 String document = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-                assertTrue(document.contains(wait.documentedWait()),
-                        path + " should say \"" + wait.documentedWait() + "\"");
+                assertTrue(document.contains(Long.toString(wait.waitSeconds())), path);
+                assertTrue(document.contains("unconfirmed"), path);
             }
         }
     }

@@ -27,6 +27,8 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Type;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -271,6 +273,12 @@ class ConnectionToolChannelTest {
 
     @Test
     void anUnansweredCallTimesOut() throws Exception {
+        var control = new CompletableFuture<ToolId>();
+        TianshuRuntimePorts.register(ToolTransport.class, (requestId, id, args, caller, timeout) -> {
+            if (args.getAsJsonObject().has("requestId")) {
+                control.complete(id);
+            }
+        });
         TianshuTools.registerBuiltin(new RemoteTool(ToolId.of("test", "slow-remote"), ToolCategory.SERVER_READ,
                 ToolPolicy.forCategory(ToolCategory.SERVER_READ).withTimeout(100)));
         try {
@@ -279,9 +287,74 @@ class ConnectionToolChannelTest {
                     .get(2, TimeUnit.SECONDS);
             assertFalse(result.get("ok").getAsBoolean());
             assertEquals("TIMEOUT", result.get("code").getAsString());
+            assertTrue(TianshuTools.isUnconfirmed(result));
+            assertEquals(ReservedToolCalls.REQUEST_STOP, control.get(2, TimeUnit.SECONDS));
         } finally {
             TianshuTools.unregister(ToolId.of("test", "slow-remote"));
         }
+    }
+
+    @Test
+    void timeoutStopIsSentOnlyAfterTheOriginalRequestHasBeenHandedOff() throws Exception {
+        ToolId slow = ToolId.of("test", "slow-send");
+        var sent = Collections.synchronizedList(new ArrayList<String>());
+        TianshuRuntimePorts.register(ToolTransport.class, (requestId, id, args, caller, timeout) -> {
+            if (id.equals(slow)) {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("request send interrupted", interrupted);
+                }
+                sent.add("request");
+            } else if (id.equals(ReservedToolCalls.REQUEST_STOP)) {
+                sent.add("stop");
+            }
+        });
+        TianshuTools.registerBuiltin(new RemoteTool(slow, ToolCategory.SERVER_READ,
+                ToolPolicy.forCategory(ToolCategory.SERVER_READ).withTimeout(20)));
+        try {
+            JsonObject result = TianshuTools.callJson(slow, new JsonObject(), ToolCaller.agent(false))
+                    .get(2, TimeUnit.SECONDS);
+
+            assertEquals("TIMEOUT", result.get("code").getAsString());
+            assertEquals(List.of("request", "stop"), sent);
+        } finally {
+            TianshuTools.unregister(slow);
+        }
+    }
+
+    @Test
+    void disconnectLeavesTheOutstandingActionUnconfirmed() {
+        var waiting = TianshuTools.callJson(REMOTE, new JsonObject(), ToolCaller.agent(false));
+        ConnectionToolChannel.abandonConnection("connection ended");
+        var failure = waiting.join();
+        assertEquals("UNAVAILABLE", failure.get("code").getAsString());
+        assertTrue(TianshuTools.isUnconfirmed(failure));
+    }
+
+    @Test
+    void aLateReplyFromThePreviousConnectionCannotCompleteARetriedRequest() throws Exception {
+        ToolCaller caller = ToolCaller.agent(false);
+        ToolCallHandle previous = TianshuTools.callHandled(REMOTE, new JsonObject(), caller,
+                ToolSide.CLIENT, "same-request");
+        String previousWireId = lastRequestId.get();
+
+        ConnectionToolChannel.abandonConnection("server changed");
+        assertEquals("UNAVAILABLE", previous.result().get(2, TimeUnit.SECONDS).get("code").getAsString());
+
+        ToolCallHandle current = TianshuTools.callHandled(REMOTE, new JsonObject(), caller,
+                ToolSide.CLIENT, "same-request");
+        String currentWireId = lastRequestId.get();
+        assertFalse(previousWireId.equals(currentWireId));
+
+        ConnectionToolChannel.complete(previousWireId, JsonParser.parseString("{\"reply\":\"stale\"}"));
+        assertFalse(current.result().isDone());
+
+        ConnectionToolChannel.complete(currentWireId, JsonParser.parseString("{\"reply\":\"current\"}"));
+        JsonObject reply = current.result().get(2, TimeUnit.SECONDS);
+        assertTrue(reply.get("ok").getAsBoolean(), reply.toString());
+        assertEquals("current", reply.getAsJsonObject("result").get("reply").getAsString());
     }
 
     @Test

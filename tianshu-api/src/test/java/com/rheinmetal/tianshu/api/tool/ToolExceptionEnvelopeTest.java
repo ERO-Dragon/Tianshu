@@ -6,19 +6,11 @@ import com.rheinmetal.tianshu.api.game.ActionReport;
 import com.rheinmetal.tianshu.api.game.ActionSubject;
 import org.junit.jupiter.api.Test;
 
-import java.util.concurrent.TimeoutException;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * A failure that knows whether the work is over.
- *
- * <p>Two endings look alike from far away and mean opposite things: the action ran out of its own budget (it is over,
- * and the report says how far it got), and the caller stopped waiting (it may still be running). Only the second may be
- * retried by asking again, and only the first may be judged by its report — so the envelope has to say which it is.</p>
- */
+/** The failure envelope distinguishes an expired action from an expired wait. */
 class ToolExceptionEnvelopeTest {
 
     @Test
@@ -45,24 +37,15 @@ class ToolExceptionEnvelopeTest {
         assertEquals("TIMED_OUT", envelope.getAsJsonObject("report").get("outcome").getAsString());
     }
 
-    /** The transport path itself: a deadline from the caller, not from the action. */
     @Test
-    void theTransportGivingUpProducesTheUnknownOutcome() {
-        ToolException translated = translate(new TimeoutException("waited too long"));
-
-        assertEquals(ToolError.TIMEOUT, translated.code());
-        assertTrue(translated.unconfirmed());
-        assertTrue(translated.wireMessage().contains("same requestId"),
-                "the message must tell a caller how to retry safely: " + translated.wireMessage());
-    }
-
-    private static ToolException translate(Throwable failure) {
-        try {
-            var method = TianshuTools.class.getDeclaredMethod("translate", Throwable.class, ToolId.class);
-            method.setAccessible(true);
-            return (ToolException) method.invoke(null, failure, ToolId.of("minecraft", "entity.mine"));
-        } catch (ReflectiveOperationException inaccessible) {
-            throw new IllegalStateException(inaccessible);
-        }
+    void onlyAnExplicitBooleanMarksAnUnconfirmedOutcome() {
+        var payload = new JsonObject();
+        assertFalse(TianshuTools.isUnconfirmed(payload));
+        payload.addProperty("unconfirmed", "true");
+        assertFalse(TianshuTools.isUnconfirmed(payload));
+        payload.addProperty("unconfirmed", false);
+        assertFalse(TianshuTools.isUnconfirmed(payload));
+        payload.addProperty("unconfirmed", true);
+        assertTrue(TianshuTools.isUnconfirmed(payload));
     }
 }

@@ -19,8 +19,8 @@ import java.util.concurrent.CompletableFuture;
  * back; parsing, permission, throttling, execution, the envelope and idempotency live here once instead of in 40
  * near-identical handlers.</p>
  *
- * <p>A {@code (caller identity, requestId)} pair is executed once: a retried request returns the same reply for a short
- * window, so a lost answer cannot run a world change twice.</p>
+ * <p>Within one connection, the dispatcher coalesces duplicate in-flight requests and replays recently cached
+ * answers by {@code (caller identity, requestId)}. Expiry and eviction both end this guarantee.</p>
  */
 public final class ServerToolDispatch {
 
@@ -32,7 +32,7 @@ public final class ServerToolDispatch {
     /** Reserved id understood by the dispatcher itself: returns the server catalogue for the calling player. */
     public static final String CATALOG_TOOL_ID = ReservedToolCalls.CATALOG_ID;
 
-    /** The payload is the tool result on success and the optional action report on failure. */
+    /** The payload is the tool result on success, or an optional report or unconfirmed marker on failure. */
     public record Reply(String requestId, boolean ok, String valueJson, String errorCode, String message) {
 
         static Reply of(String requestId, boolean ok, String valueJson, String errorCode, String message) {
@@ -43,6 +43,12 @@ public final class ServerToolDispatch {
 
         static Reply failure(String requestId, ToolError code, String message) {
             return of(requestId, false, "", code.name(), message);
+        }
+
+        static Reply unconfirmed(String requestId, String code, String message) {
+            JsonObject marker = new JsonObject();
+            marker.addProperty("unconfirmed", true);
+            return of(requestId, false, marker.toString(), code, message);
         }
     }
 
@@ -119,7 +125,7 @@ public final class ServerToolDispatch {
     }
 
     private static boolean cancel(Request key, boolean abandon) {
-        Reply reply = Reply.failure(key.id(), ToolError.CANCELLED, "the call was cancelled");
+        Reply reply;
         InFlight call;
         synchronized (IN_FLIGHT) {
             var calls = IN_FLIGHT.get(key.owner());
@@ -131,6 +137,7 @@ public final class ServerToolDispatch {
             if (!abandon) {
                 return true;
             }
+            reply = Reply.unconfirmed(key.id(), ToolError.CANCELLED.name(), "the call was cancelled before the action replied");
             finish(key, call, reply);
         }
         call.result.complete(reply);
@@ -229,9 +236,12 @@ public final class ServerToolDispatch {
             return Reply.of(requestId, true, result == null ? "null" : result.toString(), "", "");
         }
         String code = envelope.has("code") ? envelope.get("code").getAsString() : ToolError.FAILED.name();
-        String message = envelope.has("message") ? envelope.get("message").getAsString() : code;
+        String message = firstLine(envelope.has("message") ? envelope.get("message").getAsString() : code);
+        if (TianshuTools.isUnconfirmed(envelope)) {
+            return Reply.unconfirmed(requestId, code, message);
+        }
         JsonElement report = envelope.get("report");
-        return Reply.of(requestId, false, report == null ? "" : report.toString(), code, firstLine(message));
+        return Reply.of(requestId, false, report == null ? "" : report.toString(), code, message);
     }
 
     private static String firstLine(String message) {
