@@ -46,7 +46,6 @@ public final class AgentItemUseSource implements EntityItemUsePort {
     private static final double REACH_SQUARED = 36.0;
     private static final int BOW_LIKE_DURATION = 72_000;
     private static final int DEFAULT_BOW_HOLD_TICKS = 20;
-    private static final int SESSION_TIMEOUT_TICKS = ActionWaits.ITEM_USE.actionTicks();
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;
@@ -58,14 +57,11 @@ public final class AgentItemUseSource implements EntityItemUsePort {
 
     @Override
     public CompletableFuture<ActionResult> use(ActorRef actor, ItemUseTarget target, int holdTicks) {
-        return TickAction.start(server, "item use", result -> start(actor, target, Math.max(0, holdTicks), result));
+        var action = new TickAction<ActionResult>(ActionWaits.ITEM_USE);
+        return action.start(server, () -> start(actor, target, Math.max(0, holdTicks), action));
     }
 
     private void start(ActorRef actor, ItemUseTarget target, int holdTicks, TickAction<ActionResult> result) {
-        if (BodyOperations.cancelled(actor.id())) {
-            result.complete(new ActionResult(ActionOutcome.STOPPED, "the call was cancelled"));
-            return;
-        }
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
         if (body == null || !body.loaded()) {
             result.complete(ActionResult.rejected("the agent body is not present"));
@@ -96,6 +92,15 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                 return;
             }
         }
+        ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+        ActionReports.Capture before = ActionReports.capture(actor, holder);
+        boolean cancelled = BodyOperations.cancelled(actor.id());
+        if (cancelled || result.pastDeadline()) {
+            ActionOutcome outcome = cancelled ? ActionOutcome.STOPPED : ActionOutcome.TIMED_OUT;
+            String detail = cancelled ? "the call was cancelled" : "the use timed out";
+            result.complete(new ActionResult(outcome, detail, ActionReports.after(actor, holder, before, outcome, detail)));
+            return;
+        }
         ActionContext context = ActionContext.hand(actor, bodies, slot).orElse(null);
         if (context == null) {
             result.complete(ActionResult.rejected("the agent body is not present"));
@@ -111,8 +116,6 @@ public final class AgentItemUseSource implements EntityItemUsePort {
         var player = context.player();
         ItemStack hand = player.getMainHandItem();
         String itemId = itemId(hand);
-        ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
-        ActionReports.Capture before = ActionReports.capture(actor, holder);
         if (block != null) {
             BlockPos pos = new BlockPos(block.x(), block.y(), block.z());
             Direction direction = Faces.of(face, player.position(), pos);
@@ -162,7 +165,6 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                 : (duration >= BOW_LIKE_DURATION ? DEFAULT_BOW_HOLD_TICKS : duration);
         Runnable step = new Runnable() {
             private int remaining = duration;
-            private int elapsed;
 
             @Override
             public void run() {
@@ -182,9 +184,12 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                     finish(ActionOutcome.NO_EFFECT, "the use ended early");
                     return;
                 }
+                if (result.pastDeadline()) {
+                    finish(ActionOutcome.TIMED_OUT, "the use timed out");
+                    return;
+                }
                 player.getUseItem().onUseTick(level, player, remaining);
                 remaining--;
-                elapsed++;
                 if (remaining <= 0) {
                     ItemStack after = player.getUseItem().finishUsingItem(level, player);
                     player.setItemInHand(InteractionHand.MAIN_HAND, after);
@@ -192,13 +197,13 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                             ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT, "finished " + itemId);
                     return;
                 }
-                if (elapsed >= hold) {
+                if (result.elapsedTicks() >= hold) {
                     player.getUseItem().releaseUsing(level, player, remaining);
                     boolean released = !ItemStack.matches(player.getMainHandItem(), before);
                     finish(released ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT, "released " + itemId);
                     return;
                 }
-                if (elapsed >= SESSION_TIMEOUT_TICKS) {
+                if (result.lastTick()) {
                     finish(ActionOutcome.TIMED_OUT, "the use timed out");
                     return;
                 }

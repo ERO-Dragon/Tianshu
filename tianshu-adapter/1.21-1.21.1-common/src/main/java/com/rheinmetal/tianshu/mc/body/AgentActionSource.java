@@ -48,7 +48,6 @@ public final class AgentActionSource implements EntityActionPort {
 
     private static final double REACH_SQUARED = 36.0;
     private static final float BASE_ATTACK_DAMAGE = 1.0F;
-    private static final int MINE_TIMEOUT_TICKS = ActionWaits.MINE.actionTicks();
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;
@@ -60,7 +59,8 @@ public final class AgentActionSource implements EntityActionPort {
 
     @Override
     public CompletableFuture<ActionResult> mine(ActorRef actor, BlockTarget target) {
-        return TickAction.start(server, "mine", result -> startMine(actor, target, result));
+        var action = new TickAction<ActionResult>(ActionWaits.MINE);
+        return action.start(server, () -> startMine(actor, target, action));
     }
 
     @Override
@@ -106,6 +106,14 @@ public final class AgentActionSource implements EntityActionPort {
         int activeSlot = bodies.activeSlot(body.id().toString());
         ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
         ActionReports.Capture before = ActionReports.capture(actor, holder);
+        boolean cancelled = BodyOperations.cancelled(actor.id());
+        if (cancelled || result.pastDeadline()) {
+            ActionOutcome outcome = cancelled ? ActionOutcome.STOPPED : ActionOutcome.TIMED_OUT;
+            String detail = cancelled ? "the call was cancelled" : "mining timed out";
+            result.complete(new ActionResult(outcome, detail, ActionReports.onBlock(actor, outcome, detail,
+                    before, before, level, pos, initial, List.of())));
+            return;
+        }
         ActionContext context = ActionContext.hand(actor, bodies, activeSlot).orElse(null);
         if (context == null) {
             result.complete(ActionResult.rejected("the agent body is not present"));
@@ -123,7 +131,6 @@ public final class AgentActionSource implements EntityActionPort {
         }
         Runnable step = new Runnable() {
             private double progress = 0.0D;
-            private int elapsed;
             private int stage = -1;
             /** Stacks this break put on the ground, captured while they were created. */
             private List<DroppedItem> dropped = List.of();
@@ -160,9 +167,13 @@ public final class AgentActionSource implements EntityActionPort {
                     finish(ActionOutcome.STOPPED, "the call was cancelled");
                     return;
                 }
-                if (++elapsed >= MINE_TIMEOUT_TICKS) {
+                if (result.pastDeadline()) {
                     finish(ActionOutcome.TIMED_OUT, "mining timed out");
                     return;
+                }
+                // The borrowed player never ticks. Vanilla applies the airborne penalty to its ground state.
+                if (player.onGround() != carrier.onGround()) {
+                    player.setOnGround(carrier.onGround());
                 }
                 float added = current.getDestroyProgress(player, level, pos);
                 if (added <= 0.0F) {
@@ -177,6 +188,10 @@ public final class AgentActionSource implements EntityActionPort {
                                     ? "broke " + blockId + " at " + dimension + " " + pos.getX() + " "
                                             + pos.getY() + " " + pos.getZ()
                                     : "the block did not break");
+                    return;
+                }
+                if (result.lastTick()) {
+                    finish(ActionOutcome.TIMED_OUT, "mining timed out");
                     return;
                 }
                 // One broadcast per tenth of the way in, not one per tick: the client animates the crack stage.

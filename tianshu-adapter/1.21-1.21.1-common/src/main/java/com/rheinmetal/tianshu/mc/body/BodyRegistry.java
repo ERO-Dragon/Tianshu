@@ -5,6 +5,7 @@ import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.mojang.authlib.GameProfile;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.api.entity.BodyController;
+import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
@@ -23,7 +24,6 @@ import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolException;
-import com.rheinmetal.tianshu.mc.host.ServerTicks;
 import com.rheinmetal.tianshu.mc.host.PlayerLoginCache;
 import com.rheinmetal.tianshu.mc.tool.Inventories;
 import net.minecraft.server.MinecraftServer;
@@ -101,6 +101,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private final MinecraftServer server;
     private final ActionPlayerFactory actionPlayers;
     private final PlayerPayloadSender payloads;
+    private final ServerTickPort ticks;
     private final EntityActions actions;
     private final BodyPersistence persistence = new BodyPersistence();
 
@@ -110,7 +111,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
-        this(server, actionPlayers, probe, PlayerPayloadSender.NONE);
+        this(server, actionPlayers, probe, PlayerPayloadSender.NONE, task -> () -> { });
     }
 
     /** The server this registry belongs to; a carrier-less body resolves its level through this. */
@@ -121,10 +122,17 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
                         PlayerPayloadSender payloads) {
+        this(server, actionPlayers, probe, payloads, task -> () -> { });
+    }
+
+    public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
+                        com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
+                        PlayerPayloadSender payloads, ServerTickPort ticks) {
         this.server = server;
         this.actionPlayers = actionPlayers;
         this.actions = new CarrierActions(server, this, probe);
         this.payloads = payloads == null ? PlayerPayloadSender.NONE : payloads;
+        this.ticks = java.util.Objects.requireNonNull(ticks, "ticks");
     }
 
     /** The body's active main slot, or -1 when nothing is equipped. */
@@ -602,26 +610,42 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return false;
         }
         // Cancelling touches the body's held input, which is a game object: it happens on the server thread.
-        return callOnServer(() -> cancelRouteOnServer(bodyId, id));
+        return callOnServer(() -> cancelRouteOnServer(id));
     }
 
     /** Stops a route; for callers already on the server thread. */
-    private boolean cancelRouteOnServer(String bodyId, UUID id) {
-        if (routeRuns.remove(id) == null) {
+    private boolean cancelRouteOnServer(UUID id) {
+        RouteRun run = routeRuns.remove(id);
+        if (run == null) {
             return false;
         }
-        releaseInput(bodyId);
+        if (run.status == BodyRoutePort.Status.FOLLOWING) {
+            heldInputs.remove(id);
+            BodyState state = bodies.get(id);
+            stopSteering(state == null ? null : state.entity());
+        }
         return true;
+    }
+
+    private static void stopSteering(Entity carrier) {
+        if (carrier instanceof ServerPlayer player) {
+            press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
+        } else if (carrier instanceof net.minecraft.world.entity.Mob mob) {
+            mob.getMoveControl().setWantedPosition(mob.getX(), mob.getY(), mob.getZ(), 0.0D);
+        }
     }
 
     /** A pending move observes and releases only the run it started. */
     BodyRoutePort.Status moveStatus(UUID id, RouteRun run) {
-        return routeRuns.get(id) == run ? run.status : BodyRoutePort.Status.CANCELLED;
+        if (run.status == BodyRoutePort.Status.FOLLOWING && routeRuns.get(id) != run) {
+            return BodyRoutePort.Status.CANCELLED;
+        }
+        return run.status;
     }
 
     void stopPendingMove(UUID id, RouteRun run) {
         if (moveStatus(id, run) == BodyRoutePort.Status.FOLLOWING) {
-            cancelRouteOnServer(run.actor.id(), id);
+            cancelRouteOnServer(id);
         }
     }
 
@@ -643,6 +667,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             Entity carrier = state == null ? null : state.entity();
             if (carrier == null || !carrier.isAlive()) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
+                stopSteering(carrier);
                 continue;
             }
             // Two ways to push a body along a planned route and one set of rules about what the route means: a
@@ -657,6 +682,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
             if (!carrier.level().dimension().location().toString().equals(run.route.dimension())) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
+                stopSteering(carrier);
                 continue;
             }
             while (run.node < run.route.nodes().size()) {
@@ -675,11 +701,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
             if (run.node >= run.route.nodes().size()) {
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.ARRIVED;
-                if (player != null) {
-                    press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
-                } else {
-                    mob.getMoveControl().setWantedPosition(carrier.getX(), carrier.getY(), carrier.getZ(), 0.0D);
-                }
+                stopSteering(carrier);
                 continue;
             }
             long now = server.getTickCount();
@@ -700,11 +722,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 // Nothing moved and no node was reached for three seconds: a wall the plan did not know about, a door
                 // that would not open, a body held in place. Say so and let go, instead of pressing forward forever.
                 run.status = com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FAILED;
-                if (player != null) {
-                    press(player, com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL);
-                } else {
-                    mob.getMoveControl().setWantedPosition(carrier.getX(), carrier.getY(), carrier.getZ(), 0.0D);
-                }
+                stopSteering(carrier);
                 continue;
             }
             var node = run.route.nodes().get(run.node);
@@ -1246,7 +1264,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
         if (entity instanceof ServerPlayer player) {
             // Vanilla drops player inventory during death. End the login after that handler has run.
-            ServerTicks.INSTANCE.onNextTick(() -> {
+            ticks.onNextTick(() -> {
                 if (player.isDeadOrDying() && state.entity() == player) {
                     despawn(state.id().toString());
                 }
@@ -1315,6 +1333,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
         }
         player.moveTo(carrier.getX(), carrier.getY(), carrier.getZ(), carrier.getYRot(), carrier.getXRot());
+        player.setOnGround(carrier.onGround());
         return player;
     }
 

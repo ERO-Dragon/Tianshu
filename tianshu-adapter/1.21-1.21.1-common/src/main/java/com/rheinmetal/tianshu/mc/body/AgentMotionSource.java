@@ -37,7 +37,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class AgentMotionSource implements EntityMotionPort {
 
-    private static final int WALK_TIMEOUT_TICKS = ActionWaits.MOVE.actionTicks();
     /** Same threshold Promaid uses for "she has not moved for 40 ticks": stuck, not slowly progressing. */
     private static final int STALL_TICKS = 40;
 
@@ -81,6 +80,7 @@ public final class AgentMotionSource implements EntityMotionPort {
 
     @Override
     public CompletableFuture<MoveResult> move(ActorRef actor, ActorPosition target, MoveOptions options) {
+        var action = new TickAction<MoveResult>(ActionWaits.MOVE);
         return bodies.supplyOnServer(() -> {
             ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
             ActionReports.Capture before = ActionReports.capture(actor, holder);
@@ -89,21 +89,24 @@ public final class AgentMotionSource implements EntityMotionPort {
                 return CompletableFuture.completedFuture(new MoveResult(ActionOutcome.REJECTED, current(actor),
                         "the agent body is not present"));
             }
-            if (BodyOperations.cancelled(actor.id())) {
-                return CompletableFuture.completedFuture(new MoveResult(ActionOutcome.STOPPED, positionOf(body),
-                        "the call was cancelled"));
+            boolean cancelled = BodyOperations.cancelled(actor.id());
+            if (cancelled || action.pastDeadline()) {
+                ActionOutcome outcome = cancelled ? ActionOutcome.STOPPED : ActionOutcome.TIMED_OUT;
+                String detail = cancelled ? "the call was cancelled" : "the move timed out";
+                return CompletableFuture.completedFuture(new MoveResult(outcome, positionOf(body), detail)
+                        .withReport(ActionReports.after(actor, holder, before, outcome, detail)));
             }
             if (options.mode() != MoveMode.WALK) {
                 MoveResult moved = moveNow(body, target, options);
                 return CompletableFuture.completedFuture(moved.withReport(ActionReports.exactAfter(actor, holder,
                         before, moved.outcome(), moved.detail())));
             }
-            // Register the continuation on the server, including when the walk finishes synchronously.
-            return TickAction.<MoveResult>start(server, "walk", result -> {
+            // Capture, validate and start in one server task, even when the server queues nested submissions.
+            return action.start(Runnable::run, () -> {
                 if (body.entity() instanceof PathfinderMob walker) {
-                    startWalk(actor, body, walker, target, options, result);
+                    startWalk(actor, body, walker, target, options, action);
                 } else {
-                    startDrivenWalk(actor, body, target, options, result);
+                    startDrivenWalk(actor, body, target, options, action);
                 }
             }).thenApply(moved -> moved.withReport(ActionReports.after(actor, holder, before,
                     moved.outcome(), moved.detail())));
@@ -172,8 +175,6 @@ public final class AgentMotionSource implements EntityMotionPort {
         var run = bodies.followRouteOnServer(actor, route, routeOptions);
         result.onClose(() -> bodies.stopPendingMove(body.id(), run));
         Runnable step = new Runnable() {
-            private int elapsed;
-
             @Override
             public void run() {
                 // A settled route wins over a later cancellation request.
@@ -184,7 +185,7 @@ public final class AgentMotionSource implements EntityMotionPort {
                     case FOLLOWING -> {
                         if (BodyOperations.cancelled(actor.id())) {
                             finish(ActionOutcome.STOPPED, "the call was cancelled");
-                        } else if (++elapsed >= WALK_TIMEOUT_TICKS) {
+                        } else if (result.pastDeadline() || result.lastTick()) {
                             finish(ActionOutcome.TIMED_OUT, "the walk timed out");
                         } else {
                             result.next(ticks, this);
@@ -229,7 +230,7 @@ public final class AgentMotionSource implements EntityMotionPort {
             return;
         }
         PathNavigation navigation = walker.getNavigation();
-        result.onClose(navigation::stop);
+        result.onClose(() -> stopMotion(walker));
         // Vanilla's coordinate overload accepts a path ending one block short, including the starting block.
         var destination = net.minecraft.core.BlockPos.containing(target.x(), target.y(), target.z());
         var path = navigation.createPath(destination, 0);
@@ -238,17 +239,11 @@ public final class AgentMotionSource implements EntityMotionPort {
             // installed one answers every request with "no path", including a two-block walk on flat ground. The
             // world is not out of paths in that case, so plan and follow the route the way every other body walks
             // it instead of reporting a failure the world does not support.
-            try {
-                startDrivenWalk(actor, body, target, options, result);
-            } catch (RuntimeException refused) {
-                // The route port can refuse the body as well; that answer still has to reach the caller as a result
-                // rather than as an exception out of a tick action.
-                result.complete(new MoveResult(ActionOutcome.REJECTED, here, refused.getMessage()));
-            }
+            stopMotion(walker);
+            startDrivenWalk(actor, body, target, options, result);
             return;
         }
         Runnable step = new Runnable() {
-            private int elapsed;
             private double anchorX = walker.getX();
             private double anchorY = walker.getY();
             private double anchorZ = walker.getZ();
@@ -256,12 +251,16 @@ public final class AgentMotionSource implements EntityMotionPort {
 
             @Override
             public void run() {
-                if (walker.isRemoved()) {
+                if (walker.isRemoved() || body.entity() != walker) {
                     finish(ActionOutcome.REJECTED, "the body disappeared");
                     return;
                 }
-                if (BodyOperations.cancelled(actor.id())) {
-                    finish(ActionOutcome.STOPPED, "the call was cancelled");
+                if (!walker.level().dimension().location().toString().equals(target.dimension())) {
+                    finish(ActionOutcome.REJECTED, "the target is in another dimension");
+                    return;
+                }
+                if (walker.position().distanceToSqr(target.x(), target.y(), target.z()) <= arriveSquared) {
+                    finish(ActionOutcome.DONE, "walked");
                     return;
                 }
                 double movedX = walker.getX() - anchorX;
@@ -276,11 +275,8 @@ public final class AgentMotionSource implements EntityMotionPort {
                     finish(ActionOutcome.REJECTED, "the walk stalled");
                     return;
                 }
-                if (walker.position().distanceToSqr(target.x(), target.y(), target.z()) <= arriveSquared) {
-                    finish(ActionOutcome.DONE, "walked");
-                    return;
-                }
-                if (navigation.isDone()) {
+                boolean finalStep = navigation.isDone();
+                if (finalStep) {
                     var feet = walker.blockPosition();
                     boolean overTarget = feet.getX() == destination.getX() && feet.getZ() == destination.getZ();
                     if (!overTarget) {
@@ -301,36 +297,25 @@ public final class AgentMotionSource implements EntityMotionPort {
                                 "the path ended at " + walker.blockPosition() + " short of " + destination);
                         return;
                     }
-                    // Navigation finishes at a block waypoint. The caller requested a position inside that block.
-                    walker.getMoveControl().setWantedPosition(target.x(), target.y(), target.z(), 1.0D);
                 }
-                if (++elapsed >= WALK_TIMEOUT_TICKS) {
+                if (BodyOperations.cancelled(actor.id())) {
+                    finish(ActionOutcome.STOPPED, "the call was cancelled");
+                    return;
+                }
+                if (result.pastDeadline() || result.lastTick()) {
                     finish(ActionOutcome.TIMED_OUT, "the walk timed out");
                     return;
+                }
+                if (finalStep) {
+                    // Navigation ends at a block waypoint. Walk the last part to the requested position.
+                    walker.getMoveControl().setWantedPosition(target.x(), target.y(), target.z(), 1.0D);
                 }
                 result.next(ticks, this);
             }
 
             private void finish(ActionOutcome outcome, String detail) {
-                // The answer and the world have to agree at the moment of answering. Two things broke that:
-                // the reported position came from the registry (fixed below by measuring the walker), and the body kept
-                // being pushed toward the target after the outcome was decided — `navigation.stop()` only ran when the
-                // action closed, so a caller reading the body right afterwards saw where it had drifted to, not where
-                // the walk stopped. So: stop the motion the walk started, then measure, and refuse to call an arrival an
-                // arrival that cannot be measured now.
-                stopMotion(walker);
-                double distance = Math.sqrt(walker.position().distanceToSqr(target.x(), target.y(), target.z()));
-                ActionOutcome settled = outcome;
-                String why = detail;
-                if (outcome == ActionOutcome.DONE && distance > arriveRadius) {
-                    settled = ActionOutcome.REJECTED;
-                    why = "stopped " + String.format(java.util.Locale.ROOT, "%.2f", distance)
-                            + " blocks short of the target";
-                }
-                result.complete(new MoveResult(settled,
-                        new ActorPosition(walker.level().dimension().location().toString(),
-                                walker.getX(), walker.getY(), walker.getZ()),
-                        why));
+                // TickAction releases the navigator and its movement before publishing this result.
+                result.complete(new MoveResult(outcome, positionOf(body), detail));
             }
         };
         result.next(ticks, step);

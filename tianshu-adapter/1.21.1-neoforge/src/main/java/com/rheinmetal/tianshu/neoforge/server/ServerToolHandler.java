@@ -8,7 +8,6 @@ import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityItemPort;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
-import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.PlayerAuthority;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
 import com.rheinmetal.tianshu.api.game.BlockInspectPort;
@@ -42,7 +41,6 @@ import com.rheinmetal.tianshu.mc.tool.BlockInspectSource;
 import com.rheinmetal.tianshu.mc.tool.EntityInspectSource;
 import com.rheinmetal.tianshu.mc.tool.ItemInspectSource;
 import com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe;
-import com.rheinmetal.tianshu.mc.host.ServerTicks;
 import com.rheinmetal.tianshu.mc.host.ServerPlayerAuthority;
 import com.rheinmetal.tianshu.mc.tool.BlockInteractSource;
 import com.rheinmetal.tianshu.mc.tool.BlockPlaceSource;
@@ -136,9 +134,8 @@ public final class ServerToolHandler {
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe =
                     new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe,
-                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender());
+                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender(), SESSION.tickPort());
             registrations.port(EntitySpawnPort.class, bodies);
-            registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
             // The operator's ceiling on server-side tools; read live from the config so a reload takes effect.
             registrations.port(ServerAutonomyCeiling.class, ServerActionConfig::autonomyCeiling);
@@ -154,7 +151,7 @@ public final class ServerToolHandler {
             // Only after registration: the advertised state belongs to a tool that exists in this registry.
             com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(
                     action -> { var value = ServerActionConfig.switchFor(action); return value != null && value.get(); });
-            ServerTicks.INSTANCE.onNextTick(() -> bodies.persistence().load(event.getServer(), bodies));
+            SESSION.onNextTick(() -> bodies.persistence().load(event.getServer(), bodies));
             registrations.port(LootQueryPort.class, new LootQuerySource(event.getServer()));
             registrations.port(RecipeQueryPort.class, new ServerRecipeQuerySource(event.getServer()));
             registrations.port(BlockInteractPort.class,
