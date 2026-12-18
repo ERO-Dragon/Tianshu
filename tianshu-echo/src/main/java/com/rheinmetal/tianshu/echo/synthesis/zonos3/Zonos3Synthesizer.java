@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.echo.synthesis.zonos3;
 
 import ai.onnxruntime.OrtException;
 
-import java.io.IOException;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 
@@ -17,11 +16,10 @@ public final class Zonos3Synthesizer implements AutoCloseable {
     /**
      * One utterance and the inputs a voice contributes.
      *
-     * <p>A voice arrives one of two ways, never both: a reference clip is embedded into the speaker row, while a
-     * built-in voice brings the release's own codec codes and is used as a reference prefix. The second form is what
-     * the built-in voices are for, and it is why the codes are a request input rather than something read here.</p>
+     * <p>A built-in voice can supply both its editable speaker row and the codec prefix of its recording
+     * when guidance is off. Speaker CFG accepts only one of the two conditioning inputs.</p>
      *
-     * @param speakerEmbedding the clip's speaker vector, or {@code null}
+     * @param speakerEmbedding the recording's or built-in voice's speaker vector, or {@code null}
      * @param referenceCodes   the built-in voice's codes, {@code [frames][codebooks]}, or {@code null}
      */
     public record Request(

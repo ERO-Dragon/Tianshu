@@ -82,7 +82,9 @@ public final class TtsModuleService {
         }
         TtsModelInfo previewModel = models.findModelByName(modelName);
         if (previewModel == null || !models.hasModelContent(previewModel)) {
-            TtsFailure failure = TtsFailure.of(TtsFailureCode.SYNTHESIS_ENGINE_UNAVAILABLE, "TTS preview model is not installed");
+            TtsFailureCode code = previewModel != null && previewModel.isZonos3()
+                    ? TtsFailureCode.ZONOS3_MODEL_INCOMPLETE : TtsFailureCode.SYNTHESIS_ENGINE_UNAVAILABLE;
+            TtsFailure failure = TtsFailure.of(code, "TTS preview model is not installed");
             notifyFailure(onFailure, failure);
             return TtsOperationResult.rejected(failure);
         }

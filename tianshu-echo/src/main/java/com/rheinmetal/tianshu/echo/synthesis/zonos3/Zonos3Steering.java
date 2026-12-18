@@ -1,32 +1,14 @@
 package com.rheinmetal.tianshu.echo.synthesis.zonos3;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-
 import java.io.IOException;
-import java.io.Reader;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Turns the voice panel's slider values into the two things generation reads: a moved speaker vector and a hidden-state
- * delta that fades in after the first few seconds.
- *
- * <p>The tables this needs are the checkpoint's, not the panel's: {@code controls.json} declares every control, its
- * safe range and which steering directions a value moves, and {@code directions.npz} holds those directions. A control
- * whose direction is a 192-value vector edits the speaker; a 1024-value one edits the hidden state, and the release
- * splits the latter into a part that applies from the first frame (tempo, whisper) and a part that is released later
- * and then held back, so the beginning of an utterance still sounds like the reference clip.</p>
- */
+/** Applies the checkpoint's direction vectors to the speaker and the frame-dependent hidden delta. */
 public final class Zonos3Steering {
     private static final double EPSILON = 1.0e-8;
 
@@ -70,45 +52,24 @@ public final class Zonos3Steering {
         }
     }
 
-    /**
-     * One declared control.
-     *
-     * @param movesSpeaker whether any of its directions edits the speaker, which is what makes it an identity axis
-     */
-    private record Control(
-            String id,
-            double low,
-            double high,
-            Map<String, Double> toward,
-            Map<String, Double> away,
-            boolean movesSpeaker
-    ) {
-    }
-
     private record Release(int onset, int ramp, double hold, Set<String> exempt) {
     }
 
-    private final List<Control> controls;
+    private final Zonos3Controls controls;
     private final Map<String, float[]> vectors;
-    private final Set<String> speakerDirections;
-    private final Set<String> hiddenDirections;
     private final Release release;
     private final int speakerDimension;
     private final int hiddenDimension;
 
     private Zonos3Steering(
-            List<Control> controls,
+            Zonos3Controls controls,
             Map<String, float[]> vectors,
-            Set<String> speakerDirections,
-            Set<String> hiddenDirections,
             Release release,
             int speakerDimension,
             int hiddenDimension
     ) {
         this.controls = controls;
         this.vectors = vectors;
-        this.speakerDirections = speakerDirections;
-        this.hiddenDirections = hiddenDirections;
         this.release = release;
         this.speakerDimension = speakerDimension;
         this.hiddenDimension = hiddenDimension;
@@ -126,140 +87,57 @@ public final class Zonos3Steering {
             Path directionsNpz,
             double frameRate
     ) throws IOException {
-        JsonObject root;
-        try (Reader reader = Files.newBufferedReader(controlsJson, StandardCharsets.UTF_8)) {
-            root = JsonParser.parseReader(reader).getAsJsonObject();
+        Zonos3Controls controls = Zonos3Controls.load(controlsJson);
+        Map<String, float[]> vectors = Zonos3Npz.open(directionsNpz).vectors();
+        Set<String> speakerDirections = controls.speakerDirections();
+        Set<String> hiddenDirections = controls.hiddenDirections();
+        if (vectors.size() != speakerDirections.size() + hiddenDirections.size()
+                || !vectors.keySet().containsAll(speakerDirections) || !vectors.keySet().containsAll(hiddenDirections)) {
+            throw new IOException("directions.npz and controls.json disagree on the steering directions");
         }
-        JsonObject sources = section(root, "sources", controlsJson);
-        Zonos3Npz archive = Zonos3Npz.open(directionsNpz);
-        Map<String, float[]> vectors = new LinkedHashMap<>(archive.vectors());
-
         int speakerDimension = config.lm().speakerDimension();
-        Set<String> speakerDirections = new LinkedHashSet<>();
-        Set<String> hiddenDirections = new LinkedHashSet<>();
-        for (String name : sources.keySet()) {
-            float[] vector = vectors.get(name);
-            if (vector == null) {
-                throw new IOException("directions.npz has no vector for the steering direction '" + name + "'");
-            }
-            if (sources.get(name).isJsonNull()) {
-                if (vector.length != speakerDimension) {
-                    throw new IOException("the speaker direction '" + name + "' has " + vector.length
-                            + " values, expected " + speakerDimension);
-                }
-                speakerDirections.add(name);
-            } else {
-                hiddenDirections.add(name);
+        for (String name : speakerDirections) {
+            if (vectors.get(name).length != speakerDimension) {
+                throw new IOException("expected " + speakerDimension + " values for speaker direction '" + name + "'");
             }
         }
-        if (vectors.size() != speakerDirections.size() + hiddenDirections.size()) {
-            throw new IOException("directions.npz holds vectors that controls.json does not declare");
-        }
-        int hiddenDimension = hiddenDirections.isEmpty()
-                ? 0 : vectors.get(hiddenDirections.iterator().next()).length;
+        int hiddenDimension = hiddenDirections.isEmpty() ? 0 : vectors.get(hiddenDirections.iterator().next()).length;
         for (String name : hiddenDirections) {
-            if (vectors.get(name).length != hiddenDimension) {
-                throw new IOException("the hidden directions disagree on their length");
+            if (hiddenDimension == 0 || vectors.get(name).length != hiddenDimension) {
+                throw new IOException("invalid hidden dimension for steering direction '" + name + "'");
             }
         }
 
-        List<Control> controls = new ArrayList<>();
-        if (!root.has("controls") || !root.get("controls").isJsonArray()) {
-            throw new IOException("controls.json has no 'controls' array: " + controlsJson);
+        Zonos3Controls.ReleaseSpec spec = controls.release();
+        double onset = Math.rint(spec.onsetSeconds() * frameRate);
+        double ramp = Math.rint(spec.rampSeconds() * frameRate);
+        if (!Double.isFinite(frameRate) || frameRate <= 0 || onset + ramp > Integer.MAX_VALUE) {
+            throw new IOException("invalid steering envelope length at " + frameRate + " frames per second");
         }
-        for (JsonElement element : root.getAsJsonArray("controls")) {
-            JsonObject control = element.getAsJsonObject();
-            String id = control.get("id").getAsString();
-            JsonArray safe = control.getAsJsonArray("safe");
-            JsonObject map = control.getAsJsonObject("map");
-            controls.add(new Control(id, safe.get(0).getAsDouble(), safe.get(1).getAsDouble(),
-                    weights(map.getAsJsonObject("+"), controlsJson), weights(map.getAsJsonObject("-"), controlsJson),
-                    // Whether a control is an identity axis is a property of the checkpoint, read from the directions
-                    // it maps to, so a release that regroups its axes needs no change here.
-                    movesSpeaker(map, speakerDirections)));
-        }
-
-        JsonObject releaseJson = section(root, "release", controlsJson);
-        Set<String> exempt = new LinkedHashSet<>();
-        if (releaseJson.has("exempt")) {
-            for (JsonElement element : releaseJson.getAsJsonArray("exempt")) {
-                exempt.add(element.getAsString());
-            }
-        }
-        Release release = new Release(
-                (int) Math.rint(releaseJson.get("onset_seconds").getAsDouble() * frameRate),
-                (int) Math.rint(releaseJson.get("ramp_seconds").getAsDouble() * frameRate),
-                releaseJson.get("hold").getAsDouble(),
-                exempt
-        );
-        for (String name : exempt) {
-            if (!hiddenDirections.contains(name)) {
-                throw new IOException("the release exempts '" + name + "', which is not a hidden direction");
-            }
-        }
-        return new Zonos3Steering(controls, vectors, speakerDirections, hiddenDirections, release,
-                speakerDimension, hiddenDimension);
+        Release release = new Release((int) onset, (int) ramp, spec.hold(), spec.exempt());
+        return new Zonos3Steering(controls, vectors, release, speakerDimension, hiddenDimension);
     }
 
-    /** The control ids this checkpoint declares, in the panel's order. */
-    public List<String> controlIds() {
-        List<String> ids = new ArrayList<>(controls.size());
-        for (Control control : controls) {
-            ids.add(control.id());
-        }
-        return ids;
+    /** The metadata shared by the panel and this steering implementation. */
+    public Zonos3Controls controls() {
+        return controls;
     }
 
-    /**
-     * The controls that do not move the speaker, which is what a request cloning a clip may still apply.
-     *
-     * <p>Dropping them here rather than rejecting them keeps the panel's stored values intact: a value chosen in
-     * control-only mode survives a switch to podcast mode without taking effect, which is what the panel promises.</p>
-     */
-    public Map<String, Float> withoutIdentityControls(Map<String, Float> values) {
+    /** Sum directional contributions in checkpoint order so floating-point accumulation stays reproducible. */
+    public Map<String, Double> doses(Map<String, Float> values) {
         if (values == null || values.isEmpty()) {
             return Map.of();
         }
-        requireDeclared(values);
-        Map<String, Float> kept = new LinkedHashMap<>();
-        for (Map.Entry<String, Float> entry : values.entrySet()) {
-            boolean identity = controls.stream()
-                    .filter(control -> control.id().equals(entry.getKey()))
-                    .findFirst()
-                    .map(Control::movesSpeaker)
-                    .orElse(false);
-            if (!identity) {
-                kept.put(entry.getKey(), entry.getValue());
-            }
+        for (var entry : values.entrySet()) {
+            controls.requireAxis(entry.getKey()).requireValue(entry.getValue());
         }
-        return kept;
-    }
-
-    /** The directions a control value of {@code value} moves, summed: {@code |value| * weight} per direction. */
-    public Map<String, Double> doses(Map<String, Float> values) {
-        requireDeclared(values);
         Map<String, Double> doses = new LinkedHashMap<>();
-        for (Control control : controls) {
-            Float requested = values.get(control.id());
-            if (requested == null) {
+        for (Zonos3Controls.Axis control : controls.axes()) {
+            double value = values.getOrDefault(control.id(), 0f);
+            if (value == 0) {
                 continue;
             }
-            double value = requested;
-            if (value == 0.0) {
-                continue;
-            }
-            if (!Double.isFinite(value)) {
-                throw new IllegalArgumentException("voice control '" + control.id() + "' must be finite");
-            }
-            if (value < control.low() || value > control.high()) {
-                throw new IllegalArgumentException("voice control '" + control.id() + "' must be in ["
-                        + control.low() + ", " + control.high() + "]: " + value);
-            }
-            Map<String, Double> mapping = value > 0.0 ? control.toward() : control.away();
-            if (mapping == null) {
-                throw new IllegalArgumentException("voice control '" + control.id() + "' has no "
-                        + (value > 0.0 ? "positive" : "negative") + " direction");
-            }
+            Map<String, Double> mapping = value > 0 ? control.positive() : control.negative();
             for (Map.Entry<String, Double> entry : mapping.entrySet()) {
                 doses.merge(entry.getKey(), Math.abs(value) * entry.getValue(), Double::sum);
             }
@@ -276,9 +154,14 @@ public final class Zonos3Steering {
      * @param values           the panel's slider values, keyed by control id
      */
     public Result apply(float[] speakerEmbedding, Map<String, Float> values) {
-        Map<String, Double> doses = doses(values == null ? Map.of() : values);
-        float[] moved = speakerEmbedding == null ? null : java.util.Arrays.copyOf(
-                speakerEmbedding, speakerEmbedding.length);
+        if (speakerEmbedding != null && speakerEmbedding.length != speakerDimension) {
+            throw new IllegalArgumentException("expected " + speakerDimension + " speaker values");
+        }
+        Map<String, Double> doses = doses(values);
+        float[] moved = speakerEmbedding == null ? null : speakerEmbedding.clone();
+        if (doses.isEmpty()) {
+            return new Result(moved, null, List.of());
+        }
         float[] constant = new float[hiddenDimension];
         float[] released = new float[hiddenDimension];
         boolean touchedSpeaker = false;
@@ -288,7 +171,7 @@ public final class Zonos3Steering {
             String direction = entry.getKey();
             double dose = entry.getValue();
             float[] vector = vectors.get(direction);
-            if (speakerDirections.contains(direction)) {
+            if (controls.speakerDirections().contains(direction)) {
                 if (moved == null) {
                     ignored.add(direction);
                     continue;
@@ -323,62 +206,14 @@ public final class Zonos3Steering {
         Delivery delivery = touchedHidden
                 ? new Delivery(constant, released, release.onset(), release.ramp(), release.hold())
                 : null;
-        // Preserve the caller's speaker even when the selected controls only affect hidden state, or when no
-        // controls were selected at all. Returning null here would silently turn a cloned voice into an
-        // unconditioned voice whenever steering is enabled.
         return new Result(moved, delivery, ignored);
     }
 
-    private void requireDeclared(Map<String, Float> values) {
-        for (String id : values.keySet()) {
-            if (controls.stream().noneMatch(control -> control.id().equals(id))) {
-                throw new IllegalArgumentException("unknown voice control '" + id + "'; this checkpoint declares "
-                        + controlIds());
-            }
-        }
-    }
-
-    /** Whether any direction a control maps to edits the speaker. */
-    private static boolean movesSpeaker(JsonObject map, Set<String> speakerDirections) {
-        for (String side : List.of("+", "-")) {
-            if (!map.has(side) || !map.get(side).isJsonObject()) {
-                continue;
-            }
-            for (String direction : map.getAsJsonObject(side).keySet()) {
-                if (speakerDirections.contains(direction)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
     private static double norm(float[] values) {
-        if (values == null) {
-            return 0.0;
-        }
         double sum = 0.0;
         for (float value : values) {
             sum += (double) value * value;
         }
         return Math.sqrt(sum);
-    }
-
-    private static Map<String, Double> weights(JsonObject object, Path source) throws IOException {
-        if (object == null) {
-            return null;
-        }
-        Map<String, Double> weights = new LinkedHashMap<>();
-        for (String name : object.keySet()) {
-            weights.put(name, object.get(name).getAsDouble());
-        }
-        return weights;
-    }
-
-    private static JsonObject section(JsonObject root, String name, Path source) throws IOException {
-        if (!root.has(name) || !root.get(name).isJsonObject()) {
-            throw new IOException("controls.json has no '" + name + "' object: " + source);
-        }
-        return root.getAsJsonObject(name);
     }
 }

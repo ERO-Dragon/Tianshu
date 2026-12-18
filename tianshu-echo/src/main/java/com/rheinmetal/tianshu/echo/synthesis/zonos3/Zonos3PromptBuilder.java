@@ -8,7 +8,7 @@ import java.util.Arrays;
  * <p>The layout is the release's, and its shape is load-bearing rather than cosmetic:</p>
  *
  * <pre>
- *   [ reference prefix ][ speaker row ][ condition rows ][ BOS text EOS ][ silence prefill ]
+ *   [ speaker row ][ reference prefix ][ condition rows ][ BOS text EOS ][ silence prefill ]
  * </pre>
  *
  * <p>Audio rows are <em>sheared</em>: row {@code r} carries codebook {@code j} of frame {@code r - j}, so a codebook
@@ -26,7 +26,7 @@ public final class Zonos3PromptBuilder {
 
     /**
      * @param text                  the text to speak, already normalised by the caller
-     * @param speakerEmbedding      192 values from {@link Zonos3SpeakerEncoder}, or {@code null}
+     * @param speakerEmbedding      speaker vector from an encoded recording or a built-in voice, or {@code null}
      * @param referenceCodes        codec codes of a reference clip, or {@code null}
      * @param conditionIds          one bucket per configured condition name, or {@code null}
      * @param silencePrefillFrames  trailing silence rows; {@code config.generation().silencePrefillFrames()} is the
@@ -211,14 +211,14 @@ public final class Zonos3PromptBuilder {
             return null;
         }
         int codebooks = config.lm().codebooks();
-        if (referenceCodes.length == 0 || referenceCodes[0].length != codebooks) {
+        if (referenceCodes.length == 0) {
             throw new IllegalArgumentException(
                     "reference codes must be a non-empty [frames, " + codebooks + "] matrix");
         }
         int frames = Math.min(referenceCodes.length, config.lm().referenceMaxFrames());
         int[][] codes = new int[frames][codebooks];
         for (int frame = 0; frame < frames; frame++) {
-            if (referenceCodes[frame].length != codebooks) {
+            if (referenceCodes[frame] == null || referenceCodes[frame].length != codebooks) {
                 throw new IllegalArgumentException("reference frame " + frame + " does not hold " + codebooks + " codes");
             }
             for (int book = 0; book < codebooks; book++) {

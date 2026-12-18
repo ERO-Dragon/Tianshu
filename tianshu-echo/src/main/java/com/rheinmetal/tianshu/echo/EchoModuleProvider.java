@@ -59,7 +59,8 @@ public final class EchoModuleProvider implements TianshuModuleProvider {
                 ports.scheduler(),
                 ports.uiHost(),
                 ports.filePicker(),
-                ports.texts()));
+                ports.texts(),
+                ports.settingsLayers()));
     }
 
     private static EchoConfig config(ClientPorts ports, TianshuModuleAssemblyContext context) {

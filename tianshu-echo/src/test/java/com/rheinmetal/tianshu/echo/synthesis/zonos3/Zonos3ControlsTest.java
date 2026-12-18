@@ -1,0 +1,116 @@
+package com.rheinmetal.tianshu.echo.synthesis.zonos3;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.rheinmetal.tianshu.echo.runtime.ZonosVoiceMode;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class Zonos3ControlsTest {
+    @TempDir
+    Path directory;
+    private Path controlsPath;
+
+    @BeforeEach
+    void copyModelMetadata() throws IOException {
+        controlsPath = directory.resolve("controls.json");
+        try (var stream = Zonos3Fixtures.resource("controls-fixture.json")) {
+            Files.copy(stream, controlsPath);
+        }
+    }
+
+    @Test
+    void filtersAxesAndEntirePresetsByMode() throws IOException {
+        Zonos3Controls controls = Zonos3Controls.loadForPanel(controlsPath);
+        assertEquals(23, controls.axes(ZonosVoiceMode.TEXT_ONLY).size());
+        assertEquals(13, controls.axes(ZonosVoiceMode.AUDIO_TEXT).size());
+        assertTrue(controls.axes(ZonosVoiceMode.AUDIO_ONLY).isEmpty());
+        assertTrue(controls.presets(ZonosVoiceMode.AUDIO_ONLY).isEmpty());
+        assertEquals(8, controls.presets(ZonosVoiceMode.TEXT_ONLY).size());
+        assertEquals(List.of("calm_narration", "restrained_sadness", "excited_prompt", "quiet_whisper"),
+                controls.presets(ZonosVoiceMode.AUDIO_TEXT).stream().map(Zonos3Controls.Preset::id).toList());
+        for (var preset : controls.presets(ZonosVoiceMode.AUDIO_TEXT)) {
+            assertEquals(preset.values(), controls.effective(ZonosVoiceMode.AUDIO_TEXT, preset.values()));
+        }
+    }
+
+    @Test
+    void mapsBothSidesIndependentlyAndKeepsSafeMarkersAdvisory() throws IOException {
+        Zonos3Controls controls = Zonos3Controls.load(controlsPath);
+        var projection = controls.axis("projection");
+        assertEquals(-50f, projection.safeMinimumNormalized());
+        assertEquals(50f, projection.safeMaximumNormalized());
+        assertEquals(-1.5f, projection.fromNormalized(-50));
+        assertEquals(2f, projection.fromNormalized(50));
+        var hesitant = controls.axis("hesitant");
+        assertEquals(-100f, hesitant.safeMinimumNormalized());
+        assertEquals(40f, hesitant.safeMaximumNormalized());
+        assertFalse(hesitant.inSafeRange(10));
+        assertEquals(10f, hesitant.fromNormalized(50));
+        for (var axis : controls.axes()) {
+            assertEquals(axis.minimum(), axis.fromNormalized(axis.bipolar() ? -100 : 0));
+            assertEquals(axis.maximum(), axis.fromNormalized(100));
+            assertEquals(0f, axis.normalized(0));
+            assertEquals(axis.safeMaximum(), axis.fromNormalized(axis.safeMaximumNormalized()), 1e-5f);
+        }
+        assertThrows(IllegalArgumentException.class, () -> controls.axis("calm").fromNormalized(-1));
+        assertThrows(IllegalArgumentException.class, () -> projection.fromNormalized(Float.NaN));
+    }
+
+    @Test
+    void inactiveValuesSurviveModeChangesAndActiveValuesMustBeValid() throws IOException {
+        Zonos3Controls controls = Zonos3Controls.load(controlsPath);
+        var draft = Map.of("gender", 2.5f, "pace", 1f, "hesitant", 10f);
+        assertEquals(Map.of("pace", 1f, "hesitant", 10f), controls.effective(ZonosVoiceMode.AUDIO_TEXT, draft));
+        assertTrue(controls.effective(ZonosVoiceMode.AUDIO_ONLY, draft).isEmpty());
+        assertThrows(IllegalArgumentException.class,
+                () -> controls.effective(ZonosVoiceMode.AUDIO_ONLY, Map.of("unknown", 1f)));
+        assertEquals(draft, controls.effective(ZonosVoiceMode.TEXT_ONLY, draft));
+        assertThrows(IllegalArgumentException.class,
+                () -> controls.effective(ZonosVoiceMode.TEXT_ONLY, Map.of("unknown", 1f)));
+        assertThrows(IllegalArgumentException.class,
+                () -> controls.effective(ZonosVoiceMode.TEXT_ONLY, Map.of("gender", 4f)));
+        assertThrows(IllegalArgumentException.class,
+                () -> controls.effective(ZonosVoiceMode.AUDIO_TEXT, Map.of("pace", Float.NaN)));
+    }
+
+    @Test
+    void protectsTheReferenceEvenWhenGroupsAndDirectionTargetsDiverge() throws IOException {
+        JsonObject model = Zonos3Fixtures.json("controls-fixture.json");
+        JsonObject sources = model.getAsJsonObject("sources");
+        sources.addProperty("identity.gender", 19);
+        sources.add("emotions.happy", com.google.gson.JsonNull.INSTANCE);
+        Files.writeString(controlsPath, model.toString(), StandardCharsets.UTF_8);
+
+        Zonos3Controls controls = Zonos3Controls.loadForPanel(controlsPath);
+        assertTrue(controls.effective(ZonosVoiceMode.AUDIO_TEXT, Map.of("gender", 1f, "happy", 2f)).isEmpty());
+        assertTrue(controls.presets(ZonosVoiceMode.AUDIO_TEXT).stream()
+                .noneMatch(preset -> preset.values().containsKey("happy")));
+    }
+
+    @Test
+    void rejectsDuplicateIdsAndMissingDirectionsOnLoad() throws IOException {
+        JsonObject model = Zonos3Fixtures.json("controls-fixture.json");
+        JsonArray axes = model.getAsJsonArray("controls");
+        axes.add(axes.get(0));
+        Files.writeString(controlsPath, model.toString(), StandardCharsets.UTF_8);
+        assertThrows(IOException.class, () -> Zonos3Controls.load(controlsPath));
+        axes.remove(axes.size() - 1);
+        model.getAsJsonObject("sources").remove("identity.gender");
+        Files.writeString(controlsPath, model.toString(), StandardCharsets.UTF_8);
+        assertThrows(IOException.class, () -> Zonos3Controls.load(controlsPath));
+    }
+}

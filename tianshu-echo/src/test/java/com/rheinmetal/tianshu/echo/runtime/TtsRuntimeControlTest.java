@@ -464,11 +464,12 @@ class TtsRuntimeControlTest {
         );
         prepareRuntime(runtime);
 
+        // Keep the request queued. A complete sentence could legitimately start playing before cancellation.
         Thread submitter = new Thread(() -> runtime.submitSpeech(
                 streamKey("status-order"),
-                TtsTextInputMode.DOCUMENT,
-                true,
-                request("status-order", "A sentence.")), "tts-status-order-submit");
+                TtsTextInputMode.RAW_TEXT_STREAM,
+                false,
+                request("status-order", "A sentence")), "tts-status-order-submit");
         Thread canceller = new Thread(() -> runtime.stopRequest("status-order", "status ordering test"),
                 "tts-status-order-cancel");
 

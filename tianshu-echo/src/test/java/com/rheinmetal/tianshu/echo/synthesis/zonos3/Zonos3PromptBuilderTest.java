@@ -24,6 +24,31 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  */
 class Zonos3PromptBuilderTest {
     @Test
+    void builtInSpeakerPrecedesTheIntactReferencePrefixAndConditions() throws Exception {
+        Zonos3ModelFiles files = Zonos3Fixtures.modelFiles();
+        assumeTrue(files != null, "set -Dzonos3.model to check the built-in voice prompt");
+        Zonos3Config config = Zonos3Fixtures.config(files);
+        Zonos3PromptBuilder builder = new Zonos3PromptBuilder(config, Zonos3Tokenizer.load(files.tokenizer()));
+        Zonos3Voices voices = Zonos3Voices.load(files.voices(Zonos3ModelFiles.VOICES_INDEX),
+                files.voices(Zonos3ModelFiles.VOICES_TENSORS));
+        var voice = voices.find("Savannah");
+        assertNotNull(voice);
+        int[] conditions = new int[config.lm().conditionNames().size()];
+        var codesOnly = builder.build("Hello there.", null, voice.codes(), conditions, 0, false).cond();
+        var both = builder.build("Hello there.", voice.embedding(), voice.codes(), conditions, 0, false).cond();
+        assertEquals(codesOnly.height() + 1, both.height());
+        assertEquals(codesOnly.conditionStart() + 1, both.conditionStart());
+        assertArrayEquals(codesOnly.rows(), java.util.Arrays.copyOfRange(both.rows(), 1, both.height()));
+
+        var batch = Zonos3LanguageModel.Batch.of(config, both, 0, both.rows(), config.lm().speakerDimension());
+        int[] expectedFlags = new int[both.height()];
+        expectedFlags[0] = 1;
+        assertArrayEquals(expectedFlags, batch.speakerFlags());
+        assertArrayEquals(voice.embedding(), batch.speakerVectors()[0]);
+        assertEquals(config.lm().conditionIndex(0, 0), batch.conditionIndex()[both.conditionStart()]);
+    }
+
+    @Test
     void reproducesTheReferencePromptForEveryRequestShape() throws Exception {
         Path modelDir = Zonos3Fixtures.modelDirectory();
         assumeTrue(modelDir != null, "set -Dzonos3.model to the release directory to check the prompt layout");

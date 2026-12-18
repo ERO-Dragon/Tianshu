@@ -1,0 +1,351 @@
+package com.rheinmetal.tianshu.echo.synthesis.zonos3;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.rheinmetal.tianshu.echo.runtime.ZonosVoiceMode;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** The panel and the inference backend share the checkpoint's axis order, ranges and mode rules. */
+public final class Zonos3Controls {
+    private static final String PRESETS = "/com/rheinmetal/tianshu/echo/synthesis/zonos3/controls-presets.json";
+
+    public record Axis(
+            String id, String group, String label,
+            float minimum, float maximum, float safeMinimum, float safeMaximum,
+            Map<String, Double> positive, Map<String, Double> negative, boolean movesSpeaker
+    ) {
+        public Axis {
+            positive = Map.copyOf(positive);
+            negative = Map.copyOf(negative);
+        }
+
+        public boolean bipolar() {
+            return minimum < 0;
+        }
+
+        public boolean inRange(double value) {
+            return value >= minimum && value <= maximum;
+        }
+
+        public boolean inSafeRange(double value) {
+            return value >= safeMinimum && value <= safeMaximum;
+        }
+
+        /** Zero stays at the centre of a bipolar slider even when its two sides have different spans. */
+        public float normalized(float value) {
+            requireValue(value);
+            return value / (value < 0 ? -minimum : maximum) * 100;
+        }
+
+        public float fromNormalized(float percent) {
+            if (!Float.isFinite(percent) || percent < (bipolar() ? -100 : 0) || percent > 100) {
+                throw new IllegalArgumentException("invalid slider position for '" + id + "': " + percent);
+            }
+            return percent / 100 * (percent < 0 ? -minimum : maximum);
+        }
+
+        public float safeMinimumNormalized() {
+            return normalized(safeMinimum);
+        }
+
+        public float safeMaximumNormalized() {
+            return normalized(safeMaximum);
+        }
+
+        boolean enabled(ZonosVoiceMode mode) {
+            return switch (mode) {
+                case AUDIO_ONLY -> false;
+                case TEXT_ONLY -> true;
+                case AUDIO_TEXT -> !movesSpeaker && (group.equals("delivery") || group.equals("mood"));
+            };
+        }
+
+        void requireValue(Float value) {
+            if (value == null || !inRange(value)) {
+                throw new IllegalArgumentException("voice control '" + id + "' must be in ["
+                        + minimum + ", " + maximum + "]: " + value);
+            }
+        }
+    }
+
+    public record Preset(String id, Map<String, Float> values) {
+        public Preset {
+            values = Map.copyOf(values);
+        }
+    }
+
+    record ReleaseSpec(double onsetSeconds, double rampSeconds, double hold, Set<String> exempt) {
+    }
+
+    private final List<Axis> axes;
+    private final Map<String, Axis> byId;
+    private final Set<String> speakerDirections;
+    private final Set<String> hiddenDirections;
+    private final ReleaseSpec release;
+    private final List<Preset> presets;
+
+    private Zonos3Controls(JsonObject root, boolean forPanel) throws IOException {
+        JsonObject sources = object(root, "sources");
+        Set<String> speaker = new LinkedHashSet<>();
+        Set<String> hidden = new LinkedHashSet<>();
+        for (var entry : sources.entrySet()) {
+            String direction = entry.getKey();
+            if (entry.getValue().isJsonNull()) {
+                speaker.add(direction);
+            } else {
+                double layer = number(entry.getValue(), direction);
+                if (layer < 0 || layer != Math.rint(layer)) {
+                    throw new IOException("invalid hidden layer for direction '" + direction + "'");
+                }
+                hidden.add(direction);
+            }
+        }
+        speakerDirections = Set.copyOf(speaker);
+        hiddenDirections = Set.copyOf(hidden);
+        release = readRelease(object(root, "release"));
+
+        Map<String, Axis> parsed = new LinkedHashMap<>();
+        for (JsonElement element : array(root, "controls")) {
+            Axis axis = readAxis(element.getAsJsonObject());
+            if (parsed.putIfAbsent(axis.id(), axis) != null) {
+                throw new IOException("duplicate voice control '" + axis.id() + "'");
+            }
+        }
+        if (parsed.isEmpty()) {
+            throw new IOException("empty steering control list");
+        }
+        axes = List.copyOf(parsed.values());
+        byId = Map.copyOf(parsed);
+        presets = forPanel ? readPresets() : List.of();
+    }
+
+    public static Zonos3Controls load(Path controlsJson) throws IOException {
+        return load(controlsJson, false);
+    }
+
+    public static Zonos3Controls loadForPanel(Path controlsJson) throws IOException {
+        return load(controlsJson, true);
+    }
+
+    private static Zonos3Controls load(Path file, boolean forPanel) throws IOException {
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            return new Zonos3Controls(JsonParser.parseReader(reader).getAsJsonObject(), forPanel);
+        } catch (RuntimeException malformed) {
+            throw new IOException("invalid control metadata: " + file, malformed);
+        }
+    }
+
+    public List<Axis> axes() {
+        return axes;
+    }
+
+    public List<Axis> axes(ZonosVoiceMode mode) {
+        if (mode == null) {
+            throw new IllegalArgumentException("voice mode must not be null");
+        }
+        return axes.stream().filter(axis -> axis.enabled(mode)).toList();
+    }
+
+    public Axis axis(String id) {
+        return byId.get(id);
+    }
+
+    public List<Preset> presets(ZonosVoiceMode mode) {
+        return presets.stream().filter(preset -> preset.values().keySet().stream()
+                .allMatch(id -> byId.get(id).enabled(mode))).toList();
+    }
+
+    /** Keep inactive settings in the draft. Only the returned copy is sent to inference. */
+    public Map<String, Float> effective(ZonosVoiceMode mode, Map<String, Float> values) {
+        if (mode == null) {
+            throw new IllegalArgumentException("voice mode must not be null");
+        }
+        if (values == null || values.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Float> kept = new LinkedHashMap<>();
+        for (var entry : values.entrySet()) {
+            Axis axis = requireAxis(entry.getKey());
+            axis.requireValue(entry.getValue());
+            if (axis.enabled(mode)) {
+                kept.put(axis.id(), entry.getValue());
+            }
+        }
+        return Collections.unmodifiableMap(kept);
+    }
+
+    Axis requireAxis(String id) {
+        Axis axis = id == null ? null : byId.get(id);
+        if (axis == null) {
+            throw new IllegalArgumentException("unknown voice control '" + id + "'");
+        }
+        return axis;
+    }
+
+    Set<String> speakerDirections() {
+        return speakerDirections;
+    }
+
+    Set<String> hiddenDirections() {
+        return hiddenDirections;
+    }
+
+    ReleaseSpec release() {
+        return release;
+    }
+
+    private Axis readAxis(JsonObject control) throws IOException {
+        String id = string(control, "id");
+        String group = string(control, "group");
+        String type = string(control, "type");
+        float[] range = span(control, "range");
+        float[] safe = span(control, "safe");
+        boolean bipolar = switch (type) {
+            case "bipolar" -> true;
+            case "unipolar" -> false;
+            default -> throw new IOException("unknown type '" + type + "' for " + id);
+        };
+        if ((bipolar ? range[0] >= 0 : range[0] != 0) || range[1] <= 0
+                || safe[0] < range[0] || safe[0] > 0 || safe[1] < 0 || safe[1] > range[1]) {
+            throw new IOException("invalid range or safe span for control '" + id + "'");
+        }
+        JsonObject mapping = object(control, "map");
+        Map<String, Double> positive = weights(object(mapping, "+"));
+        Map<String, Double> negative = bipolar ? weights(object(mapping, "-")) : Map.of();
+        boolean speaker = positive.keySet().stream().anyMatch(speakerDirections::contains)
+                || negative.keySet().stream().anyMatch(speakerDirections::contains);
+        return new Axis(id, group, string(control, "label"), range[0], range[1], safe[0], safe[1],
+                positive, negative, speaker);
+    }
+
+    private Map<String, Double> weights(JsonObject mapping) throws IOException {
+        Map<String, Double> weights = new LinkedHashMap<>();
+        for (var entry : mapping.entrySet()) {
+            String name = entry.getKey();
+            if (!speakerDirections.contains(name) && !hiddenDirections.contains(name)) {
+                throw new IOException("undeclared steering direction '" + name + "'");
+            }
+            weights.put(name, number(entry.getValue(), name));
+        }
+        if (weights.isEmpty()) {
+            throw new IOException("empty steering direction mapping");
+        }
+        return weights;
+    }
+
+    private ReleaseSpec readRelease(JsonObject release) throws IOException {
+        double onset = number(release.get("onset_seconds"), "onset_seconds");
+        double ramp = number(release.get("ramp_seconds"), "ramp_seconds");
+        double hold = number(release.get("hold"), "hold");
+        if (onset < 0 || ramp < 0) {
+            throw new IOException("negative steering release time");
+        }
+        Set<String> exempt = new LinkedHashSet<>();
+        if (release.has("exempt")) {
+            for (JsonElement item : array(release, "exempt")) {
+                String name = item.getAsString();
+                if (!hiddenDirections.contains(name)) {
+                    throw new IOException("release exempts a non-hidden direction '" + name + "'");
+                }
+                exempt.add(name);
+            }
+        }
+        return new ReleaseSpec(onset, ramp, hold, Set.copyOf(exempt));
+    }
+
+    private List<Preset> readPresets() throws IOException {
+        try (InputStream stream = Zonos3Controls.class.getResourceAsStream(PRESETS)) {
+            if (stream == null) {
+                throw new IOException("missing voice presets: " + PRESETS);
+            }
+            try (Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
+                JsonObject root = JsonParser.parseReader(reader).getAsJsonObject();
+                List<Preset> result = new ArrayList<>();
+                Set<String> ids = new LinkedHashSet<>();
+                for (JsonElement element : array(root, "presets")) {
+                    JsonObject preset = element.getAsJsonObject();
+                    String id = string(preset, "id");
+                    Map<String, Float> values = new LinkedHashMap<>();
+                    for (var entry : object(preset, "values").entrySet()) {
+                        String key = entry.getKey();
+                        float value = (float) number(entry.getValue(), key);
+                        Axis axis = byId.get(key);
+                        if (axis == null || !axis.inSafeRange(value)) {
+                            throw new IOException("preset '" + id + "' has an invalid control '" + key + "'");
+                        }
+                        values.put(key, value);
+                    }
+                    if (values.isEmpty() || !ids.add(id)) {
+                        throw new IOException("empty or duplicate voice preset '" + id + "'");
+                    }
+                    result.add(new Preset(id, values));
+                }
+                return List.copyOf(result);
+            }
+        } catch (RuntimeException malformed) {
+            throw new IOException("invalid voice preset resource: " + PRESETS, malformed);
+        }
+    }
+
+    private static JsonObject object(JsonObject parent, String name) throws IOException {
+        JsonElement value = parent.get(name);
+        if (value == null || !value.isJsonObject()) {
+            throw new IOException("missing object '" + name + "'");
+        }
+        return value.getAsJsonObject();
+    }
+
+    private static JsonArray array(JsonObject parent, String name) throws IOException {
+        JsonElement value = parent.get(name);
+        if (value == null || !value.isJsonArray()) {
+            throw new IOException("missing array '" + name + "'");
+        }
+        return value.getAsJsonArray();
+    }
+
+    private static String string(JsonObject parent, String name) throws IOException {
+        JsonElement value = parent.get(name);
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()
+                || value.getAsString().isBlank()) {
+            throw new IOException("missing non-empty string '" + name + "'");
+        }
+        return value.getAsString();
+    }
+
+    private static float[] span(JsonObject parent, String name) throws IOException {
+        JsonArray values = array(parent, name);
+        if (values.size() != 2) {
+            throw new IOException("expected two endpoints in '" + name + "'");
+        }
+        float low = (float) number(values.get(0), name);
+        float high = (float) number(values.get(1), name);
+        if (!Float.isFinite(low) || !Float.isFinite(high)) {
+            throw new IOException("invalid endpoints in '" + name + "'");
+        }
+        return new float[]{low, high};
+    }
+
+    private static double number(JsonElement value, String name) throws IOException {
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()
+                || !Double.isFinite(value.getAsDouble())) {
+            throw new IOException("missing finite number '" + name + "'");
+        }
+        return value.getAsDouble();
+    }
+}

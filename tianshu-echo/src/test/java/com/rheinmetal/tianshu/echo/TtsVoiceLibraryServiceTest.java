@@ -1,19 +1,28 @@
 package com.rheinmetal.tianshu.echo;
 
+import com.rheinmetal.tianshu.protocol.runtime.ModuleExecutionAccess;
+import com.rheinmetal.tianshu.protocol.runtime.ProtocolExecutorManager;
+import com.rheinmetal.tianshu.protocol.runtime.ProtocolTaskHandle;
+import com.rheinmetal.tianshu.protocol.runtime.ProtocolTaskSpec;
+import com.rheinmetal.tianshu.echo.voice.TtsVoiceRecorder;
 import com.rheinmetal.tianshu.testkit.FakeGameEnvironment;
 import com.rheinmetal.tianshu.testkit.TestLlmSupport;
-import com.rheinmetal.tianshu.protocol.runtime.ProtocolExecutorManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class TtsVoiceLibraryServiceTest {
@@ -95,6 +104,80 @@ final class TtsVoiceLibraryServiceTest {
             assertTrue(service.voiceSamples().containsAll(initial));
             assertTrue(service.voiceSamples().contains("new.wav"));
             assertTrue(Files.isRegularFile(voiceDirectory.resolve("new.wav")));
+        }
+    }
+
+    @Test
+    void aRecordingPublishedDuringRefreshGetsANewSnapshot() throws Exception {
+        TestLlmSupport.FakeConfig config = new TestLlmSupport.FakeConfig(tempDir);
+        try (ProtocolExecutorManager executors = new ProtocolExecutorManager(Runnable::run)) {
+            TtsVoiceLibraryService service = new TtsVoiceLibraryService(new FakeGameEnvironment(), config, executors);
+            CompletableFuture<List<String>> snapshot = new CompletableFuture<>();
+            service.refreshVoiceSamplesAsync(() -> {
+                try {
+                    Files.createFile(config.getVoiceLibraryPath().resolve("recorded.wav"));
+                    service.refreshVoiceSamplesAsync(null);
+                    service.refreshVoiceSamplesAsync(() -> snapshot.complete(service.voiceSamples()));
+                } catch (IOException failure) {
+                    snapshot.completeExceptionally(failure);
+                }
+            });
+            assertTrue(snapshot.get(5, TimeUnit.SECONDS).contains("recorded.wav"));
+        }
+    }
+
+    @Test
+    void aCancelledQueueEntryCannotSwallowFutureRefreshesOrTheirCallbacks() throws Exception {
+        TestLlmSupport.FakeConfig config = new TestLlmSupport.FakeConfig(tempDir);
+        Files.createDirectories(config.getVoiceLibraryPath());
+        Files.createFile(config.getVoiceLibraryPath().resolve("recorded.wav"));
+        try (ProtocolExecutorManager executors = new ProtocolExecutorManager(Runnable::run)) {
+            AtomicReference<ProtocolTaskHandle> delayed = new AtomicReference<>();
+            // Hold the initial scan in a cancellable queue. Later scans use the real IO lane.
+            ModuleExecutionAccess execution = (ModuleExecutionAccess) Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[]{ModuleExecutionAccess.class},
+                    (proxy, method, args) -> {
+                        if (delayed.get() != null) return method.invoke(executors, args);
+                        var handle = executors.schedule((ProtocolTaskSpec) args[0], (Runnable) args[1], Duration.ofDays(1));
+                        delayed.set(handle);
+                        return handle;
+                    });
+            TtsVoiceLibraryService service = new TtsVoiceLibraryService(new FakeGameEnvironment(), config, execution);
+            CountDownLatch completed = new CountDownLatch(2);
+            service.refreshVoiceSamplesAsync(completed::countDown);
+            assertTrue(delayed.get().cancel("cancel queued scan"));
+            service.refreshVoiceSamplesAsync(completed::countDown);
+            assertTrue(completed.await(5, TimeUnit.SECONDS));
+            assertTrue(service.voiceSamples().contains("recorded.wav"));
+        }
+    }
+
+    @Test
+    void aRecordingCancelledBeforeItsIoTaskStartsReleasesTheRecorder() throws Exception {
+        TestLlmSupport.FakeConfig config = new TestLlmSupport.FakeConfig(tempDir);
+        try (ProtocolExecutorManager executors = new ProtocolExecutorManager(Runnable::run)) {
+            AtomicReference<ProtocolTaskHandle> delayed = new AtomicReference<>();
+            ModuleExecutionAccess execution = (ModuleExecutionAccess) Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[]{ModuleExecutionAccess.class},
+                    (proxy, method, args) -> {
+                        if (args != null && args.length >= 2 && args[0] instanceof ProtocolTaskSpec spec
+                                && spec.concurrencyKey().endsWith(":record")) {
+                            ProtocolTaskHandle handle = executors.schedule(
+                                    spec, (Runnable) args[1], Duration.ofDays(1));
+                            delayed.set(handle);
+                            return handle;
+                        }
+                        return method.invoke(executors, args);
+                    });
+            TtsVoiceLibraryService library = new TtsVoiceLibraryService(
+                    new FakeGameEnvironment(), config, execution);
+            try (TtsVoiceRecorder recorder = new TtsVoiceRecorder(library.audioTaskExecutor(true))) {
+                var recording = recorder.start(config.getVoiceLibraryPath(), 10);
+
+                assertTrue(delayed.get().cancel("cancel queued recording"));
+                assertEquals(TtsVoiceRecorder.Result.Status.CANCELLED, recording.get(5, TimeUnit.SECONDS).status());
+                assertFalse(recorder.isRecording());
+            }
         }
     }
 

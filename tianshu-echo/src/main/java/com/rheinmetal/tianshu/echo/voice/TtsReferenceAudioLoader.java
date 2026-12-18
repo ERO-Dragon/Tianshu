@@ -12,7 +12,7 @@ import java.util.function.BooleanSupplier;
 
 /** Reads bounded, mono PCM reference audio for the TTS backends. */
 public final class TtsReferenceAudioLoader {
-    private static final int MAX_REFERENCE_AUDIO_SECONDS = 60;
+    static final int MAX_REFERENCE_AUDIO_SECONDS = 60;
     private static final long MAX_DECODED_PCM_BYTES = 16L * 1024 * 1024;
     private static final long MAX_FLOAT_BUFFER_PEAK_BYTES = 64L * 1024 * 1024;
     private static final int FLOAT_BUFFER_PEAK_ARRAY_COUNT = 3;
@@ -38,7 +38,7 @@ public final class TtsReferenceAudioLoader {
     static TtsReferenceAudio readMono(
             AudioInputStream sourceStream,
             BooleanSupplier cancellationRequested
-    ) throws Exception {
+    ) throws IOException {
         Objects.requireNonNull(sourceStream, "sourceStream");
         Objects.requireNonNull(cancellationRequested, "cancellationRequested");
         throwIfCancelled(cancellationRequested);

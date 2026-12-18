@@ -7,7 +7,6 @@ import com.rheinmetal.tianshu.echo.runtime.TtsFailureException;
 import com.rheinmetal.tianshu.echo.runtime.TtsRequest;
 import com.rheinmetal.tianshu.echo.runtime.TtsRuntimeFailurePolicy;
 import com.rheinmetal.tianshu.echo.runtime.TtsVoiceProfile;
-import com.rheinmetal.tianshu.echo.runtime.ZonosVoiceMode;
 import com.rheinmetal.tianshu.echo.synthesis.zonos3.Zonos3Config;
 import com.rheinmetal.tianshu.echo.synthesis.zonos3.Zonos3GenerationCancelledException;
 import com.rheinmetal.tianshu.echo.synthesis.zonos3.Zonos3ModelFiles;
@@ -17,6 +16,7 @@ import com.rheinmetal.tianshu.echo.synthesis.zonos3.Zonos3Synthesizer;
 import com.rheinmetal.tianshu.echo.synthesis.zonos3.Zonos3Tokenizer;
 import com.rheinmetal.tianshu.echo.synthesis.zonos3.Zonos3Voices;
 import com.rheinmetal.tianshu.echo.voice.TtsReferenceAudio;
+import com.rheinmetal.tianshu.echo.voice.TtsReferenceAudioCheck;
 import com.rheinmetal.tianshu.echo.voice.TtsReferenceAudioLoader;
 
 import java.nio.file.Files;
@@ -67,7 +67,7 @@ public final class Zonos3TtsBackend implements LocalTtsBackend {
     private Zonos3Synthesizer synthesizer;
     private Zonos3Steering steering;
     private Zonos3Voices voices;
-    private boolean initialized;
+    private volatile boolean initialized;
     private volatile boolean interrupted;
     private int sampleRate;
 
@@ -87,16 +87,14 @@ public final class Zonos3TtsBackend implements LocalTtsBackend {
             // The model service owns installation; a missing directory therefore falls through to a load failure
             // instead of being created empty and looking installed.
             Zonos3ModelFiles files = Zonos3ModelFiles.resolve(modelRootDir);
-            if (Boolean.getBoolean("tianshu.zonos3.verifyDigests")) {
-                files.verifyDigests();
-            }
+            files.verifyDigests();
             Zonos3Config config = Zonos3Config.load(files.config());
             Zonos3Tokenizer tokenizer = Zonos3Tokenizer.load(files.tokenizer());
             Zonos3Voices loadedVoices = Zonos3Voices.load(
                     files.voices(Zonos3ModelFiles.VOICES_INDEX), files.voices(Zonos3ModelFiles.VOICES_TENSORS));
             int threads = InferenceResourcePolicy.systemDefault().zonos3TtsThreads();
-            runtime = Zonos3ModelRuntime.open(files, threads);
             Zonos3Steering loadedSteering = loadSteering(files, config);
+            runtime = Zonos3ModelRuntime.open(files, threads);
             Zonos3Synthesizer built = new Zonos3Synthesizer(runtime, config, tokenizer, loadedSteering);
             // From here on the synthesizer closes the runtime, so this frame must not.
             runtime = null;
@@ -104,11 +102,14 @@ public final class Zonos3TtsBackend implements LocalTtsBackend {
             voices = loadedVoices;
             synthesizer = built;
             sampleRate = built.sampleRate();
-            initialized = true;
-            ready = true;
             env.info("ZONOS3 backend initialized: sampleRate=" + sampleRate + "Hz threads=" + threads
                     + " voices=" + loadedVoices.size());
+            initialized = true;
+            ready = true;
             return true;
+        } catch (java.io.IOException | IllegalArgumentException | com.google.gson.JsonParseException failure) {
+            throw new TtsFailureException(TtsFailureCode.ZONOS3_MODEL_INCOMPLETE,
+                    "Invalid ZONOS3 model data", failure);
         } catch (Throwable failure) {
             TtsRuntimeFailurePolicy.rethrowFatal(failure);
             env.error("ZONOS3 backend initialization failed", failure);
@@ -161,7 +162,7 @@ public final class Zonos3TtsBackend implements LocalTtsBackend {
     }
 
     @Override
-    public void synthesize(TtsRequest request, TtsAudioSink sink) {
+    public synchronized void synthesize(TtsRequest request, TtsAudioSink sink) {
         if (sink.isCancellationRequested()) {
             return;
         }
@@ -268,66 +269,87 @@ public final class Zonos3TtsBackend implements LocalTtsBackend {
             return Map.of();
         }
         Map<String, Float> controls = voice.controls();
-        if (controls.isEmpty() || voice.mode() != ZonosVoiceMode.AUDIO_TEXT) {
-            return controls;
+        Map<String, Float> effective = steering.controls().effective(voice.mode(), controls);
+        if (effective.size() != controls.size()) {
+            env.info("ZONOS3 filtered " + (controls.size() - effective.size())
+                    + " control(s) for mode " + voice.mode());
         }
-        Map<String, Float> kept = steering.withoutIdentityControls(controls);
-        if (kept.size() != controls.size()) {
-            env.info("ZONOS3 dropped " + (controls.size() - kept.size())
-                    + " identity control(s) that a cloned voice cannot carry");
-        }
-        return kept;
+        return effective;
     }
 
-    /**
-     * The identity a request speaks in: a reference clip embedded into the speaker row, or a built-in voice used as a
-     * reference prefix, or nothing at all.
-     *
-     * <p>A clip arrives either inline (the runtime already decoded it) or as a path, and both are fingerprinted so a
-     * request that reuses a voice reuses its embedding. The clip-only and podcast modes need one; the control-only mode
-     * may run without, in which case the model picks the identity itself.</p>
-     *
-     * <p>The built-in voices are used the way the release uses them: their codec codes become the reference prefix and
-     * the speaker row stays empty. That is the stronger form — the embedding alone is what the model answers with
-     * near-silence when the embedding is unlike anything it has heard — and it is why {@code voiceId} has to reach this
-     * method at all.</p>
-     */
+    /** A built-in prefix supplies reference codes. Its speaker vector also lets identity controls take effect. */
     private Identity resolveIdentity(
             Zonos3Synthesizer current,
             TtsVoiceProfile voice,
             BooleanSupplier cancelled
     ) throws Exception {
         if (voice == null) {
-            return Identity.NONE;
+            throw new TtsFailureException(TtsFailureCode.ZONOS3_MODE_INCOMPLETE, "Missing ZONOS3 voice");
         }
         if (!voice.hasReferenceClip()) {
             if (voice.mode().requiresReference()) {
-                throw new TtsFailureException(TtsFailureCode.VOICE_CLONE_UNAVAILABLE,
+                throw new TtsFailureException(TtsFailureCode.ZONOS3_MODE_INCOMPLETE,
                         "ZONOS3 mode " + voice.mode() + " needs a reference voice clip: this voice has no audio");
             }
             Zonos3Voices.Voice builtIn = voices == null ? null : voices.find(voice.voiceId());
-            return builtIn == null ? Identity.NONE
-                    : new Identity(null, builtIn.codes(), "built-in " + builtIn.name());
+            if (builtIn == null) {
+                if (voice.voiceId().isBlank()) {
+                    throw new TtsFailureException(TtsFailureCode.ZONOS3_MODE_INCOMPLETE,
+                            "ZONOS3 text-only mode needs a built-in voice");
+                }
+                throw new TtsFailureException(TtsFailureCode.ZONOS3_VOICE_UNKNOWN,
+                        "ZONOS3 voice is not present in the installed model: " + voice.voiceId());
+            }
+            return new Identity(builtIn.embedding(), builtIn.codes(), "built-in " + builtIn.name());
         }
         float[] inline = voice.referenceAudio();
+        double maxSeconds = current.config().speaker().maxSeconds();
         float[] samples;
         int sampleRate;
         VoiceKey key;
         if (inline.length > 0) {
+            TtsReferenceAudioCheck.Inspection inspection = TtsReferenceAudioCheck.inspect(
+                    inline, voice.referenceSampleRate(), maxSeconds, cancelled);
+            requireUsableReference(inspection, "inline reference audio");
             samples = inline;
             sampleRate = voice.referenceSampleRate();
             key = new VoiceKey("inline", inline.length, sampleRate, Arrays.hashCode(inline));
         } else {
-            Path path = Path.of(voice.voiceSample()).toAbsolutePath().normalize();
-            BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
+            Path path;
+            try {
+                path = Path.of(voice.voiceSample()).toAbsolutePath().normalize();
+            } catch (RuntimeException invalidPath) {
+                throw invalidReference("reference audio path is invalid", invalidPath);
+            }
+            if (!Files.isRegularFile(path)) {
+                throw invalidReference("reference audio file is unavailable: " + path, null);
+            }
+            BasicFileAttributes attributes;
+            try {
+                attributes = Files.readAttributes(path, BasicFileAttributes.class);
+            } catch (Exception failure) {
+                throw invalidReference("reference audio file cannot be inspected: " + path, failure);
+            }
             key = new VoiceKey(path.toString(), attributes.size(), attributes.lastModifiedTime().toMillis(), 0);
             float[] cached = cachedSpeaker(key);
             if (cached != null) {
                 return new Identity(cached, null, "cached clip");
             }
-            TtsReferenceAudio loaded = audioLoader.loadMono(path, cancelled);
-            samples = loaded.samples();
-            sampleRate = loaded.sampleRate();
+            try {
+                TtsReferenceAudio loaded = audioLoader.loadMono(path, cancelled);
+                samples = loaded.samples();
+                sampleRate = loaded.sampleRate();
+            } catch (CancellationException cancelledFailure) {
+                throw cancelledFailure;
+            } catch (Exception failure) {
+                TtsReferenceAudioCheck.Inspection inspection = TtsReferenceAudioCheck.inspect(
+                        path, maxSeconds, cancelled);
+                requireUsableReference(inspection, "reference audio file");
+                throw invalidReference("reference audio file cannot be decoded: " + path, failure);
+            }
+            TtsReferenceAudioCheck.Inspection inspection = TtsReferenceAudioCheck.inspect(
+                    samples, sampleRate, maxSeconds, cancelled);
+            requireUsableReference(inspection, "reference audio file");
         }
         if (cancelled.getAsBoolean()) {
             throw new CancellationException("ZONOS3 voice preparation was cancelled");
@@ -346,9 +368,26 @@ public final class Zonos3TtsBackend implements LocalTtsBackend {
         return new Identity(speaker, null, "clip");
     }
 
+    private static void requireUsableReference(TtsReferenceAudioCheck.Inspection inspection, String source)
+            throws TtsFailureException {
+        if (inspection == null) {
+            throw invalidReference(source + " did not produce a validation result", null);
+        }
+        if (inspection.quality() == TtsReferenceAudioCheck.Quality.TOO_LONG) {
+            throw new TtsFailureException(TtsFailureCode.ZONOS3_REFERENCE_TOO_LONG,
+                    source + " exceeds the model reference duration");
+        }
+        if (!inspection.usable()) {
+            throw invalidReference(source + " is missing usable speech", null);
+        }
+    }
+
+    private static TtsFailureException invalidReference(String message, Throwable cause) {
+        return new TtsFailureException(TtsFailureCode.ZONOS3_REFERENCE_INVALID, message, cause);
+    }
+
     /** @param speaker        the speaker row, or {@code null} when the reference prefix carries the voice */
     private record Identity(float[] speaker, int[][] referenceCodes, String source) {
-        private static final Identity NONE = new Identity(null, null, "none");
     }
 
     private synchronized float[] cachedSpeaker(VoiceKey key) {

@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.echo.synthesis.zonos3;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.rheinmetal.tianshu.echo.runtime.ZonosVoiceMode;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
@@ -110,7 +111,7 @@ class Zonos3SteeringTest {
     }
 
     @Test
-    void refusesValuesOutsideTheSafeRange() throws Exception {
+    void permitsExplorationBeyondSafeMarkersAndRejectsValuesOutsideTheModelRange() throws Exception {
         Path modelDir = Zonos3Fixtures.modelDirectory();
         assumeTrue(modelDir != null, "set -Dzonos3.model to the release directory to check voice control");
         Zonos3ModelFiles files = Zonos3ModelFiles.resolve(modelDir);
@@ -120,6 +121,7 @@ class Zonos3SteeringTest {
                 files.steering("controls.json"), files.steering("directions.npz"),
                 config.samplingRate() / (double) config.codec().hop());
 
+        assertEquals(Map.of("identity.gender", 2.5), steering.doses(Map.of("gender", 2.5f)));
         var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> steering.doses(Map.of("gender", 99.0f)));
         assertTrue(failure.getMessage().contains("must be in"), failure.getMessage());
@@ -147,7 +149,7 @@ class Zonos3SteeringTest {
         requested.put("pace", 1.0f);
         requested.put("angry", 1.0f);
 
-        Map<String, Float> kept = steering.withoutIdentityControls(requested);
+        Map<String, Float> kept = steering.controls().effective(ZonosVoiceMode.AUDIO_TEXT, requested);
         assertEquals(List.of("pace", "angry"), List.copyOf(kept.keySet()),
                 "the axes that would pull the voice away from the clip are dropped");
         assertEquals(Map.of("pace", 1.0f, "angry", 1.0f), kept, "the surviving values are untouched");

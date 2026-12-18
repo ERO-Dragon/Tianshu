@@ -4,10 +4,8 @@ import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
+import java.util.EnumMap;
 import java.util.Map;
 
 /**
@@ -25,8 +23,7 @@ public final class Zonos3ModelRuntime implements AutoCloseable {
 
     private final Zonos3ModelFiles files;
     private final OrtEnvironment environment;
-    private final Map<Graph, OrtSession> sessions = new HashMap<>();
-    private final Object lock = new Object();
+    private final Map<Graph, OrtSession> sessions = new EnumMap<>(Graph.class);
     private volatile boolean closed;
 
     private Zonos3ModelRuntime(Zonos3ModelFiles files, OrtEnvironment environment) {
@@ -37,14 +34,18 @@ public final class Zonos3ModelRuntime implements AutoCloseable {
     public static Zonos3ModelRuntime open(Zonos3ModelFiles files, int intraOpThreads) {
         Zonos3ModelRuntime runtime = new Zonos3ModelRuntime(files, OrtEnvironment.getEnvironment());
         try {
-            runtime.sessions.put(Graph.LM, runtime.create(files.lm(), intraOpThreads));
-            runtime.sessions.put(Graph.CODEC, runtime.create(files.codec(), intraOpThreads));
-            runtime.sessions.put(Graph.SPEAKER, runtime.create(files.speaker(), intraOpThreads));
-        } catch (OrtException failure) {
-            runtime.close();
-            throw explain(failure);
+            runtime.openSession(Graph.LM, files.lm(), intraOpThreads);
+            runtime.openSession(Graph.CODEC, files.codec(), intraOpThreads);
+            runtime.openSession(Graph.SPEAKER, files.speaker(), intraOpThreads);
+            return runtime;
+        } catch (RuntimeException | Error failure) {
+            try {
+                runtime.close();
+            } catch (RuntimeException | Error cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
         }
-        return runtime;
     }
 
     /**
@@ -64,7 +65,7 @@ public final class Zonos3ModelRuntime implements AutoCloseable {
         return new IllegalStateException(hint + message, failure);
     }
 
-    public OrtSession session(Graph graph) {
+    public synchronized OrtSession session(Graph graph) {
         OrtSession session = sessions.get(graph);
         if (session == null || closed) {
             throw new IllegalStateException("ZONOS3 runtime is closed or graph " + graph + " was never opened");
@@ -84,32 +85,33 @@ public final class Zonos3ModelRuntime implements AutoCloseable {
         return !closed;
     }
 
-    private OrtSession create(Path path, int intraOpThreads) throws OrtException {
+    private void openSession(Graph graph, Path path, int intraOpThreads) {
         try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
             options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
             options.setIntraOpNumThreads(Math.max(1, intraOpThreads));
             options.setInterOpNumThreads(1);
             // The vocoder's pool would otherwise keep spinning against the language model's between frames.
             options.addConfigEntry("session.force_spinning_stop", "1");
-            return environment.createSession(path.toString(), options);
+            // Register ownership before closing the options, which may itself fail.
+            sessions.put(graph, environment.createSession(path.toString(), options));
+        } catch (OrtException failure) {
+            throw explain(failure);
         }
     }
 
     @Override
-    public void close() {
-        synchronized (lock) {
-            if (closed) {
-                return;
-            }
-            closed = true;
-            for (OrtSession session : sessions.values()) {
-                try {
-                    session.close();
-                } catch (OrtException ignored) {
-                    // Closing is best effort: a session that fails to close is already being torn down with the model.
-                }
-            }
-            sessions.clear();
+    public synchronized void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        // try-with-resources unwinds even a partially opened runtime and preserves all close failures.
+        try (OrtSession lm = sessions.remove(Graph.LM);
+             OrtSession codec = sessions.remove(Graph.CODEC);
+             OrtSession speaker = sessions.remove(Graph.SPEAKER)) {
+            // Closing the sessions in reverse construction order is the entire operation.
+        } catch (OrtException failure) {
+            throw new IllegalStateException("could not release ZONOS3 sessions", failure);
         }
     }
 }

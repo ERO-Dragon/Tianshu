@@ -39,7 +39,7 @@ final class TtsVoiceImportController implements AutoCloseable {
             selection.whenComplete((path, failure) -> scheduler.execute(() -> {
                 if (closed) return;
                 selection = null;
-                if (failure != null) {
+                if (failure != null || path == null) {
                     finish(null);
                 } else if (path.isEmpty()) {
                     busy = false;

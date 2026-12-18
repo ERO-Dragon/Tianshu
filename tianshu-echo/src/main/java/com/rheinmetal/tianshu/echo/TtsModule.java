@@ -19,6 +19,7 @@ import com.rheinmetal.tianshu.echo.runtime.TtsRuntime;
 import com.rheinmetal.tianshu.echo.runtime.TtsOperationResult;
 import com.rheinmetal.tianshu.echo.runtime.TtsSpeechSessionKey;
 import com.rheinmetal.tianshu.echo.runtime.TtsVoiceProfile;
+import com.rheinmetal.tianshu.echo.model.Zonos3VoiceSettings;
 import com.rheinmetal.tianshu.echo.synthesis.DefaultTtsSynthesisEngine;
 import com.rheinmetal.tianshu.echo.voice.TtsVoiceCloneProfile;
 import com.rheinmetal.tianshu.echo.voice.TtsVoiceCloneRegistry;
@@ -637,6 +638,9 @@ public final class TtsModule implements TianshuManagedModule {
             }
         }
         if (info != null && info.supportsVoiceClone()) {
+            if (info.isZonos3()) {
+                return Zonos3VoiceSettings.from(info, settings).profile(config.getVoiceLibraryPath(), speed, speakerId);
+            }
             java.nio.file.Path resolved = modelService.resolveVoiceSamplePath(info, settings.selectedVoiceSample);
             voiceSample = resolved == null ? "" : resolved.toString();
         }

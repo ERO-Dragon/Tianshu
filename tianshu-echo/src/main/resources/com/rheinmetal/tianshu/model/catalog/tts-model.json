@@ -86,6 +86,7 @@
     "author": "Zyphra / RheinMetal",
     "id": "RheinMetal/ZONOS3-Mini-ONNX-int4",
     "engine": "zonos3",
+    "defaultVoiceId": "Imogen",
     "lang": ["zh", "en", "ja", "ko", "fr", "de", "es", "it", "pt"],
     "supportedScripts": ["LATIN", "HAN", "HIRAGANA", "KATAKANA", "HANGUL"],
     "modelFiles": [

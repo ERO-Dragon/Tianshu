@@ -89,6 +89,12 @@ public class TtsModelInfo {
     public String description;
     public Boolean supportsVoiceClone;
     public String defaultVoiceSample;
+    public String defaultVoiceId;
+
+    public boolean isZonos3() {
+        return ENGINE_ZONOS3.equals(getEngineType());
+    }
+
     public String bundledVoiceSample;
     /** Mimi decoder local-attention window from the published model configuration. */
     public int decoderContextFrames;
@@ -218,7 +224,7 @@ public class TtsModelInfo {
     public static boolean isModelDirectoryComplete(TtsModelInfo info, Path dir) {
         if (info == null || !Files.isDirectory(dir)) return false;
         String engineType = info.getEngineType();
-        if (ENGINE_ZONOS3.equals(engineType)) {
+        if (info.isZonos3()) {
             // The layout, the tokenizer and the checkpoint's own configuration are what this engine needs, and the
             // backend's file resolver is the single place that knows them, so completeness is asked there rather than
             // restated as a file list here.

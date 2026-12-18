@@ -4,13 +4,12 @@ package com.rheinmetal.tianshu.echo.synthesis.zonos3;
  * The rows one request conditions the language model on.
  *
  * <p>A row is one time step of every codebook plus the text stream, so the prompt is a left-to-right script: an
- * optional reference prefix (the model continues a voice it has just heard), an optional speaker row, the condition
+ * optional speaker row, an optional reference prefix (the model continues a voice it has just heard), the condition
  * rows, the text itself, and the silence prefill that gives generation a running start.</p>
  *
  * @param cond   the branch that carries the speaker and the condition buckets
- * @param twin   the speaker-CFG twin, or {@code null} when guidance is off; it shares the rows from the speaker row on
- *               but carries neither the speaker vector nor the requested buckets, which is what classifier-free
- *               guidance compares against
+ * @param twin   the speaker-CFG twin, or {@code null} when guidance is off. The twin starts after the voice rows
+ *               and uses unknown condition buckets.
  * @param silence the trailing silence prefill rows (may be empty)
  */
 public record Zonos3Prompt(Branch cond, Branch twin, int[][] silence) {

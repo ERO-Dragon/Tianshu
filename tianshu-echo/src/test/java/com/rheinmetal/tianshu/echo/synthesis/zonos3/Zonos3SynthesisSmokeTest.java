@@ -7,10 +7,13 @@ import com.rheinmetal.tianshu.echo.voice.TtsReferenceAudioLoader;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -37,8 +40,8 @@ class Zonos3SynthesisSmokeTest {
                 files.steering("controls.json"), files.steering("directions.npz"),
                 config.samplingRate() / (double) config.codec().hop());
 
-        try (Zonos3ModelRuntime runtime = Zonos3ModelRuntime.open(files, 4);
-             Zonos3Synthesizer synthesizer = new Zonos3Synthesizer(runtime, config, tokenizer, steering)) {
+        Zonos3ModelRuntime runtime = Zonos3ModelRuntime.open(files, 4);
+        try (runtime; Zonos3Synthesizer synthesizer = new Zonos3Synthesizer(runtime, config, tokenizer, steering)) {
 
             // A real recording, not a synthetic fixture: the model answers a nonsense embedding with near-silence, and
             // the reference implementation does exactly the same, so only speech can stand in for a player's clip.
@@ -61,7 +64,7 @@ class Zonos3SynthesisSmokeTest {
             Zonos3Synthesizer.Output unconditioned = synthesizer.synthesize(
                     new Zonos3Synthesizer.Request(SENTENCE, null, Map.of(), 1.0, SEED, 0), () -> false);
             assertAudible(unconditioned, "request without a clip");
-            assertTrue(!java.util.Arrays.equals(plain.pcm(), unconditioned.pcm()),
+            assertFalse(Arrays.equals(plain.pcm(), unconditioned.pcm()),
                     "the reference clip has to change what is generated, not just be accepted");
 
             // The voice-control path has to survive a request that actually steers the delivery.
@@ -69,11 +72,10 @@ class Zonos3SynthesisSmokeTest {
                     new Zonos3Synthesizer.Request(SENTENCE, speaker, Map.of("pace", 1.0f), 1.0, SEED, 0),
                     () -> false);
             assertAudible(steered, "steered request");
-            assertTrue(!java.util.Arrays.equals(plain.pcm(), steered.pcm()),
+            assertFalse(Arrays.equals(plain.pcm(), steered.pcm()),
                     "a control has to change what is generated");
 
-            // A built-in voice speaks from its codes, which is the release's stronger form: no clip, no embedding,
-            // just the reference prefix the voice ships with.
+            // Keep the codes-only reference as a baseline for the built-in voice.
             Zonos3Voices voices = Zonos3Voices.load(files.voices("voices.json"), files.voices("voices.safetensors"));
             Zonos3Voices.Voice builtIn = voices.find("Savannah");
             assertNotNull(builtIn, "the release ships a voice called Savannah");
@@ -85,14 +87,29 @@ class Zonos3SynthesisSmokeTest {
             // reference prefix was not used after all — the failure this case exists to catch.
             assertTrue(rmsOf(byName.pcm()) >= 1.0e-2f,
                     "the built-in voice has to sound like itself, rms " + rmsOf(byName.pcm()));
-            assertTrue(!java.util.Arrays.equals(byName.pcm(), unconditioned.pcm()),
+            assertFalse(Arrays.equals(byName.pcm(), unconditioned.pcm()),
                     "the reference codes have to change what is generated");
+
+            Zonos3Synthesizer.Output neutral = synthesizer.synthesize(
+                    new Zonos3Synthesizer.Request(SENTENCE, builtIn.embedding(), Map.of(), 1.0, SEED, 0,
+                            builtIn.codes()), () -> false);
+            assertAudible(neutral, "built-in voice with its speaker embedding and codes");
+            assertTrue(neutral.ignoredControls().isEmpty());
+            Zonos3Synthesizer.Output pitched = synthesizer.synthesize(
+                    new Zonos3Synthesizer.Request(SENTENCE, builtIn.embedding(), Map.of("pitch", 1.5f),
+                            1.0, SEED, 0, builtIn.codes()), () -> false);
+            assertAudible(pitched, "built-in voice with pitch control");
+            assertTrue(pitched.ignoredControls().isEmpty(), "the built-in voice must accept identity controls");
+            assertFalse(Arrays.equals(neutral.pcm(), pitched.pcm()),
+                    "changing only pitch must affect the built-in voice");
 
             String saveWav = System.getProperty("zonos3.saveWav", System.getenv().getOrDefault("ZONOS3_SAVE_WAV", ""));
             if (!saveWav.isBlank()) {
                 writeWav(Path.of(saveWav), steered.pcm(), steered.sampleRate());
             }
         }
+        assertFalse(runtime.isOpen());
+        assertThrows(IllegalStateException.class, () -> runtime.session(Zonos3ModelRuntime.Graph.LM));
     }
 
     private static void assertAudible(Zonos3Synthesizer.Output output, String what) {

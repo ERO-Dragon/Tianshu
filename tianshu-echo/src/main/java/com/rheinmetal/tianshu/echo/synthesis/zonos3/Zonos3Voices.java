@@ -13,11 +13,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * The release's built-in voices: a name, its speaker embedding, and the codec codes of its recording.
@@ -58,7 +56,7 @@ public final class Zonos3Voices {
         if (!Files.isRegularFile(index) || !Files.isRegularFile(tensors)) {
             throw new IOException("ZONOS3 model has no built-in voices: " + index.getParent());
         }
-        Set<String> declared = declaredNames(index);
+        List<String> declared = declaredNames(index);
         Map<String, float[]> embeddings = new LinkedHashMap<>();
         Map<String, int[][]> codes = new LinkedHashMap<>();
         try (InputStream stream = Files.newInputStream(tensors)) {
@@ -67,12 +65,15 @@ public final class Zonos3Voices {
         }
         Map<String, Voice> voices = new LinkedHashMap<>();
         for (String name : declared) {
-            float[] embedding = embeddings.get(name);
-            int[][] voiceCodes = codes.get(name);
+            String key = name.toUpperCase(Locale.ROOT);
+            float[] embedding = embeddings.get(key);
+            int[][] voiceCodes = codes.get(key);
             if (embedding == null || voiceCodes == null) {
                 throw new IOException("voices.safetensors is missing '" + name + "' that voices.json declares");
             }
-            voices.put(name, new Voice(name, embedding, voiceCodes));
+            if (voices.putIfAbsent(key, new Voice(name, embedding, voiceCodes)) != null) {
+                throw new IOException("ambiguous voice name in voices.json: " + name);
+            }
         }
         if (voices.isEmpty()) {
             throw new IOException("voices.json declares no voices: " + index);
@@ -90,26 +91,26 @@ public final class Zonos3Voices {
     }
 
     public List<String> names() {
-        return List.copyOf(voices.keySet());
+        return voices.values().stream().map(Voice::name).toList();
     }
 
     public int size() {
         return voices.size();
     }
 
-    /** The names {@code voices.json} declares, upper-cased so lookups do not depend on how a settings file spells them. */
-    private static Set<String> declaredNames(Path index) throws IOException {
+    /** Preserve display spelling and order. Only the lookup keys are case-insensitive. */
+    private static List<String> declaredNames(Path index) throws IOException {
         JsonObject root;
         try (InputStream stream = Files.newInputStream(index)) {
             root = JsonParser.parseReader(new java.io.InputStreamReader(stream, StandardCharsets.UTF_8))
                     .getAsJsonObject();
         }
-        Set<String> declared = new LinkedHashSet<>();
+        List<String> declared = new ArrayList<>();
         for (Map.Entry<String, JsonElement> entry : root.entrySet()) {
             if (!entry.getValue().isJsonObject()) {
                 throw new IOException("voices.json entry '" + entry.getKey() + "' is not an object");
             }
-            declared.add(entry.getKey().toUpperCase(Locale.ROOT));
+            declared.add(entry.getKey());
         }
         return declared;
     }

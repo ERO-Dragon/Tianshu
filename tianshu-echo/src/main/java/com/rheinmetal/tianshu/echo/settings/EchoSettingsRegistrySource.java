@@ -22,7 +22,8 @@ import com.rheinmetal.tianshu.core.runtime.RuntimeRefreshReason;
 import com.rheinmetal.tianshu.echo.TtsModelService;
 import com.rheinmetal.tianshu.echo.TtsModuleService;
 import com.rheinmetal.tianshu.echo.TtsVoiceLibraryService;
-import com.rheinmetal.tianshu.echo.runtime.TtsFailure;
+import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerHost;
+import com.rheinmetal.tianshu.echo.model.Zonos3VoiceSettings;
 import com.rheinmetal.tianshu.echo.runtime.TtsVoiceProfile;
 import com.rheinmetal.tianshu.echo.model.TtsModelSettings;
 import com.rheinmetal.tianshu.model.lifecycle.ModelDownloadCallback;
@@ -41,7 +42,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public final class EchoSettingsRegistrySource implements TianshuSettingsRegistrySource {
     private static final String MODULE_ID = TtsModuleId.VALUE;
@@ -49,7 +51,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
     private static final UiText TITLE = tts("title");
     private static final UiText DESCRIPTION = tts("description");
 
-    private static UiText tts(String key, Object... args) {
+    static UiText tts(String key, Object... args) {
         return UiText.key("tianshu.gui.tts." + key, args);
     }
 
@@ -62,16 +64,24 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
     private final ClientScheduler scheduler;
     private final ClientUiHost uiHost;
     private final ClientFilePicker filePicker;
+    private final SettingsLayerHost layers;
     private final ClientTextProvider textProvider;
 
     public EchoSettingsRegistrySource(ModuleRuntimeServices services, EchoSettingsAccess config,
                                      ClientScheduler scheduler, ClientUiHost uiHost,
                                      ClientFilePicker filePicker, ClientTextProvider textProvider) {
+        this(services, config, scheduler, uiHost, filePicker, textProvider, null);
+    }
+
+    public EchoSettingsRegistrySource(ModuleRuntimeServices services, EchoSettingsAccess config,
+                                     ClientScheduler scheduler, ClientUiHost uiHost,
+                                     ClientFilePicker filePicker, ClientTextProvider textProvider, SettingsLayerHost layers) {
         this.services = services;
         this.config = config;
         this.scheduler = scheduler;
         this.uiHost = uiHost;
         this.filePicker = filePicker;
+        this.layers = layers;
         this.textProvider = textProvider;
     }
 
@@ -80,7 +90,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         if (registry == null || context == null || services == null || config == null) {
             return;
         }
-        TtsSettingsDraft draft = new TtsSettingsDraft(config, services, context, scheduler, uiHost, filePicker, textProvider);
+        TtsSettingsDraft draft = new TtsSettingsDraft(config, services, context, scheduler, uiHost, filePicker, textProvider, layers);
         context.settingsSessions().registerOrReplace(draft);
         registry.registerCategory(ModuleSettingsCategory.builder(MODULE_ID)
                 .title(TITLE)
@@ -114,17 +124,17 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         if (!draft.runtimePage) {
             return;
         }
-        buildPreview(panel, context, draft);
+        buildPreview(panel, draft);
         panel.status("tts.cloud.status", tts("section.cloud_status"), status -> status
                 .row("tts.cloud.provider", tts("row.cloud_provider"), draft::cloudProviderStatus)
                 .row("tts.cloud.voice", tts("row.cloud_voice"), draft::cloudVoiceStatus));
     }
 
-    private void buildPreview(ModuleSettingsPanel panel, ModuleSettingsContext context, TtsSettingsDraft draft) {
+    private void buildPreview(ModuleSettingsPanel panel, TtsSettingsDraft draft) {
         panel.compound("tts.preview", tts("section.preview"), draft::buildPreviewText,
-                actions -> actions.button("tts.preview.start", tts("action.preview_start"), () -> draft.startPreview(context), draft::canPreview)
-                        .button("tts.preview.stop", tts("action.preview_stop"), draft::stopPreview, draft::previewRunning),
-                status -> status.row("tts.preview.status", tts("row.preview_status"), draft::previewStatus));
+                actions -> actions.button("tts.preview.start", tts("action.preview_start"), draft::startPreview, draft::canPreview)
+                        .button("tts.preview.stop", tts("action.preview_stop"), draft.preview::stop, draft.preview::running),
+                status -> status.row("tts.preview.status", tts("row.preview_status"), draft.preview::status));
     }
 
     private void buildSettingsColumn(ModuleSettingsPanel panel, ModuleSettingsContext context, TtsSettingsDraft draft) {
@@ -135,7 +145,16 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         panel.compound("tts.main", tts("section.main"), draft::buildMainOptions,
                 actions -> actions.button("tts.voice.folder", tts("action.voice_folder"), draft::openVoiceLibraryFolder, draft.enabled::get),
                 status -> status.row("tts.download.status", tts("row.download_status"), draft::downloadStatus));
-        buildPreview(panel, context, draft);
+        buildPreview(panel, draft);
+        if (draft.zonosPlan != null) {
+            panel.compound("tts.voice.actions", tts("section.voice_actions"), options -> {},
+                    actions -> actions.button("tts.voice.panel", Zonos3VoicePanel.label("open"),
+                            draft::openVoicePanel, draft::canOpenVoicePanel),
+                    status -> status.row("tts.voice.plan", Zonos3VoicePanel.label("plan"),
+                                    () -> Zonos3VoicePanel.summary(draft.zonosPlan.voice()))
+                            .row("tts.voice.selected", tts("row.voice_selected"), draft::selectedVoiceStatus));
+            return;
+        }
         panel.compound("tts.voice.actions", tts("section.voice_actions"), draft.enabled::get, draft::supportsVoiceClone,
                 options -> options.select("tts.voice.sample", tts("option.voice_sample"), draft.voiceSampleOptions(),
                         draft.selectedVoiceSample, draft::voiceSampleOptionLabel),
@@ -172,21 +191,26 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         private final List<MutableSettingsValue<?>> savedValues;
         private final boolean runtimePage;
         private final List<TtsModelInfo> catalog;
-        private long previewSequence;
-        private boolean previewRequested;
+        private final TtsPreviewController preview;
+        private final ClientFilePicker filePicker;
+        private final SettingsLayerHost layers;
+        private final Map<TtsModelInfo, Zonos3VoicePanel.Plan> pendingPlans = new LinkedHashMap<>();
+        private Zonos3VoicePanel.Plan zonosPlan;
+        private Zonos3VoicePanel panel;
         private final AtomicBoolean downloadRefreshQueued = new AtomicBoolean(false);
         private volatile List<String> voiceSamples;
         private volatile long lastDownloadRefreshMillis;
-        private volatile UiText previewStatus = tts("status.idle");
 
         private TtsSettingsDraft(EchoSettingsAccess config, ModuleRuntimeServices services, ModuleSettingsContext context,
                                  ClientScheduler scheduler, ClientUiHost uiHost,
-                                 ClientFilePicker filePicker, ClientTextProvider textProvider) {
+                                 ClientFilePicker filePicker, ClientTextProvider textProvider, SettingsLayerHost layers) {
             this.config = config;
             this.services = services;
             this.context = context;
             this.scheduler = scheduler;
             this.uiHost = uiHost;
+            this.layers = layers;
+            this.filePicker = filePicker;
             this.voiceImport = new TtsVoiceImportController(filePicker, scheduler,
                     (path, callback) -> voiceLibraryService().importVoiceSampleAsync(path, callback),
                     this::completeVoiceImport, this::refreshSettingsScreen);
@@ -194,6 +218,8 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             TtsModelService modelService = services.findService(TtsModelService.class).orElse(null);
             TtsVoiceLibraryService library = services.findService(TtsVoiceLibraryService.class).orElse(null);
             this.runtimePage = modelService != null && library != null && services.findService(TtsModuleService.class).isPresent();
+            this.preview = runtimePage ? new TtsPreviewController(ttsModuleService(), scheduler,
+                    this::refreshSettingsScreen, message -> context.showStatus(message, 4000)) : null;
             this.voiceSamples = List.of();
             this.catalog = (!runtimePage ? TtsModelInfo.loadCatalog() : modelService.catalog()).stream()
                     .filter(Objects::nonNull)
@@ -202,7 +228,9 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                     .toList();
             this.enabled = new MutableSettingsValue<>(config::isTtsEnabled, config::setTtsEnabled);
             this.selectedModelName = new MutableSettingsValue<>(this::currentModelName, ignored -> {}, Objects::nonNull);
-            TtsModelSettings settings = !runtimePage ? new TtsModelSettings() : modelSettings(resolveModel(this.selectedModelName.get()));
+            TtsModelInfo selected = resolveModel(selectedModelName.get());
+            TtsModelSettings settings = runtimePage && selected != null ? modelSettings(selected) : new TtsModelSettings();
+            this.zonosPlan = planFor(selected, settings);
             this.backendMode = new MutableSettingsValue<>(config::getTtsBackendMode, config::setTtsBackendMode, value -> value != null && !value.isBlank());
             this.previewText = new MutableSettingsValue<>(this::initialPreviewText, config::setTtsPreviewText, value -> value != null && !value.isBlank());
             this.speed = new MutableSettingsValue<>(() -> settings.speed, ignored -> {}, value -> value != null && value >= 0.1D && value <= 5.0D);
@@ -249,11 +277,21 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             if (Objects.equals(selectedModelName.get(), name)) {
                 return;
             }
+            TtsModelInfo previous = resolveModel(selectedModelName.get());
+            if (previous != null && previous.isZonos3() && zonosPlan != null) {
+                Zonos3VoicePanel.Plan current = currentPlan();
+                TtsModelSettings stored = modelSettings(previous);
+                Zonos3VoicePanel.Plan original = new Zonos3VoicePanel.Plan(
+                        Zonos3VoiceSettings.from(previous, stored), stored.speed, stored.speakerId);
+                if (current.equals(original)) pendingPlans.remove(previous);
+                else pendingPlans.put(previous, current);
+            }
             changePreviewSelection(() -> selectedModelName.set(name));
             if (runtimePage) {
                 TtsModelInfo info = resolveModel(name);
                 TtsModelSettings settings = info == null ? new TtsModelSettings() : modelSettings(info);
-                speed.set(settings.speed);
+                zonosPlan = planFor(info, settings);
+                speed.set(zonosPlan == null ? settings.speed : zonosPlan.speed());
                 selectedVoiceSample.set(normalizeVoiceSample(settings.selectedVoiceSample));
             }
         }
@@ -269,7 +307,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
 
         @Override
         public boolean dirty() {
-            return savedValues.stream().anyMatch(MutableSettingsValue::dirty);
+            return !pendingPlans.isEmpty() || savedValues.stream().anyMatch(MutableSettingsValue::dirty);
         }
 
         @Override
@@ -308,14 +346,24 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             var transaction = new SettingsSaveTransaction(savedValues.toArray(MutableSettingsValue<?>[]::new))
                     .write(config::getCustomTtsName, config::setCustomTtsName, selectedModelName.get());
             TtsModelInfo info = resolveModel(selectedModelName.get());
-            if (runtimePage && info != null) {
-                TtsModelSettings settings = new TtsModelSettings();
+            if (runtimePage && info != null && !info.isZonos3()) {
+                TtsModelSettings settings = modelSettings(info);
                 settings.speed = speed.get();
-                settings.speakerId = modelSettings(info).speakerId;
                 settings.selectedVoiceSample = NO_VOICE_SAMPLE.equals(selectedVoiceSample.get()) ? "" : selectedVoiceSample.get();
-                transaction.write(() -> modelSettings(info), value -> modelService().saveSettings(info, value), settings);
+                writeSettings(transaction, info, settings);
             }
+            Map<TtsModelInfo, Zonos3VoicePanel.Plan> plans = new LinkedHashMap<>(pendingPlans);
+            if (zonosPlan != null) plans.put(info, currentPlan());
+            plans.forEach((model, plan) -> {
+                if (!modelService().hasModelDirectory(model)) return;
+                TtsModelSettings settings = new TtsModelSettings();
+                settings.speed = plan.speed();
+                settings.speakerId = plan.speakerId();
+                settings.zonos3 = plan.voice();
+                writeSettings(transaction, model, settings);
+            });
             transaction.commit(config::save);
+            pendingPlans.clear();
             TtsSettingsSnapshot after = TtsSettingsSnapshot.from(config);
             if (runtimePage) {
                 settingsApplier().apply(before, after);
@@ -325,9 +373,71 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             return SettingsSaveResult.success(tts("message.saved"), true, false, false);
         }
 
+        private void writeSettings(SettingsSaveTransaction transaction, TtsModelInfo model, TtsModelSettings settings) {
+            transaction.write(() -> modelSettings(model), value -> modelService().saveSettings(model, value), settings);
+        }
+
         @Override
         public void reset() {
+            closeVoicePanel();
             savedValues.forEach(MutableSettingsValue::reset);
+            pendingPlans.clear();
+            TtsModelInfo info = resolveModel(selectedModelName.get());
+            zonosPlan = runtimePage && info != null ? planFor(info, modelSettings(info)) : null;
+        }
+
+        private Zonos3VoicePanel.Plan planFor(TtsModelInfo info, TtsModelSettings settings) {
+            if (!runtimePage || info == null || !info.isZonos3()) return null;
+            return pendingPlans.getOrDefault(info, new Zonos3VoicePanel.Plan(
+                    Zonos3VoiceSettings.from(info, settings), settings.speed, settings.speakerId));
+        }
+
+        private Zonos3VoicePanel.Plan currentPlan() {
+            return new Zonos3VoicePanel.Plan(zonosPlan.voice(), speed.get(), zonosPlan.speakerId());
+        }
+
+        private boolean canOpenVoicePanel() {
+            return enabled.get() && layers != null && panel == null && zonosPlan != null;
+        }
+
+        private void openVoicePanel() {
+            TtsModelInfo info = resolveModel(selectedModelName.get());
+            if (panel != null || zonosPlan == null || !enabled.get() || layers == null) return;
+            preview.stop();
+            var listening = new TtsPreviewController(ttsModuleService(), scheduler, () -> {}, message -> {});
+            var editor = new Zonos3VoicePanel(info.name, currentPlan(), previewText.get(), listening,
+                    voiceLibraryService(), config.getVoiceLibraryPath(), scheduler, filePicker);
+            panel = editor;
+            try {
+                layers.open(editor.layer(plan -> {
+                    if (panel != editor) return;
+                    zonosPlan = plan;
+                    previewText.set(editor.previewText());
+                    TtsModelSettings stored = modelSettings(info);
+                    Zonos3VoicePanel.Plan persisted = new Zonos3VoicePanel.Plan(
+                            Zonos3VoiceSettings.from(info, stored), stored.speed, stored.speakerId);
+                    if (plan.equals(persisted)) pendingPlans.remove(info);
+                    else pendingPlans.put(info, plan);
+                    speed.set(plan.speed());
+                }, () -> {
+                    if (panel != editor) return;
+                    panel = null;
+                    voiceSamples = voiceLibraryService().voiceSamples();
+                    refreshSettingsScreen();
+                }));
+                editor.load(modelService().resolveModelDir(info));
+            } catch (RuntimeException failure) {
+                closeVoicePanel();
+                throw failure;
+            }
+        }
+
+        private void closeVoicePanel() {
+            if (panel != null) {
+                panel.close();
+                panel = null;
+            }
+            if (preview != null) preview.stop();
         }
 
         private List<String> modelNames() {
@@ -412,7 +522,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         }
 
         private boolean canPreview() {
-            if (!enabled.get() || previewRequested || !ttsModuleService().canBeginPreview() || !previewText.valid()) {
+            if (!enabled.get() || !preview.canStart() || !previewText.valid()) {
                 return false;
             }
             if (isCloudMode()) {
@@ -422,50 +532,20 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             return model != null && isDownloaded(modelAvailability(), model);
         }
 
-        private boolean previewRunning() {
-            return previewRequested || ttsModuleService().previewActive();
-        }
-
-        private void startPreview(ModuleSettingsContext context) {
-            if (!canPreview()) {
-                return;
-            }
-            long sequence = ++previewSequence;
-            previewRequested = true;
-            previewStatus = tts("status.preview_preparing");
-            Consumer<TtsFailure> finished = failure -> runOnClient(() -> finishPreview(sequence, failure, context));
-            Runnable completed = () -> finished.accept(null);
+        private void startPreview() {
+            if (!canPreview()) return;
             if (isCloudMode()) {
-                ttsModuleService().previewCloud(cloudSettings().toProfile(), previewText.get(),
-                        TtsVoiceProfile.defaults(), completed, finished);
+                preview.cloud(cloudSettings().toProfile(), previewText.get());
             } else {
                 TtsModelInfo model = resolveModel(selectedModelName.get());
-                ttsModuleService().previewModel(model.name, previewText.get(), voiceProfile(model), completed, finished);
+                preview.model(model.name, previewText.get(), voiceProfile(model));
             }
-        }
-
-        private void finishPreview(long sequence, TtsFailure failure, ModuleSettingsContext context) {
-            if (sequence != previewSequence) {
-                return;
-            }
-            if (previewRequested) {
-                previewRequested = false;
-                previewStatus = failure == null ? tts("status.preview_complete") : failureStatus(failure);
-                if (failure != null) {
-                    context.showStatus(previewStatus, 4000);
-                }
-            }
-            // Status rows are built from the current text.
-            refreshSettingsScreen();
-        }
-
-        private void stopPreview() {
-            previewRequested = false;
-            previewStatus = tts("status.stopped");
-            ttsModuleService().stopPreview("preview stopped");
         }
 
         private TtsVoiceProfile voiceProfile(TtsModelInfo info) {
+            if (zonosPlan != null) {
+                return zonosPlan.voice().profile(config.getVoiceLibraryPath(), speed.get().floatValue(), zonosPlan.speakerId());
+            }
             String selected = selectedVoiceSample.get();
             Path path = modelService().resolveVoiceSamplePath(info, NO_VOICE_SAMPLE.equals(selected) ? "" : selected);
             String sample = path == null ? "" : path.toString();
@@ -490,6 +570,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         }
 
         private void changePreviewSelection(Runnable select) {
+            closeVoicePanel();
             boolean usingDefault = Objects.equals(previewText.get(), defaultPreviewText());
             select.run();
             if (usingDefault) previewText.set(defaultPreviewText());
@@ -522,22 +603,12 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
 
         @Override
         public void close() {
+            closeVoicePanel();
             voiceImport.close();
         }
 
         private void openVoiceLibraryFolder() {
             voiceLibraryService().openVoiceLibraryFolderAsync();
-        }
-
-        private UiText previewStatus() {
-            return previewStatus;
-        }
-
-        private UiText failureStatus(TtsFailure failure) {
-            if (failure == null || failure.code() == null) {
-                return tts("status.preview_failed");
-            }
-            return tts("failure." + failure.code().name().toLowerCase(Locale.ROOT));
         }
 
         private UiText localizedKey(String key, String fallbackSuffix) {
@@ -666,6 +737,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             UiText displayName = UiText.literal(info.getDisplayName());
             modelService().deleteModelAsync(info, deleted -> runOnClient(() -> {
                 if (deleted) {
+                    pendingPlans.remove(info);
                     if (!deletedModelName.isBlank() && deletedModelName.equalsIgnoreCase(selectedModelName.get())) {
                         selectModel("");
                     }
@@ -796,6 +868,10 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         }
 
         private UiText selectedVoiceStatus() {
+            if (zonosPlan != null) {
+                Zonos3VoiceSettings voice = zonosPlan.voice();
+                return voice.usesBuiltIn() ? Zonos3VoicePanel.label("current", voice.voiceId()) : UiText.literal(voice.activeSample());
+            }
             if (!NO_VOICE_SAMPLE.equals(selectedVoiceSample.get())) {
                 return UiText.literal(selectedVoiceSample.get());
             }

@@ -26,6 +26,7 @@ public final class TtsModelSettings {
     public double speed = 1.0;
     public int speakerId = 0;
     public String selectedVoiceSample = "";
+    public Zonos3VoiceSettings zonos3;
 
     public static TtsModelSettings load(Path modelDir) {
         if (modelDir == null) {
@@ -38,7 +39,11 @@ public final class TtsModelSettings {
         try {
             String json = Files.readString(file);
             TtsModelSettings result = GSON.fromJson(json, TtsModelSettings.class);
-            return result != null ? result : new TtsModelSettings();
+            if (result == null) {
+                return new TtsModelSettings();
+            }
+            result.normalize();
+            return result;
         } catch (Exception malformed) {
             return new TtsModelSettings();
         }
@@ -65,5 +70,15 @@ public final class TtsModelSettings {
                 }
             }
         }
+    }
+
+    /** Keeps settings loaded from older or hand-edited files safe before they reach a backend. */
+    private void normalize() {
+        if (!Double.isFinite(speed) || speed <= 0.0D) {
+            speed = 1.0D;
+        }
+        speed = Math.max(0.1D, Math.min(5.0D, speed));
+        speakerId = Math.max(0, speakerId);
+        selectedVoiceSample = selectedVoiceSample == null ? "" : selectedVoiceSample.trim();
     }
 }
