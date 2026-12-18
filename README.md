@@ -1,54 +1,105 @@
 # Intake · 听澜
 
-Intake is Tianshu's voice input and dialogue arbitration module. It recognizes speech locally, repairs Minecraft-specific mishearings, and lets Intent hand each turn to the right participant.
+> Hold `V`, speak, let go — and get a clean transcript back.
 
-**Game versions**: unrestricted. Intake is distributed as a single universal jar with both NeoForge and Fabric entrypoints; per-version compatibility is handled by Tianshu.
-**Loaders**: NeoForge / Fabric
-**Runs with**: the Tianshu client, together with Ferry, Foundry and Presence.
-**Third-party integration**: external mods can register dialogue participants; see the [IA participant guide](tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md).
+**NeoForge / Fabric · Minecraft 1.20.1 – 26.4 · Client only**
 
 ---
 
-## Why Intake
+## 🧩 What it is
 
-- **Hears Minecraft** — hold-to-talk full-utterance recognition on the local machine; a pinyin index repairs item, entity and command names, so Chinese Minecraft terms land on the right object.
-- **Open to other mods** — a `DialogueParticipant` can claim by wake word, crosshair target, held item or interaction state and join the same arbitration.
-- **Fallback owner** — when nothing claims and no lease is active, the turn goes to the player-selected default participant; it can be set to "none".
-- **Local-first** — speech recognition runs on the local machine; models download on demand and then run offline.
+The speech input module of the Tianshu series.
 
-## Intent: the right owner, visibly
+It does three things: **hears** what you say, **repairs** the Minecraft terms it misheard, and **decides** whose turn this is.
 
-On each turn, Intent combines the structured result of transcript repair (IR) with the interaction context frozen at speech start. With a hard claim, context conditions such as crosshair, held item and sneaking come before wake words; participant priority and stable order then decide the owner. Without a hard claim, a previous owner keeps the turn while its lease is valid; otherwise the turn falls back to the default participant.
+It writes no answers and speaks none — the answer belongs to Tianshu, the voice to Echo.
 
-The pre-winner, owner and lease ring are drawn on the Presence HUD, so the handoff is visible before speaking. The HUD and the arbitration read the same result — one decision, not two parallel systems.
+---
 
-## Models
+## ✨ Why it
+
+- **Recognition stays local** — one model download, then no network at all.
+- **It understands Minecraft** — English names resolve through registry aliases, so "put the DIAMOND sword in the chest" lands on `diamond_sword` and `chest`; the pinyin-driven rewrite that turns `项目们` into `橡木门` is specific to Chinese input.
+- **A tap means stop** — press for under 250 ms and let go: the recording is dropped, no text is produced, and any answer being spoken is interrupted.
+- **It knows what you are pointing at** — crosshair, held item, equipment, sneaking and interaction state freeze the moment you speak; context outranks wake words.
+- **Ownership is visible** — the pre-winner's badge and lease ring sit on Presence's HUD, so you see the handoff before you talk.
+- **Many candidates, one owner** — priority and stable order pick the winner; with no claim the default participant takes it, and that can be set to "Nobody".
+
+---
+
+## 🎙️ Models
 
 | Model | Languages | Size | Notes |
 |---|---|---|---|
-| **SenseVoice ZH/EN/JA/KO/YUE Int8** | Chinese, English, Japanese, Korean, Cantonese | 226 MB | Recommended entry; offline full-utterance, best for push-to-talk |
-| **Zipformer Multilingual Int8** | Arabic, English, Indonesian, Japanese, Russian, Thai, Vietnamese, Chinese | 324 MB | The only streaming model in the catalogue, built for continuous input |
-| **Whisper Turbo Multilingual** | Chinese, English, Japanese, Korean, French, German, Russian, Spanish | 1.25 GB | Widest language coverage; highest size and CPU demand |
+| **SenseVoice ZH/EN/JA/KO/YUE Int8** | ZH EN JA KO YUE | 226 MB | Recommended; whole-utterance, best for push-to-talk |
+| **Zipformer Multilingual Int8** | ZH EN JA ID RU TH VI AR | 324 MB | The only streaming model, built for continuous input |
+| **Whisper Turbo Multilingual** | ZH EN JA KO FR DE RU ES | 1.25 GB | Widest coverage, heaviest on CPU |
 
-Models download on demand and then run offline; they can be switched in the settings without reinstalling.
+Download from the settings page with pause, resume, cancel and delete, resumable across restarts; offline once installed.
 
-## Third-party participants
+---
 
-Other mods can register a `DialogueParticipant` and declare claims such as wake words, crosshair targets, held items, equipment or interaction state. Intake collects the claims, picks the owner, creates the turn session and delivers it only to the winner. See the [IA participant guide](tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md).
+## 🚀 Getting started
 
-## License and credits
+1. Install Intake (universal jar) plus the three prerequisites: **Ferry, Foundry, Presence**.
+2. Download a model: pause menu → "Tianshu Console" → Intake → "ASR Model Catalog" on the right.
+3. Talk: hold `V`; the orb enters its listening shape; release when done.
 
-This mod is open source under the GNU Lesser General Public License v3.0 (© 2026 Ero-Dragon).
+Rebind under Options → Controls → Key Binds → "Tianshu AI".
 
-The speech runtime and models come from public projects and remain the property of their respective authors:
+---
 
-- sherpa-onnx — k2-fsa
-- SenseVoice — FunAudioLLM
-- Zipformer / Icefall — k2-fsa
-- Whisper — OpenAI
-- ONNX Runtime — Microsoft
-- pinyin4j — pinyin index
+## ⚙️ Settings
 
-Models download on demand from the model catalogue on first use.
+Pause menu → "Tianshu Console" → "Intake"; config lives in `config/Tianshu/module/intake.properties`.
 
-More: [ASR architecture](tianshu-intake/doc/ASR_模块架构说明.md) · [IR architecture](tianshu-intake/doc/repair/IR_模块架构说明.md) · [IA technical guide](tianshu-intake/doc/ia/IA_模块开发技术说明.md) · [In-game test guide](tianshu-intake/doc/听澜游戏内测试说明.md) · [Acceptance](tianshu-intake/doc/听澜验收.md)
+| Setting | What it does | Default |
+|---|---|---|
+| Enable ASR | Master switch | On |
+| ASR model | The recognition model in use | None |
+| Microphone | Input device | System default |
+| Low-frequency noise filter | Removes low-end rumble | On |
+| Default owner on no match | Fallback with no claim and no lease; can be "Nobody" | Tianshu |
+| Preview | Record a clip, show the transcript, keep it out of the conversation | — |
+
+---
+
+## 🧭 Who owns the turn
+
+One three-stage comparison per turn: **context conditions** (crosshair, held item, sneaking) outrank **wake words**, then priority applies, then stable order breaks ties.
+
+With no hard claim, the previous owner keeps the turn while its lease holds (Tianshu uses 10 seconds), otherwise the default participant takes it.
+
+If the default participant was set to a mod that is no longer registered, **nobody** answers — no silent substitution.
+
+---
+
+## ❓ FAQ
+
+**Nothing happens when I press V.**
+Check Intake is enabled and a model is downloaded; a fresh download only takes effect after you re-enter the world or refresh the page.
+
+**The transcript is wrong.**
+The pinyin index builds asynchronously after you enter the world; input in the first few seconds skips proper-noun repair.
+
+**It says no audio was captured.**
+Check the selected microphone and whether another program holds it; Preview tests the input path on its own.
+
+**Can it listen continuously?**
+Not yet — push-to-talk only; continuous input and adaptive VAD are not enabled.
+
+---
+
+## 🔌 For mod authors
+
+A mod can register a `DialogueParticipant` and declare wake words, crosshair targets, held items, equipment or interaction state, joining the same arbitration; the turn is delivered only to the winner. Contract: [IA participant guide](tianshu-intake/doc/ia/IA_外部模组仲裁接入说明.md).
+
+---
+
+## 📄 License
+
+LGPL-3.0, © 2026 Ero-Dragon. The speech runtime comes from sherpa-onnx (k2-fsa), SenseVoice (FunAudioLLM), Whisper (OpenAI) and ONNX Runtime (Microsoft); the pinyin index uses pinyin4j. Models download on demand from Hugging Face and are not redistributed in the jar.
+
+---
+
+*Say what you mean — Intake takes it from there.*
