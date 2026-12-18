@@ -15,7 +15,7 @@
     "fabricloader": ">=0.16.0",
     "minecraft": "${minecraft_version_range_fabric}",
     "tianshu_ferry": "${tianshu_host_version_range_fabric}",
-    "tianshu_foundry": ">=1.0.0",
+    "tianshu_foundry": ">=1.1.2",
     "tianshu_presence": ">=${tianshu_presence_min_version}"
   }
 }
