@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.echo.runtime;
 import com.rheinmetal.tianshu.echo.contract.TtsTextInputMode;
 import com.rheinmetal.tianshu.api.IAudioBridge;
 import com.rheinmetal.tianshu.api.IGameEnvironment;
+import com.rheinmetal.tianshu.echo.synthesis.TtsAudioDelivery;
 import com.rheinmetal.tianshu.echo.synthesis.TtsBackendType;
 import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisEngine;
 import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisMode;
@@ -122,6 +123,8 @@ class TtsRuntimePipelineSmokeTest {
         engine.releaseFirstSynthesis();
 
         assertTrue(engine.awaitText("第二句。第三句。"));
+        assertEquals(TtsAudioDelivery.PLAYBACK, engine.invocations.get(0).delivery());
+        assertEquals(TtsAudioDelivery.PREPARED_PLAYBACK, engine.invocations.get(1).delivery());
         assertEquals(0L, audioBridge.firstFinishedAt(), "follow-up synthesis must not wait for playback completion");
         runtime.stopAll("test done");
     }
@@ -357,7 +360,7 @@ class TtsRuntimePipelineSmokeTest {
         @Override
         public void synthesize(TtsRequest request, com.rheinmetal.tianshu.echo.synthesis.TtsAudioSink sink) {
             TtsSynthesisMode mode = sink.preferredSynthesisMode();
-            invocations.add(new Invocation(request.requestId(), request.text(), mode, System.currentTimeMillis()));
+            invocations.add(new Invocation(request.requestId(), request.text(), mode, sink.delivery(), System.currentTimeMillis()));
             if (blockFirstSynthesis && invocations.size() == 1) {
                 try {
                     releaseFirstSynthesis.await(2L, TimeUnit.SECONDS);
@@ -454,7 +457,8 @@ class TtsRuntimePipelineSmokeTest {
         }
     }
 
-    private record Invocation(String requestId, String text, TtsSynthesisMode mode, long startedAtMillis) {
+    private record Invocation(String requestId, String text, TtsSynthesisMode mode, TtsAudioDelivery delivery,
+                              long startedAtMillis) {
     }
 
     private static final class SlowAudioBridge implements IAudioBridge {

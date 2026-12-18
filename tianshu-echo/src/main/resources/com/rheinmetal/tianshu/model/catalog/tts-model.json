@@ -93,6 +93,7 @@
       "onnx/lm.onnx",
       "onnx/lm.onnx.data",
       "onnx/codec_decoder.onnx",
+      "onnx/codec_stream.onnx",
       "onnx/speaker.onnx",
       "onnx/MODEL.json",
       "assets/config.json",
@@ -106,7 +107,7 @@
     "synthesisQualityScore": 9,
     "performanceScore": 4,
     "recommendationScore": 8,
-    "size": 1415802686,
+    "size": 1415975960,
     "downloadUri": null
   }
 ]

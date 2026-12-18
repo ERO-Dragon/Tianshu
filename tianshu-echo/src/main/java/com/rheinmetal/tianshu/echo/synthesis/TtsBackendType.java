@@ -12,4 +12,9 @@ public enum TtsBackendType {
     public boolean autoregressive() {
         return this == MOSS || this == POCKET || this == SHERPA_POCKET || this == ZONOS3;
     }
+
+    /** Whether the scheduler can choose between full and incremental decoding for live playback. */
+    public boolean supportsAdaptiveStreaming() {
+        return this == MOSS || this == POCKET || this == ZONOS3;
+    }
 }

@@ -33,6 +33,7 @@ public record Zonos3ModelFiles(
     private static final String STEERING_DIR = "steering";
     public static final String LM = "lm.onnx";
     public static final String CODEC = "codec_decoder.onnx";
+    public static final String STREAM_CODEC = "codec_stream.onnx";
     public static final String SPEAKER = "speaker.onnx";
     public static final String MANIFEST = "MODEL.json";
     public static final String CONFIG = "config.json";
@@ -102,6 +103,12 @@ public record Zonos3ModelFiles(
     /** Fast enough for the settings page. Only the small release manifest is read. */
     public void requirePresent() throws IOException {
         checkedArtifacts();
+    }
+
+    /** The companion graph reads its weights from the standalone decoder. Only load a declared graph. */
+    Path decoderForInference() throws IOException {
+        Path streaming = modelDir.resolve(ONNX_DIR).resolve(STREAM_CODEC);
+        return checkedArtifacts().stream().anyMatch(file -> file.path().equals(streaming)) ? streaming : codec;
     }
 
     private List<Artifact> checkedArtifacts() throws IOException {

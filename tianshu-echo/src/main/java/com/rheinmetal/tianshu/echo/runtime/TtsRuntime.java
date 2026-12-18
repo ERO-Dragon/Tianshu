@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity;
 import com.rheinmetal.tianshu.echo.playback.TtsPlaybackController;
 import com.rheinmetal.tianshu.echo.playback.TtsPlaybackListener;
 import com.rheinmetal.tianshu.echo.synthesis.LocalTtsBackendSelection;
+import com.rheinmetal.tianshu.echo.synthesis.TtsAudioDelivery;
 import com.rheinmetal.tianshu.echo.synthesis.TtsAudioSink;
 import com.rheinmetal.tianshu.echo.synthesis.TtsPlaybackBufferEstimate;
 import com.rheinmetal.tianshu.echo.synthesis.TtsBackendSelection;
@@ -1459,6 +1460,11 @@ public final class TtsRuntime implements TtsPlaybackListener {
         private PreparedAudioSink(TtsSynthesisMode mode, BooleanSupplier cancellationRequested) {
             this.mode = mode == null ? TtsSynthesisMode.FULL : mode;
             this.cancellationRequested = cancellationRequested;
+        }
+
+        @Override
+        public TtsAudioDelivery delivery() {
+            return TtsAudioDelivery.PREPARED_PLAYBACK;
         }
 
         @Override

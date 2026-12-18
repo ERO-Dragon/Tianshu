@@ -4,6 +4,7 @@ import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.Map;
@@ -31,11 +32,12 @@ public final class Zonos3ModelRuntime implements AutoCloseable {
         this.environment = environment;
     }
 
-    public static Zonos3ModelRuntime open(Zonos3ModelFiles files, int intraOpThreads) {
+    public static Zonos3ModelRuntime open(Zonos3ModelFiles files, int intraOpThreads) throws IOException {
+        Path decoder = files.decoderForInference();
         Zonos3ModelRuntime runtime = new Zonos3ModelRuntime(files, OrtEnvironment.getEnvironment());
         try {
             runtime.openSession(Graph.LM, files.lm(), intraOpThreads);
-            runtime.openSession(Graph.CODEC, files.codec(), intraOpThreads);
+            runtime.openSession(Graph.CODEC, decoder, intraOpThreads);
             runtime.openSession(Graph.SPEAKER, files.speaker(), intraOpThreads);
             return runtime;
         } catch (RuntimeException | Error failure) {

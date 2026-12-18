@@ -32,6 +32,7 @@ import com.rheinmetal.tianshu.echo.model.TtsModelInfo;
 import com.rheinmetal.tianshu.echo.synthesis.cloud.TtsCloudProviders;
 import com.rheinmetal.tianshu.echo.synthesis.cloud.TtsCloudSettings;
 import com.rheinmetal.tianshu.model.ModelDownloadProgress;
+import com.rheinmetal.tianshu.model.ModelDownloadStage;
 
 import com.rheinmetal.tianshu.client.api.text.UiText;
 
@@ -620,7 +621,28 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
 
         private UiText downloadStatus() {
             TtsModelService.DownloadStatus status = modelService().downloadStatus();
-            return status != null && status.downloading() ? progressLabel(status.progress()) : tts("status.idle");
+            if (status == null || status.progress() == null) {
+                return tts("status.idle");
+            }
+            if (status.downloading() || status.paused() || status.cancelling()) {
+                return progressLabel(status.progress());
+            }
+            // The row only ever described a download still running, so a finished one fell through to "idle" and the
+            // outcome of pressing the button was invisible.
+            ModelDownloadStage stage = status.progress().stage();
+            if (stage == ModelDownloadStage.COMPLETED) {
+                return tts("status.download_complete");
+            }
+            String detail = status.progress().detailCode();
+            if (stage == ModelDownloadStage.CANCELLING) {
+                if ("download.failed".equals(detail)) {
+                    return tts("status.download_failed");
+                }
+                if ("download.cancelled".equals(detail)) {
+                    return tts("status.cancelled");
+                }
+            }
+            return tts("status.idle");
         }
 
         private void buildDownloadItemActions(com.rheinmetal.tianshu.client.api.settings.ItemActionTemplate<TtsModelInfo> actions) {
@@ -633,6 +655,15 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
 
         private void startDownload(TtsModelInfo info) {
             if (info == null || !cardState(info).canStartDownload()) {
+                return;
+            }
+            if (modelService().hasModelContent(info)) {
+                // The card was drawn from an availability snapshot that had not caught up with the disk yet. Starting
+                // a download here creates a task that finishes in its own entry point, so the player presses a button
+                // and watches nothing happen; report the model as ready and redraw the card instead.
+                uiHost.showStatus(tts("message.download_complete"), 3000);
+                refreshSettingsScreen();
+                modelService().refreshModelAvailabilityAsync(() -> runOnClient(this::refreshSettingsScreen));
                 return;
             }
             modelService().downloadModel(info, new ModelDownloadCallback() {

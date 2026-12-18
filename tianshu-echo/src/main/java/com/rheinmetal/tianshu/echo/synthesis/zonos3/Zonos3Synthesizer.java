@@ -1,9 +1,15 @@
 package com.rheinmetal.tianshu.echo.synthesis.zonos3;
 
 import ai.onnxruntime.OrtException;
+import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisMode;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * One sentence in, PCM out: the whole ZONOS3 request path over one set of graphs.
@@ -46,11 +52,21 @@ public final class Zonos3Synthesizer implements AutoCloseable {
      * @param ignoredControls directions the request asked for but had no speaker to move, reported rather than thrown
      *                        so a control-only request carrying identity axes still speaks
      */
-    public record Output(float[] pcm, int sampleRate, int frames, long seed, java.util.List<String> ignoredControls) {
+    public record Output(float[] pcm, int sampleRate, int frames, long seed, List<String> ignoredControls) {
         public Output {
-            ignoredControls = ignoredControls == null ? java.util.List.of() : java.util.List.copyOf(ignoredControls);
+            ignoredControls = ignoredControls == null ? List.of() : List.copyOf(ignoredControls);
         }
     }
+
+    /** Metadata for a finished request. The caller receives PCM directly as it becomes available. */
+    public record Summary(int frames, List<String> ignoredControls) {
+        public Summary {
+            ignoredControls = List.copyOf(ignoredControls);
+        }
+    }
+
+    /** Six frames at the release's 15 Hz give the decoder 400 ms of speech per call. */
+    private static final int STREAM_BLOCK_FRAMES = 6;
 
     /** The checkpoint has no phoneme tokens; these markers belong to a sibling vocabulary. */
     private static final char PHONEME_OPEN = '\uE000';
@@ -60,7 +76,6 @@ public final class Zonos3Synthesizer implements AutoCloseable {
     private final Zonos3Config config;
     private final Zonos3Steering steering;
     private final Zonos3PromptBuilder prompts;
-    private final Zonos3Sampler sampler;
     private final Zonos3Generator generator;
     private final Zonos3Codec codec;
     private final Zonos3SpeakerEncoder speakerEncoder;
@@ -71,9 +86,8 @@ public final class Zonos3Synthesizer implements AutoCloseable {
         this.config = config;
         this.steering = steering;
         this.prompts = new Zonos3PromptBuilder(config, tokenizer);
-        this.sampler = new Zonos3Sampler();
         Zonos3LanguageModel languageModel = new Zonos3LanguageModel(runtime, config);
-        this.generator = new Zonos3Generator(languageModel, sampler, config);
+        this.generator = new Zonos3Generator(languageModel, new Zonos3Sampler(), config);
         this.codec = new Zonos3Codec(runtime, config);
         this.speakerEncoder = new Zonos3SpeakerEncoder(runtime, config);
     }
@@ -86,18 +100,39 @@ public final class Zonos3Synthesizer implements AutoCloseable {
         return config.samplingRate();
     }
 
+    public boolean supportsStreaming() {
+        return codec.supportsStreaming();
+    }
+
     /** The speaker vector of a reference clip: the expensive half of a voice, worth caching per voice. */
     public float[] embedSpeaker(float[] samples, int sampleRate) throws OrtException {
         return speakerEncoder.embed(samples, sampleRate);
     }
 
     public Output synthesize(Request request, BooleanSupplier cancelled) throws OrtException {
+        Objects.requireNonNull(request, "request");
+        List<float[]> whole = new ArrayList<>(1);
+        Summary result = synthesize(request, cancelled, TtsSynthesisMode.FULL, whole::add);
+        float[] audio = collect(whole);
+        return new Output(audio, sampleRate(), result.frames(), request.seed(), result.ignoredControls());
+    }
+
+    /**
+     * Both modes sample one continuous utterance. Streaming owns its codec state for this invocation and only
+     * drains the decoder on successful completion, so cancellation and downstream failures discard its tail.
+     */
+    public Summary synthesize(Request request, BooleanSupplier cancelled, TtsSynthesisMode mode,
+                              Consumer<float[]> output) throws OrtException {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(mode, "mode");
+        Objects.requireNonNull(output, "output");
+        checkCancelled(cancelled);
         if (request.text() == null || request.text().isBlank()) {
             throw new IllegalArgumentException("there is nothing to speak");
         }
         String text = normalize(request.text());
         Zonos3Steering.Result adjusted = steering == null
-                ? new Zonos3Steering.Result(request.speakerEmbedding(), null, java.util.List.of())
+                ? new Zonos3Steering.Result(request.speakerEmbedding(), null, List.of())
                 : steering.apply(request.speakerEmbedding(), request.controls());
         double cfgScale = request.cfgScale();
         if (!Double.isFinite(cfgScale) || cfgScale < 0.0) {
@@ -112,43 +147,58 @@ public final class Zonos3Synthesizer implements AutoCloseable {
                 config.generation().silencePrefillFrames(),
                 cfgScale != 1.0
         );
-        int budget = budget(prompt, request.maxFrames());
-        Zonos3Generator.Result generated = generator.generate(
-                prompt, cfgScale, config.generation().sampling(), request.seed(), budget, cancelled,
-                adjusted.delivery() == null ? null : adjusted.delivery()::at
-        );
-        Zonos3Take take = Zonos3Take.take(
-                generated.rows(),
-                generated.endOfAudio(),
-                prompt.silence(),
-                config.generation().overlapFrames(),
-                config.lm().codebooks(),
-                config.lm().audioPadId(),
-                config.lm().eoaId()
-        );
-        if (take.codes().length == 0) {
-            return new Output(new float[0], config.samplingRate(), 0, request.seed(), adjusted.ignored());
+        try (Zonos3Codec.Stream stream = mode == TtsSynthesisMode.STREAMING ? codec.openStream() : null) {
+            Zonos3Take take = new Zonos3Take(
+                    prompt.silence(), config.generation().overlapFrames(), config.lm().codebooks(), config.lm().eoaId(),
+                    stream == null ? 0 : STREAM_BLOCK_FRAMES, codes -> {
+                        checkCancelled(cancelled);
+                        float[] audio = stream == null ? codec.decode(codes) : stream.decode(codes);
+                        deliver(audio, cancelled, output);
+                    });
+            int frames = generator.generate(
+                    prompt, cfgScale, config.generation().sampling(), request.seed(), request.maxFrames(), cancelled,
+                    adjusted.delivery() == null ? null : adjusted.delivery()::at, take
+            );
+            checkCancelled(cancelled);
+            if (stream != null && frames > 0) {
+                deliver(stream.finish(), cancelled, output);
+                checkCancelled(cancelled);
+            }
+            return new Summary(frames, adjusted.ignored());
         }
-        float[] audio = codec.decode(take.codes());
-        audio = outputStage(audio);
-        return new Output(audio, config.samplingRate(), take.codes().length, request.seed(), adjusted.ignored());
     }
 
-    /**
-     * How many frames the loop may produce.
-     *
-     * <p>A caller that knows how long the sentence should take passes its own bound; {@code 0} means "until the model
-     * stops", capped by what the context window still has room for.</p>
-     */
-    private int budget(Zonos3Prompt prompt, int requested) {
-        int promptRows = Math.max(prompt.cond().height(),
-                prompt.hasTwin() ? prompt.twin().height() : 0);
-        int capacity = config.lm().maxSequenceLength() - promptRows;
-        if (capacity <= 0) {
-            throw new IllegalArgumentException(
-                    "the text is too long: " + promptRows + " rows leave no room in " + config.lm().maxSequenceLength());
+    private void deliver(float[] audio, BooleanSupplier cancelled, Consumer<float[]> output) {
+        if (audio.length > 0) {
+            checkCancelled(cancelled);
+            output.accept(outputStage(audio));
         }
-        return requested <= 0 ? capacity : Math.min(requested, capacity);
+    }
+
+    private static float[] collect(List<float[]> chunks) {
+        if (chunks.isEmpty()) {
+            return new float[0];
+        }
+        if (chunks.size() == 1) {
+            return chunks.get(0);
+        }
+        int length = 0;
+        for (float[] chunk : chunks) {
+            length = Math.addExact(length, chunk.length);
+        }
+        float[] audio = new float[length];
+        int offset = 0;
+        for (float[] chunk : chunks) {
+            System.arraycopy(chunk, 0, audio, offset, chunk.length);
+            offset += chunk.length;
+        }
+        return audio;
+    }
+
+    private static void checkCancelled(BooleanSupplier cancelled) {
+        if (cancelled != null && cancelled.getAsBoolean()) {
+            throw new CancellationException();
+        }
     }
 
     /**

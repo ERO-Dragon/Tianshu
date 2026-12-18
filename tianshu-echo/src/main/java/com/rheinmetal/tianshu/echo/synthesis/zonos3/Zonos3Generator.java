@@ -2,8 +2,6 @@ package com.rheinmetal.tianshu.echo.synthesis.zonos3;
 
 import ai.onnxruntime.OrtException;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.SplittableRandom;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
@@ -12,32 +10,22 @@ import java.util.function.DoubleSupplier;
  * The autoregressive loop: prompt, sample a frame, feed it back, stop when every codebook has finished.
  *
  * <p>Three details of the release's loop are reproduced because the audio depends on them. A cold start keeps the
- * delay triangle padding for the first few frames. The end of speech is the frame where the <em>earliest</em> codebook
- * put its stop token, after which the loop keeps going for {@code codebooks + 1} more frames so the slower codebooks
- * can finish too. And with speaker guidance on, both branches run and their logits are mixed before sampling.</p>
+ * delay triangle padding for the first few frames. After the first stop token, the loop runs for another
+ * {@code codebooks} rows so the slower codebooks can finish too. With speaker guidance on, both branches
+ * run and their logits are mixed before sampling.</p>
  */
-public final class Zonos3Generator {
+final class Zonos3Generator {
     /** The hidden-state delta applied when a frame is sampled, or {@code null} for none: the voice-control hook. */
     @FunctionalInterface
-    public interface HiddenSteering {
+    interface HiddenSteering {
         float[] at(int frame);
-    }
-
-    /**
-     * @param rows        every row the loop produced, the prompt excluded
-     * @param endOfAudio  the aligned frame the loop stopped after, or {@code -1} when the budget ran out first
-     */
-    public record Result(int[][] rows, int endOfAudio) {
-        public Result {
-            rows = rows.clone();
-        }
     }
 
     private final Zonos3LanguageModel model;
     private final Zonos3Sampler sampler;
     private final Zonos3Config config;
 
-    public Zonos3Generator(Zonos3LanguageModel model, Zonos3Sampler sampler, Zonos3Config config) {
+    Zonos3Generator(Zonos3LanguageModel model, Zonos3Sampler sampler, Zonos3Config config) {
         this.model = model;
         this.sampler = sampler;
         this.config = config;
@@ -46,23 +34,23 @@ public final class Zonos3Generator {
     /**
      * @param prompt      the built prompt; its condition branch supplies the rows
      * @param cfgScale    speaker guidance scale, {@code 1} to run the condition branch alone
-     * @param maxNewFrames how many frames the loop may produce before it gives up
-     * @param cancelled   polled once per frame; a cancelled request throws instead of returning a half utterance
+     * @param maxNewFrames limit on generation, or zero to use the remaining context
+     * @param cancelled   cancellation aborts sampling without flushing pending frames
+     * @param take        receives the same delayed rows in either delivery mode
+     * @return the number of complete codec frames delivered
      */
-    public Result generate(
+    int generate(
             Zonos3Prompt prompt,
             double cfgScale,
             Zonos3Sampler.Settings sampling,
             long seed,
             int maxNewFrames,
             BooleanSupplier cancelled,
-            HiddenSteering steering
+            HiddenSteering steering,
+            Zonos3Take take
     ) throws OrtException {
         if (prompt == null) {
             throw new IllegalArgumentException("a prompt is required");
-        }
-        if (maxNewFrames <= 0) {
-            throw new IllegalArgumentException("maxNewFrames must be positive: " + maxNewFrames);
         }
         if (!(cfgScale >= 0.0) || !Double.isFinite(cfgScale)) {
             throw new IllegalArgumentException("cfgScale must be a finite nonnegative number: " + cfgScale);
@@ -81,13 +69,15 @@ public final class Zonos3Generator {
         DoubleSupplier uniforms = random::nextDouble;
 
         int promptHeight = prompt.cond().height();
-        int budget = Math.min(maxNewFrames, lm.maxSequenceLength() - Math.max(promptHeight,
-                prompt.hasTwin() ? prompt.twin().height() : 0));
+        // The condition branch is always at least as long as the optional guidance branch.
+        int capacity = lm.maxSequenceLength() - promptHeight;
+        int budget = maxNewFrames <= 0 ? capacity : Math.min(maxNewFrames, capacity);
         if (budget <= 0) {
             throw new IllegalArgumentException(
                     "the prompt leaves no room to generate: " + promptHeight + " rows of " + lm.maxSequenceLength());
         }
 
+        checkCancelled(cancelled, 0);
         try (Zonos3LanguageModel.State condState = model.newState();
              Zonos3LanguageModel.State twinState = guided ? model.newState() : null) {
             float[][] logits = step(condState, prompt.cond(), prompt.cond().rows(), 0, null);
@@ -97,14 +87,13 @@ public final class Zonos3Generator {
             int twinRow = prompt.hasTwin() ? prompt.twin().height() : 0;
 
             boolean coldStart = hasNoAudioPrefix(prompt.cond().rows(), codebooks, pad);
-            List<int[]> rows = new ArrayList<>(budget);
-            int[][] history = historyOf(prompt.cond().rows(), codebooks);
-            int endFrame = -1;
-            int countdown = -1;
-            int remaining = budget;
-            while (true) {
+            // Only generated rows participate in the repetition penalty. The sampler reads their occupied suffix
+            // as a set, so fill from the right and overwrite the oldest slot when the window wraps.
+            int[][] history = new int[Math.min(budget, sampling.repetitionWindow())][];
+            int generated = 0;
+            while (generated < budget) {
+                checkCancelled(cancelled, generated);
                 float[][] mixed = mix(logits, twinLogits, cfgScale, guided);
-                int generated = rows.size();
                 int[] row = sampler.nextRow(mixed, sampling, history, generated,
                         lm.codebookSize(), pad, endOfAudio, lm.textVocab(), uniforms);
                 if (coldStart && generated < codebooks - 1) {
@@ -113,37 +102,25 @@ public final class Zonos3Generator {
                         row[book] = pad;
                     }
                 }
-                rows.add(row);
-                history = append(history, row, codebooks);
-                remaining--;
-                boolean finished = remaining <= 0;
-
-                if (endFrame < 0) {
-                    int lastStop = lastStopColumn(row, codebooks, endOfAudio);
-                    if (lastStop >= 0) {
-                        endFrame = Math.max(0, generated - lastStop);
-                        // The codebooks stop within a few frames of each other, so the loop runs a few frames past
-                        // the earliest stop token rather than cutting the utterance off mid-word.
-                        countdown = codebooks + 1;
-                    }
+                if (history.length > 0) {
+                    history[history.length - 1 - (generated % history.length)] = row;
                 }
-                if (countdown > 0) {
-                    countdown--;
-                    finished = finished || countdown == 0;
+                generated++;
+                if (take.append(row)) {
+                    budget = Math.min(budget, generated + codebooks);
                 }
-                if (finished) {
-                    return new Result(rows.toArray(new int[0][]), endFrame);
+                checkCancelled(cancelled, generated);
+                if (generated == budget) {
+                    break;
                 }
-                if (cancelled != null && cancelled.getAsBoolean()) {
-                    throw new Zonos3GenerationCancelledException(rows.size());
-                }
-                float[] hiddenDelta = delta(steering, rows.size());
+                float[] hiddenDelta = steering == null ? null : steering.at(generated);
                 logits = step(condState, prompt.cond(), new int[][]{row}, condRow++, hiddenDelta);
                 if (guided) {
                     twinLogits = step(twinState, prompt.twin(), new int[][]{row}, twinRow++, hiddenDelta);
                 }
             }
         }
+        return take.finish();
     }
 
     private float[][] step(
@@ -173,15 +150,10 @@ public final class Zonos3Generator {
         return mixed;
     }
 
-    private static float[] delta(HiddenSteering steering, int frame) {
-        if (steering == null) {
-            return null;
+    private static void checkCancelled(BooleanSupplier cancelled, int generated) {
+        if (cancelled != null && cancelled.getAsBoolean()) {
+            throw new Zonos3GenerationCancelledException(generated);
         }
-        float[] delta = steering.at(frame);
-        if (delta == null) {
-            return null;
-        }
-        return delta;
     }
 
     private static boolean hasNoAudioPrefix(int[][] rows, int codebooks, int pad) {
@@ -192,31 +164,5 @@ public final class Zonos3Generator {
             }
         }
         return true;
-    }
-
-    private static int[][] historyOf(int[][] rows, int codebooks) {
-        int[][] history = new int[rows.length][codebooks];
-        for (int row = 0; row < rows.length; row++) {
-            System.arraycopy(rows[row], 0, history[row], 0, codebooks);
-        }
-        return history;
-    }
-
-    private static int[][] append(int[][] history, int[] row, int codebooks) {
-        int[][] grown = java.util.Arrays.copyOf(history, history.length + 1);
-        int[] line = new int[codebooks];
-        System.arraycopy(row, 0, line, 0, codebooks);
-        grown[history.length] = line;
-        return grown;
-    }
-
-    private static int lastStopColumn(int[] row, int codebooks, int endOfAudio) {
-        int last = -1;
-        for (int book = 0; book < codebooks; book++) {
-            if (row[book] == endOfAudio) {
-                last = book;
-            }
-        }
-        return last;
     }
 }

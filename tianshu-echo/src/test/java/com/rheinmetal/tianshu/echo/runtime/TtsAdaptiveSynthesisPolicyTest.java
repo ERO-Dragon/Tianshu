@@ -12,52 +12,38 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class TtsAdaptiveSynthesisPolicyTest {
     @Test
-    void nonMossBackendKeepsSingleSentenceFullSynthesis() {
+    void nonAdaptiveBackendsKeepSingleSentenceFullSynthesis() {
         TtsAdaptiveSynthesisPolicy policy = new TtsAdaptiveSynthesisPolicy();
 
-        TtsSynthesisDecision decision = policy.planPlayback(
-                snapshot(TtsBackendType.SHERPA, false),
-                List.of("第一句。", "第二句。"),
-                1,
-                TtsPlaybackBufferEstimate.empty(),
-                false
-        );
-
-        assertEquals(1, decision.sentenceCount());
-        assertEquals("第一句。", decision.text());
-        assertEquals(TtsSynthesisMode.FULL, decision.mode());
+        for (TtsBackendType type : List.of(TtsBackendType.SHERPA, TtsBackendType.SHERPA_POCKET, TtsBackendType.CLOUD)) {
+            TtsSynthesisDecision decision = policy.planPlayback(
+                    snapshot(type, type.autoregressive()),
+                    List.of("第一句。", "第二句。"),
+                    2,
+                    TtsPlaybackBufferEstimate.empty(),
+                    true
+            );
+            assertEquals(1, decision.sentenceCount(), type.name());
+            assertEquals("第一句。", decision.text(), type.name());
+            assertEquals(TtsSynthesisMode.FULL, decision.mode(), type.name());
+        }
     }
 
     @Test
     void firstPlaybackBatchStartsImmediatelyAsOneStreamingSentence() {
         TtsAdaptiveSynthesisPolicy policy = new TtsAdaptiveSynthesisPolicy();
 
-        TtsSynthesisDecision decision = policy.planPlayback(
-                snapshot(TtsBackendType.MOSS, true),
-                List.of("第一句。", "第二句。"),
-                2,
-                TtsPlaybackBufferEstimate.empty(),
-                true
-        );
-
-        assertEquals(1, decision.sentenceCount());
-        assertEquals(TtsSynthesisMode.STREAMING, decision.mode());
-    }
-
-    @Test
-    void pocketStreamingBackendUsesStreamingForFirstBatch() {
-        TtsAdaptiveSynthesisPolicy policy = new TtsAdaptiveSynthesisPolicy();
-
-        TtsSynthesisDecision decision = policy.planPlayback(
-                snapshot(TtsBackendType.POCKET, true),
-                List.of("第一句。", "第二句。"),
-                2,
-                TtsPlaybackBufferEstimate.empty(),
-                true
-        );
-
-        assertEquals(1, decision.sentenceCount());
-        assertEquals(TtsSynthesisMode.STREAMING, decision.mode());
+        for (TtsBackendType type : List.of(TtsBackendType.MOSS, TtsBackendType.POCKET, TtsBackendType.ZONOS3)) {
+            TtsSynthesisDecision decision = policy.planPlayback(
+                    snapshot(type, type.autoregressive()),
+                    List.of("第一句。", "第二句。"),
+                    2,
+                    TtsPlaybackBufferEstimate.empty(),
+                    true
+            );
+            assertEquals(1, decision.sentenceCount(), type.name());
+            assertEquals(TtsSynthesisMode.STREAMING, decision.mode(), type.name());
+        }
     }
 
     @Test

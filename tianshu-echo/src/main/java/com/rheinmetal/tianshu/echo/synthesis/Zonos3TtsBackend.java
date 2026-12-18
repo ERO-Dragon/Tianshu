@@ -37,9 +37,8 @@ import java.util.function.BooleanSupplier;
  * embedding the clip — is remembered per distinct clip, because a sentence at a time is the unit a streamed reply is
  * spoken in and re-embedding it per sentence would dominate the latency.</p>
  *
- * <p>Generation is whole-utterance: the vocoder decodes a sentence in one pass, so nothing is delivered until the
- * sentence is finished. A reply is therefore spoken sentence by sentence rather than word by word, which is also the
- * granularity the text pipeline hands this backend.</p>
+ * <p>Each sentence uses one generation pass and one tempo processor. A streaming decoder can feed playback
+ * during that pass. Prepared sentences and complete results use the whole-utterance decoder.</p>
  */
 public final class Zonos3TtsBackend implements LocalTtsBackend {
     /**
@@ -187,12 +186,9 @@ public final class Zonos3TtsBackend implements LocalTtsBackend {
                 env.info("ZONOS3 synthesis interrupted before generation requestId=" + request.requestId());
                 return;
             }
-            TtsSynthesisMode mode = sink.delivery() == TtsAudioDelivery.COMPLETE_RESULT
-                    ? TtsSynthesisMode.FULL : sink.preferredSynthesisMode();
-            // The vocoder decodes a whole sentence at once, so both modes deliver the same thing; the mode only
-            // describes what the caller asked for and is carried into the metrics below.
+            TtsSynthesisMode mode = synthesisMode(sink, current.supportsStreaming());
             TtsWaveformOutput output = new TtsWaveformOutput(sink, sampleRate, request, mode, cancelled);
-            Zonos3Synthesizer.Output result = current.synthesize(new Zonos3Synthesizer.Request(
+            Zonos3Synthesizer.Summary result = current.synthesize(new Zonos3Synthesizer.Request(
                     request.text(),
                     identity.speaker(),
                     controls,
@@ -200,9 +196,10 @@ public final class Zonos3TtsBackend implements LocalTtsBackend {
                     seed,
                     maxFrames(request.text()),
                     identity.referenceCodes()
-            ), cancelled);
-            output.write(result.pcm());
-            output.finish();
+            ), cancelled, mode, output::write);
+            if (!cancelled.getAsBoolean()) {
+                output.finish();
+            }
             if (!result.ignoredControls().isEmpty()) {
                 env.info("ZONOS3 ignored " + result.ignoredControls()
                         + " for requestId=" + request.requestId() + ": this request has no speaker to move");
@@ -225,6 +222,13 @@ public final class Zonos3TtsBackend implements LocalTtsBackend {
             env.error("ZONOS3 synthesis failed requestId=" + request.requestId(), failure);
             throw new IllegalStateException("ZONOS3 synthesis failed", failure);
         }
+    }
+
+    static TtsSynthesisMode synthesisMode(TtsAudioSink sink, boolean streamingAvailable) {
+        // Only live playback can use early chunks. A model with only the full decoder always runs in FULL.
+        return streamingAvailable && sink.delivery() == TtsAudioDelivery.PLAYBACK
+                && sink.preferredSynthesisMode() == TtsSynthesisMode.STREAMING
+                ? TtsSynthesisMode.STREAMING : TtsSynthesisMode.FULL;
     }
 
     @Override

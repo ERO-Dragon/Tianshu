@@ -1,6 +1,5 @@
 package com.rheinmetal.tianshu.echo.runtime;
 
-import com.rheinmetal.tianshu.echo.synthesis.TtsBackendType;
 import com.rheinmetal.tianshu.echo.synthesis.TtsPlaybackBufferEstimate;
 import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisMetrics;
 import com.rheinmetal.tianshu.echo.synthesis.TtsSynthesisMode;
@@ -10,11 +9,8 @@ import java.util.List;
 /**
  * Chooses between streaming and full synthesis for playback batches.
  *
- * <p>When streaming synthesis is disabled the policy never selects
- * {@link TtsSynthesisMode#STREAMING} and never merges sentences: every plan covers exactly one
- * sentence, synthesised completely before playback. That ties the first-audio delay to a single
- * sentence instead of scaling it with the reply length. The rolling estimates below are still
- * collected, so re-enabling streaming restores the adaptive behaviour immediately.
+ * <p>Start the first sentence incrementally when the backend supports it. Later batches can use
+ * full synthesis when the current playback buffer covers the estimated synthesis time.</p>
  */
 final class TtsAdaptiveSynthesisPolicy {
     private static final long FULL_MODE_SAFETY_MILLIS = 350L;
@@ -47,7 +43,8 @@ final class TtsAdaptiveSynthesisPolicy {
         if (maxSentenceCount == 0) {
             return new TtsSynthesisDecision(0, "", TtsSynthesisMode.FULL);
         }
-        if (!isStreamingAutoregressive(backend)) {
+        if (backend == null || !backend.autoregressive() || backend.backendType() == null
+                || !backend.backendType().supportsAdaptiveStreaming()) {
             return decision(availableSentences, 1, TtsSynthesisMode.FULL);
         }
         if (firstBatch) {
@@ -166,19 +163,6 @@ final class TtsAdaptiveSynthesisPolicy {
             }
         }
         return text.toString();
-    }
-
-    /**
-     * Whether this backend produces audio while it generates.
-     *
-     * <p>Autoregressive is not the same question. ZONOS3 is autoregressive and reports itself as such, but its vocoder
-     * decodes a sentence in one pass, so nothing can be played until the sentence is finished; asking it for streaming
-     * would only rename the wait.</p>
-     */
-    private static boolean isStreamingAutoregressive(TtsBackendSnapshot backend) {
-        return backend != null
-                && (backend.backendType() == TtsBackendType.MOSS || backend.backendType() == TtsBackendType.POCKET)
-                && backend.autoregressive();
     }
 
     private static int textLength(String text) {

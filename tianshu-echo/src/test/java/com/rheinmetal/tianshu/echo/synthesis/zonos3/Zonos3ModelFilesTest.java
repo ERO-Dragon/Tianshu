@@ -94,9 +94,13 @@ class Zonos3ModelFilesTest {
         Files.createDirectories(target.resolve("assets"));
         Files.createDirectories(target.resolve("steering"));
 
-        List<String> onnx = includeWeights
+        List<String> onnx = new java.util.ArrayList<>(includeWeights
                 ? List.of("lm.onnx", "lm.onnx.data", "codec_decoder.onnx", "speaker.onnx", "MODEL.json")
-                : List.of("lm.onnx", "codec_decoder.onnx", "speaker.onnx", "MODEL.json");
+                : List.of("lm.onnx", "codec_decoder.onnx", "speaker.onnx", "MODEL.json"));
+        if (includeWeights && Files.isRegularFile(source.modelDir().resolve("onnx")
+                .resolve(Zonos3ModelFiles.STREAM_CODEC))) {
+            onnx.add(Zonos3ModelFiles.STREAM_CODEC);
+        }
         try {
             for (String name : onnx) {
                 Files.createLink(target.resolve("onnx").resolve(name),
