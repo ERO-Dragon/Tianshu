@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityQueryPort;
+import com.rheinmetal.tianshu.api.entity.ScanRequest;
 import com.rheinmetal.tianshu.api.entity.ScanResult;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.game.InventorySnapshot;
@@ -56,10 +57,12 @@ class BodyScanToolTest {
     @Test
     void aScanReachesThePortAsTheNamedBody() throws Exception {
         AtomicReference<ActorRef> seen = new AtomicReference<>();
+        AtomicReference<ScanRequest> seenRequest = new AtomicReference<>();
         TianshuRuntimePorts.register(EntityQueryPort.class, new EntityQueryPort() {
             @Override
-            public CompletableFuture<ScanResult> scan(ActorRef actor, com.rheinmetal.tianshu.api.entity.ScanRequest request) {
+            public CompletableFuture<ScanResult> scan(ActorRef actor, ScanRequest request) {
                 seen.set(actor);
+                seenRequest.set(request);
                 return CompletableFuture.completedFuture(new ScanResult(List.of(), List.of()));
             }
 
@@ -71,12 +74,18 @@ class BodyScanToolTest {
         enable();
         TestBodies.register("body-1");
 
-        JsonObject result = envelope("{\"body\":\"body-1\",\"blocks\":\"minecraft:stone\"}",
+        JsonObject result = envelope("{\"body\":\"body-1\",\"radius\":100,\"limit\":300,"
+                        + "\"candidateBudget\":9000,\"blocks\":\"#minecraft:logs\",\"pageToken\":\"next-page\"}",
                 ToolCaller.player("p", true));
 
         assertTrue(result.get("ok").getAsBoolean());
         assertEquals(ActorRef.Kind.BODY, seen.get().kind());
         assertEquals("body-1", seen.get().id());
+        assertEquals(ScanRequest.MAX_RADIUS, seenRequest.get().radius());
+        assertEquals(ScanRequest.MAX_LIMIT, seenRequest.get().limit());
+        assertEquals(ScanRequest.MAX_CANDIDATE_BUDGET, seenRequest.get().candidateBudget());
+        assertEquals("#minecraft:logs", seenRequest.get().blockFilter());
+        assertEquals("next-page", seenRequest.get().pageToken());
     }
 
     @Test
@@ -84,7 +93,7 @@ class BodyScanToolTest {
         AtomicReference<ActorRef> seen = new AtomicReference<>();
         TianshuRuntimePorts.register(EntityQueryPort.class, new EntityQueryPort() {
             @Override
-            public CompletableFuture<ScanResult> scan(ActorRef actor, com.rheinmetal.tianshu.api.entity.ScanRequest request) {
+            public CompletableFuture<ScanResult> scan(ActorRef actor, ScanRequest request) {
                 seen.set(actor);
                 return CompletableFuture.completedFuture(new ScanResult(List.of(), List.of()));
             }

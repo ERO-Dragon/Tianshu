@@ -52,7 +52,7 @@ public interface EntityActions {
         return Optional.empty();
     }
 
-    /** Scanning and reading the carrier's inventory, behind {@code body.scan} and {@code body.inventory}. */
+    /** Scanning, gaze and inventory reads, behind the entity perception tools. */
     default Optional<EntityQueryPort> query() {
         return Optional.empty();
     }

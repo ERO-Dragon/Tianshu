@@ -3,6 +3,8 @@ package com.rheinmetal.tianshu.client.tool.routing;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityQueryPort;
+import com.rheinmetal.tianshu.api.entity.GazeRequest;
+import com.rheinmetal.tianshu.api.entity.GazeResult;
 import com.rheinmetal.tianshu.api.entity.ScanRequest;
 import com.rheinmetal.tianshu.api.entity.ScanResult;
 import com.rheinmetal.tianshu.api.game.InventorySnapshot;
@@ -24,6 +26,14 @@ public final class QueryRouter implements EntityQueryPort {
             return players.scan(actor, request);
         }
         return EntityActors.actions(actor).scan(request);
+    }
+
+    @Override
+    public CompletableFuture<GazeResult> gaze(ActorRef actor, GazeRequest request) {
+        if (actor.kind() == ActorRef.Kind.PLAYER) {
+            return players.gaze(actor, request);
+        }
+        return EntityActors.actions(actor).gaze(request);
     }
 
     @Override

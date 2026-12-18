@@ -11,6 +11,10 @@ import com.rheinmetal.tianshu.api.entity.EntityActor;
 import com.rheinmetal.tianshu.api.entity.EntityActions;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
 import com.rheinmetal.tianshu.api.entity.EntityQueryPort;
+import com.rheinmetal.tianshu.api.entity.GazeHit;
+import com.rheinmetal.tianshu.api.entity.GazeRequest;
+import com.rheinmetal.tianshu.api.entity.GazeResult;
+import com.rheinmetal.tianshu.api.entity.GazeTargetKind;
 import com.rheinmetal.tianshu.api.entity.BlockHit;
 import com.rheinmetal.tianshu.api.entity.EntityCapability;
 import com.rheinmetal.tianshu.api.entity.MoveOptions;
@@ -29,6 +33,7 @@ import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.client.tool.BodyMoveTool;
 import com.rheinmetal.tianshu.client.tool.BodyItemInspectTool;
 import com.rheinmetal.tianshu.client.tool.BodyOperations;
+import com.rheinmetal.tianshu.client.tool.BodyGazeTool;
 import com.rheinmetal.tianshu.client.tool.BodyScanTool;
 import com.rheinmetal.tianshu.client.tool.ClientTools;
 import org.junit.jupiter.api.AfterEach;
@@ -55,6 +60,7 @@ class ForeignCarrierRoutingTest {
     private final AtomicBoolean scanned = new AtomicBoolean();
     private final AtomicBoolean moved = new AtomicBoolean();
     private final AtomicBoolean inspected = new AtomicBoolean();
+    private final AtomicBoolean gazed = new AtomicBoolean();
 
     @BeforeEach
     void setUp() {
@@ -113,6 +119,7 @@ class ForeignCarrierRoutingTest {
             }
         }));
         TianshuTools.register(new BodyScanTool());
+        TianshuTools.register(new BodyGazeTool());
         TianshuTools.register(new BodyItemInspectTool());
         TianshuTools.register(new BodyMoveTool());
         TianshuTools.setEnabled(BodyMoveTool.ID, true);
@@ -121,6 +128,7 @@ class ForeignCarrierRoutingTest {
     @AfterEach
     void clean() {
         TianshuTools.unregister(BodyScanTool.ID);
+        TianshuTools.unregister(BodyGazeTool.ID);
         TianshuTools.unregister(BodyItemInspectTool.ID);
         TianshuTools.unregister(BodyMoveTool.ID);
         ClientTools.unregisterForTests();
@@ -140,6 +148,15 @@ class ForeignCarrierRoutingTest {
                         return CompletableFuture.completedFuture(new ScanResult(
                                 List.of(new BlockHit("minecraft:stone", "minecraft:overworld", 1, 64, 1)),
                                 List.of()));
+                    }
+
+                    @Override
+                    public CompletableFuture<GazeResult> gaze(ActorRef actor, GazeRequest request) {
+                        gazed.set(true);
+                        return CompletableFuture.completedFuture(GazeResult.hit(new GazeHit(
+                                GazeTargetKind.BLOCK, "minecraft:stone", "",
+                                new ActorPosition("minecraft:overworld", 1.5D, 64.5D, 1.5D), 2.0D,
+                                new GazeHit.BlockCoordinates(1, 64, 1))));
                     }
 
                     @Override
@@ -194,6 +211,12 @@ class ForeignCarrierRoutingTest {
         JsonObject scan = envelope(BodyScanTool.ID, "{\"body\":\"foreign-1\",\"blocks\":\"minecraft:stone\"}");
         assertTrue(scan.get("ok").getAsBoolean());
         assertTrue(scanned.get());
+
+        JsonObject gaze = envelope(BodyGazeTool.ID, "{\"body\":\"foreign-1\",\"maxDistance\":12}");
+        assertTrue(gaze.get("ok").getAsBoolean(), gaze.toString());
+        assertTrue(gazed.get());
+        assertEquals("BLOCK", gaze.getAsJsonObject("result").getAsJsonObject("target")
+                .get("kind").getAsString());
 
         JsonObject move = envelope(BodyMoveTool.ID, "{\"body\":\"foreign-1\",\"x\":5,\"y\":64,\"z\":5}");
         assertTrue(move.get("ok").getAsBoolean());

@@ -97,6 +97,10 @@ public final class BodyActions {
         return call(entry -> port(entry, EntityActions::query).scan(actor, request));
     }
 
+    public CompletableFuture<GazeResult> gaze(GazeRequest request) {
+        return call(entry -> port(entry, EntityActions::query).gaze(actor, request));
+    }
+
     /**
      * What the body carries, behind {@code entity.inventory}.
      *
