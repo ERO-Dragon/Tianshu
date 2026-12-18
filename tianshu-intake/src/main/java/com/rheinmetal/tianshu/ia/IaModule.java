@@ -346,6 +346,11 @@ public final class IaModule implements TianshuManagedModule {
         if (rejectWhenInactive(envelope, context)) {
             return;
         }
+        if (payload.sourceSessionId() <= 0L
+                && !payload.contextFrame().contextSnapshot().playerId().equals(payload.playerId())) {
+            context.fail(envelope.envelopeId(), "CONTEXT_PLAYER_MISMATCH", "", null);
+            return;
+        }
         long now = System.currentTimeMillis();
         lifecycleSweeper.sweep(envelope, now);
         if (payload.expiredAt(now)) {
@@ -614,7 +619,7 @@ public final class IaModule implements TianshuManagedModule {
 
     private DialogueContextFrame contextForArbitration(DialogueArbitrationRequestPayload payload) {
         if (payload.sourceSessionId() <= 0L) {
-            return unavailableOrUnknownContext(payload.playerId());
+            return payload.contextFrame();
         }
         Optional<DialogueContextFrame> frozen = contextFreezeStore.consume(payload.sourceSessionId());
         diagnostics.publish(DiagnosticEvent.now(

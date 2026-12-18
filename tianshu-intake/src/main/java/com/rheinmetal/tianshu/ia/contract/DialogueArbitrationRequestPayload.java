@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.ia.contract;
 
 import com.rheinmetal.tianshu.protocol.ITianshuPayload;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextFrame;
 
 import java.util.List;
 
@@ -24,8 +25,28 @@ public record DialogueArbitrationRequestPayload(
         /** Module trigger words the utterance hit, each carrying the word that module registered. */
         List<IrModuleMatch> moduleMatches,
         long timestampMillis,
-        long expireAtMillis
+        long expireAtMillis,
+        /** Input-time interaction context for non-speech requests; speech uses its frozen session context. */
+        DialogueContextFrame contextFrame
 ) implements ITianshuPayload {
+    /** Keeps existing callers source-compatible while representing absent context explicitly as unknown. */
+    public DialogueArbitrationRequestPayload(
+            String requestId,
+            String sourceModuleId,
+            String playerId,
+            String turnId,
+            long sourceSessionId,
+            String repairedText,
+            String normalizedText,
+            List<IrObjectMatch> objectMatches,
+            List<IrModuleMatch> moduleMatches,
+            long timestampMillis,
+            long expireAtMillis
+    ) {
+        this(requestId, sourceModuleId, playerId, turnId, sourceSessionId, repairedText, normalizedText,
+                objectMatches, moduleMatches, timestampMillis, expireAtMillis, null);
+    }
+
     public DialogueArbitrationRequestPayload {
         requestId = requireText(requestId, "requestId");
         sourceModuleId = requireText(sourceModuleId, "sourceModuleId");
@@ -38,6 +59,7 @@ public record DialogueArbitrationRequestPayload(
         moduleMatches = moduleMatches == null ? List.of() : List.copyOf(moduleMatches);
         timestampMillis = Math.max(0L, timestampMillis);
         expireAtMillis = Math.max(0L, expireAtMillis);
+        contextFrame = contextFrame == null ? DialogueContextFrame.empty(playerId) : contextFrame;
     }
 
     public boolean expiredAt(long nowMillis) {

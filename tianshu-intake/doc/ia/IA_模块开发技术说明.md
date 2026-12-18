@@ -350,7 +350,8 @@ DialogueArbitrationRequestPayload(
     objectMatches,
     moduleMatches,
     timestampMillis,
-    expireAtMillis
+    expireAtMillis,
+    contextFrame
 )
 ```
 
@@ -362,7 +363,8 @@ DialogueArbitrationRequestPayload(
 | `sourceModuleId` | 显式请求来源模块。 |
 | `playerId` | 玩家标识。IR 链路取映迹摘要里的游戏账号 id；摘要尚未到达时用 `local` 作为本机单玩家作用域兜底。 |
 | `turnId` | 上游 turn 编号。 |
-| `sourceSessionId` | 上游 ASR/输入会话 ID，用于关联“开始说话时冻结的上下文摘要”。 |
+| `sourceSessionId` | 正数表示关联 ASR 语音轮次，用于读取“开始说话时冻结的上下文摘要”；非语音输入填 `0`，通过 `contextFrame` 携带上下文。 |
+| `contextFrame` | 该输入产生时捕获的通用交互上下文。非语音输入使用此字段；语音请求以 `sourceSessionId` 对应的冻结帧为准。未提供时为该玩家的 `UNKNOWN` 空帧。 |
 | `repairedText` | IR 修复后的自然语言文本，例如同音错词修正；不携带物品资源 ID，仅允许进入仲裁机关和候选 owner 判断，不做公共广播。 |
 | `normalizedText` | 归一化文本。 |
 | `objectMatches` | 命中具名对象的证据，包含玩家说出的词与解析到的 registry id。 |
@@ -370,11 +372,13 @@ DialogueArbitrationRequestPayload(
 | `timestampMillis` | 请求创建时间。 |
 | `expireAtMillis` | 请求过期时间。 |
 
-IR topic 和显式仲裁请求都只承载文本侧结果：修复文本、归一化文本、具名对象命中与模块触发词命中。手持物、身上装备、准星实体、按键状态等轻量交互上下文由映迹通过 `PRESENCE.INTERACTION_CONTEXT` 推送摘要，IA 订阅后组合成内部 `DialogueArbitrationInput` 供硬 claim 判断和 owner delivery 使用。`DialogueArbitrationInput.displayNames` 只来自完整快照（维度、手持、实体等世界侧名字），与请求里的对象命中不合并。
+标准 IR topic 继续只承载文本侧结果：修复文本、归一化文本、具名对象命中与模块触发词命中。手持物、身上装备、准星实体、按键状态等轻量交互上下文由映迹通过 `PRESENCE.INTERACTION_CONTEXT` 推送摘要，IA 在语音开始时按 session 冻结它，再将同一帧交给 owner。
+
+显式 `DIALOGUE_ARBITRATE` 也可用于非语音输入。调用方应在玩家提交该输入时捕获 `DialogueContextFrame` 并随请求传入，IA 会使用该帧进行 claim 判断与 owner delivery，不会用处理请求时最新收到的摘要替代输入时上下文。`contextFrame.contextSnapshot.playerId` 必须与请求 `playerId` 一致，否则请求以 `CONTEXT_PLAYER_MISMATCH` 失败。确实没有游戏上下文时，可传 `DialogueContextFrame.empty(playerId)`；未传字段的旧调用也会按该玩家的 `UNKNOWN` 空帧处理。
 
 IA 会订阅 `INPUT.ASR_SPEECH_ACTIVITY / ASR_SPEECH_ACTIVITY`。当 ASR 发布 `speaking=true` 时，IA 把最近一次收到的交互上下文摘要按 sessionId 冻结；当后续 `IrResultPayload` 带有相同 sessionId 时，IA 优先消费这份冻结摘要。`speaking=false` 不会立刻删除它，因为最终文本通常在用户说完后才进入 IR；摘要会短时间保留，直到被仲裁消费或过期清理。这样 claim 判断使用的是“用户开始说话时”的手持、装备、准星和按键状态，而不是 ASR 识别完成后的状态。
 
-实际代码中，payload 不应直接携带 Minecraft 活对象。Presence 只能把世界状态转换成 common 可理解的 ID、摘要和引用描述；摘要缺失时按空 `DialogueContextFrame` 处理，不能阻断仲裁。
+实际代码中，payload 不应直接携带 Minecraft 活对象。Presence 只能把世界状态转换成 common 可理解的 ID、摘要和引用描述。上下文不可用时以 `UNKNOWN` 明确表达，仲裁仍可继续。
 
 ## 8. 仲裁结果契约
 

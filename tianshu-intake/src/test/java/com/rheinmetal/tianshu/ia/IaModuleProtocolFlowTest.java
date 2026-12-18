@@ -23,7 +23,9 @@ import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueSessionEventType;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueTurnProcessingPolicy;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueTriggerGroup;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextAvailability;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextFrame;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueTargetKind;
+import com.rheinmetal.tianshu.ia.context.DialogueInteractionContextMapper;
 import com.rheinmetal.tianshu.ia.contract.DialogueArbitrationRequestPayload;
 import com.rheinmetal.tianshu.ia.contract.DialogueArbitrationResultPayload;
 import com.rheinmetal.tianshu.ia.contract.DialogueDeliveryPayload;
@@ -426,13 +428,28 @@ class IaModuleProtocolFlowTest {
     }
 
     private DialogueArbitrationRequestPayload request(String requestId, String playerId, String turnId, long sourceSessionId, String text, List<String> wakeWords, List<String> itemIds) {
+        return request(requestId, playerId, turnId, sourceSessionId, text, wakeWords, itemIds, null);
+    }
+
+    private DialogueArbitrationRequestPayload request(
+            String requestId,
+            String playerId,
+            String turnId,
+            long sourceSessionId,
+            String text,
+            List<String> wakeWords,
+            List<String> itemIds,
+            DialogueContextFrame contextFrame
+    ) {
         List<IrModuleMatch> moduleMatches = wakeWords.stream()
                 .map(word -> new IrModuleMatch("module.test", word, word))
                 .toList();
         List<IrObjectMatch> objectMatches = itemIds.stream()
                 .map(id -> new IrObjectMatch(id, id, IrObjectMatch.KIND_ITEM, ""))
                 .toList();
-        return new DialogueArbitrationRequestPayload(requestId, "module.ir", playerId, turnId, sourceSessionId, text, text, objectMatches, moduleMatches, System.currentTimeMillis(), System.currentTimeMillis() + 10_000L);
+        return new DialogueArbitrationRequestPayload(requestId, "module.ir", playerId, turnId, sourceSessionId,
+                text, text, objectMatches, moduleMatches, System.currentTimeMillis(),
+                System.currentTimeMillis() + 10_000L, contextFrame);
     }
 
     private DialogueParticipantDescriptor participant(String participantId, String moduleId, String routeCapability, int priority, DialogueClaimProfile profile) {
@@ -1080,6 +1097,93 @@ class IaModuleProtocolFlowTest {
         assertEquals("看看这个", delivery.repairedText());
         assertEquals(DialogueContextAvailability.UNKNOWN, delivery.contextSnapshot().availability());
         assertEquals(DialogueTargetKind.NONE, delivery.contextSnapshot().crosshairTarget().kind());
+    }
+
+    @Test
+    void anExplicitNonSpeechContextFrameIsUsedInsteadOfTheLatestDigest() {
+        runtime = ProtocolBootstrap.create(Runnable::run);
+        installPresence(runtime);
+        installAsrRoutes(runtime);
+        registerInteractionContextTopic();
+        IaModule ia = new IaModule(runtime);
+        ia.register(new ModuleRegistrationContext(runtime, new ModuleServiceRegistry()));
+        RecordingHandler maidDelivery = new RecordingHandler();
+        RecordingHandler axDelivery = new RecordingHandler();
+        registerDelivery("module.maid", "MAID.DIALOGUE_INPUT", maidDelivery);
+        registerDelivery("module.dubhe", "DUBHE.DIALOGUE_INPUT", axDelivery);
+        registerParticipant(participant(
+                "maid",
+                "module.maid",
+                "MAID.DIALOGUE_INPUT",
+                10,
+                DialogueClaimProfile.rules(DialogueClaimRule.any(
+                        "maid.crosshair",
+                        DialogueClaimCondition.crosshairEntity("touhou_little_maid:maid")
+                ))
+        ));
+        registerParticipant(factoryDefaultOwnerParticipant("ax", "module.dubhe", "DUBHE.DIALOGUE_INPUT"));
+        publishInteractionContext("player", "minecraft:overworld", "Overworld", "",
+                "cow-uuid", "minecraft:cow", "Cow", 3.0D);
+
+        PresenceInteractionContextPayload capturedInputContext = new PresenceInteractionContextPayload(
+                "player",
+                "minecraft:overworld",
+                "Overworld",
+                PresenceScreenKind.NONE,
+                "minecraft:stick",
+                "Stick",
+                List.of(),
+                "",
+                "",
+                "",
+                0.0D,
+                false,
+                false,
+                false,
+                System.currentTimeMillis(),
+                PresenceTargetSnapshot.entity("maid-uuid", "touhou_little_maid:maid", "酒狐", 2.0D),
+                PresenceContextAvailability.AVAILABLE
+        );
+        var contextFrame = new DialogueInteractionContextMapper().toFrame(capturedInputContext);
+        TianshuEnvelope request = EnvelopeBuilder.commandToCapability(
+                "module.intake.chat",
+                IaCapabilities.DIALOGUE_ARBITRATE,
+                PayloadType.of("DIALOGUE_ARBITRATION_REQUEST"),
+                request("req-chat-context", "player", "turn-chat-context", 0L, "看一下", List.of(), List.of(), contextFrame)
+        ).build();
+        runtime.submit(request);
+
+        DialogueDeliveryPayload delivery = maidDelivery.awaitPayload(DialogueDeliveryPayload.class);
+        assertTrue(axDelivery.envelopes().isEmpty());
+        assertEquals("touhou_little_maid:maid", delivery.contextSnapshot().crosshairTarget().entity().entityTypeId());
+        assertEquals("minecraft:stick", delivery.interactionHints().heldItemId());
+    }
+
+    @Test
+    void aNonSpeechContextFrameForAnotherPlayerIsRejected() {
+        runtime = ProtocolBootstrap.create(Runnable::run);
+        installPresence(runtime);
+        installAsrRoutes(runtime);
+        IaModule ia = new IaModule(runtime);
+        ia.register(new ModuleRegistrationContext(runtime, new ModuleServiceRegistry()));
+        RecordingHandler delivery = new RecordingHandler();
+        registerDelivery("module.dubhe", "DUBHE.DIALOGUE_INPUT", delivery);
+        registerParticipant(factoryDefaultOwnerParticipant("ax", "module.dubhe", "DUBHE.DIALOGUE_INPUT"));
+
+        var contextFrame = new DialogueInteractionContextMapper().toFrame(
+                PresenceInteractionContextPayload.empty("another-player", PresenceContextAvailability.AVAILABLE,
+                        System.currentTimeMillis())
+        );
+        TianshuEnvelope request = EnvelopeBuilder.commandToCapability(
+                "module.intake.chat",
+                IaCapabilities.DIALOGUE_ARBITRATE,
+                PayloadType.of("DIALOGUE_ARBITRATION_REQUEST"),
+                request("req-wrong-player-context", "player", "turn-wrong-player", 0L, "你好", List.of(), List.of(), contextFrame)
+        ).build();
+        runtime.submit(request);
+
+        await(() -> runtime.lifecycle().statusOf(request.envelopeId()) == EnvelopeStatus.FAILED);
+        assertTrue(delivery.envelopes().isEmpty());
     }
 
     /** Presence owns its topics now; the kernel no longer registers them. */
