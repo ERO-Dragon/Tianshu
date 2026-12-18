@@ -61,6 +61,16 @@ public final class InferenceResourcePolicy {
         return POCKET_TTS_THREADS;
     }
 
+    /**
+     * ZONOS3 is the heaviest of the local voices — 1.4 GB of int4 weights across three graphs — and its
+     * published measurement is 0.50 RTF at four threads. Capping at the small-model budget keeps the
+     * game loop's cores free; on a machine with fewer than twelve processors that lands at three or two
+     * threads, which is why the release's own recommendation is "as many as you can spare".
+     */
+    public int zonos3TtsThreads() {
+        return smallModelThreadBudget(4);
+    }
+
     private int smallModelThreadBudget(int upperBound) {
         int threads;
         if (processors >= 12) {

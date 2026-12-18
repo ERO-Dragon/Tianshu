@@ -35,6 +35,16 @@ class InferenceResourcePolicyTest {
     }
 
     @Test
+    void zonos3GetsTheLargestSmallModelBudget() {
+        // The release measures 0.50 RTF at four threads, so the heaviest local voice is allowed the top of the
+        // small-model range and no more than that.
+        assertEquals(2, InferenceResourcePolicy.fixedProcessors(4).zonos3TtsThreads());
+        assertEquals(3, InferenceResourcePolicy.fixedProcessors(8).zonos3TtsThreads());
+        assertEquals(4, InferenceResourcePolicy.fixedProcessors(16).zonos3TtsThreads());
+        assertEquals(4, InferenceResourcePolicy.fixedProcessors(32).zonos3TtsThreads());
+    }
+
+    @Test
     void llmPolicyUsesSmallCpuHelperBudget() {
         assertEquals(2, InferenceResourcePolicy.fixedProcessors(2).embeddingGpuHelperThreads());
         assertEquals(3, InferenceResourcePolicy.fixedProcessors(8).embeddingGpuHelperThreads());
