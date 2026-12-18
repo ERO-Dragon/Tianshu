@@ -120,6 +120,7 @@ public final class BodyQueryGameTests {
         ScanRequest firstRequest = new ScanRequest(8, 1, 4096, "minecraft:diamond_block", "");
         CompletableFuture<ScanResult> first = body.query().scan(body.actor(), firstRequest);
         AtomicReference<CompletableFuture<ScanResult>> nextPage = new AtomicReference<>();
+        AtomicReference<CompletableFuture<ScanResult>> freshScan = new AtomicReference<>();
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(first.isDone(), "waiting for the first scan page"))
                 .thenExecute(() -> {
@@ -142,13 +143,14 @@ public final class BodyQueryGameTests {
                         helper.getLevel().setBlockAndUpdate(farthest, Blocks.AIR.defaultBlockState());
                         nextPage.set(body.query().scan(body.actor(), new ScanRequest(8, 1, 4096,
                                 "minecraft:diamond_block", "", page.nextPageToken())));
+                        freshScan.set(body.query().scan(body.actor(), firstRequest));
                     } catch (RuntimeException | Error failure) {
                         body.release();
                         throw failure;
                     }
                 })
-                .thenWaitUntil(() -> helper.assertTrue(nextPage.get() != null && nextPage.get().isDone(),
-                        "waiting for the next scan page"))
+                .thenWaitUntil(() -> helper.assertTrue(nextPage.get().isDone() && freshScan.get().isDone(),
+                        "waiting for the next page and the fresh scan"))
                 .thenExecute(() -> {
                     try {
                         ScanResult next = nextPage.get().join();
@@ -156,6 +158,10 @@ public final class BodyQueryGameTests {
                         helper.assertTrue(next.blocks().getFirst().x() == second.getX(), "second-page block X");
                         helper.assertTrue(next.blocks().getFirst().y() == second.getY(), "second-page block Y");
                         helper.assertTrue(next.blocks().getFirst().z() == second.getZ(), "second-page block Z");
+                        ScanResult fresh = freshScan.get().join();
+                        helper.assertTrue(fresh.blockCoverage().status() == ScanCoverageStatus.COMPLETE
+                                        && fresh.blocks().isEmpty(),
+                                "a new scan must see the removed blocks even while the old snapshot is paged");
                     } finally {
                         body.release();
                     }

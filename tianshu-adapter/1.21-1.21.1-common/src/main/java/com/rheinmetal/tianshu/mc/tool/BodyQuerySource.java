@@ -18,7 +18,7 @@ import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
@@ -34,6 +34,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -41,11 +42,8 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.PriorityQueue;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiPredicate;
@@ -56,7 +54,6 @@ public final class BodyQuerySource implements EntityQueryPort {
     private static final long PAGE_TOKEN_TTL_MILLIS = 60_000L;
     private static final int MAX_PAGE_TOKENS = 128;
     private static final int MAX_GAZE_ENTITY_CANDIDATES = 8_192;
-    private static final Direction[] BLOCK_SCAN_DIRECTIONS = Direction.values();
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;
@@ -92,7 +89,6 @@ public final class BodyQuerySource implements EntityQueryPort {
         int budget = clamp(request.candidateBudget(), ScanRequest.MAX_CANDIDATE_BUDGET);
         ServerLevel level = holder.level();
         Vec3 origin = holder.position();
-        BlockPos center = BlockPos.containing(origin);
         String dimension = level.dimension().location().toString();
         ScanQuery query = new ScanQuery(actor.kind(), actor.id(), dimension, radius, budget,
                 request.blockFilter(), request.entityFilter());
@@ -103,7 +99,7 @@ public final class BodyQuerySource implements EntityQueryPort {
         }
 
         ScanPart<BlockHit> blocks = request.wantsBlocks()
-                ? blocks(level, center, origin, dimension, radius, budget, request.blockFilter())
+                ? blocks(level, origin, dimension, radius, budget, request.blockFilter())
                 : ScanPart.empty();
         ScanPart<EntityHit> entities = request.wantsEntities()
                 ? entities(holder, level, origin, dimension, radius, budget, request.entityFilter())
@@ -114,88 +110,44 @@ public final class BodyQuerySource implements EntityQueryPort {
         return page(snapshot, 0, 0, limit, now);
     }
 
-    private static ScanPart<BlockHit> blocks(ServerLevel level, BlockPos center, Vec3 origin,
-                                             String dimension, int radius, int budget, String filter) {
+    private static ScanPart<BlockHit> blocks(ServerLevel level, Vec3 origin, String dimension,
+                                             int radius, int budget, String filter) {
         BlockFilter blockFilter = BlockFilter.parse(level, filter);
+        BlockScanOrder order = new BlockScanOrder(origin.x, origin.y, origin.z, radius,
+                level.getMinBuildHeight(), level.getMaxBuildHeight() - 1);
         List<BlockHit> found = new ArrayList<>();
+        BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
         int examined = 0;
-        boolean budgetReached = false;
+        boolean resultLimitReached = false;
         boolean unloadedAreaSkipped = false;
-        double radiusSquared = (double) radius * radius;
-        int minX = center.getX() - radius;
-        int maxX = center.getX() + radius;
-        int minY = Math.max(center.getY() - radius, level.getMinBuildHeight());
-        int maxY = Math.min(center.getY() + radius, level.getMaxBuildHeight() - 1);
-        if (minY > maxY) {
-            return new ScanPart<>(List.of(), coverage(0, budget, false, false, false, false));
-        }
-
-        Comparator<BlockCandidate> nearestFirst = Comparator.comparingDouble(BlockCandidate::distanceSquared)
-                .thenComparingInt(candidate -> candidate.position().getX())
-                .thenComparingInt(candidate -> candidate.position().getY())
-                .thenComparingInt(candidate -> candidate.position().getZ());
-        PriorityQueue<BlockCandidate> pending = new PriorityQueue<>(nearestFirst);
-        Set<BlockPos> queued = new HashSet<>();
-        BlockPos start = new BlockPos(center.getX(), Math.max(minY, Math.min(center.getY(), maxY)), center.getZ());
-        enqueueBlockCandidate(start, origin, radiusSquared, pending, queued);
-
-        while (!pending.isEmpty()) {
-            if (examined >= budget) {
-                budgetReached = true;
-                break;
-            }
-            BlockCandidate candidate = pending.remove();
-            BlockPos position = candidate.position();
+        while (examined < budget && order.hasNext()) {
+            BlockScanOrder.Point point = order.next();
             examined++;
-            if (!level.hasChunkAt(position)) {
+            LevelChunk chunk = level.getChunkSource().getChunkNow(
+                    SectionPos.blockToSectionCoord(point.x()), SectionPos.blockToSectionCoord(point.z()));
+            if (chunk == null) {
                 unloadedAreaSkipped = true;
-            } else {
-                BlockState state = level.getBlockState(position);
-                if (!state.isAir() && blockFilter.matches(state)) {
-                    ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-                    if (id != null) {
-                        found.add(new BlockHit(id.toString(), dimension, position.getX(), position.getY(),
-                                position.getZ(), Math.sqrt(candidate.distanceSquared())));
-                    }
-                }
+                continue;
             }
-
-            for (Direction direction : BLOCK_SCAN_DIRECTIONS) {
-                BlockPos adjacent = position.relative(direction);
-                if (adjacent.getX() < minX || adjacent.getX() > maxX
-                        || adjacent.getY() < minY || adjacent.getY() > maxY
-                        || adjacent.getZ() < center.getZ() - radius || adjacent.getZ() > center.getZ() + radius) {
-                    continue;
-                }
-                enqueueBlockCandidate(adjacent, origin, radiusSquared, pending, queued);
+            BlockState state = chunk.getBlockState(position.set(point.x(), point.y(), point.z()));
+            if (state.isAir() || !blockFilter.matches(state)) {
+                continue;
             }
+            ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+            if (id == null) {
+                continue;
+            }
+            if (found.size() == ScanRequest.MAX_RESULTS_PER_KIND) {
+                resultLimitReached = true;
+                continue;
+            }
+            found.add(new BlockHit(id.toString(), dimension, point.x(), point.y(), point.z(),
+                    Math.sqrt(point.distanceSquared())));
         }
 
-        found.sort(Comparator.comparingDouble(BlockHit::distance)
-                .thenComparingInt(BlockHit::x)
-                .thenComparingInt(BlockHit::y)
-                .thenComparingInt(BlockHit::z));
-        boolean resultLimitReached = found.size() > ScanRequest.MAX_RESULTS_PER_KIND;
-        if (resultLimitReached) {
-            found = new ArrayList<>(found.subList(0, ScanRequest.MAX_RESULTS_PER_KIND));
-        }
-        ScanCoverage coverage = coverage(examined, budget, budgetReached, resultLimitReached,
+        ScanCoverage coverage = coverage(examined, budget, order.hasNext(), resultLimitReached,
                 unloadedAreaSkipped, unloadedAreaSkipped);
         return new ScanPart<>(List.copyOf(found), coverage);
-    }
-
-    private static void enqueueBlockCandidate(BlockPos position, Vec3 origin, double radiusSquared,
-                                              PriorityQueue<BlockCandidate> pending, Set<BlockPos> queued) {
-        if (!queued.add(position)) {
-            return;
-        }
-        double dx = position.getX() + 0.5D - origin.x;
-        double dy = position.getY() + 0.5D - origin.y;
-        double dz = position.getZ() + 0.5D - origin.z;
-        double distanceSquared = dx * dx + dy * dy + dz * dz;
-        if (distanceSquared <= radiusSquared) {
-            pending.add(new BlockCandidate(position, distanceSquared));
-        }
     }
 
     private static ScanPart<EntityHit> entities(ToolActor holder, ServerLevel level, Vec3 origin,
@@ -491,9 +443,6 @@ public final class BodyQuerySource implements EntityQueryPort {
         private static <T> ScanPart<T> empty() {
             return new ScanPart<>(List.of(), ScanCoverage.notRequested());
         }
-    }
-
-    private record BlockCandidate(BlockPos position, double distanceSquared) {
     }
 
     private record ScanQuery(ActorRef.Kind actorKind, String actorId, String dimension, int radius, int candidateBudget,

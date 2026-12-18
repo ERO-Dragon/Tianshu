@@ -665,8 +665,11 @@ public final class CarrierRegistrationGameTests {
                 .thenWaitUntil(() -> helper.assertTrue(first.isDone(), "waiting for the displaced walk"))
                 .thenExecute(() -> {
                     try {
-                        helper.assertTrue(first.join().outcome() == ActionOutcome.REJECTED,
-                                "the displaced walk must report cancellation");
+                        var stopped = first.join();
+                        helper.assertTrue(stopped.outcome() == ActionOutcome.STOPPED,
+                                "expected a stopped walk after replacement, got " + stopped.outcome());
+                        helper.assertTrue(stopped.report() != null && stopped.report().outcome() == stopped.outcome(),
+                                "the displaced walk must return a matching stop receipt");
                         helper.assertTrue(actions.routeProgress().map(p -> replacement.equals(p.route())).orElse(false),
                                 "the displaced walk must preserve its replacement");
                     } finally {
