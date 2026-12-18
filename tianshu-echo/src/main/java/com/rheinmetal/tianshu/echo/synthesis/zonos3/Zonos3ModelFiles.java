@@ -85,6 +85,28 @@ public record Zonos3ModelFiles(
         return files;
     }
 
+    /** Resolves only the small axis catalog needed to validate a request, without rechecking every model artifact. */
+    public static Path resolveSteeringControls(Path modelDir) throws IOException {
+        if (modelDir == null || !Files.isDirectory(modelDir)) {
+            throw new IOException("ZONOS3 model directory is missing: " + modelDir);
+        }
+        Path root = modelDir.toRealPath();
+        Path steeringDirectory = modelDir.resolve(STEERING_DIR);
+        Path realSteeringDirectory = steeringDirectory.toRealPath();
+        if (!realSteeringDirectory.startsWith(root) || !Files.isDirectory(realSteeringDirectory)) {
+            throw new IOException("ZONOS3 steering directory is outside its release directory: " + steeringDirectory);
+        }
+        Path controls = steeringDirectory.resolve(STEERING_CONTROLS);
+        if (!Files.isRegularFile(controls)) {
+            throw new IOException("ZONOS3 steering controls are missing: " + controls);
+        }
+        Path realControls = controls.toRealPath();
+        if (!realControls.startsWith(realSteeringDirectory) || !realControls.getParent().equals(realSteeringDirectory)) {
+            throw new IOException("ZONOS3 steering controls are outside their release directory: " + controls);
+        }
+        return realControls;
+    }
+
     public Path steering(String name) {
         return namedFile(STEERING_DIR, name);
     }

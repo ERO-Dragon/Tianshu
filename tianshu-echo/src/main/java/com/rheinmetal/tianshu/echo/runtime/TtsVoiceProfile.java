@@ -76,4 +76,28 @@ public record TtsVoiceProfile(
     public boolean hasReferenceClip() {
         return referenceAudio.length > 0 || !voiceSample.isBlank();
     }
+
+    /**
+     * Returns a request-local profile with the supplied axis values overlaid on this profile's controls.
+     * An explicit zero clears an axis, while an absent axis retains its base value.
+     */
+    public TtsVoiceProfile withControlOverrides(Map<String, Float> overrides) {
+        if (overrides == null || overrides.isEmpty()) {
+            return this;
+        }
+        Map<String, Float> merged = new LinkedHashMap<>(controls);
+        overrides.forEach((axis, value) -> {
+            if (axis == null || axis.isBlank() || value == null || !Float.isFinite(value)) {
+                throw new IllegalArgumentException("control overrides require a named axis and finite value");
+            }
+            String name = axis.trim();
+            if (value == 0.0f) {
+                merged.remove(name);
+            } else {
+                merged.put(name, value);
+            }
+        });
+        return new TtsVoiceProfile(voiceId, speed, speakerId, voiceSample, referenceAudio, referenceSampleRate,
+                referenceText, merged, null);
+    }
 }

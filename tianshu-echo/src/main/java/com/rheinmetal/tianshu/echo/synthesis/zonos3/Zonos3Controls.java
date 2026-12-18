@@ -24,6 +24,7 @@ import java.util.Set;
 /** The panel and the inference backend share the checkpoint's axis order, ranges and mode rules. */
 public final class Zonos3Controls {
     private static final String PRESETS = "/com/rheinmetal/tianshu/echo/synthesis/zonos3/controls-presets.json";
+    private static final Set<String> REQUEST_OVERRIDE_GROUPS = Set.of("delivery", "mood");
 
     public record Axis(
             String id, String group, String label,
@@ -215,6 +216,40 @@ public final class Zonos3Controls {
     /** Filter stale persisted values at the inference boundary, then apply the selected request mode. */
     public Map<String, Float> effectiveForRequest(ZonosVoiceMode mode, Map<String, Float> values) {
         return effective(mode, compatibleValues(values));
+    }
+
+    /**
+     * Validates normalized controls supplied by a caller and converts them to the model's raw axis values.
+     *
+     * <p>Persisted settings can be sanitized for compatibility. A caller-provided value is a contract, so unknown,
+     * identity, texture, non-finite and out-of-range axes are rejected before the request is queued. Values use the
+     * panel's normalized scale: bipolar axes -100..100 and unipolar axes 0..100. Delivery and mood groups are the
+     * model's expression controls and are the only groups available to callers.</p>
+     */
+    public Map<String, Float> resolveRequestOverrides(Map<String, Float> values) {
+        if (values == null || values.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Float> resolved = new LinkedHashMap<>();
+        for (var entry : values.entrySet()) {
+            Axis axis = requireAxis(entry.getKey());
+            if (!REQUEST_OVERRIDE_GROUPS.contains(axis.group())) {
+                throw new IllegalArgumentException("voice control '" + axis.id()
+                        + "' is reserved for the selected voice preset");
+            }
+            Float normalized = entry.getValue();
+            if (normalized == null || !Float.isFinite(normalized)) {
+                throw new IllegalArgumentException("voice control '" + axis.id()
+                        + "' requires a finite normalized value");
+            }
+            if (normalized < (axis.bipolar() ? -100f : 0f) || normalized > 100f) {
+                throw new IllegalArgumentException("voice control '" + axis.id()
+                        + "' must be a normalized percentage in [" + (axis.bipolar() ? -100 : 0) + ", 100]: "
+                        + normalized);
+            }
+            resolved.put(axis.id(), axis.fromNormalized(normalized));
+        }
+        return Collections.unmodifiableMap(resolved);
     }
 
     Axis requireAxis(String id) {

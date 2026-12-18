@@ -663,15 +663,6 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             if (info == null || !cardState(info).canStartDownload()) {
                 return;
             }
-            if (modelService().hasModelContent(info)) {
-                // The card was drawn from an availability snapshot that had not caught up with the disk yet. Starting
-                // a download here creates a task that finishes in its own entry point, so the player presses a button
-                // and watches nothing happen; report the model as ready and redraw the card instead.
-                uiHost.showStatus(tts("message.download_complete"), 3000);
-                refreshSettingsScreen();
-                modelService().refreshModelAvailabilityAsync(() -> runOnClient(this::refreshSettingsScreen));
-                return;
-            }
             modelService().downloadModel(info, new ModelDownloadCallback() {
                 @Override
                 public void onProgress(ModelDownloadProgress progress) {

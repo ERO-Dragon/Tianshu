@@ -19,8 +19,12 @@ import com.rheinmetal.tianshu.echo.runtime.TtsRuntime;
 import com.rheinmetal.tianshu.echo.runtime.TtsOperationResult;
 import com.rheinmetal.tianshu.echo.runtime.TtsSpeechSessionKey;
 import com.rheinmetal.tianshu.echo.runtime.TtsVoiceProfile;
+import com.rheinmetal.tianshu.echo.model.TtsModelInfo;
+import com.rheinmetal.tianshu.echo.model.TtsModelSettings;
 import com.rheinmetal.tianshu.echo.model.Zonos3VoiceSettings;
 import com.rheinmetal.tianshu.echo.synthesis.DefaultTtsSynthesisEngine;
+import com.rheinmetal.tianshu.echo.synthesis.zonos3.Zonos3Controls;
+import com.rheinmetal.tianshu.echo.synthesis.zonos3.Zonos3ModelFiles;
 import com.rheinmetal.tianshu.echo.voice.TtsVoiceCloneProfile;
 import com.rheinmetal.tianshu.echo.voice.TtsVoiceCloneRegistry;
 import com.rheinmetal.tianshu.echo.voice.TtsVoiceRequestValidator;
@@ -45,10 +49,13 @@ import com.rheinmetal.tianshu.protocol.runtime.ProtocolTaskState;
 import com.rheinmetal.tianshu.protocol.status.ModuleStatuses;
 import com.rheinmetal.tianshu.protocol.status.ModuleStatus;
 
+import java.nio.file.Path;
 import java.time.Duration;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class TtsModule implements TianshuManagedModule {
     private final IAudioBridge audioBridge;
@@ -301,8 +308,13 @@ public final class TtsModule implements TianshuManagedModule {
                     if (destroyed || generation != lifecycleGeneration.get() || ttsRuntime != expectedRuntime) {
                         return;
                     }
+                    ResolvedVoice startupVoice = resolveVoice(TtsVoiceOptions.defaults());
+                    if (startupVoice.failure() != null) {
+                        completePreparation(context, false);
+                        return;
+                    }
                     TtsOperationResult preparation = expectedRuntime.prepare(
-                            voiceProfile(TtsVoiceOptions.defaults()),
+                            startupVoice.profile(),
                             initialized -> {
                                 if (!destroyed && generation == lifecycleGeneration.get() && ttsRuntime == expectedRuntime) {
                                     completePreparation(context, initialized);
@@ -378,9 +390,9 @@ public final class TtsModule implements TianshuManagedModule {
         if (!ensureRuntimeAvailable(context, envelope.envelopeId())) {
             return;
         }
-        java.util.Optional<TtsFailure> voiceFailure = validateVoice(payload.voice());
-        if (voiceFailure.isPresent()) {
-            failProtocol(context, envelope.envelopeId(), voiceFailure.get());
+        ResolvedVoice voice = resolveVoice(payload.voice());
+        if (voice.failure() != null) {
+            failProtocol(context, envelope.envelopeId(), voice.failure());
             return;
         }
         PacketType packetType = envelope.header().packetType();
@@ -396,7 +408,7 @@ public final class TtsModule implements TianshuManagedModule {
             return;
         }
         TtsSpeechSessionKey key = speechSessionKey(envelope, payload);
-        TtsRequest request = requestFromPayload(envelope, payload, key, playbackPolicy(payload), priority(envelope));
+        TtsRequest request = requestFromPayload(envelope, payload, key, playbackPolicy(payload), priority(envelope), voice);
         TtsOperationResult result = ttsRuntime.submitSpeech(
                 key,
                 payload.inputMode(),
@@ -418,12 +430,12 @@ public final class TtsModule implements TianshuManagedModule {
         if (!ensureRuntimeAvailable(context, envelope.envelopeId())) {
             return;
         }
-        java.util.Optional<TtsFailure> voiceFailure = validateVoice(payload.voice());
-        if (voiceFailure.isPresent()) {
-            failProtocol(context, envelope.envelopeId(), voiceFailure.get());
+        ResolvedVoice voice = resolveVoice(payload.voice());
+        if (voice.failure() != null) {
+            failProtocol(context, envelope.envelopeId(), voice.failure());
             return;
         }
-        TtsRequest request = synthesisRequestFromPayload(envelope, payload);
+        TtsRequest request = synthesisRequestFromPayload(envelope, payload, voice);
         String sourceId = envelope.header().sourceId();
         ttsRuntime.synthesizeAcknowledged(
                 request,
@@ -560,7 +572,8 @@ public final class TtsModule implements TianshuManagedModule {
             TtsSpeakPayload payload,
             TtsSpeechSessionKey key,
             TtsPlaybackPolicy policy,
-            Priority priority
+            Priority priority,
+            ResolvedVoice voice
     ) {
         String requestId = payload.sessionId() > 0L ? groupIdFromPayload(payload) : key.value();
         return new TtsRequest(
@@ -572,11 +585,15 @@ public final class TtsModule implements TianshuManagedModule {
                 TtsRequestSource.of(envelope.header().sourceId()),
                 policy,
                 priority,
-                voiceProfile(payload.voice())
+                voice.profile()
         );
     }
 
-    private TtsRequest synthesisRequestFromPayload(TianshuEnvelope envelope, TtsSynthesisRequestPayload payload) {
+    private TtsRequest synthesisRequestFromPayload(
+            TianshuEnvelope envelope,
+            TtsSynthesisRequestPayload payload,
+            ResolvedVoice voice
+    ) {
         String requestId = payload.requestId().isBlank() ? envelope.envelopeId() : payload.requestId();
         return new TtsRequest(
                 requestId,
@@ -587,7 +604,7 @@ public final class TtsModule implements TianshuManagedModule {
                 TtsRequestSource.of(envelope.header().sourceId()),
                 TtsPlaybackPolicy.QUEUE,
                 envelope.header().priority(),
-                voiceProfile(payload.voice())
+                voice.profile()
         );
     }
 
@@ -607,39 +624,35 @@ public final class TtsModule implements TianshuManagedModule {
         return payload.sessionId() > 0 ? "speak:" + payload.sessionId() + ":" + payload.turnId() : "";
     }
 
-    private TtsVoiceProfile voiceProfile(TtsVoiceOptions voiceOptions) {
+    private TtsVoiceProfile createVoiceProfile(
+            TtsVoiceOptions voiceOptions,
+            TtsModelInfo info,
+            TtsModelSettings settings,
+            TtsVoiceCloneProfile clone
+    ) {
         TtsVoiceOptions options = voiceOptions == null ? TtsVoiceOptions.defaults() : voiceOptions;
         String voiceId = options.voiceId();
-        if (modelService == null) {
-            return new TtsVoiceProfile(voiceId, options.speed() == null ? 1.0F : options.speed(),
-                    options.speakerId() == null ? 0 : options.speakerId(), "");
-        }
-        com.rheinmetal.tianshu.echo.model.TtsModelInfo info = modelService.resolveCurrentModelInfo();
-        com.rheinmetal.tianshu.echo.model.TtsModelSettings settings = modelService.loadSettings(info);
         float speed = options.speed() == null ? (float) settings.speed : options.speed();
         // An explicit override beats the model's own choice of voice for the text at hand.
         int speakerId = options.speakerId() != null
                 ? options.speakerId()
                 : settings.speakerId;
         String voiceSample = "";
-        if (!voiceId.isBlank() && info != null && info.supportsVoiceClone()) {
-            java.util.Optional<TtsVoiceCloneProfile> profile = voiceRegistry().resolve(voiceId);
-            if (profile.isPresent()) {
-                TtsVoiceCloneProfile clone = profile.get();
-                return new TtsVoiceProfile(
-                        clone.voiceId(),
-                        speed,
-                        speakerId,
-                        clone.samplePath().toString(),
-                        clone.referenceAudio().samples(),
-                        clone.referenceAudio().sampleRate(),
-                        clone.referenceText()
-                );
-            }
+        if (clone != null) {
+            return new TtsVoiceProfile(
+                    clone.voiceId(),
+                    speed,
+                    speakerId,
+                    clone.samplePath().toString(),
+                    clone.referenceAudio().samples(),
+                    clone.referenceAudio().sampleRate(),
+                    clone.referenceText()
+            );
         }
         if (info != null && info.supportsVoiceClone()) {
             if (info.isZonos3()) {
-                return Zonos3VoiceSettings.from(info, settings).profile(config.getVoiceLibraryPath(), speed, speakerId);
+                return Zonos3VoiceSettings.from(info, settings)
+                        .profile(config.getVoiceLibraryPath(), speed, speakerId);
             }
             java.nio.file.Path resolved = modelService.resolveVoiceSamplePath(info, settings.selectedVoiceSample);
             voiceSample = resolved == null ? "" : resolved.toString();
@@ -647,15 +660,60 @@ public final class TtsModule implements TianshuManagedModule {
         return new TtsVoiceProfile(voiceId, speed, speakerId, voiceSample);
     }
 
-    private java.util.Optional<TtsFailure> validateVoice(TtsVoiceOptions voiceOptions) {
-        com.rheinmetal.tianshu.echo.model.TtsModelInfo info = modelService == null
-                ? null
-                : modelService.resolveCurrentModelInfo();
-        return TtsVoiceRequestValidator.validate(
-                voiceOptions,
-                info != null && info.supportsVoiceClone(),
-                voiceId -> voiceRegistry().resolve(voiceId).isPresent()
+    private ResolvedVoice resolveVoice(TtsVoiceOptions voiceOptions) {
+        TtsVoiceOptions options = voiceOptions == null ? TtsVoiceOptions.defaults() : voiceOptions;
+        TtsModelInfo info = null;
+        Path modelDir = null;
+        TtsModelSettings settings = new TtsModelSettings();
+        if (modelService != null) {
+            String modelName = modelService.currentConfiguredModelName();
+            info = modelService.resolveModelInfo(modelName);
+            modelDir = info == null
+                    ? modelService.resolveModelDir(modelName)
+                    : modelService.resolveModelDir(info);
+            settings = TtsModelSettings.load(modelDir);
+        }
+        boolean cloneSupported = info != null && info.supportsVoiceClone();
+        Optional<TtsVoiceCloneProfile> clone = cloneSupported && !options.voiceId().isBlank()
+                ? voiceRegistry().resolve(options.voiceId())
+                : Optional.empty();
+        Optional<TtsFailure> voiceFailure = TtsVoiceRequestValidator.validate(
+                options,
+                cloneSupported,
+                ignored -> clone.isPresent()
         );
+        if (voiceFailure.isPresent()) {
+            return new ResolvedVoice(null, voiceFailure.get());
+        }
+        Map<String, Float> requestControls = Map.of();
+        if (!options.controls().isEmpty()) {
+            if (info == null || !info.isZonos3() || modelService == null) {
+                return new ResolvedVoice(null, TtsFailure.of(
+                        TtsFailureCode.INVALID_REQUEST,
+                        "TTS control axes are only supported by a ZONOS3 model"
+                ));
+            }
+            try {
+                Path controlsFile = Zonos3ModelFiles.resolveSteeringControls(modelDir);
+                Zonos3Controls controls = Zonos3Controls.load(controlsFile);
+                requestControls = controls.resolveRequestOverrides(options.controls());
+            } catch (IllegalArgumentException invalid) {
+                return new ResolvedVoice(null, TtsFailure.of(TtsFailureCode.INVALID_REQUEST, invalid.getMessage()));
+            } catch (java.io.IOException incomplete) {
+                return new ResolvedVoice(null, TtsFailure.of(
+                        TtsFailureCode.ZONOS3_MODEL_INCOMPLETE,
+                        "ZONOS3 control metadata is unavailable: " + incomplete.getMessage()
+                ));
+            }
+        }
+
+        TtsVoiceProfile profile = createVoiceProfile(options, info, settings, clone.orElse(null))
+                .withControlOverrides(requestControls);
+        return new ResolvedVoice(profile, null);
+    }
+
+    /** A request's validated profile, resolved against one model and settings snapshot. */
+    private record ResolvedVoice(TtsVoiceProfile profile, TtsFailure failure) {
     }
 
     private TtsVoiceCloneRegistry voiceRegistry() {
@@ -757,5 +815,4 @@ public final class TtsModule implements TianshuManagedModule {
     }
 
 }
-
 

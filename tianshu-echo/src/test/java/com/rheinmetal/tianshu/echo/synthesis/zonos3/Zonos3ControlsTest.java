@@ -98,6 +98,32 @@ class Zonos3ControlsTest {
     }
 
     @Test
+    void requestOverridesUsePanelPercentagesAndStayWithinDeliveryAndMoodAxes() throws IOException {
+        Zonos3Controls controls = Zonos3Controls.load(controlsPath);
+        long availableAxes = controls.axes().stream()
+                .filter(axis -> axis.group().equals("delivery") || axis.group().equals("mood"))
+                .count();
+
+        assertEquals(13, availableAxes);
+        assertEquals(Map.of(), controls.resolveRequestOverrides(Map.of()));
+        assertEquals(Map.of("pace", 1.5f, "happy", 0f),
+                controls.resolveRequestOverrides(Map.of("pace", 50f, "happy", 0f)));
+        assertEquals(Map.of("pace", -1.5f),
+                controls.resolveRequestOverrides(Map.of("pace", -50f)));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> controls.resolveRequestOverrides(Map.of("gender", 50f)));
+        assertThrows(IllegalArgumentException.class,
+                () -> controls.resolveRequestOverrides(Map.of("deep", 50f)));
+        assertThrows(IllegalArgumentException.class,
+                () -> controls.resolveRequestOverrides(Map.of("unknown", 50f)));
+        assertThrows(IllegalArgumentException.class,
+                () -> controls.resolveRequestOverrides(Map.of("pace", 101f)));
+        assertThrows(IllegalArgumentException.class,
+                () -> controls.resolveRequestOverrides(Map.of("happy", -1f)));
+    }
+
+    @Test
     void compatibleValuesDropUnknownAndOutOfRangeSavedControls() throws IOException {
         Zonos3Controls controls = Zonos3Controls.loadForPanel(controlsPath);
         var saved = Map.of("gender", 2.5f, "pace", 1f, "removed_axis", 1f, "pitch", 100f);

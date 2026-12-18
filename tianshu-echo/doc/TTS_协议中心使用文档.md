@@ -129,11 +129,15 @@ TtsVoiceOptions voice = new TtsVoiceOptions(
 );
 ```
 
-三个字段都可为空：
+前三项都可为空：
 
 - `voiceId=""`：使用 TTS 全局默认音色。
 - `speed=null`：使用模型默认语速。
 - `speakerId=null`：使用模型默认 speaker。
+
+控制轴 `controls` 是可选项，仅适用于 ZONOS3 的表达与情绪轴。数值使用设置面板的百分比范围，双向轴为 `-100..100`，单向轴为 `0..100`。传入轴覆盖已保存音色，未传入轴沿用已保存值，显式传入 `0` 会清除该轴。
+
+流式调用应在首包提供整场 Session 要使用的音色与控制值，后续包的音色选项不会更新当前 Session。后续包应使用 `TtsVoiceOptions.defaults()`；需要更换音色或控制值时，应结束当前 Session 并开启新 Session。
 
 显式 `voiceId` 不存在时请求失败，失败码为 `TTS_VOICE_CLONE_UNAVAILABLE`，不会回退成另一声音。
 

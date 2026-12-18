@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -126,6 +127,36 @@ class TtsRuntimePipelineSmokeTest {
         assertEquals(TtsAudioDelivery.PLAYBACK, engine.invocations.get(0).delivery());
         assertEquals(TtsAudioDelivery.PREPARED_PLAYBACK, engine.invocations.get(1).delivery());
         assertEquals(0L, audioBridge.firstFinishedAt(), "follow-up synthesis must not wait for playback completion");
+        runtime.stopAll("test done");
+    }
+
+    @Test
+    void streamingSessionKeepsVoiceControlsFromItsFirstPacket() throws Exception {
+        PipelineEngine engine = new PipelineEngine(true);
+        SlowAudioBridge audioBridge = new SlowAudioBridge();
+        TtsRuntime runtime = new TtsRuntime(new FakeGameEnvironment(), executorManager, engine, audioBridge, ignored -> {}, ignored -> {});
+        prepareRuntime(runtime);
+        TtsSpeechSessionKey key = TtsSpeechSessionKey.of("module.dubhe", 63L, 1, "controls-context");
+        TtsVoiceProfile firstVoice = new TtsVoiceProfile(
+                "Meilin", 1.0F, 0, "", null, 1, "", Map.of("happy", 0.75F), ZonosVoiceMode.TEXT_ONLY);
+        TtsVoiceProfile laterVoice = new TtsVoiceProfile(
+                "Meilin", 1.0F, 0, "", null, 1, "", Map.of("sad", 0.5F), ZonosVoiceMode.TEXT_ONLY);
+
+        runtime.submitSpeech(key, TtsTextInputMode.SENTENCE_STREAM, false,
+                requestWithVoice("controls-first", "第一句。", firstVoice));
+        assertTrue(engine.awaitText("第一句。"), "the first sentence should reach synthesis");
+        runtime.submitSpeech(key, TtsTextInputMode.SENTENCE_STREAM, false,
+                requestWithVoice("controls-next", "第二句。", laterVoice));
+        runtime.submitSpeech(key, TtsTextInputMode.SENTENCE_STREAM, true,
+                requestWithVoice("controls-end", "第三句。", laterVoice));
+        engine.releaseFirstSynthesis();
+
+        assertTrue(engine.awaitText("第二句。第三句。"), "the remaining sentences should reach synthesis");
+        List<Map<String, Float>> appliedControls;
+        synchronized (engine.invocations) {
+            appliedControls = engine.invocations.stream().map(Invocation::controls).toList();
+        }
+        assertEquals(List.of(firstVoice.controls(), firstVoice.controls()), appliedControls);
         runtime.stopAll("test done");
     }
 
@@ -272,6 +303,11 @@ class TtsRuntimePipelineSmokeTest {
         return new TtsRequest(requestId, groupId(requestId), requestId, requestId, text, TtsRequestSource.of("module.dubhe"), TtsPlaybackPolicy.QUEUE, Priority.NORMAL, TtsVoiceProfile.defaults());
     }
 
+    private static TtsRequest requestWithVoice(String requestId, String text, TtsVoiceProfile voiceProfile) {
+        return new TtsRequest(requestId, groupId(requestId), requestId, requestId, text,
+                TtsRequestSource.of("module.dubhe"), TtsPlaybackPolicy.QUEUE, Priority.NORMAL, voiceProfile);
+    }
+
     private static TtsRequest interruptRequest(String requestId, String text) {
         return new TtsRequest(requestId, requestId, requestId, requestId, text, TtsRequestSource.SYSTEM, TtsPlaybackPolicy.CANCEL_SENTENCE_AND_PLAY, Priority.HIGH, TtsVoiceProfile.defaults());
     }
@@ -360,7 +396,8 @@ class TtsRuntimePipelineSmokeTest {
         @Override
         public void synthesize(TtsRequest request, com.rheinmetal.tianshu.echo.synthesis.TtsAudioSink sink) {
             TtsSynthesisMode mode = sink.preferredSynthesisMode();
-            invocations.add(new Invocation(request.requestId(), request.text(), mode, sink.delivery(), System.currentTimeMillis()));
+            invocations.add(new Invocation(request.requestId(), request.text(), mode, sink.delivery(),
+                    request.voiceProfile().controls(), System.currentTimeMillis()));
             if (blockFirstSynthesis && invocations.size() == 1) {
                 try {
                     releaseFirstSynthesis.await(2L, TimeUnit.SECONDS);
@@ -458,7 +495,7 @@ class TtsRuntimePipelineSmokeTest {
     }
 
     private record Invocation(String requestId, String text, TtsSynthesisMode mode, TtsAudioDelivery delivery,
-                              long startedAtMillis) {
+                              Map<String, Float> controls, long startedAtMillis) {
     }
 
     private static final class SlowAudioBridge implements IAudioBridge {

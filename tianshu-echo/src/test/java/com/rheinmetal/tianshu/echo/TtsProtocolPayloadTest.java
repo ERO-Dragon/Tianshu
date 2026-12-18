@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.echo;
 
+import com.google.gson.Gson;
 import com.rheinmetal.tianshu.echo.contract.TtsPlaybackPlacement;
 import com.rheinmetal.tianshu.echo.contract.TtsAudioAckPayload;
 import com.rheinmetal.tianshu.echo.contract.TtsAudioPayload;
@@ -13,6 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.util.Map;
 
 class TtsProtocolPayloadTest {
     @Test
@@ -52,6 +55,46 @@ class TtsProtocolPayloadTest {
     void voiceOptionsRejectInvalidOverrides() {
         assertThrows(IllegalArgumentException.class, () -> new TtsVoiceOptions("", 0.05F, null));
         assertThrows(IllegalArgumentException.class, () -> new TtsVoiceOptions("", null, -1));
+    }
+
+    @Test
+    void voiceOptionsKeepRequestControlsAndExplicitZero() {
+        TtsVoiceOptions options = new TtsVoiceOptions("", null, null,
+                Map.of(" happy ", 0.0F, "pace", 50.0F));
+
+        assertEquals(Map.of("happy", 0.0F, "pace", 50.0F), options.controls());
+    }
+
+    @Test
+    void threeArgumentVoiceOptionsRemainCompatible() {
+        TtsVoiceOptions options = new TtsVoiceOptions("npc:voice", 1.2F, 3);
+
+        assertEquals("npc:voice", options.voiceId());
+        assertEquals(1.2F, options.speed());
+        assertEquals(3, options.speakerId());
+        assertEquals(Map.of(), options.controls());
+    }
+
+    @Test
+    void voiceOptionsWithoutControlsRemainWireCompatible() {
+        TtsVoiceOptions options = new Gson().fromJson(
+                "{\"voiceId\":\"npc:voice\",\"speed\":1.2,\"speakerId\":3}",
+                TtsVoiceOptions.class);
+
+        assertEquals("npc:voice", options.voiceId());
+        assertEquals(1.2F, options.speed());
+        assertEquals(3, options.speakerId());
+        assertEquals(Map.of(), options.controls());
+    }
+
+    @Test
+    void voiceOptionsRejectMalformedControlEntries() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new TtsVoiceOptions("", null, null, Map.of(" ", 1.0F)));
+        assertThrows(IllegalArgumentException.class,
+                () -> new TtsVoiceOptions("", null, null, Map.of("happy", Float.NaN)));
+        assertThrows(IllegalArgumentException.class,
+                () -> new TtsVoiceOptions("", null, null, Map.of("happy", 1.0F, " happy ", 2.0F)));
     }
 
     @Test

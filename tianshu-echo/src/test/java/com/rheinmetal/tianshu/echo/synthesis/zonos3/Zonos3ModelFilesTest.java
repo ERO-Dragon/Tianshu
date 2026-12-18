@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.echo.synthesis.zonos3;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -10,6 +11,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -26,6 +28,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * filesystem that cannot link skips the case rather than pretending it passed.</p>
  */
 class Zonos3ModelFilesTest {
+    @TempDir
+    Path tempDir;
+
     private Path scratch;
 
     @AfterEach
@@ -57,6 +62,19 @@ class Zonos3ModelFilesTest {
         Zonos3ModelFiles files = Zonos3ModelFiles.resolve(modelDir);
         assertTrue(Files.isRegularFile(files.lm()), "the graph link resolves");
         assertTrue(Files.isRegularFile(files.config()), "the checkpoint configuration link resolves");
+    }
+
+    @Test
+    void requestValidationCanResolveTheAxisCatalogWithoutCheckingModelGraphs() throws Exception {
+        Path modelDir = tempDir.resolve("model");
+        Path steering = modelDir.resolve("steering");
+        Files.createDirectories(steering);
+        Path expected = steering.resolve(Zonos3ModelFiles.STEERING_CONTROLS);
+        try (var fixture = Zonos3Fixtures.resource("controls-fixture.json")) {
+            Files.copy(fixture, expected);
+        }
+
+        assertEquals(expected.toRealPath(), Zonos3ModelFiles.resolveSteeringControls(modelDir));
     }
 
     @Test

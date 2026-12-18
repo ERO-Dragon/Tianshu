@@ -130,7 +130,10 @@ placement、协议优先级、音色、speaker 和语速只在首包 admission �
 - `voiceId` 为空：使用当前模型和 TTS 设置页的默认音色。
 - `speed` 为空：使用模型设置的默认语速。
 - `speakerId` 为空：使用模型设置的默认 speaker。
+- ZONOS3 的 `controls` 使用面板百分比值，仅开放表达与情绪轴；传入轴覆盖已保存值，缺省轴沿用已保存值，显式 `0` 清除对应轴。
 - 非空字段覆盖默认值，并在 Session 首包冻结。
+
+流式调用的首包应包含整场 Session 要使用的音色与控制值，后续包应使用默认选项。需要更换音色或控制值时，应结束当前 Session 并开启新 Session。
 
 显式 `voiceId` 必须已经通过 `LOAD_VOICE` 或 `IMPORT_VOICE` 注册。不存在时结构化失败，不能静默回退成另一声音。
 
