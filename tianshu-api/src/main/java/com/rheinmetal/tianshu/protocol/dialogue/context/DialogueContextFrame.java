@@ -27,4 +27,12 @@ public record DialogueContextFrame(
     public static DialogueContextFrame empty(String playerId) {
         return new DialogueContextFrame(DialogueInteractionHints.empty(), DialogueContextSnapshot.empty(playerId), Map.of());
     }
+
+    public DialogueContextFrame withSpeechStartedAtMillis(long value) {
+        return new DialogueContextFrame(
+                interactionHints,
+                contextSnapshot.withSpeechStartedAtMillis(value),
+                displayNames
+        );
+    }
 }
