@@ -1,101 +1,118 @@
-# 舟楫
+# 🚢 Ferry · 舟楫
 
-> 舟楫是天枢的基座：它不替玩家玩，也不替模组做内容，只负责三件事——**把功能模组装进来、把能力交给智能体、把游戏里发生的事流出去**。
-> 本文只讲产品：舟楫提供什么、怎么安装、边界在哪、默认给了什么。接口与契约见各模组文档。
+> The base of the Tianshu series: it loads feature modules, hands capabilities to agents, and streams what happens in the world out.
 
-## 目录
-
-- [1. 三个核心能力](#1-三个核心能力)
-- [2. 三个功能方向](#2-三个功能方向)
-- [3. 安装与连接](#3-安装与连接)
-- [4. 授权：只有一条是权限](#4-授权只有一条是权限)
-- [5. 刻意不做](#5-刻意不做)
-- [6. 默认开关](#6-默认开关)
-- [7. 文档与许可](#7-文档与许可)
-
-## 1. 三个核心能力
-
-| 能力 | 给谁用 | 解决什么 |
-|---|---|---|
-| **模块宿主** | 功能模组 | 装进来的功能怎么被启动、关停、看状态，界面与设置页怎么挂上去 |
-| **协议中心** | 功能模组 | 模组之间怎么发请求、收事件：**请求按能力 ID 找处理者**，**事件按主题广播**，都可排队、可取消、可超时 |
-| **智能体能力中心** | 智能体与模组 | 模组把工具、技能、资源、提示词、工作流发布出来，智能体按订阅发现并调用 |
-
-两个中心各管一头：**要动手就发工具，要知道发生了什么就订事件**。玩家辅助与自定义实体共用工具这一套；游戏内事件走主题，不进工具表。
-
-**能力分三层**：**分子**是一串事（工作流），**原子**是一件事、一步做完（普通工具），**质子**是这一步怎么动（逐帧状态、逐 tick 输入）。**质子层只有 `human` 提供**——`custom` 走原版寻路，没有可按键的通道。定义见 [智能体能力中心](doc/核心/智能体能力中心.md) §1.1。
-
-## 2. 三个功能方向
-
-| 方向 | 是什么 |
-|---|---|
-| **玩家辅助** | 替玩家动手——合成、工作方块、容器搬运、方块交互、读状态。**以该玩家本人的身份**执行 |
-| **自定义实体** | 给一具身体一个类型并驱动它：不可见的位置点（`marker`）、玩家身份的人形（`human`），或模组自己声明的身体（`custom`）。**经这具身体**执行 |
-| **游戏内事件** | 观察游戏里发生了什么，汇成一条流交给模组。不产生工具，只产生事件 |
-
-前两个方向形状相同：都有一组工具、都配一份技能说明、都受同一套工具契约约束；差别只在**谁在执行**。第三个方向不发工具、不判档位，只把“发生了”这件事流出去。
-
-**同一件事有两个工具，各服务一种身份**：玩家侧是 `block.interact`、`container.transfer` 这类，实体侧是 `entity.interact`、`entity.transfer` 这类。“以谁的身份执行”写在工具名里，不需要模型临时判断。
-
-**玩家自己的两只手不代做**：放方块、拆方块、用手里的物品，是玩家自己在干；身体用自己的手做这些是另一回事（`entity.place` / `entity.mine`）。
-
-## 3. 安装与连接
-
-| 谁 | 要装什么 | 不装会怎样 |
-|---|---|---|
-| **客户端** | 舟楫（必需） | 没有界面、没有按键、没有工具面板，等于没有天枢 |
-| **服务端** | 舟楫（**可选**） | 玩家照样能连、客户端功能照常；只是没有服务端侧的工具体与游戏内事件，属于**降级**而不是不能用 |
-| **双端模块** | 两端都要装，缺一侧拒绝连接 | 这在加载器层面就挡住：NeoForge 靠必需通道、Fabric 靠模块自己在连接阶段拒绝，玩家看不到半装状态的世界 |
-
-一句话：**舟楫本身客户端必需、服务端可选；功能模组自己声明它是单端还是双端，双端的缺一侧就进不去。**
-
-## 4. 授权：只有一条是权限
-
-常被说成“三层授权”，其实只有一条是权限，另外两条分别是世界的事实和管理员的策略：
-
-| 判什么 | 是什么 | 谁来决定 |
-|---|---|---|
-| **归属** | **唯一的一道授权门**：模组只能驱动自己申请的身体，别的模组拿不到它 | 平台每次调用都核，不存在“绕开工具就免检” |
-| 身体的权限 | 它在服务器上有多少权（管理员、领地、保护区） | 由服务器自己的规则判，平台不另造一套 |
-| 档位 | 这次调用能走多强 | 管理员设的生存/作弊边界，只影响动作强度，不改变归属 |
-
-所以：**有管理员权限不等于能驱动别人的身体；能驱动自己的身体也不等于能改游戏规则。**
-
-## 5. 刻意不做
-
-| 不做 | 为什么 |
-|---|---|
-| 沙箱 | 档位约束的是**模型能碰到什么**，不是模组能干什么 |
-| 联网 | 各功能模组自己管目标、凭据与访问策略；平台只提供共享下载器 |
-| 通用调用入口 | 工具表长度由订阅决定，不值得为省一张表多查一次参数 |
-| 表达式求值与变量运算 | 工作流有条件分支、回跳与子流程，但算术一律包装成能力，不做表达式求值 |
-| 完整的参数校验 | 说明是给模型的指南，不是第二把锁；平台只校类型、必填、枚举、数组项与声明禁止的额外字段，数值边界由工具自己判 |
-| 排队与优先级 | 并发按调用者限到 8，满了直接回忙；真正的排队是协议中心的事 |
-| 流式进度、子智能体、长期记忆、代码执行 | 属于具体模组的编排，不是基座 |
-| 确认弹窗 | 用**风险分级**（档位 + 权限 + 开关）替代，每步弹窗会把助手变成点确认的机器 |
-| 搭桥、垫脚、挖隧道、连挖 | 这些是“工作流”，属模组层；基座只给能够拼出它们的原语 |
-| 与第三方模组的联动（光影包等） | 依赖特定第三方接口，由将来的扩展模组以工具或技能提供 |
-
-## 6. 默认开关
-
-- **低风险动作不设开关**：合成、整理、操作方块、按按钮这类，管理员把档位开到“保守”就该能用。再叠一个开关只会让人困惑“我明明开了档位为什么还是不让”。
-- **高风险动作默认关、逐个开、还要管理员**：传送、天气、时间、给物品、生成实体、广播、游戏模式、状态效果、经验、任意坐标放置、清除实体、附魔、难度、游戏规则、跑命令。
-- **在聊天里说一句不算作弊**：以玩家身份发言默认开；“系统公告”是另一个能力，默认关。
-- **玩家自己的手不代做**：放方块、拆方块、用手里的物品，玩家自己干。
-- **实体动作默认启用**，实际能不能调，还受两个开关（生存/作弊）、归属和身体自己的声明约束。
-- **唯一每次都要批的身体动作是“跑命令”**：那不是身体的能力，是服务器权限，服主先允许作弊档，管理员再批准这一条命令。
+**NeoForge / Fabric · Minecraft 1.20.1 – 26.4 · Client required, server optional**
 
 ---
 
-三个方向各有一个落点：[玩家辅助](doc/功能/玩家辅助.md)、[自定义实体](doc/功能/自定义实体.md)（工具清单见该篇 §12 起）、[游戏内事件](doc/功能/游戏内事件.md)。
-**每条版本线拿不到什么能力，记在 [多加载器与多版本](doc/工程/多加载器与多版本.md)**：能力矩阵、各版本线/加载器缺的能力与原因、四档验证记录，以及构建与门禁口径。接口契约见 [核心](doc/核心/智能体能力中心.md)。
+## 🧩 What it is
 
-## 7. 文档与许可
+It does no dialogue, no speech, no recognition.
 
-文档都在 [doc/](doc)，**按模组组织**：`tianshu-api`（智能体能力中心、自定义实体）、`tianshu-core`（模块宿主、协议中心）、`tianshu-client`（技能资源与工具说明）；版本与加载器差异在 [doc/工程/](doc/工程)。模块架构跨仓库，在入口仓的 `doc/architecture/` 维护。
+It only handles the things every module needs and nobody wants to write twice: key binds, the console, settings pages, HUD drawing, model downloads, world sensing.
 
-基座本身提供什么、支持哪些版本、与功能模组什么关系，见 [舟楫说明](tianshu-core/README.zh-CN.md)（[English](tianshu-core/README.md)）。
+Installed on its own you get a console — and the console tells you "No feature modules installed". Modules bring their own pages.
 
-代码以 **GNU 宽通用公共许可证第 3 版（LGPL-3.0）** 发布：许可全文见 [LICENSE](LICENSE)，其中援引的 GPL-3.0 全文见 [COPYING](COPYING)。`libs/` 下的第三方模型与工具保留各自许可，不因本仓库的 LGPL 声明而改变（MOSS-TTS-Nano、pocket-tts-zh-4l-onnx 为 Apache-2.0；llama.cpp、BGE-M3 为 MIT），以各自上游为准。
+---
 
-当前支持的版本与加载器组合见[版本矩阵](doc/工程/多加载器与多版本.md)。每个组合单独出包；功能模组是通用 jar。1.20.1 的 `-neoforge` 适配器实际面向 Forge 47。
+## ✨ Why it
+
+- **One console** — pause menu → "Tianshu Console", the single entry to every AI setting.
+- **One set of keys** — `V` for voice, `H` for typing, rebindable under Options → Controls → Key Binds → "Tianshu AI"; visible even with no module installed.
+- **One downloader** — models download from the settings page with pause, resume, cancel and delete; a disk check refuses the download before it fills the drive.
+- **One surface** — HUD drawing, GUI gating and the position editor (drag inside to move, drag an edge or corner to resize) all come from here.
+- **One world view** — player state, inventory, equipment, crosshair target and game events, summarised once for everything above.
+- **Take any subset** — delete all five feature modules and it still starts.
+
+---
+
+## 🖥️ For server owners
+
+| Who | What to install | What happens without it |
+|---|---|---|
+| **Client** | Ferry (required) | No UI, no keys, no tool panel — no Tianshu |
+| **Server** | Ferry (optional) | Client features work; you only lose server-side actions and game events (degraded, not broken) |
+| **Dual-side modules** | Both sides | The loader refuses the connection, so players never see a half-installed world |
+
+Server-side actions are off by default: crafting, sorting and block interaction are available once an operator sets the conservative tier; teleport, weather, time, giving items, spawning entities and game mode are opened one by one; **running a command as a player needs operator approval every single time**.
+
+---
+
+## 🔌 For mod authors
+
+Two centres, one rule: **to act, publish a tool; to know what happened, subscribe to a topic.**
+
+- **Protocol centre** — requests are routed by capability id, events are broadcast by topic; both can queue, cancel and time out.
+- **Capability centre** — modules publish tools, skills, resources, prompts and workflows; agents discover them by subscription.
+
+Three directions:
+
+- **Player assistance** — act on the player's behalf, **as that player**.
+- **Custom entities** — give a body a kind and drive it: `marker` (an invisible position), `human` (a player-shaped body), `custom` (a body the mod declares).
+- **In-game events** — observe only; events, no tools.
+
+**Integration = one event + 11 methods.** On Fabric, swap in `TianshuIntegrationAccess.registerAssembledListener`; the rest of your code does not change.
+
+One authorisation gate: **ownership** — a mod can only drive bodies it registered itself. What that body may do on a server follows the server's own rules; the tier only bounds how strong an action is, never who may act.
+
+---
+
+## ⚠️ Deliberately not
+
+- **No sandbox** — the tier bounds what the model can touch, not what a mod can do.
+- **No networking** — each feature module owns its targets and credentials; the platform only provides a shared downloader.
+- **No confirmation dialogs** — risk tiers (tier + permission + toggle) replace them; a prompt on every step turns the assistant into a confirmation machine.
+- **No workflows** — bridging, pillaring and tunnelling belong to the module layer; the base only ships the primitives to compose them.
+
+---
+
+## 📋 Versions
+
+- **One Ferry jar per Minecraft version** (14 versions), one each for NeoForge and Fabric; feature modules are universal jars that work across versions.
+- **The 1.20.1 NeoForge build actually targets Forge 47** — that was the de facto standard for 1.20.1.
+- **Java follows the game**: 17 for 1.20.1 – 1.20.4, 21 for 1.20.5 – 1.21.11, 25 for 26.x.
+- **Foundry's native libraries are Windows x64 only** for now; no local inference on macOS or Linux.
+- Currently **0.1.x**.
+
+---
+
+## ❓ FAQ
+
+**Only Ferry installed, and the console is empty?**
+Correct — it provides no AI capability on its own.
+
+**Does a server need it?**
+No. Install it only when you want server-side actions and game events.
+
+**The server has Ferry, but players still have no AI?**
+All AI work runs and is configured on the client; the server copy only provides the execution point and the event source.
+
+**Key conflict?**
+Rebind under the "Tianshu AI" category; conflicts are highlighted in red.
+
+**Do I reinstall everything for a new game version?**
+No — swap the Ferry jar only.
+
+---
+
+## 📚 Documentation
+
+- [Protocol centre](doc/核心/协议中心.md) — requests, events, queues, cancellation and timeouts
+- [Module host](doc/核心/模块宿主.md) — assembly, lifecycle and default semantics
+- [Agent capability centre](doc/核心/智能体能力中心.md) — tools, skills, resources, prompts and workflows
+- [Player assistance](doc/功能/玩家辅助.md) · [Custom entities](doc/功能/自定义实体.md) · [In-game events](doc/功能/游戏内事件.md)
+- [Multi-loader and multi-version](doc/工程/多加载器与多版本.md) — version lines, capability matrix and gates
+- [中文版](README.zh-CN.md)
+
+---
+
+## 📄 License
+
+LGPL-3.0, © 2026 Ero-Dragon. Ferry bundles no models and no third-party inference runtime — Foundry provides the runtime, each feature module downloads its own models, and every upstream keeps its own licence.
+
+---
+
+*"假舟楫者，非能水也，而绝江河。"* — Xunzi, *Encouraging Learning*
+
+*He who borrows a boat and oars is no swimmer, yet he crosses the river.*
