@@ -62,7 +62,7 @@ class DialogueClaimEngineTest {
         )));
 
         List<DialogueClaim> textOnlyClaims = engine.collectLocalClaims(List.of(machine), request(List.of(), List.of(new IrObjectMatch("扳手", "mod:wrench", "item", "item.mod.wrench")), DialogueInteractionHints.empty(), DialogueContextSnapshot.empty("player")));
-        List<DialogueClaim> heldClaims = engine.collectLocalClaims(List.of(machine), request(List.of(), List.of(), new DialogueInteractionHints("mod:wrench", false, false, false, 0.0D), DialogueContextSnapshot.empty("player")));
+        List<DialogueClaim> heldClaims = engine.collectLocalClaims(List.of(machine), request(List.of(), List.of(), new DialogueInteractionHints("mod:wrench", false, false, false, 0.0D), available(DialogueContextSnapshot.empty("player"))));
 
         assertTrue(textOnlyClaims.isEmpty());
         assertEquals(1, heldClaims.size());
@@ -113,7 +113,7 @@ class DialogueClaimEngineTest {
 
         List<DialogueClaim> claims = engine.collectLocalClaims(
                 List.of(create),
-                request(List.of(), List.of(), new DialogueInteractionHints("create:wrench", false, true, false, 0.0D), DialogueContextSnapshot.empty("player"))
+                request(List.of(), List.of(), new DialogueInteractionHints("create:wrench", false, true, false, 0.0D), available(DialogueContextSnapshot.empty("player")))
         );
 
         assertEquals(1, claims.size());
@@ -143,7 +143,7 @@ class DialogueClaimEngineTest {
 
         List<DialogueClaim> claims = engine.collectLocalClaims(
                 List.of(maid),
-                request(List.of("酒狐"), List.of(), new DialogueInteractionHints("", true, false, false, 2.0D), context)
+                request(List.of("酒狐"), List.of(), new DialogueInteractionHints("", true, false, false, 2.0D), available(context))
         );
 
         assertEquals(1, claims.size());
@@ -171,9 +171,9 @@ class DialogueClaimEngineTest {
         List<DialogueClaim> aimed = engine.collectLocalClaims(
                 List.of(maid),
                 request(List.of(), List.of(), new DialogueInteractionHints("", true, false, false, 2.0D),
-                        new DialogueContextSnapshot("player", "minecraft:overworld",
+                        available(new DialogueContextSnapshot("player", "minecraft:overworld",
                                 List.of(new DialogueEntityRef("1", "touhou_little_maid:maid", "maid", 2.0D, true)),
-                                List.of(), java.util.Map.of()))
+                                List.of(), java.util.Map.of())))
         );
 
         assertEquals(DialogueClaimSource.UTTERANCE, spoken.get(0).source());
@@ -188,13 +188,13 @@ class DialogueClaimEngineTest {
                 2,
                 DialogueClaimProfile.rules(DialogueClaimRule.any("armor.equipped", DialogueClaimCondition.equippedItem("mod:signal_helmet")))
         );
-        DialogueContextSnapshot context = new DialogueContextSnapshot(
+        DialogueContextSnapshot context = available(new DialogueContextSnapshot(
                 "player",
                 "minecraft:overworld",
                 List.of(),
                 List.of("mod:signal_helmet"),
                 java.util.Map.of()
-        );
+        ));
 
         List<DialogueClaim> claims = engine.collectLocalClaims(List.of(armorModule), request(List.of(), List.of(), DialogueInteractionHints.empty(), context));
 
@@ -212,13 +212,13 @@ class DialogueClaimEngineTest {
                 DialogueClaimProfile.rules(DialogueClaimRule.any("maid.crosshair", DialogueClaimCondition.crosshairEntity("touhou_little_maid:maid")))
         );
         DialogueEntityRef aimedMaid = new DialogueEntityRef("maid-uuid", "touhou_little_maid:maid", "酒狐", 4.0D, true);
-        DialogueContextSnapshot context = new DialogueContextSnapshot(
+        DialogueContextSnapshot context = available(new DialogueContextSnapshot(
                 "player",
                 "minecraft:overworld",
                 List.of(aimedMaid),
                 List.of(),
                 java.util.Map.of()
-        );
+        ));
         DialogueArbitrationInput input = request(List.of(), List.of(), new DialogueInteractionHints("", true, false, false, 4.0D), context);
 
         List<DialogueClaim> claims = engine.collectLocalClaims(List.of(maid), input);
@@ -340,7 +340,7 @@ class DialogueClaimEngineTest {
 
         List<DialogueClaim> matching = engine.collectLocalClaims(
                 List.of(create),
-                request(List.of(), List.of(), new DialogueInteractionHints("create:wrench", false, false, false, 0.0D), DialogueContextSnapshot.empty("player"))
+                request(List.of(), List.of(), new DialogueInteractionHints("create:wrench", false, false, false, 0.0D), available(DialogueContextSnapshot.empty("player")))
         );
         List<DialogueClaim> nonMatching = engine.collectLocalClaims(
                 List.of(create),
@@ -351,8 +351,60 @@ class DialogueClaimEngineTest {
         assertTrue(nonMatching.isEmpty());
     }
 
+    @Test
+    void unavailableContextCannotClaimFromGameState() {
+        DialogueClaimEngine engine = new DialogueClaimEngine();
+        DialogueParticipantDescriptor participant = descriptor("maid", 3, DialogueClaimProfile.rules(DialogueClaimRule.any(
+                "maid.game_state",
+                DialogueClaimCondition.heldItem("mod:wrench"),
+                DialogueClaimCondition.equippedItem("mod:helmet"),
+                DialogueClaimCondition.crosshairEntity("mod:maid"),
+                DialogueClaimCondition.interactionKey(),
+                DialogueClaimCondition.sneaking()
+        )));
+        DialogueContextSnapshot staleContext = new DialogueContextSnapshot(
+                "player", "minecraft:overworld", List.of(new DialogueEntityRef("entity", "mod:maid", "Maid", 2.0D, true)),
+                List.of("mod:helmet"), java.util.Map.of(),
+                DialogueCrosshairTarget.entity(new DialogueEntityRef("entity", "mod:maid", "Maid", 2.0D, true)),
+                DialogueContextAvailability.CAPTURE_FAILED, 1_000L, 0L, DialogueScreenKind.NONE
+        );
+
+        List<DialogueClaim> claims = engine.collectLocalClaims(
+                List.of(participant),
+                request(List.of(), List.of(), new DialogueInteractionHints("mod:wrench", true, true, false, 2.0D), staleContext)
+        );
+
+        assertTrue(claims.isEmpty());
+    }
+
+    @Test
+    void textConditionsRemainUsableWithoutGameContext() {
+        DialogueClaimEngine engine = new DialogueClaimEngine();
+        DialogueParticipantDescriptor participant = descriptor("maid", 3, DialogueClaimProfile.rules(DialogueClaimRule.any(
+                "maid.text",
+                DialogueClaimCondition.heldItem("mod:wrench"),
+                DialogueClaimCondition.wakeWord("酒狐")
+        )));
+
+        List<DialogueClaim> claims = engine.collectLocalClaims(
+                List.of(participant),
+                request(List.of("酒狐"), List.of(), DialogueInteractionHints.empty(), DialogueContextSnapshot.empty("player"))
+        );
+
+        assertEquals(1, claims.size());
+        assertEquals(DialogueClaimSource.UTTERANCE, claims.get(0).source());
+    }
+
     private DialogueParticipantDescriptor descriptor(String participantId, int priority, DialogueClaimProfile claimProfile) {
         return new DialogueParticipantDescriptor(participantId, "module." + participantId, participantId, priority, claimProfile, DialogueTriggerGroup.EMPTY, "ROUTE." + participantId, DialogueTurnProcessingPolicy.DEFAULT);
+    }
+
+    private static DialogueContextSnapshot available(DialogueContextSnapshot snapshot) {
+        return new DialogueContextSnapshot(
+                snapshot.playerId(), snapshot.dimensionId(), snapshot.entityRefs(), snapshot.equippedItemIds(), snapshot.facts(),
+                snapshot.crosshairTarget(), DialogueContextAvailability.AVAILABLE, snapshot.sampledAtMillis(),
+                snapshot.speechStartedAtMillis(), snapshot.screenKind()
+        );
     }
 
     private DialogueArbitrationInput request(List<String> triggerWords, List<IrObjectMatch> objectMatches, DialogueInteractionHints interactionHints, DialogueContextSnapshot contextSnapshot) {

@@ -93,6 +93,7 @@ public void subscribeAsrSpeechActivity(EnvelopeHandler handler) {
 | `speaking` | `boolean` | 处理后音频当前是否处于有效说话活动。 |
 | `sessionId` | `long` | 对应的输入 session。 |
 | `occurredAtMillis` | `long` | 状态变化时间；传入非正值时 payload 会使用当前时间。 |
+| `occurredAtNanos` | `long` | 同一运行时内的单调时间，用于与映迹上下文观察时间排序；不能跨进程或重启比较。 |
 
 该事件在 PTT 链路中随按键边界发布：按下开始采集时 `speaking=true`。本轮产生文本时，结束信号由思衡在仲裁给出结果时发布；只有没录到音频、识别失败、取消、运行时打断和模块停止才由 ASR 发布 `speaking=false`。它用于让思衡在开口时冻结世界情境，不代表最终文本已经产生，也不代表启用 VAD 自动分段。需要识别结果时应订阅 `INPUT_ASR_FINAL_TEXT`。topic 使用 `LATEST_ONLY` delivery policy；慢订阅者可能只看到最新状态，不应依靠它统计每一次音频边沿。
 

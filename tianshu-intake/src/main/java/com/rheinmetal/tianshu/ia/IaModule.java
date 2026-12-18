@@ -69,7 +69,6 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class IaModule implements TianshuManagedModule {
-    private static final Duration SPEECH_CONTEXT_RETENTION = Duration.ofSeconds(30L);
     /**
      * The id used until presence has pushed its first digest.
      *
@@ -139,7 +138,7 @@ public final class IaModule implements TianshuManagedModule {
         this.adapter = new IaProtocolAdapter(runtime);
         this.participantRegistry = new DialogueParticipantRegistry();
         this.sessionStore = new DialogueSessionStore();
-        this.contextFreezeStore = new DialogueContextFreezeStore(SPEECH_CONTEXT_RETENTION);
+        this.contextFreezeStore = new DialogueContextFreezeStore();
         this.claimEngine = new DialogueClaimEngine();
         this.arbitrationPolicy = new DialogueArbitrationPolicy();
         this.sessionControlPolicy = new DialogueSessionControlPolicy();
@@ -350,7 +349,7 @@ public final class IaModule implements TianshuManagedModule {
         long now = System.currentTimeMillis();
         lifecycleSweeper.sweep(envelope, now);
         if (payload.expiredAt(now)) {
-            contextFreezeStore.abandon(payload.sourceSessionId());
+            contextFreezeStore.finish(payload.sourceSessionId(), System.nanoTime());
             DialogueSession rejected = sessionStore.reject(payload.playerId(), payload.turnId(), now);
             eventPublisher.publish(envelope, rejected, DialogueSessionEventType.CONVERSATION_REJECTED, DialogueReleaseReason.EXPIRED, "REQUEST_EXPIRED", now);
             eventPublisher.publish(envelope, rejected, DialogueSessionEventType.CONVERSATION_SESSION_FINISHED, DialogueReleaseReason.EXPIRED, "REQUEST_EXPIRED", now);
@@ -359,7 +358,7 @@ public final class IaModule implements TianshuManagedModule {
             return;
         }
         List<DialogueParticipantDescriptor> participants = participantRegistry.snapshot();
-        DialogueContextFrame frame = contextForArbitration(payload, now);
+        DialogueContextFrame frame = contextForArbitration(payload);
         if (participants.isEmpty()) {
             continueArbitration(
                     envelope,
@@ -385,7 +384,7 @@ public final class IaModule implements TianshuManagedModule {
         }
         lifecycleSweeper.sweep(envelope, now);
         if (payload.expiredAt(now)) {
-            contextFreezeStore.abandon(payload.sourceSessionId());
+            contextFreezeStore.finish(payload.sourceSessionId(), System.nanoTime());
             DialogueSession rejected = sessionStore.reject(payload.playerId(), payload.turnId(), now);
             eventPublisher.publish(envelope, rejected, DialogueSessionEventType.CONVERSATION_REJECTED, DialogueReleaseReason.EXPIRED, "REQUEST_EXPIRED", now);
             eventPublisher.publish(envelope, rejected, DialogueSessionEventType.CONVERSATION_SESSION_FINISHED, DialogueReleaseReason.EXPIRED, "REQUEST_EXPIRED", now);
@@ -553,14 +552,11 @@ public final class IaModule implements TianshuManagedModule {
             return;
         }
         long now = payload.occurredAtMillis() > 0L ? payload.occurredAtMillis() : System.currentTimeMillis();
-        // A frozen frame belongs to one speech turn; sweeping here is what keeps failed, expired and
-        // participant-less turns from leaving their frames behind until the next arbitration.
-        contextFreezeStore.sweep(now);
         if (payload.speaking()) {
             if (payload.sessionId() > 0L) {
                 contextFreezeStore.freeze(
                         payload.sessionId(),
-                        withSpeechStart(currentInteractionFrame(), payload.occurredAtMillis()),
+                        payload.occurredAtNanos(),
                         now
                 );
                 diagnostics.publish(DiagnosticEvent.now(
@@ -575,7 +571,7 @@ public final class IaModule implements TianshuManagedModule {
             // A silent mark means the turn ended without an arbiter: empty or failed recognition, a
             // cancellation, or a stop gesture. There is no arbitration coming to consume the frame, so
             // release it now and let the marker follow the live frame again.
-            contextFreezeStore.abandon(payload.sessionId());
+            contextFreezeStore.finish(payload.sessionId(), payload.occurredAtNanos());
             diagnostics.publish(DiagnosticEvent.now(
                     moduleId(),
                     "SPEECH_CONTEXT_ABANDONED",
@@ -616,12 +612,11 @@ public final class IaModule implements TianshuManagedModule {
         return playerId.isBlank() ? LOCAL_PLAYER_ID_FALLBACK : playerId;
     }
 
-    private DialogueContextFrame contextForArbitration(DialogueArbitrationRequestPayload payload, long now) {
+    private DialogueContextFrame contextForArbitration(DialogueArbitrationRequestPayload payload) {
         if (payload.sourceSessionId() <= 0L) {
             return unavailableOrUnknownContext(payload.playerId());
         }
-        contextFreezeStore.sweep(now);
-        Optional<DialogueContextFrame> frozen = contextFreezeStore.consume(payload.sourceSessionId(), now);
+        Optional<DialogueContextFrame> frozen = contextFreezeStore.consume(payload.sourceSessionId());
         diagnostics.publish(DiagnosticEvent.now(
                 moduleId(),
                 frozen.isPresent() ? "SPEECH_CONTEXT_CONSUMED" : "SPEECH_CONTEXT_MISSING",
@@ -642,11 +637,6 @@ public final class IaModule implements TianshuManagedModule {
             return withPlayerId(current, playerId);
         }
         return DialogueContextFrame.empty(playerId);
-    }
-
-    private DialogueContextFrame withSpeechStart(DialogueContextFrame frame, long speechStartedAtMillis) {
-        DialogueContextFrame effectiveFrame = frame == null ? DialogueContextFrame.empty("") : frame;
-        return effectiveFrame.withSpeechStartedAtMillis(speechStartedAtMillis);
     }
 
     /** One diagnostic line per marker push, so "what the arbiter told presence" is observable in a test. */
@@ -708,16 +698,17 @@ public final class IaModule implements TianshuManagedModule {
             context.fail(envelope.envelopeId(), "INVALID_PAYLOAD", "Interaction context payload is invalid", null);
             return;
         }
+        boolean frozenContextChanged = contextFreezeStore.observeContext(
+                interactionContextMapper.toFrame(payload), payload.observedAtNanos());
         PresenceInteractionContextPayload current = interactionContext;
-        if (current != null && payload.occurredAtMillis() < current.occurredAtMillis()) {
+        if (current != null && payload.observedAtNanos() - current.observedAtNanos() <= 0L) {
+            if (frozenContextChanged) {
+                refreshPartner(payload.playerId(), System.currentTimeMillis());
+            }
             context.complete(envelope.envelopeId());
             return;
         }
         interactionContext = payload;
-        if (payload.availability() == PresenceContextAvailability.WORLD_UNAVAILABLE) {
-            contextFreezeStore.sweep(System.currentTimeMillis());
-            contextFreezeStore.markWorldUnavailable(interactionContextMapper.toFrame(payload));
-        }
         // The marker is recomputed from the frame resolver, not from this digest directly: while a turn is in
         // flight the resolver pins the frozen frame, so an update cannot repaint the pre-winner mid-turn.
         long now = System.currentTimeMillis();
@@ -730,7 +721,7 @@ public final class IaModule implements TianshuManagedModule {
                         "heldItemId", payload.heldItemId(),
                         "crosshairTypeId", payload.crosshairEntityTypeId(),
                         "screen", payload.screenKind().name(),
-                        "frozen", Boolean.toString(contextFreezeStore.active(now).isPresent())
+                        "frozen", Boolean.toString(contextFreezeStore.active().isPresent())
                 )
         ));
         refreshPartner(payload.playerId(), now);
@@ -765,7 +756,7 @@ public final class IaModule implements TianshuManagedModule {
      */
     private DialogueContextFrame markerFrame(String playerId, long now) {
         String effectivePlayerId = playerId == null ? "" : playerId;
-        Optional<DialogueContextFrame> frozen = contextFreezeStore.active(now);
+        Optional<DialogueContextFrame> frozen = contextFreezeStore.active();
         if (frozen.isPresent()) {
             return withPlayerId(frozen.get(), effectivePlayerId);
         }

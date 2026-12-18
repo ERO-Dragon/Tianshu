@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.ia.claim;
 
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextSnapshot;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextAvailability;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueInteractionHints;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueTargetKind;
 import com.rheinmetal.tianshu.protocol.dialogue.model.DialogueClaim;
@@ -139,13 +140,20 @@ public final class DialogueClaimEngine {
     ) {
         return switch (condition.type()) {
             case WAKE_WORD -> matchesAny(condition.values(), triggerWords(moduleMatches));
-            case HELD_ITEM -> matchesAny(condition.values(), List.of(hints.heldItemId()));
-            case EQUIPPED_ITEM -> matchesAny(condition.values(), context.equippedItemIds());
+            case HELD_ITEM -> hasAvailableGameContext(context)
+                    && matchesAny(condition.values(), List.of(hints.heldItemId()));
+            case EQUIPPED_ITEM -> hasAvailableGameContext(context)
+                    && matchesAny(condition.values(), context.equippedItemIds());
             case MENTIONED_ENTITY -> matchesAny(condition.values(), mentionedEntityTypeIds(objectMatches));
-            case CROSSHAIR_ENTITY -> matchesAny(condition.values(), crosshairEntityTypes(context));
-            case INTERACTION_KEY -> hints.interactionKeyDown();
-            case SNEAKING -> hints.sneaking();
+            case CROSSHAIR_ENTITY -> hasAvailableGameContext(context)
+                    && matchesAny(condition.values(), crosshairEntityTypes(context));
+            case INTERACTION_KEY -> hasAvailableGameContext(context) && hints.interactionKeyDown();
+            case SNEAKING -> hasAvailableGameContext(context) && hints.sneaking();
         };
+    }
+
+    private static boolean hasAvailableGameContext(DialogueContextSnapshot context) {
+        return context != null && context.availability() == DialogueContextAvailability.AVAILABLE;
     }
 
     /**
