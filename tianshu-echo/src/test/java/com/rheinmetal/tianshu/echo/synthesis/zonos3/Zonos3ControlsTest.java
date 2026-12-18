@@ -16,6 +16,8 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,18 +35,26 @@ class Zonos3ControlsTest {
     }
 
     @Test
-    void filtersAxesAndEntirePresetsByMode() throws IOException {
+    void exposesEveryAxisAndPresetAndClassifiesAxesByWhatTheySteer() throws IOException {
         Zonos3Controls controls = Zonos3Controls.loadForPanel(controlsPath);
-        assertEquals(23, controls.axes(ZonosVoiceMode.TEXT_ONLY).size());
-        assertEquals(13, controls.axes(ZonosVoiceMode.AUDIO_TEXT).size());
-        assertTrue(controls.axes(ZonosVoiceMode.AUDIO_ONLY).isEmpty());
-        assertTrue(controls.presets(ZonosVoiceMode.AUDIO_ONLY).isEmpty());
-        assertEquals(8, controls.presets(ZonosVoiceMode.TEXT_ONLY).size());
-        assertEquals(List.of("calm_narration", "restrained_sadness", "excited_prompt", "quiet_whisper"),
-                controls.presets(ZonosVoiceMode.AUDIO_TEXT).stream().map(Zonos3Controls.Preset::id).toList());
-        for (var preset : controls.presets(ZonosVoiceMode.AUDIO_TEXT)) {
-            assertEquals(preset.values(), controls.effective(ZonosVoiceMode.AUDIO_TEXT, preset.values()));
+        List<String> presets = controls.presets().stream()
+                .map(Zonos3Controls.Preset::id).toList();
+        assertFalse(presets.isEmpty());
+        assertEquals(23, controls.axes().size());
+        long identity = controls.axes().stream().filter(Zonos3Controls.Axis::affectsIdentity).count();
+        assertEquals(10, identity, "who and texture steer the speaker vector");
+        assertEquals(13, controls.axes().size() - identity, "delivery and mood steer the hidden state");
+        for (var preset : controls.presets()) {
+            assertFalse(preset.voice().isBlank(), preset.id() + " must name its built-in voice");
+            assertEquals(preset.values(), controls.effective(ZonosVoiceMode.TEXT_ONLY, preset.values()));
         }
+        var freshDefault = controls.preset("default");
+        assertNotNull(freshDefault);
+        assertFalse(freshDefault.voice().isBlank());
+        assertTrue(freshDefault.values().isEmpty(), "the model default voice keeps every axis neutral");
+        assertEquals("default", controls.presetForVoice("meilin").id());
+        assertEquals("young_boy", controls.presetForVoice("Haoran").id());
+        assertNull(controls.presetForVoice("unknown"));
     }
 
     @Test
@@ -71,10 +81,10 @@ class Zonos3ControlsTest {
     }
 
     @Test
-    void inactiveValuesSurviveModeChangesAndActiveValuesMustBeValid() throws IOException {
+    void inactiveValuesSurviveATemporarilyIgnoredSetAndActiveValuesMustBeValid() throws IOException {
         Zonos3Controls controls = Zonos3Controls.load(controlsPath);
         var draft = Map.of("gender", 2.5f, "pace", 1f, "hesitant", 10f);
-        assertEquals(Map.of("pace", 1f, "hesitant", 10f), controls.effective(ZonosVoiceMode.AUDIO_TEXT, draft));
+        assertEquals(draft, controls.effective(ZonosVoiceMode.AUDIO_TEXT, draft));
         assertTrue(controls.effective(ZonosVoiceMode.AUDIO_ONLY, draft).isEmpty());
         assertThrows(IllegalArgumentException.class,
                 () -> controls.effective(ZonosVoiceMode.AUDIO_ONLY, Map.of("unknown", 1f)));
@@ -88,17 +98,13 @@ class Zonos3ControlsTest {
     }
 
     @Test
-    void protectsTheReferenceEvenWhenGroupsAndDirectionTargetsDiverge() throws IOException {
-        JsonObject model = Zonos3Fixtures.json("controls-fixture.json");
-        JsonObject sources = model.getAsJsonObject("sources");
-        sources.addProperty("identity.gender", 19);
-        sources.add("emotions.happy", com.google.gson.JsonNull.INSTANCE);
-        Files.writeString(controlsPath, model.toString(), StandardCharsets.UTF_8);
-
+    void compatibleValuesDropUnknownAndOutOfRangeSavedControls() throws IOException {
         Zonos3Controls controls = Zonos3Controls.loadForPanel(controlsPath);
-        assertTrue(controls.effective(ZonosVoiceMode.AUDIO_TEXT, Map.of("gender", 1f, "happy", 2f)).isEmpty());
-        assertTrue(controls.presets(ZonosVoiceMode.AUDIO_TEXT).stream()
-                .noneMatch(preset -> preset.values().containsKey("happy")));
+        var saved = Map.of("gender", 2.5f, "pace", 1f, "removed_axis", 1f, "pitch", 100f);
+
+        assertEquals(Map.of("gender", 2.5f, "pace", 1f), controls.compatibleValues(saved));
+        assertEquals(Map.of("gender", 2.5f, "pace", 1f),
+                controls.effectiveForRequest(ZonosVoiceMode.TEXT_ONLY, saved));
     }
 
     @Test

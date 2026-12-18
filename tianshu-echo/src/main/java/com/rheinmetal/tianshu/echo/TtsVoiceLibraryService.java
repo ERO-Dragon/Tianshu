@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.echo;
 
 import com.rheinmetal.tianshu.api.IGameEnvironment;
 import com.rheinmetal.tianshu.echo.settings.EchoConfiguration;
-import com.rheinmetal.tianshu.echo.voice.TtsVoiceRecorder;
 import com.rheinmetal.tianshu.protocol.runtime.ExecutionLane;
 import com.rheinmetal.tianshu.protocol.runtime.ModuleExecutionAccess;
 import com.rheinmetal.tianshu.protocol.runtime.ProtocolTaskHandle;
@@ -132,29 +131,24 @@ public class TtsVoiceLibraryService {
         execution.submit(taskSpec("open", 1), this::openVoiceLibraryFolder);
     }
 
-    /** Keep recording independent of short inspections, imports and library scans. */
-    public TtsVoiceRecorder.TaskExecutor audioTaskExecutor(boolean recording) {
-        String operation = recording ? "record" : "inspect";
-        int queueCapacity = recording ? 1 : 8;
-        return (task, beforeStartFailure) -> {
-            AtomicBoolean claimed = new AtomicBoolean();
-            ProtocolTaskHandle handle;
-            try {
-                handle = submit(operation, queueCapacity, () -> {
-                    if (claimed.compareAndSet(false, true)) task.run();
-                });
-            } catch (RejectedExecutionException rejected) {
-                if (claimed.compareAndSet(false, true)) beforeStartFailure.accept(TtsVoiceRecorder.Result.Status.FAILED);
-                return;
-            }
-            handle.settlement().whenComplete((state, failure) -> {
-                if ((failure != null || state != ProtocolTaskState.COMPLETED)
-                        && claimed.compareAndSet(false, true)) {
-                    beforeStartFailure.accept(state == ProtocolTaskState.CANCELLED
-                            ? TtsVoiceRecorder.Result.Status.CANCELLED : TtsVoiceRecorder.Result.Status.FAILED);
-                }
+    /** Keeps a short voice task (clip inspection, preset file work) independent of imports and library scans. */
+    public void submitIoTask(Runnable task, Runnable beforeStartFailure) {
+        AtomicBoolean claimed = new AtomicBoolean();
+        ProtocolTaskHandle handle;
+        try {
+            handle = submit("inspect", 8, () -> {
+                if (claimed.compareAndSet(false, true)) task.run();
             });
-        };
+        } catch (RejectedExecutionException rejected) {
+            if (claimed.compareAndSet(false, true)) beforeStartFailure.run();
+            return;
+        }
+        handle.settlement().whenComplete((state, failure) -> {
+            if ((failure != null || state != ProtocolTaskState.COMPLETED)
+                    && claimed.compareAndSet(false, true)) {
+                beforeStartFailure.run();
+            }
+        });
     }
 
     private ProtocolTaskHandle submit(String operation, int queueCapacity, Runnable task) {
@@ -258,7 +252,7 @@ public class TtsVoiceLibraryService {
         }
     }
 
-    /** A recording still being written can grow after the initial size check. */
+    /** An imported file can grow after the initial size check. */
     private static boolean copySample(Path source, Path staging) throws IOException {
         try (InputStream input = Files.newInputStream(source); OutputStream output = Files.newOutputStream(staging)) {
             byte[] buffer = new byte[8192];

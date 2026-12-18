@@ -263,17 +263,15 @@ public final class Zonos3TtsBackend implements LocalTtsBackend {
     /**
      * The controls this request actually applies, after the mode has decided which axes are allowed to take effect.
      *
-     * <p>The clip-only mode applies none. The podcast mode drops the axes that move the speaker, reading that property
-     * from the checkpoint's steering tables rather than from a list of names here: a control whose directions all land
-     * on the hidden state is safe next to a cloned voice, and one that edits the speaker would pull the voice away
-     * from the clip it was cloned from.</p>
+     * <p>The clip-only mode applies none. The two control modes expose the same axes, so both keep every value the
+     * panel sent, including the identity axes that move the reference speaker.</p>
      */
     private Map<String, Float> effectiveControls(TtsVoiceProfile voice) {
         if (voice == null || !voice.mode().usesControls() || steering == null) {
             return Map.of();
         }
         Map<String, Float> controls = voice.controls();
-        Map<String, Float> effective = steering.controls().effective(voice.mode(), controls);
+        Map<String, Float> effective = steering.controls().effectiveForRequest(voice.mode(), controls);
         if (effective.size() != controls.size()) {
             env.info("ZONOS3 filtered " + (controls.size() - effective.size())
                     + " control(s) for mode " + voice.mode());

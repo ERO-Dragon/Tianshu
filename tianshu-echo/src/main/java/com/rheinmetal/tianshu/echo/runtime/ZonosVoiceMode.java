@@ -3,20 +3,18 @@ package com.rheinmetal.tianshu.echo.runtime;
 import java.util.Map;
 
 /**
- * The voice panel's three modes, and which of a voice's two conditioning sources each one lets through.
+ * The runtime shape of a voice request, and which of its two conditioning sources each shape lets through.
  *
- * <p>The modes exist because the two sources are not interchangeable. A reference clip fixes the speaker, so a control
- * that moves the speaker would pull the voice away from it — "the clone failed, but nothing reported an error". The
- * modes are what stop that from being something a caller can do by accident, and they are explicit state rather than
- * something inferred per request: an empty clip can mean "not chosen yet" or "built from controls alone", and the two
- * deserve different treatment.</p>
+ * <p>The player picks a voice and, optionally, controls; this enum is derived from what the resulting profile carries
+ * and is not stored in the panel's settings. The shapes exist because the two sources are not interchangeable: a
+ * voice is either a reference clip or a built-in model voice, and the clip-only shape applies no controls at all.</p>
  */
 public enum ZonosVoiceMode {
     /** The reference clip alone; no control takes effect. */
     AUDIO_ONLY,
-    /** Controls alone may be used, and all of them; a clip is optional and, when present, supplies the identity. */
+    /** A built-in model voice plus the controls; the text-only mode never takes a reference clip. */
     TEXT_ONLY,
-    /** The reference clip plus the controls that do not move the speaker. */
+    /** The reference clip plus the controls. */
     AUDIO_TEXT;
 
     /**

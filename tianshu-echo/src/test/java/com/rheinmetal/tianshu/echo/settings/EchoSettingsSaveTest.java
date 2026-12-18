@@ -135,9 +135,10 @@ class EchoSettingsSaveTest {
             assertTrue(voice.visible().getAsBoolean());
             model.setter().accept("PocketTTS-EN-ONNX");
             assertTrue(voice.visible().getAsBoolean());
+            assertTrue(voice.actions().stream().anyMatch(action -> action.id().equals("tts.voice.folder")));
             model.setter().accept("vits-melo-tts-zh_en");
             assertFalse(voice.visible().getAsBoolean());
-            assertTrue(main.actions().stream().anyMatch(action -> action.id().equals("tts.voice.folder") && action.enabled().getAsBoolean()));
+            assertTrue(main.actions().isEmpty());
         }
     }
 

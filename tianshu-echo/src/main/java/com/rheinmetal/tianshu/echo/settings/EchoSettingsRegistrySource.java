@@ -144,13 +144,15 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             return;
         }
         panel.compound("tts.main", tts("section.main"), draft::buildMainOptions,
-                actions -> actions.button("tts.voice.folder", tts("action.voice_folder"), draft::openVoiceLibraryFolder, draft.enabled::get),
+                actions -> {},
                 status -> status.row("tts.download.status", tts("row.download_status"), draft::downloadStatus));
         buildPreview(panel, draft);
         if (draft.zonosPlan != null) {
             panel.compound("tts.voice.actions", tts("section.voice_actions"), options -> {},
                     actions -> actions.button("tts.voice.panel", Zonos3VoicePanel.label("open"),
-                            draft::openVoicePanel, draft::canOpenVoicePanel),
+                                    draft::openVoicePanel, draft::canOpenVoicePanel)
+                            .button("tts.voice.folder", tts("action.voice_folder"), draft::openVoiceLibraryFolder,
+                                    draft.enabled::get),
                     status -> status.row("tts.voice.plan", Zonos3VoicePanel.label("plan"),
                                     () -> Zonos3VoicePanel.summary(draft.zonosPlan.voice()))
                             .row("tts.voice.selected", tts("row.voice_selected"), draft::selectedVoiceStatus));
@@ -159,7 +161,10 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         panel.compound("tts.voice.actions", tts("section.voice_actions"), draft.enabled::get, draft::supportsVoiceClone,
                 options -> options.select("tts.voice.sample", tts("option.voice_sample"), draft.voiceSampleOptions(),
                         draft.selectedVoiceSample, draft::voiceSampleOptionLabel),
-                actions -> actions.button("tts.voice.import", tts("action.voice_import"), draft::importVoiceSample, () -> !draft.voiceImportRunning()),
+                actions -> actions.button("tts.voice.import", tts("action.voice_import"), draft::importVoiceSample,
+                                () -> !draft.voiceImportRunning())
+                        .button("tts.voice.folder", tts("action.voice_folder"), draft::openVoiceLibraryFolder,
+                                draft.enabled::get),
                 status -> status.row("tts.voice.selected", tts("row.voice_selected"), draft::selectedVoiceStatus));
     }
 
@@ -406,8 +411,9 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             if (panel != null || zonosPlan == null || !enabled.get() || layers == null) return;
             preview.stop();
             var listening = new TtsPreviewController(ttsModuleService(), scheduler, () -> {}, message -> {});
-            var editor = new Zonos3VoicePanel(info.name, currentPlan(), previewText.get(), listening,
-                    voiceLibraryService(), config.getVoiceLibraryPath(), scheduler, filePicker);
+            var editor = new Zonos3VoicePanel(info.name, info.bundledVoiceSample, currentPlan(),
+                    previewText.get(), listening, voiceLibraryService(), config.getVoiceLibraryPath(),
+                    config.getTtsBasePath(), scheduler, filePicker);
             panel = editor;
             try {
                 layers.open(editor.layer(plan -> {
@@ -901,7 +907,10 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         private UiText selectedVoiceStatus() {
             if (zonosPlan != null) {
                 Zonos3VoiceSettings voice = zonosPlan.voice();
-                return voice.usesBuiltIn() ? Zonos3VoicePanel.label("current", voice.voiceId()) : UiText.literal(voice.activeSample());
+                if (!voice.activeSample().isBlank()) return UiText.literal(voice.activeSample());
+                return voice.voiceId().isBlank()
+                        ? common("not_selected")
+                        : Zonos3VoicePanel.label("current", voice.voiceId());
             }
             if (!NO_VOICE_SAMPLE.equals(selectedVoiceSample.get())) {
                 return UiText.literal(selectedVoiceSample.get());

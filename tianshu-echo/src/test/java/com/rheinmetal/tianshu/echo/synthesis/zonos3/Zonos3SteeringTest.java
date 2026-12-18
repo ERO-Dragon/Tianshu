@@ -13,6 +13,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -132,7 +133,7 @@ class Zonos3SteeringTest {
     }
 
     @Test
-    void aClonedVoiceKeepsOnlyTheControlsThatDoNotMoveTheSpeaker() throws Exception {
+    void anAudioTextVoiceAcceptsEveryControlIncludingSpeakerChanges() throws Exception {
         Path modelDir = Zonos3Fixtures.modelDirectory();
         assumeTrue(modelDir != null, "set -Dzonos3.model to the release directory to check voice control");
         Zonos3ModelFiles files = Zonos3ModelFiles.resolve(modelDir);
@@ -150,13 +151,14 @@ class Zonos3SteeringTest {
         requested.put("angry", 1.0f);
 
         Map<String, Float> kept = steering.controls().effective(ZonosVoiceMode.AUDIO_TEXT, requested);
-        assertEquals(List.of("pace", "angry"), List.copyOf(kept.keySet()),
-                "the axes that would pull the voice away from the clip are dropped");
-        assertEquals(Map.of("pace", 1.0f, "angry", 1.0f), kept, "the surviving values are untouched");
+        assertEquals(requested, kept, "both control modes keep every axis the panel exposes");
+        assertEquals(23, steering.controls().axes().size());
 
         float[] base = Zonos3Fixtures.floats("steering-speaker-base.f32");
         Zonos3Steering.Result result = steering.apply(base, kept);
-        assertArrayEquals(base, result.speakerVector(), "delivery and mood retain the reference speaker");
+        assertNotNull(result.speakerVector());
+        assertFalse(java.util.Arrays.equals(base, result.speakerVector()),
+                "the identity axes move the reference speaker");
         assertNotNull(result.delivery(), "the requested delivery and mood affect the hidden state");
     }
 

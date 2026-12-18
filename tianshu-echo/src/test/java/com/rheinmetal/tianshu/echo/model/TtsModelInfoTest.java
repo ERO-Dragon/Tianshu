@@ -52,6 +52,13 @@ class TtsModelInfoTest {
     }
 
     @Test
+    void zonos3AudioVoicesDefaultToTheBundledReference() {
+        TtsModelInfo zonos3 = find(TtsModelInfo.loadCatalog(), "ZONOS3-Mini-ONNX-int4");
+
+        assertEquals("voice-zh-03.wav", zonos3.bundledVoiceSample);
+    }
+
+    @Test
     void ttsCatalogUsesTenPointScores() {
         List<TtsModelInfo> catalog = TtsModelInfo.loadCatalog();
 

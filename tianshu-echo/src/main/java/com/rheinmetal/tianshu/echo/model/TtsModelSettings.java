@@ -2,6 +2,9 @@ package com.rheinmetal.tianshu.echo.model;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.rheinmetal.tianshu.model.ModelDownloadFileMover;
 
 import java.io.IOException;
@@ -9,6 +12,8 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * Per-model playback settings of a TTS voice.
@@ -22,6 +27,15 @@ public final class TtsModelSettings {
 
     private static final String SETTINGS_FILE = "model-settings.json";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    private static final class LegacyZonos3Settings {
+        String mode;
+        String baseSource;
+        String voiceId;
+        String baseSample;
+        String referenceSample;
+        Map<String, Float> controls;
+    }
 
     public double speed = 1.0;
     public int speakerId = 0;
@@ -37,16 +51,48 @@ public final class TtsModelSettings {
             return new TtsModelSettings();
         }
         try {
-            String json = Files.readString(file);
-            TtsModelSettings result = GSON.fromJson(json, TtsModelSettings.class);
-            if (result == null) {
+            JsonElement document = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
+            if (!document.isJsonObject()) {
                 return new TtsModelSettings();
+            }
+            JsonObject root = document.getAsJsonObject();
+            TtsModelSettings result = GSON.fromJson(root, TtsModelSettings.class);
+            if (result == null) return new TtsModelSettings();
+            JsonElement storedVoice = root.get("zonos3");
+            if (storedVoice != null && storedVoice.isJsonObject() && isLegacyZonos3(storedVoice.getAsJsonObject())) {
+                LegacyZonos3Settings legacy = GSON.fromJson(storedVoice, LegacyZonos3Settings.class);
+                result.zonos3 = migrateLegacyZonos3(legacy);
             }
             result.normalize();
             return result;
         } catch (Exception malformed) {
             return new TtsModelSettings();
         }
+    }
+
+    private static boolean isLegacyZonos3(JsonObject stored) {
+        return stored.has("mode") || stored.has("baseSource") || stored.has("baseSample");
+    }
+
+    /** Converts the former mode-based record once into the current preset-oriented state. */
+    private static Zonos3VoiceSettings migrateLegacyZonos3(LegacyZonos3Settings legacy) {
+        if (legacy == null) return null;
+        String mode = clean(legacy.mode).toUpperCase(Locale.ROOT);
+        String source = clean(legacy.baseSource).toUpperCase(Locale.ROOT);
+        String sample = switch (mode) {
+            case "AUDIO_ONLY", "AUDIO_TEXT" -> clean(legacy.referenceSample);
+            case "TEXT_ONLY" -> "LIBRARY_SAMPLE".equals(source) ? clean(legacy.baseSample) : "";
+            default -> "";
+        };
+        if (!sample.isEmpty()) {
+            Map<String, Float> controls = "AUDIO_ONLY".equals(mode) ? Map.of() : legacy.controls;
+            return new Zonos3VoiceSettings(Zonos3VoiceSettings.CUSTOM, "", "", "", sample, controls);
+        }
+        if ("TEXT_ONLY".equals(mode) && "BUILT_IN".equals(source) && !clean(legacy.voiceId).isEmpty()) {
+            return new Zonos3VoiceSettings(Zonos3VoiceSettings.CUSTOM, "", "", legacy.voiceId, "",
+                    legacy.controls);
+        }
+        return null;
     }
 
     public static void save(Path modelDir, TtsModelSettings settings) {
@@ -80,5 +126,9 @@ public final class TtsModelSettings {
         speed = Math.max(0.1D, Math.min(5.0D, speed));
         speakerId = Math.max(0, speakerId);
         selectedVoiceSample = selectedVoiceSample == null ? "" : selectedVoiceSample.trim();
+    }
+
+    private static String clean(String value) {
+        return value == null ? "" : value.trim();
     }
 }

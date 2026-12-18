@@ -9,7 +9,7 @@ import java.nio.file.Path;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
-/** Applies the same duration and signal checks to imported clips, recordings and inline PCM. */
+/** Applies the same duration and signal checks to imported clips and inline PCM. */
 public final class TtsReferenceAudioCheck {
     private static final double MINIMUM_SECONDS = 1.0;
     private static final double SILENT_RMS = 1.0e-3;

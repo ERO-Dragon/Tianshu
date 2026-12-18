@@ -28,7 +28,8 @@ public final class Zonos3Controls {
     public record Axis(
             String id, String group, String label,
             float minimum, float maximum, float safeMinimum, float safeMaximum,
-            Map<String, Double> positive, Map<String, Double> negative, boolean movesSpeaker
+            boolean affectsIdentity,
+            Map<String, Double> positive, Map<String, Double> negative
     ) {
         public Axis {
             positive = Map.copyOf(positive);
@@ -69,11 +70,7 @@ public final class Zonos3Controls {
         }
 
         boolean enabled(ZonosVoiceMode mode) {
-            return switch (mode) {
-                case AUDIO_ONLY -> false;
-                case TEXT_ONLY -> true;
-                case AUDIO_TEXT -> !movesSpeaker && (group.equals("delivery") || group.equals("mood"));
-            };
+            return mode.usesControls();
         }
 
         void requireValue(Float value) {
@@ -84,8 +81,13 @@ public final class Zonos3Controls {
         }
     }
 
-    public record Preset(String id, Map<String, Float> values) {
+    /** A ready-made voice: the built-in voice it is built on and the controls that shape it. */
+    public record Preset(String id, String voice, Map<String, Float> values) {
         public Preset {
+            voice = voice == null ? "" : voice.trim();
+            if (voice.isEmpty()) {
+                throw new IllegalArgumentException("preset '" + id + "' must name its built-in voice");
+            }
             values = Map.copyOf(values);
         }
     }
@@ -155,20 +157,40 @@ public final class Zonos3Controls {
         return axes;
     }
 
-    public List<Axis> axes(ZonosVoiceMode mode) {
-        if (mode == null) {
-            throw new IllegalArgumentException("voice mode must not be null");
-        }
-        return axes.stream().filter(axis -> axis.enabled(mode)).toList();
-    }
-
     public Axis axis(String id) {
         return byId.get(id);
     }
 
-    public List<Preset> presets(ZonosVoiceMode mode) {
-        return presets.stream().filter(preset -> preset.values().keySet().stream()
-                .allMatch(id -> byId.get(id).enabled(mode))).toList();
+    public List<Preset> presets() {
+        return presets;
+    }
+
+    public Preset preset(String id) {
+        return presets.stream().filter(preset -> preset.id().equals(id)).findFirst().orElse(null);
+    }
+
+    public Preset presetForVoice(String voiceId) {
+        if (voiceId == null || voiceId.isBlank()) {
+            return null;
+        }
+        return presets.stream().filter(preset -> preset.voice().equalsIgnoreCase(voiceId.trim()))
+                .findFirst().orElse(null);
+    }
+
+    /** Drop controls saved for an older schema before exposing them to editors for this model. */
+    public Map<String, Float> compatibleValues(Map<String, Float> values) {
+        if (values == null || values.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Float> compatible = new LinkedHashMap<>();
+        for (var entry : values.entrySet()) {
+            Axis axis = entry.getKey() == null ? null : byId.get(entry.getKey());
+            Float value = entry.getValue();
+            if (axis != null && value != null && Float.isFinite(value) && axis.inRange(value)) {
+                compatible.put(axis.id(), value);
+            }
+        }
+        return Collections.unmodifiableMap(compatible);
     }
 
     /** Keep inactive settings in the draft. Only the returned copy is sent to inference. */
@@ -188,6 +210,11 @@ public final class Zonos3Controls {
             }
         }
         return Collections.unmodifiableMap(kept);
+    }
+
+    /** Filter stale persisted values at the inference boundary, then apply the selected request mode. */
+    public Map<String, Float> effectiveForRequest(ZonosVoiceMode mode, Map<String, Float> values) {
+        return effective(mode, compatibleValues(values));
     }
 
     Axis requireAxis(String id) {
@@ -228,10 +255,10 @@ public final class Zonos3Controls {
         JsonObject mapping = object(control, "map");
         Map<String, Double> positive = weights(object(mapping, "+"));
         Map<String, Double> negative = bipolar ? weights(object(mapping, "-")) : Map.of();
-        boolean speaker = positive.keySet().stream().anyMatch(speakerDirections::contains)
+        boolean affectsIdentity = positive.keySet().stream().anyMatch(speakerDirections::contains)
                 || negative.keySet().stream().anyMatch(speakerDirections::contains);
         return new Axis(id, group, string(control, "label"), range[0], range[1], safe[0], safe[1],
-                positive, negative, speaker);
+                affectsIdentity, positive, negative);
     }
 
     private Map<String, Double> weights(JsonObject mapping) throws IOException {
@@ -281,6 +308,7 @@ public final class Zonos3Controls {
                 for (JsonElement element : array(root, "presets")) {
                     JsonObject preset = element.getAsJsonObject();
                     String id = string(preset, "id");
+                    String voice = string(preset, "voice");
                     Map<String, Float> values = new LinkedHashMap<>();
                     for (var entry : object(preset, "values").entrySet()) {
                         String key = entry.getKey();
@@ -291,10 +319,10 @@ public final class Zonos3Controls {
                         }
                         values.put(key, value);
                     }
-                    if (values.isEmpty() || !ids.add(id)) {
-                        throw new IOException("empty or duplicate voice preset '" + id + "'");
+                    if (!ids.add(id)) {
+                        throw new IOException("duplicate voice preset '" + id + "'");
                     }
-                    result.add(new Preset(id, values));
+                    result.add(new Preset(id, voice, values));
                 }
                 return List.copyOf(result);
             }

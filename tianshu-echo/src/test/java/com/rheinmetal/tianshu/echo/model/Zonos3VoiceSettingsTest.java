@@ -4,6 +4,7 @@ import com.rheinmetal.tianshu.echo.runtime.ZonosVoiceMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
@@ -14,27 +15,70 @@ class Zonos3VoiceSettingsTest {
     Path directory;
 
     @Test
-    void legacySampleRemainsAnAudioOnlyVoice() {
+    void aFreshVoiceUsesTheModelsDefaultVoiceWithoutSteering() {
         TtsModelInfo model = new TtsModelInfo();
-        model.defaultVoiceId = "Imogen";
-        TtsModelSettings settings = new TtsModelSettings();
-        settings.selectedVoiceSample = "reference.wav";
+        model.defaultVoiceId = "Meilin";
+        model.bundledVoiceSample = "voice-zh-03.wav";
 
-        Zonos3VoiceSettings voice = Zonos3VoiceSettings.from(model, settings);
+        Zonos3VoiceSettings voice = Zonos3VoiceSettings.from(model, new TtsModelSettings());
         var profile = voice.profile(directory, 1.2f, 0);
 
-        assertEquals(ZonosVoiceMode.AUDIO_ONLY, profile.mode());
-        assertEquals(directory.resolve("reference.wav"), voice.samplePath(directory));
-        assertEquals(directory.resolve("reference.wav").toString(), profile.voiceSample());
+        assertEquals(Zonos3VoiceSettings.DEFAULT_PRESET, voice.preset());
+        assertEquals(ZonosVoiceMode.TEXT_ONLY, profile.mode());
+        assertEquals("Meilin", profile.voiceId());
+        assertEquals("", voice.activeSample());
         assertTrue(profile.controls().isEmpty());
     }
 
     @Test
-    void explicitModesAndControlsSurviveModelSettingsPersistence() {
+    void aModelWithoutADefaultVoiceFallsBackToItsBundledClip() {
+        TtsModelInfo model = new TtsModelInfo();
+        model.bundledVoiceSample = "voice-zh-03.wav";
+
+        Zonos3VoiceSettings voice = Zonos3VoiceSettings.from(model, new TtsModelSettings());
+        var profile = voice.profile(directory, 1.2f, 0);
+
+        assertEquals(Zonos3VoiceSettings.CUSTOM, voice.preset());
+        assertEquals(ZonosVoiceMode.AUDIO_ONLY, profile.mode());
+        assertEquals("", profile.voiceId());
+        assertEquals(directory.resolve("voice-zh-03.wav").toString(), profile.voiceSample());
+        assertTrue(profile.controls().isEmpty());
+    }
+
+    @Test
+    void aPreviouslySelectedLibrarySampleTakesPrecedenceOverTheModelDefault() {
+        TtsModelInfo model = new TtsModelInfo();
+        model.defaultVoiceId = "Meilin";
         TtsModelSettings settings = new TtsModelSettings();
-        settings.zonos3 = new Zonos3VoiceSettings(ZonosVoiceMode.AUDIO_TEXT,
-                Zonos3VoiceSettings.BaseSource.BUILT_IN, "Imogen", "", "reference.wav",
-                "calm_narration", Map.of("calm", 4.0f, "pitch", 1.0f));
+        settings.selectedVoiceSample = "my-reference.wav";
+
+        Zonos3VoiceSettings voice = Zonos3VoiceSettings.from(model, settings);
+        var profile = voice.profile(directory, 1.0f, 0);
+
+        assertEquals(Zonos3VoiceSettings.CUSTOM, voice.preset());
+        assertEquals("my-reference.wav", voice.activeSample());
+        assertEquals(directory.resolve("my-reference.wav").toString(), profile.voiceSample());
+    }
+
+    @Test
+    void theRuntimeModeIsDerivedFromTheClipAndControls() {
+        Zonos3VoiceSettings plainClip = new Zonos3VoiceSettings(
+                Zonos3VoiceSettings.CUSTOM, "", "", "", "reference.wav", Map.of());
+        Zonos3VoiceSettings steeredClip = new Zonos3VoiceSettings(
+                Zonos3VoiceSettings.CUSTOM, "", "", "", "reference.wav", Map.of("calm", 4.0f));
+        Zonos3VoiceSettings builtInBase = new Zonos3VoiceSettings(
+                Zonos3VoiceSettings.CUSTOM, "", "teen_girl", "Meilin", "", Map.of("age", -1.5f));
+
+        assertEquals(ZonosVoiceMode.AUDIO_ONLY, plainClip.profile(directory, 1.0f, 0).mode());
+        assertEquals(ZonosVoiceMode.AUDIO_TEXT, steeredClip.profile(directory, 1.0f, 0).mode());
+        assertEquals(ZonosVoiceMode.TEXT_ONLY, builtInBase.profile(directory, 1.0f, 0).mode());
+    }
+
+    @Test
+    void savedVoicesSurvivePersistenceWithoutAStoredMode() throws Exception {
+        TtsModelSettings settings = new TtsModelSettings();
+        settings.zonos3 = new Zonos3VoiceSettings(Zonos3VoiceSettings.CUSTOM, "",
+                "", "", "reference.wav", Map.of("calm", 4.0f, "pitch", 1.0f));
 
         TtsModelSettings.save(directory, settings);
         TtsModelSettings loaded = TtsModelSettings.load(directory);
@@ -42,28 +86,49 @@ class Zonos3VoiceSettingsTest {
 
         assertEquals(ZonosVoiceMode.AUDIO_TEXT, profile.mode());
         assertEquals("reference.wav", loaded.zonos3.activeSample());
-        assertEquals(settings.zonos3.controls(), profile.controls());
+        assertEquals(Map.of("calm", 4.0f, "pitch", 1.0f), profile.controls());
+        String stored = Files.readString(directory.resolve("model-settings.json"));
+        assertFalse(stored.contains("\"mode\""), "voice modes are runtime facts, not saved state");
+    }
+
+    @Test
+    void aBuiltInBaseKeepsItsVoiceAndControlsForSynthesis() {
+        Zonos3VoiceSettings voice = new Zonos3VoiceSettings(
+                Zonos3VoiceSettings.CUSTOM, "", "teen_girl", "Meilin", "", Map.of("age", -1.5f, "pitch", 1.0f));
+        var profile = voice.profile(directory, 1.0f, 0);
+
+        assertEquals(ZonosVoiceMode.TEXT_ONLY, profile.mode());
+        assertEquals("Meilin", profile.voiceId());
+        assertEquals(Map.of("age", -1.5f, "pitch", 1.0f), profile.controls());
+    }
+
+    @Test
+    void aReferenceClipAlwaysWinsOverACarriedBuiltInVoice() {
+        Zonos3VoiceSettings voice = new Zonos3VoiceSettings(
+                Zonos3VoiceSettings.CUSTOM, "", "teen_girl", "Meilin", "reference.wav", Map.of());
+        var profile = voice.profile(directory, 1.0f, 0);
+
+        assertEquals(ZonosVoiceMode.AUDIO_ONLY, profile.mode());
+        assertEquals("", profile.voiceId());
+        assertEquals("", voice.basePreset());
     }
 
     @Test
     void sampleNamesCannotEscapeTheVoiceLibrary() {
-        Zonos3VoiceSettings voice = new Zonos3VoiceSettings(ZonosVoiceMode.AUDIO_ONLY,
-                Zonos3VoiceSettings.BaseSource.BUILT_IN, "", "", "../outside.wav", "", Map.of());
+        Zonos3VoiceSettings voice = new Zonos3VoiceSettings(
+                Zonos3VoiceSettings.CUSTOM, "", "", "", "../outside.wav", Map.of());
 
         assertNull(voice.samplePath(directory));
         assertNull(voice.samplePath(null));
     }
 
     @Test
-    void textOnlyBuiltInUsesTheModelDefaultVoice() {
-        TtsModelInfo model = new TtsModelInfo();
-        model.defaultVoiceId = "Imogen";
+    void userPresetSelectionsRoundTripThroughTheirPrefix() {
+        String selection = Zonos3VoiceSettings.userPreset("user-1");
 
-        Zonos3VoiceSettings voice = Zonos3VoiceSettings.from(model, new TtsModelSettings());
-        var profile = voice.profile(directory, 1.0f, 0);
-
-        assertEquals(ZonosVoiceMode.TEXT_ONLY, profile.mode());
-        assertEquals("Imogen", profile.voiceId());
-        assertTrue(profile.controls().isEmpty());
+        assertEquals("user:user-1", selection);
+        assertEquals("user-1", Zonos3VoiceSettings.userId(selection));
+        assertEquals("", Zonos3VoiceSettings.userId("teen_girl"));
+        assertEquals("", Zonos3VoiceSettings.userId(Zonos3VoiceSettings.CUSTOM));
     }
 }

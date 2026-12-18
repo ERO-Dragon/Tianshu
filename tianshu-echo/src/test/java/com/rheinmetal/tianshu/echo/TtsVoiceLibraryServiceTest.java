@@ -4,7 +4,6 @@ import com.rheinmetal.tianshu.protocol.runtime.ModuleExecutionAccess;
 import com.rheinmetal.tianshu.protocol.runtime.ProtocolExecutorManager;
 import com.rheinmetal.tianshu.protocol.runtime.ProtocolTaskHandle;
 import com.rheinmetal.tianshu.protocol.runtime.ProtocolTaskSpec;
-import com.rheinmetal.tianshu.echo.voice.TtsVoiceRecorder;
 import com.rheinmetal.tianshu.testkit.FakeGameEnvironment;
 import com.rheinmetal.tianshu.testkit.TestLlmSupport;
 import org.junit.jupiter.api.Test;
@@ -22,7 +21,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class TtsVoiceLibraryServiceTest {
@@ -149,35 +147,6 @@ final class TtsVoiceLibraryServiceTest {
             service.refreshVoiceSamplesAsync(completed::countDown);
             assertTrue(completed.await(5, TimeUnit.SECONDS));
             assertTrue(service.voiceSamples().contains("recorded.wav"));
-        }
-    }
-
-    @Test
-    void aRecordingCancelledBeforeItsIoTaskStartsReleasesTheRecorder() throws Exception {
-        TestLlmSupport.FakeConfig config = new TestLlmSupport.FakeConfig(tempDir);
-        try (ProtocolExecutorManager executors = new ProtocolExecutorManager(Runnable::run)) {
-            AtomicReference<ProtocolTaskHandle> delayed = new AtomicReference<>();
-            ModuleExecutionAccess execution = (ModuleExecutionAccess) Proxy.newProxyInstance(
-                    getClass().getClassLoader(), new Class<?>[]{ModuleExecutionAccess.class},
-                    (proxy, method, args) -> {
-                        if (args != null && args.length >= 2 && args[0] instanceof ProtocolTaskSpec spec
-                                && spec.concurrencyKey().endsWith(":record")) {
-                            ProtocolTaskHandle handle = executors.schedule(
-                                    spec, (Runnable) args[1], Duration.ofDays(1));
-                            delayed.set(handle);
-                            return handle;
-                        }
-                        return method.invoke(executors, args);
-                    });
-            TtsVoiceLibraryService library = new TtsVoiceLibraryService(
-                    new FakeGameEnvironment(), config, execution);
-            try (TtsVoiceRecorder recorder = new TtsVoiceRecorder(library.audioTaskExecutor(true))) {
-                var recording = recorder.start(config.getVoiceLibraryPath(), 10);
-
-                assertTrue(delayed.get().cancel("cancel queued recording"));
-                assertEquals(TtsVoiceRecorder.Result.Status.CANCELLED, recording.get(5, TimeUnit.SECONDS).status());
-                assertFalse(recorder.isRecording());
-            }
         }
     }
 
