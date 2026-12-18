@@ -17,3 +17,5 @@
 省略 `mode` 时使用 `any`。生存档可用的原生移动方式见 `entity.list` 的 `nativeMovementModes`，额外移动方式需要作弊档。指定步行用 `walk`。
 
 工具等待上限为 35 秒。成功时用 `position` 核对落点。步行失败后，如有 `report.body`，可用它核对当前位置与血量，再检查维度和路径。
+
+若等待上限到了而动作仍未结束，回 `TIMEOUT` 且 `unconfirmed=true`：这时**动作可能还在跑**，用同一 `requestId` 再问一次，不要发新的请求（否则同一格会被挖两次）。

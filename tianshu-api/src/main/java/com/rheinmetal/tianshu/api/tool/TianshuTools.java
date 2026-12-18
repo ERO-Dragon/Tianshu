@@ -512,7 +512,9 @@ public final class TianshuTools {
             return new ToolException(ToolError.CANCELLED, "the call was cancelled", cause);
         }
         if (cause instanceof TimeoutException) {
-            return new ToolException(ToolError.TIMEOUT, "tool " + id + " did not answer in time", cause);
+            // The caller gave up, not the action: nothing here says the work stopped.
+            return ToolException.unconfirmed(ToolError.TIMEOUT, "tool " + id
+                    + " did not answer in time; the action may still be running — ask again with the same requestId");
         }
         return new ToolException(ToolError.FAILED, "tool " + id + " failed: " + cause, cause);
     }
@@ -561,6 +563,10 @@ public final class TianshuTools {
                 // The failure travels with the state it left behind; a caller that only gets the reason has to go and
                 // look, which is the round trip this whole report exists to remove.
                 envelope.add("report", GSON.toJsonTree(typed.report()));
+            }
+            if (typed.unconfirmed()) {
+                // No report and no final answer: the caller should ask again, not act on an assumption.
+                envelope.addProperty("unconfirmed", true);
             }
             return envelope;
         }

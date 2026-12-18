@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.client.tool;
 
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.api.entity.EntityActionPort;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityActor;
@@ -95,6 +96,6 @@ public final class BodyMineTool implements TianshuTool<BodyMineTool.Args, Action
 
     @Override
     public com.rheinmetal.tianshu.api.tool.ToolPolicy policy() {
-        return com.rheinmetal.tianshu.api.tool.ToolPolicy.forCategory(category()).withTimeout(70_000L);
+        return com.rheinmetal.tianshu.api.tool.ToolPolicy.forCategory(category()).withTimeout(ActionWaits.MINE.toolMillis()).withCancelable(ActionWaits.MINE.cancelable());
     }
 }

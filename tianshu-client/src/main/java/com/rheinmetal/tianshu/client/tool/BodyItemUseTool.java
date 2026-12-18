@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.client.tool;
 
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
 import com.rheinmetal.tianshu.api.tool.ToolCategory;
 import com.rheinmetal.tianshu.api.tool.ToolContext;
@@ -39,7 +40,7 @@ public final class BodyItemUseTool implements TianshuTool<BodyItemUseTool.Args, 
     @Override
     public com.rheinmetal.tianshu.api.tool.ToolPolicy policy() {
         // A held use can run up to ItemUseOps.MAX_HOLD_TICKS (5s), so the 2s default would time out first.
-        return com.rheinmetal.tianshu.api.tool.ToolPolicy.forCategory(category()).withTimeout(25_000L);
+        return com.rheinmetal.tianshu.api.tool.ToolPolicy.forCategory(category()).withTimeout(ActionWaits.ITEM_USE.toolMillis()).withCancelable(ActionWaits.ITEM_USE.cancelable());
     }
 
     @Override

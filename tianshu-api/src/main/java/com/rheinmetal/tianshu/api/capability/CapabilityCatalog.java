@@ -14,6 +14,7 @@ import com.rheinmetal.tianshu.api.tool.ToolCatalogEntry;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolPermission;
+import com.rheinmetal.tianshu.api.tool.ToolPolicy;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.api.tool.ToolSpec;
 
@@ -461,6 +462,7 @@ public final class CapabilityCatalog {
         attributes.addProperty("category", tool.category().name().toLowerCase(java.util.Locale.ROOT));
         attributes.addProperty("enabled", tool.policy().enabledByDefault());
         describeAutonomy(tool, attributes);
+        describeWaiting(tool, attributes);
         CapabilityDescriptor descriptor = new CapabilityDescriptor(
                 CapabilityId.parse(tool.id().toString()),
                 CapabilityKind.TOOL,
@@ -484,6 +486,18 @@ public final class CapabilityCatalog {
         } else if (required instanceof BodyAutonomy body) {
             attributes.addProperty("bodyAutonomy", body.name());
         }
+    }
+
+    /**
+     * How long a call may take, and whether it can be stopped.
+     *
+     * <p>Published because a caller that has to budget — a workflow, above all — cannot discover a seventy-second wait
+     * by running into it. Seconds rather than millis: this is read by a model writing a plan, not by a timer.</p>
+     */
+    static void describeWaiting(TianshuTool<?, ?> tool, JsonObject attributes) {
+        ToolPolicy policy = tool.policy();
+        attributes.addProperty("waitLimitSeconds", Math.max(1L, policy.timeoutMillis() / 1_000L));
+        attributes.addProperty("cancelable", policy.cancelable());
     }
 
     static void publishWorkflow(CapabilityDescriptor descriptor, TianshuTool<?, ?> tool) {

@@ -10,7 +10,8 @@ import java.util.Objects;
  * inside survival is exactly the crafting and container work a player does by hand — it needs no switch, and a module
  * that declares such a tool gets that default without having to remember an override.</p>
  */
-public record ToolPolicy(boolean enabledByDefault, ToolPermission permission, long timeoutMillis) {
+public record ToolPolicy(boolean enabledByDefault, ToolPermission permission, long timeoutMillis,
+                           boolean cancelable) {
 
     public static final long DEFAULT_TIMEOUT_MILLIS = 2_000L;
 
@@ -35,12 +36,22 @@ public record ToolPolicy(boolean enabledByDefault, ToolPermission permission, lo
         return forTier(category.defaultAutonomy());
     }
 
+    /** The three-field form, for the tools whose work cannot be stopped once it started. */
+    public ToolPolicy(boolean enabledByDefault, ToolPermission permission, long timeoutMillis) {
+        this(enabledByDefault, permission, timeoutMillis, true);
+    }
+
     public ToolPolicy withTimeout(long millis) {
-        return new ToolPolicy(enabledByDefault, permission, millis);
+        return new ToolPolicy(enabledByDefault, permission, millis, cancelable);
+    }
+
+    /** Whether a running call can be stopped before it finishes. False is honest: the caller must wait it out. */
+    public ToolPolicy withCancelable(boolean stoppable) {
+        return new ToolPolicy(enabledByDefault, permission, timeoutMillis, stoppable);
     }
 
     public ToolPolicy withPermission(ToolPermission newPermission) {
-        return new ToolPolicy(enabledByDefault, newPermission, timeoutMillis);
+        return new ToolPolicy(enabledByDefault, newPermission, timeoutMillis, cancelable);
     }
 
     /**
@@ -52,6 +63,6 @@ public record ToolPolicy(boolean enabledByDefault, ToolPermission permission, lo
      * still bounded by the player's rights and the server's claim rules.</p>
      */
     public ToolPolicy withEnabledByDefault(boolean enabled) {
-        return new ToolPolicy(enabled, permission, timeoutMillis);
+        return new ToolPolicy(enabled, permission, timeoutMillis, cancelable);
     }
 }

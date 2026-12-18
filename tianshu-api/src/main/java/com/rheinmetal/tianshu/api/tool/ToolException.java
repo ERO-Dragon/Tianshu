@@ -9,19 +9,21 @@ public class ToolException extends RuntimeException {
 
     private final ToolError code;
     private final ActionReport report;
+    private final boolean unconfirmed;
 
     public ToolException(ToolError code, String message) {
-        this(code, message, null, null);
+        this(code, message, null, null, false);
     }
 
     public ToolException(ToolError code, String message, Throwable cause) {
-        this(code, message, cause, null);
+        this(code, message, cause, null, false);
     }
 
-    private ToolException(ToolError code, String message, Throwable cause, ActionReport report) {
+    private ToolException(ToolError code, String message, Throwable cause, ActionReport report, boolean unconfirmed) {
         super(message, cause);
         this.code = Objects.requireNonNull(code, "code");
         this.report = report;
+        this.unconfirmed = unconfirmed;
     }
 
     /**
@@ -32,7 +34,23 @@ public class ToolException extends RuntimeException {
      * case a caller needs the report for.</p>
      */
     public static ToolException carrying(ToolError code, String message, ActionReport report) {
-        return new ToolException(code, message, null, report);
+        return new ToolException(code, message, null, report, false);
+    }
+
+    /**
+     * The caller stopped waiting, and nobody knows whether the work finished.
+     *
+     * <p>Distinct from an action reporting its own expiry: there the work is over and the report says how far it got.
+     * Here the world may still be changing, so a retry has to be the <em>same</em> request rather than a new one —
+     * sending a second mine because the first answer was late is how one block becomes two.</p>
+     */
+    public static ToolException unconfirmed(ToolError code, String message) {
+        return new ToolException(code, message, null, null, true);
+    }
+
+    /** True when the outcome of this call is unknown rather than failed. */
+    public boolean unconfirmed() {
+        return unconfirmed;
     }
 
     /** What the action left behind, or null when it never started. */

@@ -21,3 +21,5 @@
 - `held.remainingDurability` 是主手工具的剩余耐久，`body` 是动作结束时的身体状态。
 
 工具等待上限为 70 秒。采掘跨多个 tick，`PARTIAL` 表示期间的变化可能还有其他来源。若方块被他人挖走，失败回执中的 `report.blocks` 可核对现场。确认取消返回 `CANCELLED`，超时返回 `TIMEOUT`。
+
+若等待上限到了而动作仍未结束，回 `TIMEOUT` 且 `unconfirmed=true`：这时**动作可能还在跑**，用同一 `requestId` 再问一次，不要发新的请求（否则同一格会被挖两次）。

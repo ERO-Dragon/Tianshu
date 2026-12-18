@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.client.tool;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityActor;
@@ -123,6 +124,6 @@ public final class BodyMoveTool implements TianshuTool<BodyMoveTool.Args, MoveRe
 
     @Override
     public com.rheinmetal.tianshu.api.tool.ToolPolicy policy() {
-        return com.rheinmetal.tianshu.api.tool.ToolPolicy.forCategory(category()).withTimeout(35_000L);
+        return com.rheinmetal.tianshu.api.tool.ToolPolicy.forCategory(category()).withTimeout(ActionWaits.MOVE.toolMillis()).withCancelable(ActionWaits.MOVE.cancelable());
     }
 }
