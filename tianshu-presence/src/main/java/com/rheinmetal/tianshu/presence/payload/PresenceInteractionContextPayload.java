@@ -42,8 +42,35 @@ public record PresenceInteractionContextPayload(
         boolean sneaking,
         long occurredAtMillis,
         PresenceTargetSnapshot crosshairTarget,
-        PresenceContextAvailability availability
+        PresenceContextAvailability availability,
+        long observedAtNanos
 ) implements ITianshuPayload {
+    /** Keeps the target-kind payload constructor available to existing callers. */
+    public PresenceInteractionContextPayload(
+            String playerId,
+            String dimensionId,
+            String dimensionDisplayName,
+            PresenceScreenKind screenKind,
+            String heldItemId,
+            String heldItemDisplayName,
+            List<String> equippedItemIds,
+            String crosshairEntityId,
+            String crosshairEntityTypeId,
+            String crosshairEntityDisplayName,
+            double crosshairDistance,
+            boolean crosshairHit,
+            boolean interactionKeyDown,
+            boolean sneaking,
+            long occurredAtMillis,
+            PresenceTargetSnapshot crosshairTarget,
+            PresenceContextAvailability availability
+    ) {
+        this(playerId, dimensionId, dimensionDisplayName, screenKind, heldItemId, heldItemDisplayName,
+                equippedItemIds, crosshairEntityId, crosshairEntityTypeId, crosshairEntityDisplayName,
+                crosshairDistance, crosshairHit, interactionKeyDown, sneaking, occurredAtMillis,
+                crosshairTarget, availability, System.nanoTime());
+    }
+
     /** Keeps the pre-target-kind payload constructor available to existing callers. */
     public PresenceInteractionContextPayload(
             String playerId,
@@ -80,7 +107,8 @@ public record PresenceInteractionContextPayload(
                 occurredAtMillis,
                 new PresenceTargetSnapshot(crosshairEntityId, crosshairEntityTypeId, crosshairEntityDisplayName,
                         crosshairDistance, crosshairHit),
-                legacyAvailability(playerId)
+                legacyAvailability(playerId),
+                System.nanoTime()
         );
     }
 
@@ -107,6 +135,7 @@ public record PresenceInteractionContextPayload(
         crosshairHit = target.crosshairTarget() && target.kind() == PresenceTargetKind.ENTITY;
         availability = availability == null ? PresenceContextAvailability.UNKNOWN : availability;
         occurredAtMillis = occurredAtMillis > 0L ? occurredAtMillis : System.currentTimeMillis();
+        observedAtNanos = observedAtNanos == 0L ? System.nanoTime() : observedAtNanos;
     }
 
     public static PresenceInteractionContextPayload from(PresenceContextSnapshot snapshot) {
@@ -169,7 +198,7 @@ public record PresenceInteractionContextPayload(
     }
 
     public boolean worldAvailable() {
-        return availability.worldAvailable();
+        return availability.worldAvailable(!playerId.isBlank());
     }
 
     /** Keeps the last successfully sampled facts while marking that the current read failed. */
@@ -191,7 +220,8 @@ public record PresenceInteractionContextPayload(
                 sneaking,
                 occurredAtMillis,
                 crosshairTarget,
-                value
+                value,
+                System.nanoTime()
         );
     }
 

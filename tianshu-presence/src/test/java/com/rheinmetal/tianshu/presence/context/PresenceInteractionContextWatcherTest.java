@@ -82,6 +82,19 @@ class PresenceInteractionContextWatcherTest {
     }
 
     @Test
+    void aFirstCaptureFailureDoesNotClaimAWorldWhenThePlayerIsUnknown() {
+        port.playerId("").failWith(new IllegalStateException("broken capture"));
+        PresenceInteractionContextWatcher watcher = new PresenceInteractionContextWatcher(port);
+        watcher.setSink(published::add);
+
+        watcher.poll();
+
+        assertEquals(1, published.size());
+        assertEquals(PresenceContextAvailability.CAPTURE_FAILED, published.get(0).availability());
+        assertFalse(published.get(0).worldAvailable());
+    }
+
+    @Test
     void publishesWorldUnavailableOnceOutsideAWorld() {
         port.playerId("").interaction(() -> interaction("minecraft:stick", ""));
         PresenceInteractionContextWatcher watcher = new PresenceInteractionContextWatcher(port);

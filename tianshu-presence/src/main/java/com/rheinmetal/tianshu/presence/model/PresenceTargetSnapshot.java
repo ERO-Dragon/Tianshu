@@ -22,7 +22,7 @@ public record PresenceTargetSnapshot(
             boolean crosshairTarget
     ) {
         this(
-                legacyKind(entityId, entityTypeId, crosshairTarget),
+                legacyKind(crosshairTarget),
                 entityId,
                 entityTypeId,
                 displayName,
@@ -65,6 +65,9 @@ public record PresenceTargetSnapshot(
                 crosshairTarget = false;
             }
             case ENTITY -> {
+                if (!crosshairTarget) {
+                    throw new IllegalArgumentException("An entity target must represent a crosshair hit");
+                }
                 blockId = "";
                 blockDisplayName = "";
                 blockX = 0;
@@ -106,26 +109,30 @@ public record PresenceTargetSnapshot(
         return switch (kind) {
             case NONE -> true;
             case BLOCK -> blockId.equals(other.blockId)
+                    && (!blockId.isBlank() || blockDisplayName.equals(other.blockDisplayName))
                     && blockX == other.blockX
                     && blockY == other.blockY
                     && blockZ == other.blockZ;
-            case ENTITY -> entityId.equals(other.entityId)
+            case ENTITY -> sameEntityIdentity(other)
                     && entityTypeId.equals(other.entityTypeId)
                     && crosshairTarget == other.crosshairTarget;
         };
     }
 
-    private static PresenceTargetKind legacyKind(String entityId, String entityTypeId, boolean crosshairTarget) {
-        return crosshairTarget || hasText(entityId) || hasText(entityTypeId)
+    private boolean sameEntityIdentity(PresenceTargetSnapshot other) {
+        if (!entityId.isBlank() || !other.entityId.isBlank()) {
+            return entityId.equals(other.entityId);
+        }
+        return displayName.equals(other.displayName);
+    }
+
+    private static PresenceTargetKind legacyKind(boolean crosshairTarget) {
+        return crosshairTarget
                 ? PresenceTargetKind.ENTITY
                 : PresenceTargetKind.NONE;
     }
 
     private static String clean(String value) {
         return value == null ? "" : value.trim();
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
     }
 }

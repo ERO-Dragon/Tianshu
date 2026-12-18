@@ -7,6 +7,7 @@ import com.rheinmetal.tianshu.presence.model.PresencePlayerStatus;
 import com.rheinmetal.tianshu.presence.model.PresencePotionEffect;
 import com.rheinmetal.tianshu.presence.model.PresenceScreenKind;
 import com.rheinmetal.tianshu.presence.model.PresenceTargetSnapshot;
+import com.rheinmetal.tianshu.presence.model.PresenceTargetKind;
 import com.rheinmetal.tianshu.presence.model.PresenceWorldEnvironment;
 import com.rheinmetal.tianshu.presence.protocol.PresenceContextFactIds;
 import com.rheinmetal.tianshu.protocol.payload.FactField;
@@ -219,11 +220,26 @@ public final class PresenceContextFactMapper {
             fields.add(new FactField("sneaking", new FactValue.Flag(true)));
         }
         PresenceTargetSnapshot target = snapshot.crosshairTarget();
-        if (target != null && target.present()) {
-            addIdentifier(fields, "crosshairTargetId", target.entityId());
-            addIdentifier(fields, "crosshairTargetTypeId", target.entityTypeId());
-            addText(fields, "crosshairTargetDisplayName", target.displayName());
-            fields.add(new FactField("crosshairTargetDistance", new FactValue.Number(target.distance())));
+        if (target != null) {
+            switch (target.kind()) {
+                case ENTITY -> {
+                    fields.add(new FactField("crosshairTargetKind", new FactValue.Text("ENTITY")));
+                    addIdentifier(fields, "crosshairTargetId", target.entityId());
+                    addIdentifier(fields, "crosshairTargetTypeId", target.entityTypeId());
+                    addText(fields, "crosshairTargetDisplayName", target.displayName());
+                    fields.add(new FactField("crosshairTargetDistance", new FactValue.Number(target.distance())));
+                }
+                case BLOCK -> {
+                    fields.add(new FactField("crosshairTargetKind", new FactValue.Text("BLOCK")));
+                    addIdentifier(fields, "crosshairTargetId", target.blockId());
+                    addText(fields, "crosshairTargetDisplayName", target.blockDisplayName());
+                    fields.add(new FactField("crosshairTargetBlockX", new FactValue.Number(target.blockX())));
+                    fields.add(new FactField("crosshairTargetBlockY", new FactValue.Number(target.blockY())));
+                    fields.add(new FactField("crosshairTargetBlockZ", new FactValue.Number(target.blockZ())));
+                }
+                case NONE -> {
+                }
+            }
         }
         boolean hasInteraction = fields.size() > identityFieldCount
                 || (snapshot.equippedItemIds() != null && !snapshot.equippedItemIds().isEmpty());

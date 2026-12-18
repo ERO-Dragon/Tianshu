@@ -103,6 +103,39 @@ class PresenceContextFactMapperTest {
     }
 
     @Test
+    void interactionQueryKeepsBlockTargetIdentityAndCoordinates() {
+        PresenceContextSnapshot blockTarget = withTarget(PresenceTargetSnapshot.block(
+                "minecraft:oak_log", "Oak Log", 8, -4, 30));
+
+        PresenceContextSnapshotPayload.FactPayload fact = mapper.factsFrom(
+                blockTarget, List.of(PresenceContextFactIds.INTERACTION_CONTEXT)).getFirst();
+
+        assertEquals(new FactValue.Text("BLOCK"), fact.field("crosshairTargetKind").value());
+        assertEquals(new FactValue.Identifier("minecraft:oak_log"), fact.field("crosshairTargetId").value());
+        assertEquals(new FactValue.Text("Oak Log"), fact.field("crosshairTargetDisplayName").value());
+        assertEquals(new FactValue.Number(8), fact.field("crosshairTargetBlockX").value());
+        assertEquals(new FactValue.Number(-4), fact.field("crosshairTargetBlockY").value());
+        assertEquals(new FactValue.Number(30), fact.field("crosshairTargetBlockZ").value());
+        assertNull(fact.field("crosshairTargetTypeId"));
+        assertNull(fact.field("crosshairTargetDistance"));
+    }
+
+    @Test
+    void interactionQueryKeepsEntityTargetFields() {
+        PresenceContextSnapshot entityTarget = withTarget(PresenceTargetSnapshot.entity(
+                "entity-uuid", "minecraft:villager", "Villager", 4.5D));
+
+        PresenceContextSnapshotPayload.FactPayload fact = mapper.factsFrom(
+                entityTarget, List.of(PresenceContextFactIds.INTERACTION_CONTEXT)).getFirst();
+
+        assertEquals(new FactValue.Text("ENTITY"), fact.field("crosshairTargetKind").value());
+        assertEquals(new FactValue.Identifier("entity-uuid"), fact.field("crosshairTargetId").value());
+        assertEquals(new FactValue.Identifier("minecraft:villager"), fact.field("crosshairTargetTypeId").value());
+        assertEquals(new FactValue.Number(4.5D), fact.field("crosshairTargetDistance").value());
+        assertNull(fact.field("crosshairTargetBlockX"));
+    }
+
+    @Test
     void effectsWithoutANameProduceNoFact() {
         PresenceContextSnapshot snapshot = withEffects(List.of(new PresencePotionEffect("", "", 200, 0, true)));
 
@@ -171,6 +204,29 @@ class PresenceContextFactMapperTest {
                 ),
                 effects,
                 1L
+        );
+    }
+
+    private static PresenceContextSnapshot withTarget(PresenceTargetSnapshot target) {
+        PresenceContextSnapshot base = snapshot();
+        return new PresenceContextSnapshot(
+                base.playerId(),
+                base.dimensionId(),
+                base.dimensionDisplayName(),
+                base.screenKind(),
+                base.heldItemId(),
+                base.heldItemDisplayName(),
+                base.equippedItemIds(),
+                target,
+                base.interactionKeyDown(),
+                base.attackKeyDown(),
+                base.sneaking(),
+                base.playerStatus(),
+                base.worldEnvironment(),
+                base.inventoryItems(),
+                base.equipment(),
+                base.activeEffects(),
+                base.capturedAtMillis()
         );
     }
 }

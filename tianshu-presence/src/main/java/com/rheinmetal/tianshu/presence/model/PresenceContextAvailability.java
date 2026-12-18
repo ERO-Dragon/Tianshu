@@ -7,7 +7,7 @@ public enum PresenceContextAvailability {
     WORLD_UNAVAILABLE,
     CAPTURE_FAILED;
 
-    public boolean worldAvailable() {
-        return this == AVAILABLE || this == CAPTURE_FAILED;
+    public boolean worldAvailable(boolean playerKnown) {
+        return this == AVAILABLE || (this == CAPTURE_FAILED && playerKnown);
     }
 }
