@@ -150,6 +150,9 @@ public final class LabAcceptanceCases {
         cases.add(aDeclaredBodyStartsWithItsDeclaredHealth());
         cases.add(aHumanBodyWalksToADestination());
         cases.add(aModuleDrivesTheBodyTypeItDeclared());
+        cases.add(breakingABlockLeavesAReceipt());
+        cases.add(anEmptyPickupExplainsItself());
+        cases.add(aRefusedWalkKeepsItsReceipt());
         cases.add(aBodyRefusesAnUnregisteredBody());
         cases.add(theAdapterTakesTheBodyTypeDeclarationsAtStartup());
         cases.add(anActionReachesTheServerAndComesBackExecuted());
@@ -1625,6 +1628,175 @@ public final class LabAcceptanceCases {
         });
     }
 
+    @FunctionalInterface
+    private interface ReceiptCheck {
+        String verify(ToolExercises.Fixtures fixtures, ToolCaller caller, String body, ActorPosition at) throws Exception;
+    }
+
+    /** Use the same authenticated connection to acquire, drive and release the body. */
+    private static AcceptanceCase receiptCase(String id, String title, ReceiptCheck check) {
+        return AcceptanceCase.of(id, title, () -> {
+            GamePlayerPose pose = AcceptanceEnvironment.readGame(ClientGameContextPort::capturePlayerPose);
+            if (pose == null || pose.dimensionId().isBlank() || TianshuRuntimePorts.find(EntitySpawnPort.class).isEmpty()) {
+                return AcceptanceOutcome.skip(id, title, "requires an integrated development world");
+            }
+            ToolCaller caller = ToolCaller.agent(LabModuleRegistration.MOD_ID, false, ToolAutonomy.CONSERVATIVE);
+            try (var fixtures = new ToolExercises.Fixtures()) {
+                // Keep the player outside the pickup area so the test drop stays available to the body.
+                String body = fixtures.spawnViaTool(caller, ToolSide.CLIENT,
+                        bodyAt(DECLARED_BODY_TYPE, pose.dimensionId(), Math.floor(pose.x()) + 5.5D,
+                                pose.y() + 1, Math.floor(pose.z()) + 0.5D), pose.dimensionId());
+                ActorPosition at = AcceptanceEnvironment.awaitLanding(body);
+                try {
+                    return AcceptanceOutcome.pass(id, title, check.verify(fixtures, caller, body, at));
+                } catch (ToolExercises.NotApplicable unavailable) {
+                    return AcceptanceOutcome.skip(id, title, unavailable.getMessage());
+                }
+            }
+        });
+    }
+
+    private static final String DIRT = "minecraft:dirt";
+
+    private static AcceptanceCase breakingABlockLeavesAReceipt() {
+        return receiptCase("ACC-RPT-1", "mining reports a ground drop before pickup adds it to the pack",
+                (fixtures, caller, body, at) -> {
+                    int[] spot = dirtSample(body, caller, at);
+                    requireClearGround(body, caller, MINE_SWEEP_RADIUS);
+                    int before = countOf(bodyInventoryView(body, caller), DIRT);
+                    fixtures.own(() -> restoreDirt(body, caller, spot));
+                    JsonObject mine = resultOf(callPaced(tool("entity.mine"),
+                            args("body", body, "x", spot[0], "y", spot[1], "z", spot[2]),
+                            caller, ToolSide.CLIENT, MINE_BREAK_TIMEOUT_SECONDS));
+                    JsonObject report = bodyReceipt(mine, body, "DONE");
+                    JsonArray changes = report.getAsJsonArray("blocks");
+                    String after = bodyBlockAt(body, caller, spot);
+                    if (!"DONE".equals(stringOf(mine, "outcome")) || !"minecraft:air".equals(after)
+                            || !"PARTIAL".equals(stringOf(report, "attribution")) || !report.get("changed").getAsBoolean()
+                            || changes.size() != 1 || !oneDirt(report.getAsJsonArray("drops"))
+                            || !report.getAsJsonArray("gained").isEmpty()
+                            || countOf(bodyInventoryView(body, caller), DIRT) != before) {
+                        throw new AssertionError("mine at " + describe(spot) + " left " + after + " and reported " + mine);
+                    }
+                    JsonObject block = changes.get(0).getAsJsonObject();
+                    if (block.get("x").getAsInt() != spot[0] || block.get("y").getAsInt() != spot[1]
+                            || block.get("z").getAsInt() != spot[2] || !DIRT.equals(stringOf(block, "before"))
+                            || !after.equals(stringOf(block, "after"))) {
+                        throw new AssertionError("wrong block change at " + describe(spot) + " in " + block);
+                    }
+                    JsonObject pickup = resultOf(callPaced(tool("entity.pickup"),
+                            args("body", body, "radius", MINE_SWEEP_RADIUS), caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+                    JsonObject collected = bodyReceipt(pickup, body, "DONE");
+                    if (!"NONE".equals(stringOf(pickup, "reason")) || !oneDirt(pickup.getAsJsonArray("items"))
+                            || !oneDirt(collected.getAsJsonArray("gained")) || !collected.getAsJsonArray("drops").isEmpty()
+                            || countOf(bodyInventoryView(body, caller), DIRT) != before + 1) {
+                        throw new AssertionError("pickup did not account for exactly one dirt in the pack: " + pickup);
+                    }
+                    return "verified dirt to air at " + describe(spot) + ", one drop, then one inventory gain";
+                });
+    }
+
+    /** The second layer of a flat world is plain dirt. It can be returned unchanged without an operator switch. */
+    private static int[] dirtSample(String body, ToolCaller caller, ActorPosition at) throws Exception {
+        int x = (int) Math.floor(at.x());
+        int y = (int) Math.floor(at.y());
+        int z = (int) Math.floor(at.z());
+        for (int[] offset : MINE_SPOT_OFFSETS) {
+            int[] spot = {x + offset[0], y - 2 + offset[1], z + offset[2]};
+            if (!DIRT.equals(bodyBlockAt(body, caller, spot))) {
+                continue;
+            }
+            String above = bodyBlockAt(body, caller, new int[]{spot[0], spot[1] + 1, spot[2]});
+            String below = bodyBlockAt(body, caller, new int[]{spot[0], spot[1] - 1, spot[2]});
+            if (Set.of("minecraft:air", "minecraft:grass_block", DIRT).contains(above)
+                    && Set.of(DIRT, "minecraft:stone", "minecraft:bedrock").contains(below)) {
+                return spot;
+            }
+        }
+        throw new ToolExercises.NotApplicable("no supported, replaceable dirt beside the body");
+    }
+
+    private static void restoreDirt(String body, ToolCaller caller, int[] spot) throws Exception {
+        String current = bodyBlockAt(body, caller, spot);
+        if (DIRT.equals(current)) {
+            return;
+        }
+        if (!"minecraft:air".equals(current)) {
+            throw new IllegalStateException("cannot restore dirt over " + current + " at " + describe(spot));
+        }
+        if (countOf(bodyInventoryView(body, caller), DIRT) == 0) {
+            pickup(body, caller, MINE_SWEEP_RADIUS);
+        }
+        JsonObject restored = callPaced(tool("entity.place"), args("body", body, "item", DIRT,
+                "x", spot[0], "y", spot[1] - 1, "z", spot[2], "face", "up"),
+                caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS);
+        if (!okOf(restored) || !DIRT.equals(bodyBlockAt(body, caller, spot))) {
+            throw new IllegalStateException("could not restore dirt at " + describe(spot) + ": " + shortEnvelope(restored));
+        }
+    }
+
+    private static boolean oneDirt(JsonArray stacks) {
+        return stacks.size() == 1 && DIRT.equals(stringOf(stacks.get(0).getAsJsonObject(), "itemId"))
+                && intOf(stacks.get(0).getAsJsonObject(), "count") == 1;
+    }
+
+    private static void requireClearGround(String body, ToolCaller caller, int radius) throws Exception {
+        JsonObject scan = resultOf(callPaced(tool("entity.scan"), args("body", body,
+                "entities", "minecraft:item", "radius", radius, "limit", 1), caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+        if (!scan.getAsJsonArray("entities").isEmpty()) {
+            throw new ToolExercises.NotApplicable("pre-existing dropped items within the pickup area");
+        }
+    }
+
+    private static AcceptanceCase anEmptyPickupExplainsItself() {
+        return receiptCase("ACC-RPT-2", "pickup on empty ground reports no items in range",
+                (fixtures, caller, body, at) -> {
+                    int radius = 2;
+                    requireClearGround(body, caller, radius);
+                    JsonObject pickup = resultOf(callPaced(tool("entity.pickup"), args("body", body, "radius", radius),
+                            caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+                    JsonObject report = bodyReceipt(pickup, body, "NO_EFFECT");
+                    if (!"NOTHING_IN_RANGE".equals(stringOf(pickup, "reason")) || !pickup.getAsJsonArray("items").isEmpty()
+                            || !report.getAsJsonArray("gained").isEmpty() || report.get("changed").getAsBoolean()
+                            || !carriedEntries(bodyInventoryView(body, caller)).isEmpty()) {
+                        throw new AssertionError("empty pickup disagrees with the ground or inventory: " + pickup);
+                    }
+                    return "verified empty ground, NOTHING_IN_RANGE and an empty inventory";
+                });
+    }
+
+    private static AcceptanceCase aRefusedWalkKeepsItsReceipt() {
+        return receiptCase("ACC-RPT-3", "a refused walk carries the body's state back to the client",
+                (fixtures, caller, body, at) -> {
+                    // Crossing dimensions fails argument validation. A target in open air reaches the navigator.
+                    int[] support = {(int) Math.floor(at.x()), (int) Math.floor(at.y()) + 3, (int) Math.floor(at.z())};
+                    if (!"minecraft:air".equals(bodyBlockAt(body, caller, support))) {
+                        throw new ToolExercises.NotApplicable("the space above the body is obstructed");
+                    }
+                    JsonObject answer = callPaced(tool("entity.move"), args("body", body, "mode", "walk",
+                            "x", at.x(), "y", at.y() + 4, "z", at.z()),
+                            caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS);
+                    if (okOf(answer) || !"FAILED".equals(codeOf(answer))) {
+                        throw new AssertionError("expected a failed walk into open air, got " + shortEnvelope(answer));
+                    }
+                    JsonObject report = bodyReceipt(answer, body, "REJECTED");
+                    JsonObject state = report.getAsJsonObject("body");
+                    if (!at.dimension().equals(stringOf(state, "dimension"))
+                            || state.get("y").getAsDouble() >= at.y() + 3) {
+                        throw new AssertionError("wrong final position after the refused walk: " + report);
+                    }
+                    return "client received the failed walk with the body's final position";
+                });
+    }
+
+    private static JsonObject bodyReceipt(JsonObject payload, String body, String outcome) {
+        JsonObject report = payload.getAsJsonObject("report");
+        if (report == null || !"BODY".equals(stringOf(report, "subject")) || !outcome.equals(stringOf(report, "outcome"))
+                || !report.has("body") || !body.equals(stringOf(report.getAsJsonObject("body"), "id"))) {
+            throw new AssertionError("expected " + outcome + " receipt for " + body + ", got " + payload);
+        }
+        return report;
+    }
 
     private static void releaseQuietly(EntitySpawnPort port, String bodyId) {
         try {
@@ -3554,11 +3726,9 @@ public final class LabAcceptanceCases {
         }
     }
 
-    /** The block at a position as the body sees it, or an empty string when the read itself is refused. */
+    /** Only out-of-bounds probes may count as a missing fixture. Access and other failures must surface. */
     private static String bodyBlockAt(String bodyId, ToolCaller agent, int[] spot) throws Exception {
-        JsonObject read = callTool(tool("entity.block.inspect"), toolArgs("body", bodyId,
-                "x", spot[0], "y", spot[1], "z", spot[2]), agent, ToolSide.SERVER, MINE_CALL_TIMEOUT_SECONDS);
-        return okOf(read) ? stringOf(resultOf(read), "blockId") : "";
+        return ToolExercises.bodyBlockAtOrNothing(bodyId, spot[0], spot[1], spot[2], agent);
     }
 
     /**

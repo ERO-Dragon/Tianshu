@@ -1956,7 +1956,7 @@ final class ToolExercises {
      * a broken tool, it is a position the scene should stop considering. Anything else still fails loudly, so a reader
      * that starts refusing for a new reason cannot hide behind this.</p>
      */
-    private static String bodyBlockAtOrNothing(String bodyId, int x, int y, int z, ToolCaller caller) throws Exception {
+    static String bodyBlockAtOrNothing(String bodyId, int x, int y, int z, ToolCaller caller) throws Exception {
         JsonObject envelope = call(tool("entity.block.inspect"),
                 args("body", bodyId, "x", x, "y", y, "z", z), caller, ToolSide.SERVER);
         if (okOf(envelope)) {
