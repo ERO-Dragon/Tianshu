@@ -11,6 +11,7 @@ import com.rheinmetal.tianshu.api.tool.RunBudget;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 
 import java.util.ArrayList;
@@ -207,6 +208,8 @@ public final class WorkflowExecutor {
             if (initialFailure != null) return CompletableFuture.completedFuture(failed(index, node, executed, initialFailure));
             if (stop.isCancelled()) return CompletableFuture.completedFuture(stopped(executed));
             if (budget.expired()) return CompletableFuture.completedFuture(exhausted(index, executed));
+            String tooLong = doesNotFit(node);
+            if (tooLong != null) return CompletableFuture.completedFuture(failed(index, node, executed, tooLong, ToolError.TIMEOUT));
             String initialRoute = runEvents.take();
             if (initialRoute == null && local != null) initialRoute = local.take();
             if (initialRoute != null) {
@@ -239,7 +242,9 @@ public final class WorkflowExecutor {
                 interrupted |= eventRoute != null;
                 if (error instanceof TimeoutException) {
                     String reason = nodeLimit <= remaining ? "no answer within " + node.timeoutSeconds() + "s"
-                            : "run '" + budget.owner() + "' ran out of time";
+                            : "run '" + budget.owner() + "' ran out of time with " + seconds(remaining)
+                                    + "s left, and '" + node.name() + "' " + waitOf(node) + " may take up to "
+                                    + waitSeconds(node) + "s";
                     return CompletableFuture.completedFuture(failed(index, node, executed, reason, ToolError.TIMEOUT));
                 }
                 String refusal = refusalOf(answer, error);
@@ -347,6 +352,41 @@ public final class WorkflowExecutor {
             WorkflowStep node = plan.steps().get(index);
             return failed(index, node, executed, budget.describeExhaustion(),
                     budget.expired() ? ToolError.TIMEOUT : ToolError.FAILED);
+        }
+
+        /**
+         * The reason this node cannot fit, or null when it can — or when its author never said how long it takes.
+         *
+         * <p>Only checks a declared estimate. Refusing on the tool's own wait limit would turn "this may take up to
+         * seventy seconds" into "this will take seventy seconds", and a block that breaks in two would be refused for
+         * a budget it never needed.</p>
+         */
+        private String doesNotFit(WorkflowStep node) {
+            int expected = node.expectedSeconds();
+            if (expected <= 0) {
+                return null;
+            }
+            long left = TimeUnit.NANOSECONDS.toSeconds(budget.remainingNanos());
+            if (expected <= left) {
+                return null;
+            }
+            return "node '" + node.name() + "' expects " + expected + "s, and the run '" + budget.owner()
+                    + "' has " + left + "s left";
+        }
+
+        /** What the capability behind this node is allowed to wait, when it says so. */
+        private long waitSeconds(WorkflowStep node) {
+            var capability = node.capability();
+            var entry = CapabilityCatalog.registeredTool(ToolId.of(capability.namespace(), capability.name()));
+            return entry == null ? -1L : entry.tool().policy().timeoutMillis() / 1_000L;
+        }
+
+        private String waitOf(WorkflowStep node) {
+            return waitSeconds(node) > 0 ? "the capability behind it" : "it";
+        }
+
+        private static String seconds(long nanos) {
+            return Long.toString(TimeUnit.NANOSECONDS.toSeconds(nanos));
         }
 
         private String describe(int index, WorkflowStep node, String reason) {

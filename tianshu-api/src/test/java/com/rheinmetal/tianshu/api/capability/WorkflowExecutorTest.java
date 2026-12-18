@@ -212,6 +212,50 @@ class WorkflowExecutorTest {
         }
     }
 
+    /**
+     * A step whose author said it needs longer than the run has is refused <em>before</em> it is dispatched.
+     *
+     * <p>Waiting out the remaining budget and then reporting "ran out of time" hides the real reason — the plan asked for
+     * more time than it was given, and no amount of waiting inside this step would have changed that.</p>
+     */
+    @Test
+    void aStepThatCannotFitIsRefusedBeforeItStarts() {
+        AtomicInteger calls = new AtomicInteger();
+        register("test:first", "provider-a", (context, args) -> {
+            calls.incrementAndGet();
+            return ok();
+        });
+        WorkflowDeclaration plan = new WorkflowDeclaration(CapabilityId.parse("test:plan"), "a test workflow",
+                List.of(WorkflowStep.of("mining", "test:first").costing(60)), 5, false);
+
+        WorkflowRun run = WorkflowExecutor.run(plan, new JsonObject(), CALLER, ToolSide.SERVER,
+                CancellationSignal.NEVER,
+                com.rheinmetal.tianshu.api.tool.RunBudget.of(1, java.time.Duration.ofSeconds(2), "test")).join();
+
+        assertFalse(run.completed());
+        assertEquals(0, calls.get(), "a node that cannot fit is not dispatched");
+        assertTrue(run.failure().contains("expects 60s"), run.failure());
+        assertTrue(run.failure().contains("has 2s left") || run.failure().contains("has 1s left"), run.failure());
+        assertEquals(ToolError.TIMEOUT, run.errorCode());
+    }
+
+    /** A step that fits is dispatched normally: the check is about declared cost, not about caution. */
+    @Test
+    void aStepThatFitsIsDispatched() {
+        AtomicInteger calls = new AtomicInteger();
+        register("test:first", "provider-a", (context, args) -> {
+            calls.incrementAndGet();
+            return ok();
+        });
+        WorkflowDeclaration plan = new WorkflowDeclaration(CapabilityId.parse("test:plan"), "a test workflow",
+                List.of(WorkflowStep.of("scan", "test:first").costing(1)), 5, false);
+
+        WorkflowRun run = run(plan, CancellationSignal.NEVER);
+
+        assertTrue(run.completed());
+        assertEquals(1, calls.get());
+    }
+
     private static WorkflowDeclaration plan(CapabilityId... steps) {
         return new WorkflowDeclaration(CapabilityId.parse("test:plan"), "a test workflow",
                 java.util.Arrays.stream(steps).map(WorkflowStep::of).toList(), 5, false);

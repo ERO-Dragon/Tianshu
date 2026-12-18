@@ -30,7 +30,8 @@ public record WorkflowStep(
         WorkflowCondition guard,
         String skipTo,
         int timeoutSeconds,
-        NodeWatch watch) {
+        NodeWatch watch,
+        int expectedSeconds) {
 
     public WorkflowStep {
         Objects.requireNonNull(capability, "capability");
@@ -43,6 +44,16 @@ public record WorkflowStep(
         if (timeoutSeconds < 0) {
             throw new IllegalArgumentException("node '" + name + "' declares a negative timeout");
         }
+        if (expectedSeconds < 0) {
+            throw new IllegalArgumentException("node '" + name + "' declares a negative cost");
+        }
+    }
+
+    /** The nine-field form: a step whose author did not say how long it should take. */
+    public WorkflowStep(String name, CapabilityId capability, Map<String, WorkflowValue> args,
+                        Map<String, WorkflowValue> update, List<WorkflowRoute> routes, WorkflowCondition guard,
+                        String skipTo, int timeoutSeconds, NodeWatch watch) {
+        this(name, capability, args, update, routes, guard, skipTo, timeoutSeconds, watch, 0);
     }
 
     /** A step with no arguments, for the common "just run it" case. */
@@ -66,13 +77,13 @@ public record WorkflowStep(
     }
 
     public WorkflowStep withName(String nodeName) {
-        return new WorkflowStep(nodeName, capability, args, update, routes, guard, skipTo, timeoutSeconds, watch);
+        return new WorkflowStep(nodeName, capability, args, update, routes, guard, skipTo, timeoutSeconds, watch, expectedSeconds);
     }
 
     public WorkflowStep withArg(String key, WorkflowValue value) {
         Map<String, WorkflowValue> next = new LinkedHashMap<>(args);
         next.put(key, value);
-        return new WorkflowStep(name, capability, next, update, routes, guard, skipTo, timeoutSeconds, watch);
+        return new WorkflowStep(name, capability, next, update, routes, guard, skipTo, timeoutSeconds, watch, expectedSeconds);
     }
 
     public WorkflowStep withArg(String key, Object literal) {
@@ -82,14 +93,25 @@ public record WorkflowStep(
     public WorkflowStep withArgs(JsonObject values) {
         Map<String, WorkflowValue> next = new LinkedHashMap<>(args);
         constants(values).forEach(next::put);
-        return new WorkflowStep(name, capability, next, update, routes, guard, skipTo, timeoutSeconds, watch);
+        return new WorkflowStep(name, capability, next, update, routes, guard, skipTo, timeoutSeconds, watch, expectedSeconds);
+    }
+
+    /**
+     * How long this node should take, as its author expects it.
+     *
+     * <p>An estimate, not a limit: it is what lets the runtime refuse a step that cannot fit in the remaining time
+     * <em>before</em> spending that time on it. Without it the only honest thing a runtime can do is wait out its
+     * whole budget and then say the run ran out of time.</p>
+     */
+    public WorkflowStep costing(int seconds) {
+        return new WorkflowStep(name, capability, args, update, routes, guard, skipTo, timeoutSeconds, watch, seconds);
     }
 
     /** Adds one route; the order they are added in is the priority they are tried in. */
     public WorkflowStep withRoute(WorkflowRoute route) {
         List<WorkflowRoute> next = new java.util.ArrayList<>(routes);
         next.add(route);
-        return new WorkflowStep(name, capability, args, update, next, guard, skipTo, timeoutSeconds, watch);
+        return new WorkflowStep(name, capability, args, update, next, guard, skipTo, timeoutSeconds, watch, expectedSeconds);
     }
 
     /** Jumps to {@code to} when {@code condition} holds, before the fallback. */
@@ -114,7 +136,7 @@ public record WorkflowStep(
      * needs no event subscription, and a mining loop that starts with "is the inventory full" is exactly this shape.</p>
      */
     public WorkflowStep guardedBy(WorkflowCondition condition, String skipTo) {
-        return new WorkflowStep(name, capability, args, update, routes, condition, skipTo, timeoutSeconds, watch);
+        return new WorkflowStep(name, capability, args, update, routes, condition, skipTo, timeoutSeconds, watch, expectedSeconds);
     }
 
     /**
@@ -124,7 +146,7 @@ public record WorkflowStep(
      * we leave this node early", whoever asked for it.</p>
      */
     public WorkflowStep watchedBy(NodeWatch watched) {
-        return new WorkflowStep(name, capability, args, update, routes, guard, skipTo, timeoutSeconds, watched);
+        return new WorkflowStep(name, capability, args, update, routes, guard, skipTo, timeoutSeconds, watched, expectedSeconds);
     }
 
     /** True when this node is watched while it runs. */
@@ -134,7 +156,7 @@ public record WorkflowStep(
 
     /** The node may take at most this long; zero means "whatever the action itself allows". */
     public WorkflowStep withTimeout(int seconds) {
-        return new WorkflowStep(name, capability, args, update, routes, guard, skipTo, seconds, watch);
+        return new WorkflowStep(name, capability, args, update, routes, guard, skipTo, seconds, watch, expectedSeconds);
     }
 
     /** True when this node is checked before it runs. */
@@ -150,7 +172,7 @@ public record WorkflowStep(
     public WorkflowStep withUpdate(String local, WorkflowValue value) {
         Map<String, WorkflowValue> next = new LinkedHashMap<>(update);
         next.put(local, value);
-        return new WorkflowStep(name, capability, args, next, routes, guard, skipTo, timeoutSeconds, watch);
+        return new WorkflowStep(name, capability, args, next, routes, guard, skipTo, timeoutSeconds, watch, expectedSeconds);
     }
 
     /** Every node this step reads a field from. */
