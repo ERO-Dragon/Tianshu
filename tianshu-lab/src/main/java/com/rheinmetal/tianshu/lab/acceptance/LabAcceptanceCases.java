@@ -13,6 +13,10 @@ import com.rheinmetal.tianshu.api.capability.CapabilityDescriptor;
 import com.rheinmetal.tianshu.api.capability.CapabilityExposure;
 import com.rheinmetal.tianshu.api.capability.CapabilityId;
 import com.rheinmetal.tianshu.api.capability.CapabilityKind;
+import com.rheinmetal.tianshu.api.capability.WorkflowDeclaration;
+import com.rheinmetal.tianshu.api.capability.WorkflowExecutor;
+import com.rheinmetal.tianshu.api.capability.WorkflowStep;
+import com.rheinmetal.tianshu.api.capability.WorkflowValue;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticEvent;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticPrivacy;
 import com.rheinmetal.tianshu.api.diagnostics.DiagnosticSeverity;
@@ -27,10 +31,12 @@ import com.rheinmetal.tianshu.api.tool.ToolCategory;
 import com.rheinmetal.tianshu.api.tool.ToolContext;
 import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolPermission;
+import com.rheinmetal.tianshu.api.tool.ToolPolicy;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.api.tool.ToolSpec;
 
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.game.ActorStatus;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
@@ -3371,13 +3377,13 @@ public final class LabAcceptanceCases {
         });
     }
 
-    // ---------------------------------------------------------------- ACC-MINE-1: drops follow the held tool
+    // ---------------------------------------------------------------- ACC-MINE-1: mining results and long-action wait
 
     /** A break is timed in server ticks and a hand-over waits on the authoritative side; neither fits a query budget. */
     private static final long MINE_CALL_TIMEOUT_SECONDS = 25L;
 
-    /** A break with the wrong tool is slow on purpose (vanilla divides progress), so it gets its own budget. */
-    private static final long MINE_BREAK_TIMEOUT_SECONDS = 90L;
+    /** Let the tool report its own timeout before the bench gives up on delivery. */
+    private static final long MINE_BREAK_TIMEOUT_SECONDS = ActionWaits.MINE.waitSeconds() + CALL_TIMEOUT_SECONDS;
 
     /**
      * The radius the body sweeps before and after a break.
@@ -3411,7 +3417,8 @@ public final class LabAcceptanceCases {
             {0, 1, 2}, {0, 1, -2}, {2, 1, 0}, {-2, 1, 0}};
 
     /**
-     * A body's mining drop is rolled from the tool in its hand, not from an empty one.
+     * A body's mining drop is rolled from the tool in its hand, not from an empty one, and a long break returns its
+     * completed action receipt before the caller's wait expires.
      *
      * <p>Breaking a block through the vanilla drop path rolls that block's loot table with a tool stack, and rolling
      * it with an <em>empty</em> stack silently throws away everything the tool carries: Silk Touch yields cobblestone
@@ -3419,18 +3426,16 @@ public final class LabAcceptanceCases {
      * is invisible to every query-level case — the block does break, and the block id is right — so it takes a body,
      * a real tool and a real drop to see it.</p>
      *
-     * <p>Both tools are the honest article. The pickaxe is a {@code diamond_pickaxe} carrying
-     * {@code minecraft:silk_touch}, enchanted through {@code server.enchant} while the player holds it, and the stone
-     * is a block this case places and then breaks. The block is placed rather than found because a world cannot be
-     * asked for stone within reach without depending on where the player happens to be standing.</p>
+     * <p>The silk-touch pickaxe is enchanted through {@code server.enchant} while the player holds it. The slow break
+     * uses an unenchanted iron pickaxe on obsidian, which takes about 42 seconds at the normal server tick rate.
+     * Every target is placed in an empty position within reach, so the case does not depend on nearby terrain.</p>
      *
-     * <p>Each half can fail on its own and both are reported: the silk half on "the drop was cobblestone", the sword
-     * half on "the sword still dropped something".</p>
+     * <p>The slow break runs inside a workflow whose declared estimate is deliberately short. Its receipt must
+     * survive the ordinary tool timeout even when the server tick rate varies.</p>
      */
     private static AcceptanceCase bodyMiningDropsFollowTheHeldTool() {
         final String id = "ACC-MINE-1";
-        final String title = "a body's mining drops follow the tool it holds: a silk-touch pickaxe yields stone"
-                + " and a sword yields nothing";
+        final String title = "body mining follows the held tool and returns a receipt after a long break";
         return AcceptanceCase.of(id, title, () -> {
             String playerId = localPlayerId();
             if (playerId == null) {
@@ -3549,9 +3554,52 @@ public final class LabAcceptanceCases {
                                     + " cobblestone=" + cobbleBeforeSword + "->" + cobbleAfterSword
                                     + " (mine=" + shortEnvelope(swordMine) + ")");
                 }
+
+                // ---- slow break: a clean iron pickaxe takes about 42 seconds to break obsidian without harvesting it
+                int ironPickSlot = stockTool(playerId, body.id(), operator, agent, chest,
+                        "minecraft:iron_pickaxe", null);
+                JsonObject ironPick = bodyItem(body.id(), ironPickSlot, agent);
+                if (!"minecraft:iron_pickaxe".equals(stringOf(ironPick, "itemId"))
+                        || !hasNoEnchantments(ironPick)) {
+                    throw new BenchRefusal("the body did not receive an unenchanted iron pickaxe: " + ironPick);
+                }
+                placeBlock(operator, stone, "minecraft:obsidian");
+                if (!"minecraft:obsidian".equals(bodyBlockAt(body.id(), agent, stone))) {
+                    throw new BenchRefusal("the obsidian this case placed never read back as obsidian");
+                }
+                var plan = miningPlan(body.id(), stone);
+                long startedAt = System.nanoTime();
+                var slowMine = AcceptanceEnvironment.readServer(() ->
+                        WorkflowExecutor.run(plan, agent, ToolSide.SERVER, null))
+                        .get(MINE_BREAK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+                if (!slowMine.completed()) {
+                    return AcceptanceOutcome.fail(id, title, "the mining workflow returned "
+                            + slowMine.errorCode() + " after " + elapsedMillis + " ms: " + slowMine.failure());
+                }
+                JsonObject slowReceipt = bodyReceipt(slowMine.outputs(), body.id(), "DONE");
+                JsonArray changes = slowReceipt.getAsJsonArray("blocks");
+                boolean blockChanged = changes != null && changes.size() == 1;
+                if (blockChanged) {
+                    JsonObject change = changes.get(0).getAsJsonObject();
+                    blockChanged = change.get("x").getAsInt() == stone[0]
+                            && change.get("y").getAsInt() == stone[1]
+                            && change.get("z").getAsInt() == stone[2]
+                            && "minecraft:obsidian".equals(stringOf(change, "before"))
+                            && "minecraft:air".equals(stringOf(change, "after"));
+                }
+                String finalBlock = bodyBlockAt(body.id(), agent, stone);
+                if (elapsedMillis <= ToolPolicy.DEFAULT_TIMEOUT_MILLIS
+                        || !blockChanged || !"minecraft:air".equals(finalBlock)) {
+                    return AcceptanceOutcome.fail(id, title, "the obsidian break took " + elapsedMillis
+                            + " ms, blockChanged=" + blockChanged + ", finalBlock=" + finalBlock
+                            + ", receipt=" + slowReceipt);
+                }
                 return AcceptanceOutcome.pass(id, title,
                         "silk-touch pickaxe on " + describe(stone) + " dropped " + silkDrops
-                                + "; a sword on the same block dropped " + swordDrops);
+                                + "; a sword on the same block dropped " + swordDrops
+                                + "; unenchanted iron pickaxe broke obsidian in " + elapsedMillis + " ms"
+                                + " with a matching DONE receipt");
             } catch (BenchRefusal notBuildable) {
                 return AcceptanceOutcome.skip(id, title, notBuildable.getMessage());
             } finally {
@@ -3568,6 +3616,16 @@ public final class LabAcceptanceCases {
                 }
             }
         });
+    }
+
+    private static WorkflowDeclaration miningPlan(String body, int[] spot) {
+        var mine = WorkflowStep.of("mine", "minecraft:entity.mine")
+                .withArgs(toolArgs("body", body, "x", spot[0], "y", spot[1], "z", spot[2]))
+                .costing(Math.toIntExact(CALL_TIMEOUT_SECONDS));
+        return new WorkflowDeclaration(CapabilityId.of(LabModuleRegistration.MOD_ID, "acceptance.mine"),
+                "Break the test block and return the action receipt.", List.of(), List.of(mine),
+                Map.of("report", WorkflowValue.nodeField("mine", "report")),
+                mine.expectedSeconds(), true, ActorRef.Kind.BODY);
     }
 
     /**
@@ -3917,6 +3975,12 @@ public final class LabAcceptanceCases {
             }
         }
         return false;
+    }
+
+    /** An item inspection explicitly reports an empty enchantment list for a clean stack. */
+    private static boolean hasNoEnchantments(JsonObject item) {
+        JsonElement list = item.get("enchantments");
+        return list != null && list.isJsonArray() && list.getAsJsonArray().isEmpty();
     }
 
     /** Puts the chest's contents back in the player's inventory before the chest is taken out of the world. */
