@@ -98,7 +98,8 @@ class DubhePromptAssemblySnapshotTest {
 
         String joined = messages.stream().map(LLMPromptRequestPayload.MessageItemPayload::content).collect(java.util.stream.Collectors.joining("\n\n"));
         // system 段内顺序：system_prompt → game_context → player_memory（recent_dialogue 已展开为对话流）
-        assertOrdered(joined, "<system_prompt>", "<memory_summary>", "<game_context>", "<player_memory>", "当前输入：这个怎么修？");
+        assertOrdered(joined, "<system_prompt>", "<memory_summary>", "<game_context>", "<player_memory>",
+                "<delivery_context>", "当前输入：这个怎么修？");
         assertTrue(joined.contains("一到三句"));
         assertTrue(joined.contains("我让人去办"), "承诺-兑现人设必须在 system 里（G7）");
         assertTrue(joined.contains("没有真的派出就只给建议"), "没有真实委派时不得空口承诺");
@@ -113,7 +114,9 @@ class DubhePromptAssemblySnapshotTest {
         assertTrue(joined.contains("玩家死亡一次。"));
         // 摘要块只渲染单元摘要正文：挂在块上的世界事件不重复进前缀，它们随检索进入尾部。
         assertTrue(!joined.contains("Stone Age"), "摘要块不得夹带附件事件");
-        assertTrue(!joined.contains("IA delivery 附带上下文"));
+        // 交付上下文现在进独立的尾段，正文原样带进去；它仍然落在当前输入之前。
+        assertTrue(joined.contains("<delivery_context>"), "交付上下文必须作为独立尾段进入 prompt");
+        assertTrue(joined.contains("IA delivery 附带上下文"), "交付上下文正文要原样进入 <delivery_context>");
 
         // 同一份输入连装两次必须逐字节一致：这是前缀缓存成立的前提（G?：装配确定性）。
         LLMPromptRequestPayload again = builder.buildChatRequest(
@@ -171,10 +174,11 @@ class DubhePromptAssemblySnapshotTest {
         assertEquals("system", ordered.get(0).role());
         assertTrue(ordered.get(0).content().contains("<system_prompt>"));
         assertEquals("本轮唯一输入-排序测试", ordered.get(ordered.size() - 1).content());
-        assertTrue(
-                ordered.get(ordered.size() - 2).content().contains("<game_context>"),
-                "动态上下文必须落在当前输入之前"
-        );
+        java.util.List<LLMPromptRequestPayload.MessageItemPayload> beforeInput = ordered.subList(0, ordered.size() - 1);
+        assertTrue(beforeInput.stream().anyMatch(m -> m.content().contains("<game_context>")),
+                "动态上下文必须落在当前输入之前");
+        assertTrue(beforeInput.get(beforeInput.size() - 1).content().contains("<delivery_context>"),
+                "交付上下文是当前输入之前的最后一段");
     }
 
     private static DubheStmBlock stm(DubheScope scope, String id, String content, long createdAtMillis) {

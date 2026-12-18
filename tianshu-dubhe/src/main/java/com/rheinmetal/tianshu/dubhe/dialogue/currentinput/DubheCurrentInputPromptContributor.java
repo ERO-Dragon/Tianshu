@@ -14,6 +14,10 @@ public final class DubheCurrentInputPromptContributor implements DubhePromptCont
     @Override
     public void contribute(DubhePromptBuildContext context, DubhePromptAssemblyBuilder builder) {
         String text = context.request() == null ? "" : context.request().userText();
+        String deliverySnapshot = context.context() == null ? "" : context.context().deliverySnapshot();
+        if (!deliverySnapshot.isBlank()) {
+            builder.addTailSection("<delivery_context>\n" + deliverySnapshot.strip() + "\n</delivery_context>");
+        }
         builder.addCurrentInput(limit(text, context.budget().maxCurrentInputChars()));
     }
 
@@ -21,6 +25,16 @@ public final class DubheCurrentInputPromptContributor implements DubhePromptCont
         if (value == null || value.isBlank()) {
             return "";
         }
-        return value.strip();
+        String normalized = value.strip();
+        if (maxChars <= 0 || normalized.length() <= maxChars) {
+            return maxChars <= 0 ? "" : normalized;
+        }
+        int end = maxChars;
+        if (Character.isHighSurrogate(normalized.charAt(end - 1))
+                && end < normalized.length()
+                && Character.isLowSurrogate(normalized.charAt(end))) {
+            end--;
+        }
+        return normalized.substring(0, end);
     }
 }

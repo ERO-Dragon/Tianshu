@@ -1,7 +1,10 @@
 package com.rheinmetal.tianshu.dubhe.dialogue.currentinput;
 
 import com.rheinmetal.tianshu.dubhe.DubheRequest;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueContextAvailability;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueCrosshairTarget;
 import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueEntityRef;
+import com.rheinmetal.tianshu.protocol.dialogue.context.DialogueTargetKind;
 import com.rheinmetal.tianshu.dubhe.dialogue.input.DubheDialogueInput;
 
 public final class DubheDialogueInputMapper {
@@ -20,12 +23,13 @@ public final class DubheDialogueInputMapper {
 
     private String deliverySnapshot(DubheDialogueInput delivery) {
         StringBuilder builder = new StringBuilder();
-        if (!delivery.playerId().isBlank()) {
-            appendLine(builder, "playerId=" + delivery.playerId());
-        }
         if (delivery.contextSnapshot() != null && !delivery.contextSnapshot().dimensionId().isBlank()) {
             appendLine(builder, "dimension=" + readable(delivery, delivery.contextSnapshot().dimensionId()));
         }
+        if (delivery.contextSnapshot() != null) {
+            appendLine(builder, "contextAvailability=" + delivery.contextSnapshot().availability().name());
+        }
+        appendCrosshairTarget(builder, delivery);
         // What the player actually said about a matched object is the best name to show: it is already in their
         // language and in their words. A payload with no object matches simply has no line, instead of falling back
         // to a registry id the model would have to decode.
@@ -69,14 +73,77 @@ public final class DubheDialogueInputMapper {
         return builder.toString().trim();
     }
 
+    private void appendCrosshairTarget(StringBuilder builder, DubheDialogueInput delivery) {
+        if (delivery.contextSnapshot() == null) {
+            return;
+        }
+        DialogueCrosshairTarget target = delivery.contextSnapshot().crosshairTarget();
+        if (target == null) {
+            return;
+        }
+        DialogueContextAvailability availability = delivery.contextSnapshot().availability();
+        if (availability == DialogueContextAvailability.WORLD_UNAVAILABLE
+                || availability == DialogueContextAvailability.CAPTURE_FAILED) {
+            appendLine(builder, "crosshairTarget=UNAVAILABLE");
+            return;
+        }
+        if (target.kind() == DialogueTargetKind.NONE) {
+            appendLine(builder, "crosshairTarget=" + (availability == DialogueContextAvailability.AVAILABLE
+                    ? "NONE" : "UNKNOWN"));
+            return;
+        }
+        appendLine(builder, "crosshairTargetKind=" + target.kind());
+        if (target.kind() == DialogueTargetKind.BLOCK) {
+            var block = target.block();
+            appendLine(builder, "crosshairTargetId=" + block.blockId());
+            String displayName = block.displayName().isBlank()
+                    ? readable(delivery, block.blockId())
+                    : block.displayName();
+            appendLine(builder, "crosshairTargetName=" + displayName);
+            appendLine(builder, "crosshairTargetBlockPosition=" + block.x() + "," + block.y() + "," + block.z());
+            return;
+        }
+        if (target.kind() == DialogueTargetKind.ENTITY) {
+            DialogueEntityRef entity = target.entity();
+            appendLine(builder, "crosshairTargetEntityId=" + entity.entityId());
+            appendLine(builder, "crosshairTargetType=" + entity.entityTypeId());
+            appendLine(builder, "crosshairTargetName=" + entitySummary(delivery, entity));
+            appendLine(builder, "crosshairTargetDistance=" + entity.distance());
+        }
+    }
+
     private void appendLine(StringBuilder builder, String line) {
-        if (line == null || line.isBlank()) {
+        String safeLine = singleLine(line);
+        if (safeLine.isBlank()) {
             return;
         }
         if (builder.length() > 0) {
             builder.append('\n');
         }
-        builder.append(line);
+        builder.append(safeLine);
+    }
+
+    private static String singleLine(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        StringBuilder result = new StringBuilder(value.length());
+        boolean pendingSpace = false;
+        for (int index = 0; index < value.length();) {
+            int codePoint = value.codePointAt(index);
+            index += Character.charCount(codePoint);
+            if (Character.isISOControl(codePoint) || codePoint == '\u2028' || codePoint == '\u2029'
+                    || Character.isWhitespace(codePoint)) {
+                pendingSpace = result.length() > 0;
+                continue;
+            }
+            if (pendingSpace) {
+                result.append(' ');
+                pendingSpace = false;
+            }
+            result.appendCodePoint(codePoint);
+        }
+        return result.toString();
     }
 
     /**

@@ -17,12 +17,12 @@ public final class DubheInputNormalizer {
         String deliverySnapshot = normalizeWhitespace(effectiveRequest.deliverySnapshot());
         boolean truncated = false;
         if (userText.length() > MAX_USER_TEXT_CHARS) {
-            userText = userText.substring(0, MAX_USER_TEXT_CHARS);
+            userText = truncateAtCodePointBoundary(userText, MAX_USER_TEXT_CHARS);
             truncated = true;
             tags.add("user_text_truncated");
         }
         if (deliverySnapshot.length() > MAX_DELIVERY_SNAPSHOT_CHARS) {
-            deliverySnapshot = deliverySnapshot.substring(0, MAX_DELIVERY_SNAPSHOT_CHARS);
+            deliverySnapshot = truncateAtCodePointBoundary(deliverySnapshot, MAX_DELIVERY_SNAPSHOT_CHARS);
             truncated = true;
             tags.add("delivery_snapshot_truncated");
         }
@@ -34,5 +34,15 @@ public final class DubheInputNormalizer {
             return "";
         }
         return value.trim().replaceAll("[\\t\\x0B\\f\\r]+", " ").replaceAll("\\n{3,}", "\n\n");
+    }
+
+    private static String truncateAtCodePointBoundary(String value, int maxChars) {
+        int end = maxChars;
+        if (Character.isHighSurrogate(value.charAt(end - 1))
+                && end < value.length()
+                && Character.isLowSurrogate(value.charAt(end))) {
+            end--;
+        }
+        return value.substring(0, end);
     }
 }
