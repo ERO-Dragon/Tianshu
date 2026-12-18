@@ -54,8 +54,9 @@ final class MachineOps {
                 .map(port -> port.operate(actor, normalised)
                         .thenCompose(result -> result.moved() > 0
                                 ? CompletableFuture.completedFuture(result)
-                                : CompletableFuture.failedFuture(new ToolException(ToolError.FAILED,
-                                        result.message().isBlank() ? "machine operation failed" : result.message()))))
+                                : CompletableFuture.failedFuture(ToolException.carrying(ToolError.FAILED,
+                                        result.message().isBlank() ? "machine operation failed" : result.message(),
+                                        result.report()))))
                 .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
                         "machine access is only available on the server")));
     }

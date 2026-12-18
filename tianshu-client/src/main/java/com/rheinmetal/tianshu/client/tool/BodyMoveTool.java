@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.client.tool;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityActor;
@@ -117,11 +116,7 @@ public final class BodyMoveTool implements TianshuTool<BodyMoveTool.Args, MoveRe
                 () -> TianshuRuntimePorts.find(EntityMotionPort.class)
                         .map(port -> port.move(scope.actor(), target,
                                         new MoveOptions(mode, MoveOptions.DEFAULT.arriveRadius()))
-                                .thenCompose(result -> result.outcome() == ActionOutcome.REJECTED
-                                        || result.outcome() == ActionOutcome.FAILED
-                                        ? CompletableFuture.failedFuture(
-                                                new ToolException(ToolError.FAILED, result.detail()))
-                                        : CompletableFuture.completedFuture(result)))
+                                .thenApply(ActionAnswers::settled))
                         .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
                                 "agent bodies move only on the server"))));
     }

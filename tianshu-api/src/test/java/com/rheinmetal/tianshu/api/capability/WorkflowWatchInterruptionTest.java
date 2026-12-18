@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.api.capability;
 
 import com.google.gson.JsonObject;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
@@ -64,6 +65,11 @@ class WorkflowWatchInterruptionTest {
         assertInterruptedReceipt(failure("PATH_BLOCKED"), false);
     }
 
+    @Test
+    void aTimeoutCannotConfirmARequestedStop() throws Exception {
+        assertInterruptedReceipt(failure("TIMEOUT"), false);
+    }
+
     private static JsonObject failure(String code) {
         JsonObject receipt = new JsonObject();
         receipt.addProperty("ok", false);
@@ -73,6 +79,17 @@ class WorkflowWatchInterruptionTest {
     }
 
     private void assertInterruptedReceipt(JsonObject receipt, boolean shouldRedirect) throws Exception {
+        var report = new JsonObject();
+        report.addProperty("subject", "BODY");
+        ActionOutcome outcome = receipt.get("ok").getAsBoolean() ? ActionOutcome.DONE
+                : switch (receipt.get("code").getAsString()) {
+                    case "CANCELLED" -> ActionOutcome.STOPPED;
+                    case "TIMEOUT" -> ActionOutcome.TIMED_OUT;
+                    default -> ActionOutcome.FAILED;
+                };
+        report.addProperty("outcome", outcome.name());
+        JsonObject payload = receipt.has("result") ? receipt.getAsJsonObject("result") : receipt;
+        payload.add("report", report);
         CompletableFuture<JsonObject> digging = new CompletableFuture<>();
         AtomicInteger treatments = new AtomicInteger();
         var started = new CompletableFuture<CancellationSignal>();
@@ -81,6 +98,7 @@ class WorkflowWatchInterruptionTest {
             return digging;
         });
         register("test:treat", (context, args) -> {
+            assertEquals(report, args.get("previous"));
             treatments.incrementAndGet();
             return answer("{\"rested\":true}");
         });
@@ -99,8 +117,9 @@ class WorkflowWatchInterruptionTest {
                                 .guardedBy(WorkflowCondition.compare(WorkflowValue.constant(1),
                                         WorkflowCondition.Op.GT, WorkflowValue.constant(0)), "treat")
                                 .thenEnd(),
-                        WorkflowStep.of("treat", "test:treat").thenEnd()),
-                Map.<String, WorkflowValue>of(), 10, true);
+                        WorkflowStep.of("treat", "test:treat")
+                                .withArg("previous", WorkflowValue.nodeField("dig", "report")).thenEnd()),
+                Map.of("observed", WorkflowValue.nodePath("dig", "report", "outcome")), 10, true);
 
         CompletableFuture<WorkflowRun> running = WorkflowExecutor.run(plan, new JsonObject(), CALLER, ToolSide.SERVER,
                 CancellationSignal.NEVER);
@@ -118,6 +137,10 @@ class WorkflowWatchInterruptionTest {
         assertEquals(shouldRedirect ? 1 : 0, treatments.get());
         assertEquals(shouldRedirect ? WorkflowRun.Exit.INTERRUPTED : WorkflowRun.Exit.FAILED, run.records().get(0).exit());
         assertEquals(shouldRedirect ? 2 : 1, run.records().size());
+        assertEquals(outcome.name(), run.outputs().get("observed").getAsString());
+        if (!shouldRedirect) {
+            assertEquals(outcome, run.report().outcome());
+        }
         if (receipt.has("code")) {
             assertTrue(run.records().get(0).detail().contains(receipt.get("code").getAsString()));
         }

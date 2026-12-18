@@ -49,7 +49,8 @@ final class PlaceOps {
                 .map(port -> port.place(actor, request).thenCompose(result ->
                         result.placed()
                                 ? CompletableFuture.completedFuture(result)
-                                : CompletableFuture.failedFuture(new ToolException(ToolError.FAILED, result.message()))))
+                                : CompletableFuture.failedFuture(ToolException.carrying(
+                                        ToolError.FAILED, result.message(), result.report()))))
                 .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
                         "block placement is only available on the server")));
     }

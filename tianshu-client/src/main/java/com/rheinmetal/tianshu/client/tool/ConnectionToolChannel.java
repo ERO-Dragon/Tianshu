@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
+import com.rheinmetal.tianshu.api.game.ActionReport;
 import com.rheinmetal.tianshu.api.assembly.TickSignals;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.ReservedToolCalls;
@@ -123,12 +124,16 @@ public final class ConnectionToolChannel implements ServerToolChannel {
 
     /** The platform reports a failed call (refused, malformed, transport error). */
     public static void fail(String requestId, ToolError code, String message) {
+        fail(requestId, code, message, null);
+    }
+
+    static void fail(String requestId, ToolError code, String message, ActionReport report) {
         Pending call = INSTANCE.take(requestId);
         if (call != null) {
             call.result().completeExceptionally(BodyFailure.fromId(message)
-                    .filter(reason -> reason.code() == code)
+                    .filter(reason -> report == null && reason.code() == code)
                     .<ToolException>map(BodyFailure::exception)
-                    .orElseGet(() -> new ToolException(code, message == null ? code.name() : message)));
+                    .orElseGet(() -> ToolException.carrying(code, message == null ? code.name() : message, report)));
         }
     }
 

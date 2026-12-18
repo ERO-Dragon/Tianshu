@@ -11,7 +11,7 @@
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"ok":true,"detail":"spawned 1 minecraft:sheep"}}
+{"ok":true,"result":{"ok":true,"detail":"spawned 1 minecraft:sheep","report":{"subject":"ENTITY","outcome":"DONE","attribution":"UNKNOWN","detail":"spawned 1 minecraft:sheep","gained":[],"lost":[],"drops":[],"blocks":[],"changed":false}}}
 ```
 
-生成后检查现场；重复调用会再次生成。
+用 `detail` 核对生成数量。重复调用会再次生成，可用 `entity.scan` 查看现场。

@@ -129,17 +129,13 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
     }
 
     private static JsonObject resultOf(WorkflowRun run) {
-        if (!run.ok()) {
-            throw new ToolException(run.errorCode(),
-                    run.workflow() + " " + run.failure());
+        if (!run.completed()) {
+            throw ToolException.carrying(run.errorCode(), run.workflow() + " " + run.failure(), run.report());
         }
         JsonObject result = new JsonObject();
         result.addProperty("workflow", run.workflow().toString());
         result.addProperty("executedSteps", run.executedSteps());
         result.addProperty("totalSteps", run.totalSteps());
-        if (run.cancelled()) {
-            result.addProperty("cancelled", true);
-        }
         result.add("outputs", run.outputs());
         JsonArray nodes = new JsonArray();
         for (WorkflowRun.StepRecord record : run.records()) {
@@ -154,8 +150,7 @@ final class WorkflowTool implements TianshuTool<JsonObject, JsonObject> {
             nodes.add(node);
         }
         result.add("nodes", nodes);
-        result.addProperty("text", run.workflow() + (run.cancelled() ? " " + run.failure()
-                : " finished in " + run.executedSteps() + " steps"));
+        result.addProperty("text", run.workflow() + " finished in " + run.executedSteps() + " steps");
         return result;
     }
 }

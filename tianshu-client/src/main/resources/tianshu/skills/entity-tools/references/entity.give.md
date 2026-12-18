@@ -1,6 +1,6 @@
 # minecraft:entity.give
 
-从身体背包向指定对象交付物品。
+将背包物品投放到目标脚边。
 
 ## 调用示例
 
@@ -11,7 +11,7 @@
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"itemId":"minecraft:bread","dropped":1}}
+{"ok":true,"result":{"itemId":"minecraft:bread","dropped":1,"report":{"subject":"BODY","outcome":"DONE","attribution":"EXACT","detail":"dropped 1 minecraft:bread","gained":[],"lost":[{"at":{"index":2},"itemId":"minecraft:bread","count":1}],"drops":[{"itemId":"minecraft:bread","count":1}],"blocks":[],"changed":true}}}
 ```
 
-用 dropped 核对实际数量，槽位范围为 0–35。
+`target` 填同维度、4 格内的玩家名或实体 UUID，`slot` 范围为 0–35。`dropped` 和 `report.drops` 表示已落在目标脚边的数量。对方仍需拾取。

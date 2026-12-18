@@ -21,6 +21,15 @@ class ToolWireLimitsTest {
     }
 
     @Test
+    void aFailureKeepsItsCodeWhenItsOptionalReportIsTooLarge() {
+        var fitted = ToolWireLimits.fitResult(false, "x".repeat(ToolWireLimits.MAX_JSON + 1), "CANCELLED", "stopped");
+        assertFalse(fitted.ok());
+        assertEquals("CANCELLED", fitted.errorCode());
+        assertEquals("stopped", fitted.message());
+        assertEquals("", fitted.valueJson());
+    }
+
+    @Test
     void aNormalResultIsUntouchedAndLongTextIsClamped() {
         ToolWireLimits.Fitted normal = ToolWireLimits.fitResult(true, "{\"ok\":true}", "", "");
         assertTrue(normal.ok());

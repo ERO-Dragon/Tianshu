@@ -16,8 +16,7 @@ import java.util.concurrent.CompletableFuture;
  * <p>There is no player-side twin on purpose: what a player does with the item in their own hand is theirs to decide,
  * so the platform does not offer it as a tool. Only a body uses items through the tool surface.</p>
  *
- * <p>The world operation itself lives in {@link ItemUseOps}: this tool only adapts its arguments and calls in. Instant
- * uses only. Food, a bow or a shield need a held use and are refused until a use session exists.</p>
+ * <p>{@link ItemUseOps} validates the target and hold duration for both instant and held actions.</p>
  */
 public final class BodyItemUseTool implements TianshuTool<BodyItemUseTool.Args, ActionResult> {
 
@@ -45,7 +44,7 @@ public final class BodyItemUseTool implements TianshuTool<BodyItemUseTool.Args, 
 
     @Override
     public String description() {
-        return "Makes an agent body use the item in its active slot on the air or on a block face (instant uses only).";
+        return "Makes an agent body use the item in its active slot on the air or on a block face.";
     }
 
     @Override

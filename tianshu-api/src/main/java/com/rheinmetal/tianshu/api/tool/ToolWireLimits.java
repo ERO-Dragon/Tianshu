@@ -28,7 +28,11 @@ public final class ToolWireLimits {
     public static Fitted fitResult(boolean ok, String valueJson, String errorCode, String message) {
         String value = valueJson == null ? "" : valueJson;
         if (value.length() > MAX_JSON) {
-            return new Fitted(false, "", "FAILED", "result exceeds the wire limit");
+            if (ok) {
+                return new Fitted(false, "", "FAILED", "result exceeds the wire limit");
+            }
+            // An optional report must never turn a confirmed stop or timeout into a different failure.
+            value = "";
         }
         return new Fitted(ok, value, clamp(errorCode, MAX_CODE), clamp(message, MAX_MESSAGE));
     }

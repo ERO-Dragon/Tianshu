@@ -11,7 +11,7 @@
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"target":"MAIN_HAND","inventorySlot":2,"itemId":"minecraft:iron_pickaxe","count":1}}
+{"ok":true,"result":{"target":"MAIN_HAND","inventorySlot":2,"itemId":"minecraft:iron_pickaxe","count":1,"report":{"subject":"BODY","outcome":"DONE","attribution":"EXACT","detail":"equipped minecraft:iron_pickaxe to main","gained":[],"lost":[],"drops":[],"blocks":[],"changed":true}}}
 ```
 
-target 可选 main、offhand、head、chest、legs、feet。槽位取自身体背包。
+`target` 可选 `main`、`offhand`、`head`、`chest`、`legs`、`feet`。选择有物品的背包槽位。换装时随身总量可以保持不变，`report.held` 可核对当前主手。

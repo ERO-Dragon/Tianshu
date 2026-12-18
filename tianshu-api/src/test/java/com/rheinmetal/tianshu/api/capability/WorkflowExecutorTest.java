@@ -2,7 +2,14 @@ package com.rheinmetal.tianshu.api.capability;
 
 import org.junit.jupiter.api.BeforeEach;
 import com.google.gson.JsonObject;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.game.ActionReport;
+import com.rheinmetal.tianshu.api.game.ActionSubject;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
+import com.rheinmetal.tianshu.api.tool.CancellationToken;
+import com.rheinmetal.tianshu.api.tool.ToolContext;
+import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolPermission;
@@ -12,10 +19,13 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -95,6 +105,23 @@ class WorkflowExecutorTest {
         assertTrue(run.failure().contains("provider-b"), "a failure has to name who provides the step: " + run.failure());
         assertTrue(run.failure().contains("NO_PERMISSION"), run.failure());
         assertEquals(0, afterFailure.get(), "the steps after a failure were written assuming it worked");
+    }
+
+    @Test
+    void aNestedActionFailureRemainsAFailureEvenWhenTheParentAskedToStop() {
+        var stop = new CancellationToken();
+        register("test:first", "provider-a", (context, args) -> {
+            stop.cancel();
+            var report = ActionReport.of(ActionSubject.BODY, ActionOutcome.FAILED, "bridge gone");
+            return CompletableFuture.failedFuture(ToolException.carrying(ToolError.FAILED, "bridge gone", report));
+        });
+        var workflow = new WorkflowTool(plan(CapabilityId.parse("test:first")), ToolPermission.EVERYONE, ToolSide.SERVER);
+        var result = workflow.invoke(new ToolContext(CALLER, ToolSide.SERVER, stop), new JsonObject());
+
+        var failure = assertThrows(CompletionException.class, result::join);
+        var error = assertInstanceOf(ToolException.class, failure.getCause());
+        assertEquals(ToolError.FAILED, error.code());
+        assertEquals("bridge gone", error.report().detail());
     }
 
     @Test

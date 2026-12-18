@@ -1,5 +1,7 @@
 package com.rheinmetal.tianshu.client.tool;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
@@ -36,6 +38,9 @@ import java.util.concurrent.CompletableFuture;
  * ({@link SayTool}).</p>
  */
 public final class ServerActionTools {
+
+    /** The wire form every other tool result takes: no HTML escaping, so an item name stays readable. */
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     /**
      * One whitelisted action's public shape.
@@ -257,14 +262,19 @@ public final class ServerActionTools {
             JsonObject ok = new JsonObject();
             ok.addProperty("ok", true);
             ok.addProperty("detail", result.message());
+            if (result.report() != null) {
+                // The state the command left behind travels with the answer: the caller reads what changed instead of
+                // asking again. A server action has no body of its own, so the report names its subject.
+                ok.add("report", GSON.toJsonTree(result.report()));
+            }
             return ok;
         }
-        throw new ToolException(switch (result.status()) {
+        throw ToolException.carrying(switch (result.status()) {
             case DENIED -> ToolError.NO_PERMISSION;
             case DISABLED -> ToolError.DISABLED;
             case UNAVAILABLE -> ToolError.UNAVAILABLE;
             case INVALID -> ToolError.INVALID_ARGS;
             case FAILED, OK -> ToolError.FAILED;
-        }, result.message());
+        }, result.message(), result.report());
     }
 }

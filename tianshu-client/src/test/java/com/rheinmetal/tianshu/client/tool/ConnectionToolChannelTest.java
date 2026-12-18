@@ -235,8 +235,27 @@ class ConnectionToolChannelTest {
         assertEquals(control, lastRequestId.get());
         ConnectionToolChannel.complete(control, new JsonObject());
         assertFalse(reply.isDone());
-        ConnectionToolChannel.fail(action, ToolError.FAILED, "path blocked");
-        assertEquals("path blocked", reply.get(2, TimeUnit.SECONDS).get("message").getAsString());
+        var client = new ToolCallClient((id, tool, args, module) -> {});
+        client.receiveResult(action, false, """
+                {"subject":"BODY","outcome":"FAILED","detail":"path blocked","body":{"id":"worker","health":7}}
+                """, "FAILED", "path blocked");
+        var envelope = reply.get(2, TimeUnit.SECONDS);
+        assertFalse(envelope.get("ok").getAsBoolean());
+        assertEquals("path blocked", envelope.get("message").getAsString());
+        assertEquals(7, envelope.getAsJsonObject("report").getAsJsonObject("body").get("health").getAsInt());
+    }
+
+    @Test
+    void missingOrIncompatibleReportKeepsTheServerError() throws Exception {
+        var client = new ToolCallClient((id, tool, args, module) -> {});
+        for (String payload : List.of("", "{", "{}", "{\"subject\":\"BODY\",\"outcome\":\"FUTURE_STATE\"}")) {
+            var reply = TianshuTools.callJson(REMOTE, new JsonObject(), ToolCaller.agent(false), ToolSide.CLIENT);
+            client.receiveResult(lastRequestId.get(), false, payload, "TIMEOUT", "too slow");
+            var envelope = reply.get(2, TimeUnit.SECONDS);
+            assertEquals("TIMEOUT", envelope.get("code").getAsString());
+            assertEquals("too slow", envelope.get("message").getAsString());
+            assertFalse(envelope.has("report"));
+        }
     }
 
     @Test

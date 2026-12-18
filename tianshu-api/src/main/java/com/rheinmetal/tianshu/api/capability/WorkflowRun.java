@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.api.capability;
 
 import com.google.gson.JsonObject;
+import com.rheinmetal.tianshu.api.game.ActionReport;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 
 import java.util.List;
@@ -15,7 +16,7 @@ import java.util.Objects;
  *
  * <p>A run also carries its <strong>public outputs</strong> and a bounded trace of the nodes that ran. The trace is a
  * diagnostic, not a log: one entry per node with its name, capability and outcome, no parameters and no world
- * snapshots — enough to answer "where did it stop" without keeping a copy of the run.</p>
+ * snapshots. Only the action that ended a failed or stopped run can attach a report to the run itself.</p>
  */
 public record WorkflowRun(
         CapabilityId workflow,
@@ -27,7 +28,8 @@ public record WorkflowRun(
         String failure,
         JsonObject outputs,
         List<StepRecord> records,
-        ToolError errorCode
+        ToolError errorCode,
+        ActionReport report
 ) {
 
     /** How a node left the run: the reason the trace is readable without parsing the detail text. */
@@ -53,6 +55,13 @@ public record WorkflowRun(
     }
 
     public WorkflowRun(CapabilityId workflow, int executedSteps, int totalSteps, boolean completed,
+                       boolean cancelled, int failedStep, String failure, JsonObject outputs, List<StepRecord> records,
+                       ToolError errorCode) {
+        this(workflow, executedSteps, totalSteps, completed, cancelled, failedStep, failure, outputs, records,
+                errorCode, null);
+    }
+
+    public WorkflowRun(CapabilityId workflow, int executedSteps, int totalSteps, boolean completed,
                        boolean cancelled, int failedStep, String failure, JsonObject outputs, List<StepRecord> records) {
         this(workflow, executedSteps, totalSteps, completed, cancelled, failedStep, failure, outputs, records,
                 completed || cancelled ? null : ToolError.FAILED);
@@ -71,14 +80,14 @@ public record WorkflowRun(
     }
 
     static WorkflowRun failedAt(CapabilityId workflow, int executed, int total, int step, String failure,
-                                JsonObject outputs, List<StepRecord> records, ToolError code) {
-        return new WorkflowRun(workflow, executed, total, false, false, step, failure, outputs, records, code);
+                                JsonObject outputs, List<StepRecord> records, ToolError code, ActionReport report) {
+        return new WorkflowRun(workflow, executed, total, false, false, step, failure, outputs, records, code, report);
     }
 
     static WorkflowRun stoppedAt(CapabilityId workflow, int executed, int total, JsonObject outputs,
-                                 List<StepRecord> records) {
+                                 List<StepRecord> records, ActionReport report) {
         return new WorkflowRun(workflow, executed, total, false, true, -1, "cancelled after step " + executed,
-                outputs, records);
+                outputs, records, ToolError.CANCELLED, report);
     }
 
     /** The call was refused before any node was dispatched: the world is untouched and the message says why. */

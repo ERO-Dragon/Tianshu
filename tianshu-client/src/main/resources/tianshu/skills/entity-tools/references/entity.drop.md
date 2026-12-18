@@ -11,7 +11,7 @@
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"itemId":"minecraft:bread","dropped":1}}
+{"ok":true,"result":{"itemId":"minecraft:bread","dropped":1,"report":{"subject":"BODY","outcome":"DONE","attribution":"EXACT","detail":"dropped 1 minecraft:bread","gained":[],"lost":[{"at":{"index":2},"itemId":"minecraft:bread","count":1}],"drops":[{"itemId":"minecraft:bread","count":1}],"blocks":[],"changed":true}}}
 ```
 
-用 dropped 核对实际数量，槽位范围为 0–35。
+`slot` 范围为 0–35。用 `dropped` 核对数量，`lost` 和 `drops` 分别记录同一批物品的扣除和落地。

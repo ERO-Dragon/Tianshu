@@ -14,6 +14,8 @@ metadata:
 
 服主为所有 NPC 设置生存或作弊上限。生存档允许身体原生能力，额外特权需要作弊档。
 
+动作回执在成功结果的 `result.report` 中，失败时如有观测则在顶层 `report` 中。`changed` 表示观察到了变化，成败看 `ok` 和动作结果。`attribution` 为 `EXACT` 时可归因于本次动作，`PARTIAL` 时可能包含同期变化，`UNKNOWN` 时观测不足。`body` 和 `held` 按可用性返回，示例可省略。
+
 舟楫自带阅读器 `minecraft:capability.read`，无需单独订阅。省略 `id` 可列出当前可见能力，传技能 ID 读入口正文，传已订阅工具 ID 读调用说明。正文在 `result.text` 中。长技能文档可用 `page` 从第 1 页起读取。
 
 ```json

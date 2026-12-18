@@ -40,8 +40,9 @@ final class CraftOps {
                 .map(port -> port.craft(actor, new CraftRequest(recipeId.trim()))
                         .thenCompose(result -> result.crafted()
                                 ? CompletableFuture.completedFuture(result)
-                                : CompletableFuture.failedFuture(new ToolException(ToolError.FAILED,
-                                        result.message().isBlank() ? "crafting failed" : result.message()))))
+                                : CompletableFuture.failedFuture(ToolException.carrying(ToolError.FAILED,
+                                        result.message().isBlank() ? "crafting failed" : result.message(),
+                                        result.report()))))
                 .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
                         "crafting is only available on the server")));
     }

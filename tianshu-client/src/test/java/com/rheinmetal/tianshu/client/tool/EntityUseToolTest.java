@@ -76,6 +76,19 @@ class EntityUseToolTest {
     }
 
     @Test
+    void missingTargetRejectsTheToolCall() throws Exception {
+        TianshuRuntimePorts.register(EntityUsePort.class, (actor, entityId) ->
+                CompletableFuture.completedFuture(ActionResult.rejected("target gone")));
+        enable();
+        TestBodies.register("body-1", EntityCapability.USE);
+
+        var result = envelope("{\"body\":\"body-1\",\"entity\":\"gone\"}", ToolCaller.player("p", true));
+        assertFalse(result.get("ok").getAsBoolean());
+        assertEquals("FAILED", result.get("code").getAsString());
+        assertEquals("target gone", result.get("message").getAsString());
+    }
+
+    @Test
     void aBodyWithoutUseIsRefusedBeforeThePortIsTouched() throws Exception {
         AtomicBoolean reached = new AtomicBoolean();
         TianshuRuntimePorts.register(EntityUsePort.class, (actor, entityId) -> {

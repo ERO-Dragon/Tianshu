@@ -12,6 +12,12 @@ public enum ActionOutcome {
     /** The preconditions did not hold; nothing was attempted. */
     REJECTED,
 
+    /** The caller requested a stop and the action has relinquished control. */
+    STOPPED,
+
+    /** The action exhausted its own execution budget. */
+    TIMED_OUT,
+
     /** The action was attempted and failed. */
     FAILED
 }

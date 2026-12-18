@@ -11,5 +11,7 @@
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"ok":true,"detail":"broadcast sent"}}
+{"ok":true,"result":{"ok":true,"detail":"broadcast sent","report":{"subject":"WORLD","outcome":"DONE","attribution":"UNKNOWN","detail":"broadcast sent","gained":[],"lost":[],"drops":[],"blocks":[],"changed":false}}}
 ```
+
+`detail` 确认公告已发送。

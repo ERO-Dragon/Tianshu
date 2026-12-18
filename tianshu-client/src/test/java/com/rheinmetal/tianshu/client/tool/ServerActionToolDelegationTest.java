@@ -5,6 +5,12 @@ import com.rheinmetal.tianshu.api.capability.CapabilitySubscription;
 import com.rheinmetal.tianshu.api.capability.CapabilitySubscriptions;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.game.ActionAttribution;
+import com.rheinmetal.tianshu.api.game.ActionReport;
+import com.rheinmetal.tianshu.api.game.ActionSubject;
+import com.rheinmetal.tianshu.api.game.InventoryEntry;
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.server.ServerActionExecutionPort;
 import com.rheinmetal.tianshu.api.server.ServerActionResult;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
@@ -24,6 +30,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** An action tool asks the execution port, passes the whitelisted arguments, and keeps the server's refusal code. */
@@ -71,6 +78,38 @@ class ServerActionToolDelegationTest {
 
         assertTrue(envelope.get("ok").getAsBoolean());
         assertEquals(List.of("xp {levels=3}"), calls);
+    }
+
+    @Test
+    void theAnswerCarriesTheStateTheCommandLeftBehind() throws Exception {
+        ActionReport report = new ActionReport(ActionSubject.PLAYER, ActionOutcome.DONE, ActionAttribution.EXACT, "gave 8 minecraft:torch",
+                null, java.util.List.of(new InventoryEntry(ItemSlot.of(9), "minecraft:torch", 8)),
+                java.util.List.of(), java.util.List.of(), java.util.List.of(), null);
+        install((actor, action, params) -> ServerActionResult.ok("gave 8 minecraft:torch").withReport(report));
+
+        JsonObject args = new JsonObject();
+        args.addProperty("levels", 3);
+        JsonObject envelope = TianshuTools.callJson(XP, args, FULL, ToolSide.SERVER).get(2, TimeUnit.SECONDS);
+
+        JsonObject carried = envelope.getAsJsonObject("result").getAsJsonObject("report");
+        assertEquals("PLAYER", carried.get("subject").getAsString());
+        JsonObject gained = carried.getAsJsonArray("gained").get(0).getAsJsonObject();
+        assertEquals("minecraft:torch", gained.get("itemId").getAsString());
+        assertEquals(8, gained.get("count").getAsInt());
+        assertEquals(9, gained.getAsJsonObject("at").get("index").getAsInt());
+    }
+
+    /** A command that reports nothing adds no field, so "no report" and "nothing changed" stay distinguishable. */
+    @Test
+    void anAnswerWithoutAReportGainsNone() throws Exception {
+        install((actor, action, params) -> ServerActionResult.ok("changed"));
+
+        JsonObject args = new JsonObject();
+        args.addProperty("levels", 3);
+        JsonObject envelope = TianshuTools.callJson(XP, args, FULL, ToolSide.SERVER).get(2, TimeUnit.SECONDS);
+
+        assertTrue(envelope.get("ok").getAsBoolean());
+        assertFalse(envelope.getAsJsonObject("result").has("report"));
     }
 
     @Test

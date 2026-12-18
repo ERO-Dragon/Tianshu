@@ -74,7 +74,8 @@ final class PlaceLineOps {
         return port.place(actor, request).thenCompose(result -> {
             if (!result.placed()) {
                 if (done.isEmpty()) {
-                    return CompletableFuture.failedFuture(new ToolException(ToolError.FAILED, result.message()));
+                    return CompletableFuture.failedFuture(ToolException.carrying(
+                            ToolError.FAILED, result.message(), result.report()));
                 }
                 return CompletableFuture.completedFuture(
                         new Placed(List.copyOf(done), requested, result.message()));

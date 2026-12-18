@@ -9,6 +9,8 @@ import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityCapability;
 import com.rheinmetal.tianshu.api.entity.ItemUseTarget;
+import com.rheinmetal.tianshu.api.game.ActionReport;
+import com.rheinmetal.tianshu.api.game.ActionSubject;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
@@ -81,6 +83,29 @@ class BodyItemUseToolTest {
         assertTrue(reached.get());
         assertEquals(ActorRef.Kind.BODY, seen.get().kind());
         assertEquals(12, holdSeen.get());
+    }
+
+    @Test
+    void aStoppedUseReturnsItsReportWithTheCorrectErrorCode() throws Exception {
+        var outcome = new AtomicReference<>(ActionOutcome.STOPPED);
+        TianshuRuntimePorts.register(EntityItemUsePort.class, (actor, target, ticks) -> {
+            var report = ActionReport.of(ActionSubject.BODY, outcome.get(), "ended");
+            return CompletableFuture.completedFuture(new ActionResult(outcome.get(), "ended", report));
+        });
+        enable();
+        TestBodies.register("body-1", EntityCapability.USE, EntityCapability.INVENTORY);
+        String args = "{\"body\":\"body-1\",\"holdTicks\":12}";
+
+        var cancelled = envelope(args, ToolCaller.player("p", true));
+        assertFalse(cancelled.get("ok").getAsBoolean());
+        assertEquals("CANCELLED", cancelled.get("code").getAsString());
+        assertEquals("STOPPED", cancelled.getAsJsonObject("report").get("outcome").getAsString());
+
+        outcome.set(ActionOutcome.TIMED_OUT);
+        var timedOut = envelope(args, ToolCaller.player("p", true));
+        assertFalse(timedOut.get("ok").getAsBoolean());
+        assertEquals("TIMEOUT", timedOut.get("code").getAsString());
+        assertEquals("TIMED_OUT", timedOut.getAsJsonObject("report").get("outcome").getAsString());
     }
 
     @Test

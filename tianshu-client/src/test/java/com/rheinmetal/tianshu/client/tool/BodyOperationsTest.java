@@ -7,12 +7,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BodyOperationsTest {
@@ -47,6 +49,26 @@ class BodyOperationsTest {
         assertEquals("done", result.join());
         assertEquals(1, runs.get());
         assertTrue(BodyOperations.acquire("body-1").isEmpty(), "the slot was released");
+    }
+
+    @Test
+    void cancellationBeforeDispatchDoesNotStartAnAction() {
+        CompletableFuture<String> call = BodyOperations.guarded("body-1", () -> true, () -> {
+            throw new AssertionError("a cancelled operation must not start");
+        });
+        CompletionException failure = assertThrows(CompletionException.class, call::join);
+        assertEquals(ToolError.CANCELLED, ((ToolException) failure.getCause()).code());
+        assertTrue(BodyOperations.acquire("body-1").isEmpty());
+    }
+
+    @Test
+    void completionAllowsAnImmediateFollowUpOnTheSameBody() {
+        CompletableFuture<String> action = new CompletableFuture<>();
+        CompletableFuture<String> next = BodyOperations.guarded("body-1", CancellationSignal.NEVER, () -> action)
+                .thenCompose(value -> BodyOperations.guarded("body-1", CancellationSignal.NEVER,
+                        () -> CompletableFuture.completedFuture(value + " then picked up")));
+        action.complete("mined");
+        assertEquals("mined then picked up", next.join());
     }
 
     @Test

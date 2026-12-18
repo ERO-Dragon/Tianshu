@@ -1,7 +1,15 @@
 package com.rheinmetal.tianshu.api.server;
 
-/** The outcome of one server-side action request. */
-public record ServerActionResult(Status status, String message) {
+import com.rheinmetal.tianshu.api.game.ActionReport;
+
+/**
+ * The outcome of one server-side action request.
+ *
+ * <p>{@code report} describes the state the command left behind, under the same shape the body actions use: a
+ * {@code setblock} reports the block it changed, {@code give} the inventory it landed in. Null when the request was
+ * refused before anything ran.</p>
+ */
+public record ServerActionResult(Status status, String message, ActionReport report) {
 
     public enum Status {
         /** Executed. */
@@ -29,5 +37,13 @@ public record ServerActionResult(Status status, String message) {
 
     public static ServerActionResult of(Status status, String message) {
         return new ServerActionResult(status, message);
+    }
+
+    public ServerActionResult(Status status, String message) {
+        this(status, message, null);
+    }
+
+    public ServerActionResult withReport(ActionReport report) {
+        return new ServerActionResult(status, message, report);
     }
 }

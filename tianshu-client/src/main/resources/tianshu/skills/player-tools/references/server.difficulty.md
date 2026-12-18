@@ -11,7 +11,7 @@
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"ok":true,"detail":"difficulty is now normal"}}
+{"ok":true,"result":{"ok":true,"detail":"difficulty is now normal","report":{"subject":"WORLD","outcome":"DONE","attribution":"UNKNOWN","detail":"difficulty is now normal","gained":[],"lost":[],"drops":[],"blocks":[],"changed":false}}}
 ```
 
-可选 peaceful、easy、normal、hard。
+可选 `peaceful`、`easy`、`normal`、`hard`。用 `detail` 核对难度。

@@ -1,12 +1,14 @@
 package com.rheinmetal.tianshu.api.capability;
 
 import com.google.gson.JsonElement;
+import com.rheinmetal.tianshu.api.game.ActionReport;
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.tool.RunBudget;
+import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
@@ -241,10 +243,18 @@ public final class WorkflowExecutor {
                     return CompletableFuture.completedFuture(failed(index, node, executed, reason, ToolError.TIMEOUT));
                 }
                 String refusal = refusalOf(answer, error);
+                // A redirected node can supply facts to the recovery branch. Only normal completion applies updates.
+                if (refusal == null) {
+                    state.putNodeResult(node.name(), resultOf(answer));
+                } else if (answer != null && answer.has("report")) {
+                    JsonObject partial = new JsonObject();
+                    partial.add("report", answer.get("report"));
+                    state.putNodeResult(node.name(), partial);
+                }
                 ToolError code = ToolError.fromWire(field(answer, "code", ""), ToolError.FAILED);
                 boolean confirmedStop = code == ToolError.CANCELLED;
                 if (refusal != null && !((interrupted || eventFailure != null || observation.failure() != null) && confirmedStop)) {
-                    if (stop.isCancelled()) {
+                    if (confirmedStop && stop.isCancelled()) {
                         records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), false, refusal));
                         return CompletableFuture.completedFuture(stopped(executed));
                     }
@@ -259,7 +269,6 @@ public final class WorkflowExecutor {
                             refusal == null ? "" : refusal, WorkflowRun.Exit.INTERRUPTED));
                     return advance(index, target(eventRoute == null ? node.skipTo() : eventRoute), executed + 1);
                 }
-                state.putNodeResult(node.name(), resultOf(answer));
                 try {
                     WorkflowBinder.applyUpdate(node, state);
                     int following = next(node, index);
@@ -272,7 +281,16 @@ public final class WorkflowExecutor {
         }
 
         private WorkflowRun stopped(int executed) {
-            return WorkflowRun.stoppedAt(plan.id(), executed, total, WorkflowBinder.outputs(plan, state, true), records);
+            return WorkflowRun.stoppedAt(plan.id(), executed, total, WorkflowBinder.outputs(plan, state, true),
+                    records, terminalReport());
+        }
+
+        private ActionReport terminalReport() {
+            if (records.isEmpty()) {
+                return null;
+            }
+            JsonObject result = state.nodeResult(records.get(records.size() - 1).node());
+            return result == null ? null : TianshuTools.readActionReport(result.get("report"));
         }
 
         private WorkflowRun finish(int executed) {
@@ -280,7 +298,7 @@ public final class WorkflowExecutor {
                 return WorkflowRun.finished(plan.id(), executed, total, WorkflowBinder.outputs(plan, state, false), records);
             } catch (WorkflowBinder.BindingException missing) {
                 return WorkflowRun.failedAt(plan.id(), executed, total, records.get(records.size() - 1).index(), missing.getMessage(),
-                        WorkflowBinder.outputs(plan, state, true), records, ToolError.FAILED);
+                        WorkflowBinder.outputs(plan, state, true), records, ToolError.FAILED, terminalReport());
             }
         }
 
@@ -321,7 +339,8 @@ public final class WorkflowExecutor {
         private WorkflowRun failed(int index, WorkflowStep node, int executed, String reason, ToolError code) {
             records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), false, reason));
             return WorkflowRun.failedAt(plan.id(), executed, total, index,
-                    describe(index, node, reason), WorkflowBinder.outputs(plan, state, true), records, code);
+                    describe(index, node, reason), WorkflowBinder.outputs(plan, state, true), records, code,
+                    terminalReport());
         }
 
         private WorkflowRun exhausted(int index, int executed) {

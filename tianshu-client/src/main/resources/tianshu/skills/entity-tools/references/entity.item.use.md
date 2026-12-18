@@ -5,13 +5,15 @@
 ## 调用
 
 ```json
-{"id":"minecraft:entity.item.use","args":{"body":"worker-1","x":120,"y":64,"z":-30,"face":"up","holdTicks":0}}
+{"id":"minecraft:entity.item.use","args":{"body":"worker-1","holdTicks":0}}
 ```
 
 ## 返回
 
 ```json
-{"ok":true,"result":{"outcome":"DONE","detail":"used minecraft:snowball"},"durationMs":5}
+{"ok":true,"result":{"outcome":"DONE","detail":"used minecraft:snowball","report":{"subject":"BODY","outcome":"DONE","attribution":"EXACT","detail":"used minecraft:snowball","gained":[],"lost":[{"at":{"index":2},"itemId":"minecraft:snowball","count":1}],"drops":[],"blocks":[],"changed":true}},"durationMs":5}
 ```
 
-支持即时使用。需要持续按住的动作会被拒绝。`holdTicks` 上限为 100。即使外层 `ok` 为真，也要检查 `result.outcome`。若为 `REJECTED`，按 `detail` 检查主手物品、距离和维度。身体需要 `USE` 和 `INVENTORY`。
+需要 `USE` 和 `INVENTORY`。即时使用直接结算。持续使用可用 `holdTicks` 指定按住时长，最多 100 tick，传 0 使用默认时长。工具等待上限为 25 秒。
+
+`report.lost` 记录消耗量，`held` 可核对剩余物品和耐久。`NO_EFFECT` 表示未生效。调用失败时按 `message` 检查主手、距离和维度。

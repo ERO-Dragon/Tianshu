@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.api.tool;
 
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
+import com.rheinmetal.tianshu.api.game.ActionReport;
 import com.google.gson.Gson;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.capability.CapabilityAccess;
@@ -527,11 +528,41 @@ public final class TianshuTools {
         return envelope;
     }
 
-    private static JsonObject failureEnvelope(Throwable failure) {
+    /** Reads the optional report on a tool reply. An incompatible report must not hide the original error. */
+    public static ActionReport readActionReport(JsonElement value) {
+        if (value == null || !value.isJsonObject()) {
+            return null;
+        }
+        JsonObject fields = value.getAsJsonObject();
+        if (!fields.has("subject") || !fields.has("outcome")) {
+            return null;
+        }
+        try {
+            ActionReport report = GSON.fromJson(fields, ActionReport.class);
+            // Unknown enum values deserialize as null and the record supplies defaults. Do not invent an outcome.
+            if (!report.subject().name().equals(fields.get("subject").getAsString())
+                    || !report.outcome().name().equals(fields.get("outcome").getAsString())) {
+                return null;
+            }
+            return report;
+        } catch (RuntimeException malformed) {
+            return null;
+        }
+    }
+
+    /** Uses the same typed failure protocol for registered tools and direct capability handlers. */
+    public static JsonObject failureEnvelope(Throwable failure) {
         Throwable cause = failure instanceof CompletionException && failure.getCause() != null
                 ? failure.getCause() : failure;
         if (cause instanceof ToolException typed) {
-            return errorEnvelope(typed.code(), Objects.requireNonNullElse(typed.wireMessage(), typed.toString()));
+            JsonObject envelope = errorEnvelope(typed.code(),
+                    Objects.requireNonNullElse(typed.wireMessage(), typed.toString()));
+            if (typed.report() != null) {
+                // The failure travels with the state it left behind; a caller that only gets the reason has to go and
+                // look, which is the round trip this whole report exists to remove.
+                envelope.add("report", GSON.toJsonTree(typed.report()));
+            }
+            return envelope;
         }
         String message = cause.getMessage() == null ? cause.toString() : cause.getMessage();
         return errorEnvelope(ToolError.FAILED, message);

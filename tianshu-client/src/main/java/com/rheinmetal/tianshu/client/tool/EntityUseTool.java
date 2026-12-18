@@ -81,7 +81,7 @@ public final class EntityUseTool implements TianshuTool<EntityUseTool.Args, Acti
         ActorRef actor = scope.actor();
         String entityId = args.entity().trim();
         return TianshuRuntimePorts.find(EntityUsePort.class)
-                .map(port -> port.useOn(actor, entityId))
+                .map(port -> port.useOn(actor, entityId).thenApply(ActionAnswers::settled))
                 .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
                         "entity interaction is only available on the server")));
     }

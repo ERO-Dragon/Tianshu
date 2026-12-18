@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.client.tool;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
+import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
@@ -58,18 +59,24 @@ public final class ToolCallClient implements ToolTransport {
     }
 
     public void receiveResult(String requestId, boolean ok, String valueJson, String errorCode, String message) {
-        if (ok) {
-            JsonElement value;
-            try {
+        JsonElement value = null;
+        try {
+            if (ok || (valueJson != null && !valueJson.isBlank())) {
                 value = JsonParser.parseString(valueJson);
-            } catch (RuntimeException malformed) {
+            }
+        } catch (RuntimeException malformed) {
+            if (ok) {
                 ConnectionToolChannel.fail(requestId, ToolError.FAILED, "the server sent a malformed result");
                 return;
             }
-            ConnectionToolChannel.complete(requestId, value);
-            return;
+            // An optional failure payload can be ignored. The code and message are still authoritative.
         }
-        ConnectionToolChannel.fail(requestId, codeOf(errorCode), message);
+        if (ok) {
+            ConnectionToolChannel.complete(requestId, value);
+        } else {
+            ConnectionToolChannel.fail(requestId, ToolError.fromWire(errorCode, ToolError.FAILED), message,
+                    TianshuTools.readActionReport(value));
+        }
     }
 
     /**
@@ -82,13 +89,5 @@ public final class ToolCallClient implements ToolTransport {
         catalogReceived.set(false);
         ServerToolDeclarations.deactivateAll();
         ConnectionToolChannel.abandonConnection("the connection to that server ended");
-    }
-
-    private static ToolError codeOf(String code) {
-        try {
-            return ToolError.valueOf(code);
-        } catch (RuntimeException unknown) {
-            return ToolError.FAILED;
-        }
     }
 }

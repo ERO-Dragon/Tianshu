@@ -1,6 +1,10 @@
 package com.rheinmetal.tianshu.api.tool;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.game.ActionReport;
+import com.rheinmetal.tianshu.api.game.ActionSubject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -222,9 +226,14 @@ class ServerToolDispatchTest {
         assertTrue(com.google.gson.JsonParser.parseString(control.valueJson()).getAsJsonObject().get("cancelled").getAsBoolean());
         assertFalse(original.isDone());
         var retry = ServerToolDispatch.respond(owner, "action", BLOCKING.toString(), "{}");
-        blocking.lastInvocation.completeExceptionally(new ToolException(ToolError.FAILED, "path blocked"));
-        assertEquals("path blocked", original.get(2, TimeUnit.SECONDS).message());
-        assertEquals(original.join(), retry.join());
+        var report = ActionReport.of(ActionSubject.BODY, ActionOutcome.FAILED, "path blocked");
+        blocking.lastInvocation.completeExceptionally(ToolException.carrying(ToolError.FAILED, "path blocked", report));
+        var reply = original.get(2, TimeUnit.SECONDS);
+        assertFalse(reply.ok());
+        assertEquals("FAILED", reply.errorCode());
+        assertEquals("path blocked", reply.message());
+        assertEquals(report, TianshuTools.readActionReport(JsonParser.parseString(reply.valueJson())));
+        assertEquals(reply, retry.join());
     }
 
     @Test

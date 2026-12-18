@@ -1,7 +1,6 @@
 package com.rheinmetal.tianshu.client.tool;
 
 import com.google.gson.JsonObject;
-import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
 import com.rheinmetal.tianshu.api.entity.EntityActionPort;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
@@ -89,11 +88,7 @@ public final class BodyMineTool implements TianshuTool<BodyMineTool.Args, Action
         BlockTarget target = BodyTargets.block(BodyTargets.dimension(args.dimension(), body.position().dimension()), args.x(), args.y(), args.z());
         return ActorScope.guarded(scope.actor(), context,
                 () -> TianshuRuntimePorts.find(EntityActionPort.class)
-                        .map(port -> port.mine(scope.actor(), target).thenCompose(result ->
-                                result.outcome() == ActionOutcome.REJECTED || result.outcome() == ActionOutcome.FAILED
-                                        ? CompletableFuture.failedFuture(
-                                                new ToolException(ToolError.FAILED, result.detail()))
-                                        : CompletableFuture.completedFuture(result)))
+                        .map(port -> port.mine(scope.actor(), target).thenApply(ActionAnswers::settled))
                         .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
                                 "agent bodies act only on the server"))));
     }

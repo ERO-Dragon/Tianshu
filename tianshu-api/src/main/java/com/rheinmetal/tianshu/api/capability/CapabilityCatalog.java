@@ -620,7 +620,7 @@ public final class CapabilityCatalog {
         if (cause instanceof TimeoutException) {
             return error("TIMEOUT", "the capability did not answer in time");
         }
-        return error("FAILED", cause.getMessage() == null ? cause.toString() : cause.getMessage());
+        return TianshuTools.failureEnvelope(cause);
     }
 
     private static JsonObject error(String code, String message) {

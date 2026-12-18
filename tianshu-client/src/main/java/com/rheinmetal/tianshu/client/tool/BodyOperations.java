@@ -110,6 +110,9 @@ public final class BodyOperations {
      */
     public static <T> CompletableFuture<T> guarded(String actorId, CancellationSignal cancellation,
                                                    Supplier<CompletableFuture<T>> operation) {
+        if (cancellation != null && cancellation.isCancelled()) {
+            return CompletableFuture.failedFuture(new ToolException(ToolError.CANCELLED, "the call was cancelled"));
+        }
         Slot slot = new Slot(cancellation);
         Optional<ToolException> refusal = acquire(actorId, slot);
         if (refusal.isPresent()) {
@@ -126,7 +129,7 @@ public final class BodyOperations {
             releaseOwned(actorId, slot);
             return CompletableFuture.failedFuture(new IllegalStateException("no operation started"));
         }
-        future.whenComplete((value, failure) -> releaseOwned(actorId, slot));
-        return future.copy();
+        // The caller must see the slot released before it can start a follow-up action.
+        return future.whenComplete((value, failure) -> releaseOwned(actorId, slot)).copy();
     }
 }

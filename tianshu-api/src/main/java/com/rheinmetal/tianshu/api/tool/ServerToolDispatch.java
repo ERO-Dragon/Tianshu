@@ -32,7 +32,7 @@ public final class ServerToolDispatch {
     /** Reserved id understood by the dispatcher itself: returns the server catalogue for the calling player. */
     public static final String CATALOG_TOOL_ID = ReservedToolCalls.CATALOG_ID;
 
-    /** What the adapter puts on the wire; already fitted to {@link ToolWireLimits}. */
+    /** The payload is the tool result on success and the optional action report on failure. */
     public record Reply(String requestId, boolean ok, String valueJson, String errorCode, String message) {
 
         static Reply of(String requestId, boolean ok, String valueJson, String errorCode, String message) {
@@ -230,9 +230,8 @@ public final class ServerToolDispatch {
         }
         String code = envelope.has("code") ? envelope.get("code").getAsString() : ToolError.FAILED.name();
         String message = envelope.has("message") ? envelope.get("message").getAsString() : code;
-        // TianshuTools already turns a thrown failure into an envelope; keep only its first line so a stack
-        // never reaches the model or the client.
-        return Reply.of(requestId, false, "", code, firstLine(message));
+        JsonElement report = envelope.get("report");
+        return Reply.of(requestId, false, report == null ? "" : report.toString(), code, firstLine(message));
     }
 
     private static String firstLine(String message) {

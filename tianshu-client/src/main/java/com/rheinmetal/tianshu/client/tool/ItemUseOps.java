@@ -23,7 +23,7 @@ import java.util.concurrent.CompletableFuture;
  * <p>The world operation itself. Neither the player-side nor the body-side tool owns it — both only adapt arguments and
  * call in. There is no player-side tool today, so this is the body side's whole implementation.</p>
  *
- * <p>Instant uses only. Food, a bow or a shield need a held use and are refused until a use session exists.</p>
+ * <p>Instant and held uses share the same terminal outcomes and report.</p>
  */
 final class ItemUseOps {
 
@@ -43,8 +43,6 @@ final class ItemUseOps {
                     "entity.item.use needs all of x, y and z, or none of them to use the item on the air"));
         }
         if (holdTicks != null && holdTicks > MAX_HOLD_TICKS) {
-            // The description promises that long-held uses are refused; an unbounded value was forwarded and the
-            // server-side session stayed open long after the tool had timed out.
             return CompletableFuture.failedFuture(new ToolException(ToolError.INVALID_ARGS,
                     "holdTicks is at most " + MAX_HOLD_TICKS));
         }
@@ -76,7 +74,7 @@ final class ItemUseOps {
         int ticks = holdTicks == null ? 0 : Math.max(0, holdTicks);
         return ActorScope.guarded(actor, context,
                 () -> TianshuRuntimePorts.find(EntityItemUsePort.class)
-                        .map(port -> port.use(actor, use, ticks))
+                        .map(port -> port.use(actor, use, ticks).thenApply(ActionAnswers::settled))
                         .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
                                 "item use is only available on the server"))));
     }

@@ -11,7 +11,7 @@
 ## 返回示例
 
 ```json
-{"ok":true,"result":{"outcome":"DONE","detail":"ok"}}
+{"ok":true,"result":{"outcome":"DONE","detail":"facing 118 52 -30","report":{"subject":"BODY","outcome":"DONE","attribution":"EXACT","detail":"facing 118 52 -30","gained":[],"lost":[],"drops":[],"blocks":[],"changed":true}}}
 ```
 
-目标在另一维度时重新确认身体位置。返回值给出动作结果，实际朝向可以从 entity.status 读取。
+目标须与身体同维度。用 `report.body.yaw` 和 `report.body.pitch` 核对实际朝向。
