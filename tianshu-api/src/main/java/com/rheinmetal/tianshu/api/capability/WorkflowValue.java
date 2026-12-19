@@ -11,7 +11,7 @@ import java.util.Objects;
  * Where one node argument comes from.
  *
  * <p>A workflow argument is either a constant written into the declaration or a reference to something the run has:
- * {@code {"$input":"ore"}}, {@code {"$node":"scan","field":"target"}} or {@code {"$local":"harvested"}}. The reference
+ * {@code {"$input":"ore"}}, {@code {"$node":"scan","$field":"target"}} or {@code {"$local":"harvested"}}. The reference
  * form is deliberately a <em>value</em> and not a string to be interpolated: a template language would arrive next
  * (arithmetic, functions, conditionals) and with it a parser, a type system and no tooling. Arithmetic belongs in a
  * capability, which is callable, testable and published like anything else.</p>
@@ -59,10 +59,15 @@ public sealed interface WorkflowValue {
         }
     }
 
-    /** A value the declaration wrote into local state earlier in this run. */
-    record FromLocal(String local) implements WorkflowValue {
+    /** A whole local or a path into a value written by a node update or an event transition. */
+    record FromLocal(String local, List<String> path) implements WorkflowValue {
         public FromLocal {
             Objects.requireNonNull(local, "local");
+            path = path == null ? List.of() : List.copyOf(path);
+        }
+
+        public FromLocal(String local) {
+            this(local, List.of());
         }
     }
 
@@ -102,6 +107,11 @@ public sealed interface WorkflowValue {
         return new FromLocal(name);
     }
 
+    /** A path into a local, using the same field names and array indexes as a node result. */
+    static WorkflowValue localPath(String name, String... segments) {
+        return new FromLocal(name, List.of(segments));
+    }
+
     /**
      * Reads one argument as written in a declaration.
      *
@@ -135,8 +145,8 @@ public sealed interface WorkflowValue {
             return new FromNode(text(object, "$node"), pathOf(object.get("$field")));
         }
         if (object.has("$local")) {
-            requireOnly(object, "$local");
-            return new FromLocal(text(object, "$local"));
+            requireOnly(object, "$local", "$field");
+            return new FromLocal(text(object, "$local"), object.has("$field") ? pathOf(object.get("$field")) : List.of());
         }
         throw new IllegalArgumentException("unknown workflow reference " + object.keySet()
                 + ": use $input, $node+$field or $local");
@@ -177,9 +187,6 @@ public sealed interface WorkflowValue {
 
     /** A field written as one name, or as the steps into a nested result. */
     private static java.util.List<String> pathOf(JsonElement field) {
-        if (field == null) {
-            throw new IllegalArgumentException("a $node reference needs a $field");
-        }
         if (field.isJsonPrimitive() && field.getAsJsonPrimitive().isString()) {
             return java.util.List.of(field.getAsString());
         }

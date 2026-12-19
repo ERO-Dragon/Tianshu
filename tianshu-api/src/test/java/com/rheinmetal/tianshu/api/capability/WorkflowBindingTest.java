@@ -212,6 +212,14 @@ class WorkflowBindingTest {
     }
 
     @Test
+    void aLocalReferenceCanSelectNestedEventFields() {
+        WorkflowValue parsed = WorkflowValue.parse(com.google.gson.JsonParser.parseString(
+                "{\"$local\":\"incident\",\"$field\":[\"values\",\"entityUuid\"]}"));
+
+        assertEquals(WorkflowValue.localPath("incident", "values", "entityUuid"), parsed);
+    }
+
+    @Test
     void aDeclarationThatReadsSomethingImpossibleIsRefusedWhenItIsWritten() {
         CapabilityId id = CapabilityId.parse("test:gather");
         IllegalArgumentException unknownInput = assertThrows(IllegalArgumentException.class,

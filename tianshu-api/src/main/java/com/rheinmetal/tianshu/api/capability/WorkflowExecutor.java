@@ -158,9 +158,9 @@ public final class WorkflowExecutor {
             if (budget.expired() || !budget.spendStep()) {
                 return CompletableFuture.completedFuture(exhausted(index, executed));
             }
-            String redirected = runEvents.take();
+            var redirected = runEvents.take();
             if (redirected != null) {
-                return advance(index, target(redirected), executed);
+                return advance(index, accept(redirected), executed);
             }
             WorkflowStep node = plan.steps().get(index);
             if (node.guarded()) {
@@ -210,12 +210,12 @@ public final class WorkflowExecutor {
             if (initialFailure != null) return CompletableFuture.completedFuture(failed(index, node, executed, initialFailure));
             if (stop.isCancelled()) return CompletableFuture.completedFuture(stopped(executed));
             if (budget.expired()) return CompletableFuture.completedFuture(exhausted(index, executed));
-            String initialRoute = runEvents.take();
+            var initialRoute = runEvents.take();
             if (initialRoute == null && local != null) initialRoute = local.take();
             if (initialRoute != null) {
                 if (local != null) local.close();
                 records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), true, "", WorkflowRun.Exit.SKIPPED));
-                return advance(index, target(initialRoute), executed);
+                return advance(index, accept(initialRoute), executed);
             }
             String tooLong = doesNotFit(node);
             if (tooLong != null) {
@@ -236,7 +236,7 @@ public final class WorkflowExecutor {
             return reply.handle((answer, error) -> {
                 boolean interrupted = observation.finish();
                 if (local != null) local.close();
-                String eventRoute = runEvents.take();
+                WorkflowEventObservation.Transition eventRoute = runEvents.take();
                 if (eventRoute == null && local != null) eventRoute = local.take();
                 String eventFailure = runEvents.failure();
                 if (eventFailure == null && local != null) eventFailure = local.failure();
@@ -279,7 +279,7 @@ public final class WorkflowExecutor {
                 if (interrupted) {
                     records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), true,
                             refusal == null ? "" : refusal, WorkflowRun.Exit.INTERRUPTED));
-                    return advance(index, target(eventRoute == null ? node.skipTo() : eventRoute), executed + 1);
+                    return advance(index, eventRoute == null ? target(node.skipTo()) : accept(eventRoute), executed + 1);
                 }
                 try {
                     WorkflowBinder.applyUpdate(node, state);
@@ -316,6 +316,13 @@ public final class WorkflowExecutor {
 
         private int target(String name) {
             return name.isEmpty() ? -1 : indexByName.get(name);
+        }
+
+        private int accept(WorkflowEventObservation.Transition transition) {
+            if (transition.captureLocal() != null) {
+                state.putLocal(transition.captureLocal(), transition.capture());
+            }
+            return target(transition.destination());
         }
 
         private CompletableFuture<WorkflowRun> advance(int previous, int following, int executed) {

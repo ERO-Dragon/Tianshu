@@ -17,9 +17,8 @@ import java.util.Objects;
  * message can print. A name is optional to write: a step that nobody refers to gets {@code step1}, {@code step2}… in
  * declaration order.</p>
  *
- * <p>{@code update} is the only way a value survives into a later round: reading a node result directly after a jump
- * would read the previous scan, so a plan that loops writes what it means to keep. The update runs immediately after
- * the node's own result is recorded, in this run's local state.</p>
+ * <p>Locals survive a back edge. Normal completion writes this node's {@code update} after recording its result.
+ * An event transition writes only the capture declared by the matching rule.</p>
  */
 public record WorkflowStep(
         String name,

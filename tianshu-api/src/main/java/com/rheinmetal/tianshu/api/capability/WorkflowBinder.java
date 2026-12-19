@@ -164,7 +164,7 @@ final class WorkflowBinder {
                 throw new BindingException(consumer + " reads local '" + fromLocal.local()
                         + "', which has no value yet");
             }
-            return found.deepCopy();
+            return path(found, fromLocal.path(), consumer, "local '" + fromLocal.local() + "'");
         }
         WorkflowValue.FromNode fromNode = (WorkflowValue.FromNode) value;
         JsonObject result = state.nodeResult(fromNode.node());
@@ -172,9 +172,13 @@ final class WorkflowBinder {
             throw new BindingException(consumer + " reads node '" + fromNode.node()
                     + "', which has not finished in this run");
         }
-        JsonElement found = result;
+        return path(result, fromNode.path(), consumer, "node '" + fromNode.node() + "'");
+    }
+
+    private static JsonElement path(JsonElement value, java.util.List<String> segments, String consumer, String source) {
+        JsonElement found = value;
         StringBuilder walked = new StringBuilder();
-        for (String segment : fromNode.path()) {
+        for (String segment : segments) {
             if (!walked.isEmpty()) {
                 walked.append('.');
             }
@@ -184,31 +188,27 @@ final class WorkflowBinder {
                 try {
                     index = Integer.parseInt(segment);
                 } catch (NumberFormatException notAnIndex) {
-                    throw new BindingException(consumer + " reads '" + walked + "' of node '" + fromNode.node()
-                            + "', but that is a list: " + describePath(fromNode));
+                    throw new BindingException(consumer + " reads '" + walked + "' of " + source
+                            + ", but that is a list");
                 }
                 if (index < 0 || index >= found.getAsJsonArray().size()) {
-                    throw new BindingException(consumer + " reads '" + walked + "' of node '" + fromNode.node()
-                            + "', which has " + found.getAsJsonArray().size() + " entries: " + describePath(fromNode));
+                    throw new BindingException(consumer + " reads '" + walked + "' of " + source
+                            + ", which has " + found.getAsJsonArray().size() + " entries");
                 }
                 found = found.getAsJsonArray().get(index);
             } else if (found.isJsonObject()) {
                 JsonElement field = found.getAsJsonObject().get(segment);
                 if (field == null) {
-                    throw new BindingException(consumer + " reads '" + walked + "' of node '" + fromNode.node()
-                            + "', which its result does not have (it answered "
+                    throw new BindingException(consumer + " reads '" + walked + "' of " + source
+                            + ", which its result does not have (it answered "
                             + found.getAsJsonObject().keySet() + ")");
                 }
                 found = field;
             } else {
-                throw new BindingException(consumer + " reads '" + walked + "' of node '" + fromNode.node()
-                        + "', but the value before it is not an object or a list: " + describePath(fromNode));
+                throw new BindingException(consumer + " reads '" + walked + "' of " + source
+                        + ", but the value before it is not an object or a list");
             }
         }
         return found.deepCopy();
-    }
-
-    private static String describePath(WorkflowValue.FromNode fromNode) {
-        return fromNode.node() + "." + String.join(".", fromNode.path());
     }
 }

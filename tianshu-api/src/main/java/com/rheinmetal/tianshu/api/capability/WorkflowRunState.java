@@ -28,7 +28,7 @@ final class WorkflowRunState {
     }
 
     void putLocal(String name, JsonElement value) {
-        locals.put(name, value);
+        locals.put(name, value.deepCopy());
     }
 
     JsonElement input(String name) {

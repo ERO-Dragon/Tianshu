@@ -21,7 +21,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -51,7 +53,7 @@ class WorkflowEventRulesTest {
     @AfterEach
     void release() {
         server.close();
-        for (String name : List.of("first", "walk", "retreat", "state")) {
+        for (String name : List.of("first", "walk", "retreat", "state", "wait", "handle", "normal", "captured")) {
             CapabilityCatalog.unregister(CapabilityId.of("maid", name));
         }
     }
@@ -81,18 +83,62 @@ class WorkflowEventRulesTest {
         return WorkflowExecutor.run(declaration, args, caller, ToolSide.SERVER, CancellationSignal.NEVER);
     }
 
+    private record CaptureStart(CompletableFuture<WorkflowRun> result, CompletableFuture<JsonObject> retreatArgs) {}
+
+    private CaptureStart runCapturing(WorkflowEventRule rule) {
+        return runCapturing(rule, "values", "stamina");
+    }
+
+    private CaptureStart runCapturing(WorkflowEventRule rule, String... staminaPath) {
+        install("first", first);
+        install("walk", walk);
+        var retreatArgs = new CompletableFuture<JsonObject>();
+        install("retreat", (ctx, args) -> {
+            retreatArgs.complete(args.deepCopy());
+            return CompletableFuture.completedFuture(success());
+        });
+        var declaration = new WorkflowDeclaration(CapabilityId.of("maid", "travel_capture"), "travel with captured events",
+                List.of(WorkflowInput.required("body", WorkflowInput.Type.TEXT, "NPC")),
+                List.of(WorkflowStep.of("first", "maid:first"),
+                        WorkflowStep.of("walk", "maid:walk").withUpdate("incident", WorkflowValue.constant(defaultIncident())),
+                        WorkflowStep.of("retreat", "maid:retreat")
+                                .withArg("incident", WorkflowValue.local("incident"))
+                                .withArg("stamina", WorkflowValue.localPath("incident", staminaPath))),
+                Map.of("incident", WorkflowValue.local("incident")), 5, true, ActorRef.Kind.BODY, List.of(rule));
+        var args = new JsonObject();
+        args.addProperty("body", "npc-a");
+        var result = WorkflowExecutor.run(declaration, args, caller, ToolSide.SERVER, CancellationSignal.NEVER);
+        return new CaptureStart(result, retreatArgs);
+    }
+
     private static WorkflowEventRule lowStamina() {
-        return WorkflowEventRule.duringRun(EVENT, "body", "retreat",
+        return lowStaminaTo("retreat");
+    }
+
+    private static WorkflowEventRule lowStaminaTo(String destination) {
+        return WorkflowEventRule.duringRun(EVENT, "body", destination,
                 event -> Integer.parseInt(event.values().get("stamina")) < 20);
     }
 
     private static WorldEventPayload stamina(String entity, int value) {
-        return new WorldEventPayload(EVENT, "", "world", Map.of("entityUuid", entity, "stamina", String.valueOf(value)), 1);
+        return new WorldEventPayload(EVENT, "owner-a", "world",
+                Map.of("entityUuid", entity, "stamina", String.valueOf(value)), 1);
+    }
+
+    private static JsonObject defaultIncident() {
+        return com.google.gson.JsonParser.parseString(
+                "{\"source\":\"DEFAULT\",\"values\":{\"stamina\":\"100\"}}").getAsJsonObject();
     }
 
     private static JsonObject success() {
         var reply = new JsonObject();
         reply.addProperty("ok", true);
+        return reply;
+    }
+
+    private static JsonObject success(JsonObject result) {
+        var reply = success();
+        reply.add("result", result);
         return reply;
     }
 
@@ -129,6 +175,47 @@ class WorkflowEventRulesTest {
     }
 
     @Test
+    void aCapturedScopedEventReachesTheNextNodeAndWorkflowOutput() throws Exception {
+        var start = runCapturing(lowStamina().during("walk").captureAs("incident"));
+        var before = first.signal();
+        server.publish(stamina("npc-a", 0));
+        assertFalse(before.isCancelled());
+        first.receipt.complete(success());
+
+        var active = walk.signal();
+        server.publish(stamina("npc-b", 0));
+        server.publish(stamina("npc-a", 40));
+        assertFalse(active.isCancelled());
+        server.publish(stamina("npc-a", 10));
+        assertTrue(active.isCancelled());
+        walk.receipt.complete(failure("CANCELLED"));
+
+        var result = start.result().get(2, TimeUnit.SECONDS);
+        var expected = eventValue(stamina("npc-a", 10));
+        var retreat = start.retreatArgs().get(2, TimeUnit.SECONDS);
+        assertTrue(result.completed(), result.failure());
+        assertEquals("10", retreat.get("stamina").getAsString());
+        assertEquals(expected, retreat.getAsJsonObject("incident"));
+        assertEquals(expected, result.outputs().getAsJsonObject("incident"));
+        assertFalse(server.hasSubscribers());
+    }
+
+    @Test
+    void theOrdinaryPathCanSupplyTheSameWorkflowOutput() throws Exception {
+        var start = runCapturing(lowStamina().captureAs("incident"));
+        first.signal();
+        first.receipt.complete(success());
+        walk.signal();
+        walk.receipt.complete(success());
+
+        var result = start.result().get(2, TimeUnit.SECONDS);
+        var expected = defaultIncident();
+        assertTrue(result.completed(), result.failure());
+        assertEquals(expected, start.retreatArgs().get(2, TimeUnit.SECONDS).getAsJsonObject("incident"));
+        assertEquals(expected, result.outputs().getAsJsonObject("incident"));
+    }
+
+    @Test
     void runScopeAcceptsEventsInEitherNode() throws Exception {
         var running = run(lowStamina());
         first.signal();
@@ -140,6 +227,23 @@ class WorkflowEventRulesTest {
         walk.receipt.complete(success());
         assertTrue(running.get(2, TimeUnit.SECONDS).completed());
         assertEquals(1, retreats.get());
+    }
+
+    @Test
+    void aRunScopedEventCanRedirectAfterTheActionSucceeds() throws Exception {
+        var start = runCapturing(lowStamina().captureAs("incident"));
+        var active = first.signal();
+        var event = stamina("npc-a", 9);
+        server.publish(event);
+        assertTrue(active.isCancelled());
+        first.receipt.complete(success());
+
+        var result = start.result().get(2, TimeUnit.SECONDS);
+        var expected = eventValue(event);
+        assertTrue(result.completed(), result.failure());
+        assertEquals("9", start.retreatArgs().get(2, TimeUnit.SECONDS).get("stamina").getAsString());
+        assertEquals(expected, result.outputs().getAsJsonObject("incident"));
+        assertFalse(walk.started.isDone());
     }
 
     @Test
@@ -177,6 +281,22 @@ class WorkflowEventRulesTest {
         first.receipt.complete(failure("PATH_BLOCKED"));
         assertTrue(running.get(2, TimeUnit.SECONDS).failure().contains("PATH_BLOCKED"));
         assertEquals(0, retreats.get());
+        assertFalse(server.hasSubscribers());
+    }
+
+    @Test
+    void aCapturedEventDoesNotRedirectAfterTheActionFails() throws Exception {
+        var start = runCapturing(lowStamina().captureAs("incident"));
+        var active = first.signal();
+        server.publish(stamina("npc-a", 1));
+        assertTrue(active.isCancelled());
+        first.receipt.complete(failure("PATH_BLOCKED"));
+
+        var result = start.result().get(2, TimeUnit.SECONDS);
+        assertFalse(result.completed());
+        assertTrue(result.failure().contains("PATH_BLOCKED"), result.failure());
+        assertFalse(start.retreatArgs().isDone());
+        assertFalse(result.outputs().has("incident"));
         assertFalse(server.hasSubscribers());
     }
 
@@ -265,6 +385,105 @@ class WorkflowEventRulesTest {
         verifySnapshot(false);
     }
 
+    @Test
+    void anInitialQueryCaptureIsAvailableBeforeTheFirstAction() throws Exception {
+        var snapshot = new CompletableFuture<JsonObject>();
+        var observedBody = new CompletableFuture<String>();
+        install("state", (ctx, args) -> {
+            observedBody.complete(args.get("body").getAsString());
+            return snapshot;
+        });
+        var rule = lowStamina().captureAs("incident").initially(NodeWatch.of("maid:state"));
+        var start = runCapturing(rule, "result", "stamina");
+        assertEquals("npc-a", observedBody.get(2, TimeUnit.SECONDS));
+
+        var queryResult = com.google.gson.JsonParser.parseString("{\"fired\":true,\"stamina\":8}").getAsJsonObject();
+        snapshot.complete(success(queryResult));
+
+        var result = start.result().get(2, TimeUnit.SECONDS);
+        var expected = new JsonObject();
+        expected.addProperty("source", "INITIAL_QUERY");
+        expected.add("result", queryResult);
+        assertTrue(result.completed(), result.failure());
+        assertEquals("8", start.retreatArgs().get(2, TimeUnit.SECONDS).get("stamina").getAsString());
+        assertEquals(expected, start.retreatArgs().get(2, TimeUnit.SECONDS).getAsJsonObject("incident"));
+        assertEquals(expected, result.outputs().getAsJsonObject("incident"));
+        assertFalse(first.started.isDone());
+    }
+
+    @Test
+    void theFirstMatchingEventWinsWhileTheInitialQueryIsPending() throws Exception {
+        var snapshot = new CompletableFuture<JsonObject>();
+        install("state", (ctx, args) -> snapshot);
+        var start = runCapturing(lowStamina().captureAs("incident").initially(NodeWatch.of("maid:state")));
+        var event = stamina("npc-a", 7);
+        server.publish(event);
+        var queryResult = com.google.gson.JsonParser.parseString("{\"fired\":true,\"stamina\":5}").getAsJsonObject();
+        snapshot.complete(success(queryResult));
+
+        var result = start.result().get(2, TimeUnit.SECONDS);
+        var expected = eventValue(event);
+        assertTrue(result.completed(), result.failure());
+        assertEquals(expected, start.retreatArgs().get(2, TimeUnit.SECONDS).getAsJsonObject("incident"));
+        assertEquals(expected, result.outputs().getAsJsonObject("incident"));
+        assertFalse(first.started.isDone());
+    }
+
+    @Test
+    void aLoopCanCaptureANewEventOnEachVisit() throws Exception {
+        var waiting = new RepeatableAction();
+        var handled = new LinkedBlockingQueue<JsonObject>();
+        var handledCount = new AtomicInteger();
+        install("wait", waiting);
+        install("handle", (ctx, args) -> {
+            handled.add(args.deepCopy());
+            var result = new JsonObject();
+            result.addProperty("round", handledCount.incrementAndGet());
+            result.addProperty("stamina", args.get("stamina").getAsString());
+            return CompletableFuture.completedFuture(success(result));
+        });
+        install("normal", (ctx, args) -> CompletableFuture.completedFuture(success()));
+        install("captured", (ctx, args) -> CompletableFuture.completedFuture(success()));
+
+        var declaration = new WorkflowDeclaration(CapabilityId.of("maid", "event_loop"), "repeat event capture",
+                List.of(WorkflowInput.required("body", WorkflowInput.Type.TEXT, "NPC")),
+                List.of(WorkflowStep.of("wait", "maid:wait").thenGoTo("normal"),
+                        WorkflowStep.of("handle", "maid:handle")
+                                .withArg("incident", WorkflowValue.local("incident"))
+                                .withArg("stamina", WorkflowValue.localPath("incident", "values", "stamina"))
+                                .withUpdate("round", WorkflowValue.nodeField("handle", "round"))
+                                .withRoute("wait", WorkflowCondition.compare(WorkflowValue.local("round"),
+                                        WorkflowCondition.Op.LT, WorkflowValue.constant(2)))
+                                .thenGoTo("captured"),
+                        WorkflowStep.of("normal", "maid:normal")
+                                .withUpdate("incident", WorkflowValue.constant(defaultIncident()))
+                                .thenEnd(),
+                        WorkflowStep.of("captured", "maid:captured").thenEnd()),
+                Map.of("incident", WorkflowValue.local("incident")), 20, true, ActorRef.Kind.BODY,
+                List.of(lowStaminaTo("handle").captureAs("incident")));
+        var args = new JsonObject();
+        args.addProperty("body", "npc-a");
+        var running = WorkflowExecutor.run(declaration, args, caller, ToolSide.SERVER, CancellationSignal.NEVER);
+
+        for (int expectedStamina : List.of(6, 3)) {
+            var cycle = waiting.next();
+            var event = stamina("npc-a", expectedStamina);
+            server.publish(event);
+            assertTrue(cycle.cancellation().isCancelled());
+            cycle.receipt().complete(failure("CANCELLED"));
+            var received = handled.poll(2, TimeUnit.SECONDS);
+            assertNotNull(received);
+            assertEquals(String.valueOf(expectedStamina), received.get("stamina").getAsString());
+            assertEquals(eventValue(event), received.getAsJsonObject("incident"));
+        }
+
+        var result = running.get(2, TimeUnit.SECONDS);
+        assertTrue(result.completed(), result.failure());
+        assertEquals(eventValue(stamina("npc-a", 3)), result.outputs().getAsJsonObject("incident"));
+        assertEquals(2, handledCount.get());
+        assertFalse(server.hasSubscribers());
+    }
+
     private void verifySnapshot(boolean alreadyLow) throws Exception {
         var snapshot = new CompletableFuture<JsonObject>();
         var observedBody = new CompletableFuture<String>();
@@ -283,4 +502,36 @@ class WorkflowEventRulesTest {
         assertEquals(1, retreats.get());
         assertFalse(server.hasSubscribers());
     }
+
+    private static JsonObject eventValue(WorldEventPayload event) {
+        var value = new JsonObject();
+        value.addProperty("source", "EVENT");
+        value.addProperty("eventType", event.eventType());
+        value.addProperty("playerId", event.playerId());
+        value.addProperty("dimensionId", event.dimensionId());
+        var fields = new JsonObject();
+        event.values().forEach(fields::addProperty);
+        value.add("values", fields);
+        value.addProperty("occurredAtMillis", event.occurredAtMillis());
+        return value;
+    }
+
+    private static final class RepeatableAction implements CapabilityHandler {
+        private final BlockingQueue<Cycle> cycles = new LinkedBlockingQueue<>();
+
+        @Override
+        public CompletableFuture<JsonObject> invoke(CapabilityContext context, JsonObject args) {
+            var receipt = new CompletableFuture<JsonObject>();
+            cycles.add(new Cycle(context.cancellation(), receipt));
+            return receipt;
+        }
+
+        Cycle next() throws Exception {
+            var cycle = cycles.poll(2, TimeUnit.SECONDS);
+            assertNotNull(cycle, "workflow did not enter its next wait node");
+            return cycle;
+        }
+    }
+
+    private record Cycle(CancellationSignal cancellation, CompletableFuture<JsonObject> receipt) {}
 }

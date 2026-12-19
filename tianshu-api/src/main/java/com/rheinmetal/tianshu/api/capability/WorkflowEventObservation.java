@@ -1,7 +1,8 @@
 package com.rheinmetal.tianshu.api.capability;
 
-import com.rheinmetal.tianshu.api.game.WorldEventSession;
+import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
+import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.RunBudget;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
@@ -16,10 +17,18 @@ import java.util.concurrent.TimeUnit;
 
 /** Each scope owns subscriptions from one visit. Notifications latch a transition; only the executor moves the cursor. */
 final class WorkflowEventObservation implements AutoCloseable {
+    record Transition(String destination, String captureLocal, JsonObject capture) {
+        Transition {
+            if ((captureLocal == null) != (capture == null)) {
+                throw new IllegalArgumentException("an event transition needs both a capture local and its value");
+            }
+        }
+    }
+
     private final WorldEventSession session;
     private final List<Runnable> releases = new ArrayList<>();
     private boolean closed;
-    private String destination;
+    private Transition transition;
     private String terminalSubject;
     private String failure;
 
@@ -53,7 +62,10 @@ final class WorkflowEventObservation implements AutoCloseable {
                             synchronized (this) {
                                 String reason = WorkflowExecutor.refusalOf(reply, error);
                                 if (reason != null) failure = reason;
-                                else if (!closed && destination == null && NodeWatch.firedIn(reply)) destination = rule.destination();
+                                else if (!closed && transition == null && NodeWatch.firedIn(reply)) {
+                                    JsonObject capture = rule.captureLocal() == null ? null : initialCapture(reply);
+                                    transition = new Transition(rule.destination(), rule.captureLocal(), capture);
+                                }
                             }
                             return null;
                         }));
@@ -69,10 +81,11 @@ final class WorkflowEventObservation implements AutoCloseable {
     }
 
     private synchronized void receive(WorkflowEventRule rule, WorldEventPayload event) {
-        if (closed || destination != null || failure != null || session.closed()) return;
+        if (closed || transition != null || failure != null || session.closed()) return;
         try {
             if (rule.condition().test(event)) {
-                destination = rule.destination();
+                JsonObject capture = rule.captureLocal() == null ? null : eventCapture(event);
+                transition = new Transition(rule.destination(), rule.captureLocal(), capture);
                 if (WorldEventTypes.EVENT_BODY_UNLOADED.equals(rule.eventType())
                         || WorldEventTypes.EVENT_BODY_DEATH.equals(rule.eventType())) {
                     terminalSubject = event.values().get(WorldEventTypes.VALUE_ENTITY_UUID);
@@ -81,6 +94,28 @@ final class WorkflowEventObservation implements AutoCloseable {
         } catch (RuntimeException invalid) {
             failure = "event " + rule.eventType() + ": " + invalid;
         }
+    }
+
+    private static JsonObject initialCapture(JsonObject reply) {
+        JsonObject result = reply.has("result") && reply.get("result").isJsonObject()
+                ? reply.getAsJsonObject("result").deepCopy() : reply.deepCopy();
+        JsonObject capture = new JsonObject();
+        capture.addProperty("source", "INITIAL_QUERY");
+        capture.add("result", result);
+        return capture;
+    }
+
+    private static JsonObject eventCapture(WorldEventPayload event) {
+        JsonObject capture = new JsonObject();
+        capture.addProperty("source", "EVENT");
+        capture.addProperty("eventType", event.eventType());
+        capture.addProperty("playerId", event.playerId());
+        capture.addProperty("dimensionId", event.dimensionId());
+        JsonObject values = new JsonObject();
+        event.values().forEach(values::addProperty);
+        capture.add("values", values);
+        capture.addProperty("occurredAtMillis", event.occurredAtMillis());
+        return capture;
     }
 
     synchronized String failure() {
@@ -92,13 +127,13 @@ final class WorkflowEventObservation implements AutoCloseable {
     }
 
     synchronized boolean triggered() {
-        return destination != null || failure() != null;
+        return transition != null || failure() != null;
     }
 
     /** Consume one latched transition. A run-wide subscription remains active across the jump. */
-    synchronized String take() {
-        String next = destination;
-        destination = null;
+    synchronized Transition take() {
+        Transition next = transition;
+        transition = null;
         return next;
     }
 

@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,52 +53,61 @@ final class WorkflowValidator {
                 throw problem(id, "invalid input, scope or destination in event rule for " + rule.eventType());
             }
         }
-        requireValidPaths(id, steps, nodeIndex, routed, events);
+        Set<String> localNames = new HashSet<>();
+        steps.forEach(step -> localNames.addAll(step.update().keySet()));
+        events.stream().map(WorkflowEventRule::captureLocal).filter(java.util.Objects::nonNull)
+                .forEach(localNames::add);
+        WorkflowGraph graph = graph(id, steps, nodeIndex, routed, events);
+        Map<Integer, Set<String>> assigned = requireValidPaths(id, steps, graph);
 
-        // What a value name is, and when it can be read, tracked node by node in declaration order.
-        Set<String> localsWritten = new LinkedHashSet<>();
+        // Check references exist here. Definite assignment is checked against every graph path below.
         for (int index = 0; index < steps.size(); index++) {
             WorkflowStep step = steps.get(index);
             for (Map.Entry<String, WorkflowValue> entry : step.args().entrySet()) {
                 checkValue(id, entry.getValue(), "node '" + step.name() + "' argument '" + entry.getKey() + "'",
-                        inputNames, nodeIndex, index, localsWritten);
+                        inputNames, nodeIndex, index, localNames);
             }
             for (WorkflowValue value : step.guard().values()) {
                 // A guard is decided before the node runs, so it may only read what exists at that point.
                 checkValue(id, value, "node '" + step.name() + "' guard", inputNames, nodeIndex, index,
-                        localsWritten);
+                        localNames);
             }
             for (Map.Entry<String, WorkflowValue> entry : step.update().entrySet()) {
                 // An update runs after its own node answered, so reading that node's result here is the normal case,
                 // not a reference into the future.
                 checkValue(id, entry.getValue(), "node '" + step.name() + "' writes '" + entry.getKey() + "'",
-                        inputNames, nodeIndex, index + 1, localsWritten);
-                localsWritten.add(entry.getKey());
+                        inputNames, nodeIndex, index + 1, localNames);
             }
 
             for (WorkflowRoute route : step.routes()) {
                 for (WorkflowValue value : route.values()) {
                     // Same reasoning as an update: the route is decided once the node has finished.
                     checkValue(id, value, "node '" + step.name() + "' route condition", inputNames, nodeIndex,
-                            index + 1, localsWritten);
+                            index + 1, localNames);
                 }
             }
         }
         for (Map.Entry<String, WorkflowValue> entry : outputs.entrySet()) {
             checkValue(id, entry.getValue(), "output '" + entry.getKey() + "'", inputNames, nodeIndex,
-                    steps.size(), localsWritten);
+                    steps.size(), localNames);
         }
+        requireDefiniteLocals(id, steps, outputs, graph, assigned);
     }
 
-    /** The extra vertex represents normal termination, including a guard that exits the workflow. */
-    private static void requireValidPaths(CapabilityId id, List<WorkflowStep> steps, Map<String, Integer> indices,
-                                          boolean routed, List<WorkflowEventRule> events) {
+    private record Edge(int target, Set<String> writes) {}
+
+    private record WorkflowGraph(int end, int start, Map<Integer, List<Edge>> next,
+                                 Map<Integer, List<Integer>> previous) {}
+
+    /** Build control-flow edges with the locals assigned by each kind of transition. */
+    private static WorkflowGraph graph(CapabilityId id, List<WorkflowStep> steps, Map<String, Integer> indices,
+                                       boolean routed, List<WorkflowEventRule> events) {
         int end = steps.size();
-        Map<Integer, List<Integer>> next = new HashMap<>();
-        Map<Integer, List<Integer>> previous = new HashMap<>();
+        int start = end + 1;
+        Map<Integer, List<Edge>> next = new HashMap<>();
         for (int at = 0; at < end; at++) {
             WorkflowStep step = steps.get(at);
-            List<Integer> targets = new ArrayList<>();
+            List<Integer> normalTargets = new ArrayList<>();
             if (routed) {
                 if (!step.routed()) {
                     throw problem(id, "a plan is either linear or routed: no routes on '" + step.name() + "'");
@@ -109,36 +117,131 @@ final class WorkflowValidator {
                     if (route.unconditional() != (i == step.routes().size() - 1)) {
                         throw problem(id, "node '" + step.name() + "' needs exactly one final fallback");
                     }
-                    targets.add(destination(id, step, route.to(), indices));
+                    normalTargets.add(destination(id, step, route.to(), indices));
                 }
             } else {
-                targets.add(at + 1);
+                normalTargets.add(at + 1);
             }
             if (step.watched() && step.skipTo().isEmpty()) {
                 throw problem(id, "watches node '" + step.name() + "' but names nowhere to go");
             }
-            if (step.guarded() || step.watched()) {
-                targets.add(destination(id, step, step.skipTo(), indices));
-            }
             for (var rule : events) {
                 if (rule.node().isEmpty() || rule.node().equals(step.name())) {
-                    targets.add(indices.get(rule.destination()));
+                    next.computeIfAbsent(at, ignored -> new ArrayList<>()).add(
+                            new Edge(indices.get(rule.destination()), capture(rule)));
                 }
             }
-            next.put(at, targets);
-            for (int target : targets) {
-                previous.computeIfAbsent(target, ignored -> new ArrayList<>()).add(at);
+            Set<String> writes = Set.copyOf(step.update().keySet());
+            for (int target : normalTargets) {
+                next.computeIfAbsent(at, ignored -> new ArrayList<>()).add(
+                        new Edge(target, writes));
+            }
+            if (step.guarded() || step.watched()) {
+                next.computeIfAbsent(at, ignored -> new ArrayList<>()).add(
+                        new Edge(destination(id, step, step.skipTo(), indices), Set.of()));
             }
         }
-        Set<Integer> reachable = reachableFrom(0, next);
-        Set<Integer> canEnd = reachableFrom(end, previous);
-        for (int at = 0; at < end; at++) {
-            if (!reachable.contains(at)) {
+
+        next.computeIfAbsent(start, ignored -> new ArrayList<>()).add(new Edge(0, Set.of()));
+        for (var rule : events) {
+            if (rule.node().isEmpty()) {
+                next.get(start).add(new Edge(indices.get(rule.destination()), capture(rule)));
+            }
+        }
+
+        Map<Integer, List<Integer>> previous = new HashMap<>();
+        for (var entry : next.entrySet()) {
+            for (Edge edge : entry.getValue()) {
+                previous.computeIfAbsent(edge.target(), ignored -> new ArrayList<>()).add(entry.getKey());
+            }
+        }
+        return new WorkflowGraph(end, start, next, previous);
+    }
+
+    private static Set<String> capture(WorkflowEventRule rule) {
+        return rule.captureLocal() == null ? Set.of() : Set.of(rule.captureLocal());
+    }
+
+    private static Map<Integer, Set<String>> requireValidPaths(CapabilityId id, List<WorkflowStep> steps,
+                                                                WorkflowGraph graph) {
+        Map<Integer, Set<String>> assigned = definitelyAssigned(graph);
+        Set<Integer> canEnd = new HashSet<>();
+        ArrayDeque<Integer> pending = new ArrayDeque<>();
+        pending.add(graph.end());
+        while (!pending.isEmpty()) {
+            int at = pending.remove();
+            if (canEnd.add(at)) {
+                graph.previous().getOrDefault(at, List.of()).forEach(pending::add);
+            }
+        }
+        for (int at = 0; at < steps.size(); at++) {
+            if (!assigned.containsKey(at)) {
                 throw problem(id, "declares unreachable node '" + steps.get(at).name() + "'");
             }
             if (!canEnd.contains(at)) {
                 throw problem(id, "node '" + steps.get(at).name() + "' has no route to the end");
             }
+        }
+        return assigned;
+    }
+
+    /** Propagate the locals guaranteed on every path, intersecting at joins and across loop back-edges. */
+    private static Map<Integer, Set<String>> definitelyAssigned(WorkflowGraph graph) {
+        Map<Integer, Set<String>> assigned = new HashMap<>();
+        ArrayDeque<Integer> pending = new ArrayDeque<>();
+        assigned.put(graph.start(), Set.of());
+        pending.add(graph.start());
+
+        while (!pending.isEmpty()) {
+            int source = pending.remove();
+            for (Edge edge : graph.next().getOrDefault(source, List.of())) {
+                Set<String> alongEdge = new HashSet<>(assigned.get(source));
+                alongEdge.addAll(edge.writes());
+                Set<String> current = assigned.get(edge.target());
+                if (current == null) {
+                    assigned.put(edge.target(), alongEdge);
+                    pending.add(edge.target());
+                } else if (!alongEdge.containsAll(current)) {
+                    Set<String> intersection = new HashSet<>(current);
+                    intersection.retainAll(alongEdge);
+                    if (!intersection.equals(current)) {
+                        assigned.put(edge.target(), intersection);
+                        pending.add(edge.target());
+                    }
+                }
+            }
+        }
+        return assigned;
+    }
+
+    private static void requireDefiniteLocals(CapabilityId id, List<WorkflowStep> steps,
+                                              Map<String, WorkflowValue> outputs, WorkflowGraph graph,
+                                              Map<Integer, Set<String>> assigned) {
+        for (int index = 0; index < steps.size(); index++) {
+            WorkflowStep step = steps.get(index);
+            Set<String> available = new HashSet<>(assigned.getOrDefault(index, Set.of()));
+            step.args().forEach((name, value) -> requireLocalAvailable(id, value,
+                    "node '" + step.name() + "' argument '" + name + "'", available));
+            step.guard().values().forEach(value -> requireLocalAvailable(id, value,
+                    "node '" + step.name() + "' guard", available));
+            for (Map.Entry<String, WorkflowValue> update : step.update().entrySet()) {
+                requireLocalAvailable(id, update.getValue(), "node '" + step.name() + "' writes '"
+                        + update.getKey() + "'", available);
+                available.add(update.getKey());
+            }
+            step.routes().forEach(route -> route.values().forEach(value ->
+                    requireLocalAvailable(id, value, "node '" + step.name() + "' route condition", available)));
+        }
+        Set<String> atEnd = assigned.getOrDefault(graph.end(), Set.of());
+        outputs.forEach((name, value) -> requireLocalAvailable(id, value, "output '" + name + "'", atEnd));
+    }
+
+    private static void requireLocalAvailable(CapabilityId id, WorkflowValue value, String consumer,
+                                              Set<String> available) {
+        String local = value.localName();
+        if (local != null && !available.contains(local)) {
+            throw problem(id, "reads local '" + local + "' (" + consumer
+                    + "), which is not assigned on every path to this point");
         }
     }
 
@@ -153,21 +256,8 @@ final class WorkflowValidator {
         return index;
     }
 
-    private static Set<Integer> reachableFrom(int start, Map<Integer, List<Integer>> edges) {
-        Set<Integer> seen = new HashSet<>();
-        ArrayDeque<Integer> pending = new ArrayDeque<>();
-        pending.add(start);
-        while (!pending.isEmpty()) {
-            int at = pending.remove();
-            if (seen.add(at)) {
-                pending.addAll(edges.getOrDefault(at, List.of()));
-            }
-        }
-        return seen;
-    }
-
     private static void checkValue(CapabilityId id, WorkflowValue value, String consumer, Set<String> inputNames,
-                                   Map<String, Integer> nodeIndex, int consumerIndex, Set<String> localsWritten) {
+                                   Map<String, Integer> nodeIndex, int consumerIndex, Set<String> localNames) {
         if (value.inputName() != null && !inputNames.contains(value.inputName())) {
             throw problem(id, "reads input '" + value.inputName() + "' (" + consumer
                     + "), which it does not declare");
@@ -182,9 +272,9 @@ final class WorkflowValidator {
                         + "), which does not run before it");
             }
         }
-        if (value.localName() != null && !localsWritten.contains(value.localName())) {
+        if (value.localName() != null && !localNames.contains(value.localName())) {
             throw problem(id, "reads local '" + value.localName() + "' (" + consumer
-                    + "), which nothing has written yet");
+                    + "), which no node update or event capture declares");
         }
     }
 
