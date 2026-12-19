@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.client.tool;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.agent.AgentSession;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
@@ -7,6 +8,8 @@ import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.ActionReport;
 import com.rheinmetal.tianshu.api.game.ActionSubject;
 import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
+import com.rheinmetal.tianshu.api.tool.ServerToolChannel;
+import com.rheinmetal.tianshu.api.tool.StopRequestStatus;
 import com.rheinmetal.tianshu.api.tool.TianshuTool;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCallHandle;
@@ -86,6 +89,53 @@ class PlatformContractTest {
     }
 
     @Test
+    void legacyHandleAndChannelImplementationsKeepTheirDefaultStopContract() {
+        var handleResult = new CompletableFuture<JsonObject>();
+        ToolCallHandle legacyHandle = new ToolCallHandle() {
+            @Override
+            public String requestId() {
+                return "legacy";
+            }
+
+            @Override
+            public CompletableFuture<JsonObject> result() {
+                return handleResult;
+            }
+
+            @Override
+            public boolean cancel() {
+                return false;
+            }
+        };
+        assertFalse(legacyHandle.requestStop());
+        assertEquals(StopRequestStatus.UNSUPPORTED, legacyHandle.requestStopStatus());
+        handleResult.complete(new JsonObject());
+        assertEquals(StopRequestStatus.ALREADY_FINISHED, legacyHandle.requestStopStatus());
+
+        var channelResult = new CompletableFuture<JsonElement>();
+        ServerToolChannel.Call legacyCall = new ServerToolChannel.Call() {
+            @Override
+            public CompletableFuture<JsonElement> result() {
+                return channelResult;
+            }
+
+            @Override
+            public boolean cancel() {
+                return false;
+            }
+
+            @Override
+            public boolean timeout() {
+                return false;
+            }
+        };
+        assertFalse(legacyCall.requestStop());
+        assertEquals(StopRequestStatus.UNSUPPORTED, legacyCall.requestStopStatus());
+        channelResult.complete(new JsonObject());
+        assertEquals(StopRequestStatus.ALREADY_FINISHED, legacyCall.requestStopStatus());
+    }
+
+    @Test
     void aServerWaitTimeoutReachesTheClientAsUnconfirmed() throws Exception {
         var waiting = TianshuTools.callJson(BLOCK, new JsonObject(), ToolCaller.agent(false));
         action.completeExceptionally(new TimeoutException());
@@ -138,9 +188,10 @@ class PlatformContractTest {
     @Test
     void aCooperativeStopWaitsForTheServerToRelinquishTheAction() throws Exception {
         var handle = AgentSession.client(ToolCaller.agent(false)).callHandled(BLOCK, new JsonObject());
-        assertTrue(handle.requestStop());
+        assertEquals(StopRequestStatus.ACCEPTED, handle.requestStopStatus());
         assertTrue(actionContext.get().cancellation().isCancelled());
         assertFalse(handle.requestStop());
+        assertEquals(StopRequestStatus.ALREADY_REQUESTED, handle.requestStopStatus());
         assertFalse(handle.result().isDone());
 
         var report = ActionReport.of(ActionSubject.BODY, ActionOutcome.STOPPED, "stopped");
@@ -149,23 +200,25 @@ class PlatformContractTest {
         assertEquals("CANCELLED", receipt.get("code").getAsString());
         assertFalse(TianshuTools.isUnconfirmed(receipt));
         assertEquals(report, TianshuTools.readActionReport(receipt.get("report")));
+        assertEquals(StopRequestStatus.ALREADY_FINISHED, handle.requestStopStatus());
         assertFalse(handle.requestStop());
     }
 
     @Test
     void successRacingWithAStopReachesTheOriginalCaller() throws Exception {
         var handle = AgentSession.client(ToolCaller.agent(false)).callHandled(BLOCK, new JsonObject());
-        assertTrue(handle.requestStop());
+        assertEquals(StopRequestStatus.ACCEPTED, handle.requestStopStatus());
         action.complete(payload("finished"));
         var receipt = handle.result().get(2, TimeUnit.SECONDS);
         assertTrue(receipt.get("ok").getAsBoolean());
         assertEquals("finished", receipt.getAsJsonObject("result").get("value").getAsString());
+        assertEquals(StopRequestStatus.ALREADY_FINISHED, handle.requestStopStatus());
     }
 
     @Test
     void failureRacingWithAStopKeepsItsReasonAndReport() throws Exception {
         var handle = AgentSession.client(ToolCaller.agent(false)).callHandled(BLOCK, new JsonObject());
-        assertTrue(handle.requestStop());
+        assertEquals(StopRequestStatus.ACCEPTED, handle.requestStopStatus());
         var report = ActionReport.of(ActionSubject.BODY, ActionOutcome.FAILED, "blocked");
         action.completeExceptionally(ToolException.carrying(ToolError.FAILED, "blocked", report));
         var receipt = handle.result().get(2, TimeUnit.SECONDS);
@@ -173,6 +226,7 @@ class PlatformContractTest {
         assertEquals("blocked", receipt.get("message").getAsString());
         assertFalse(TianshuTools.isUnconfirmed(receipt));
         assertEquals(report, TianshuTools.readActionReport(receipt.get("report")));
+        assertEquals(StopRequestStatus.ALREADY_FINISHED, handle.requestStopStatus());
     }
 
     @Test

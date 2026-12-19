@@ -164,9 +164,16 @@ public final class BodyActions {
         });
     }
 
+    /** Single-call use and inventory access alone do not imply support for an item hold. */
+    private static EntityItemHoldPort requireItemHold(EntityActors.Entry entry) {
+        entry.require(EntityCapability.USE);
+        entry.require(EntityCapability.INVENTORY);
+        return entry.handlers().itemHold().orElseThrow(() -> new ToolException(ToolError.UNSUPPORTED_ACTOR,
+                "this carrier cannot sustain item use across calls"));
+    }
+
     public CompletableFuture<ItemHoldState> startItemHold() {
-        return call(entry -> port(entry, EntityActions::itemHold, EntityCapability.USE, EntityCapability.INVENTORY)
-                .start(actor));
+        return call(entry -> requireItemHold(entry).start(actor));
     }
 
     public CompletableFuture<ItemHoldState> endItemHold(String sessionId, boolean release) {
@@ -174,8 +181,7 @@ public final class BodyActions {
             if (sessionId == null || sessionId.isBlank()) {
                 throw new ToolException(ToolError.INVALID_ARGS, "ending a held use requires its sessionId");
             }
-            return port(entry, EntityActions::itemHold, EntityCapability.USE, EntityCapability.INVENTORY)
-                    .end(actor, sessionId, release);
+            return requireItemHold(entry).end(actor, sessionId, release);
         });
     }
 

@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -108,6 +110,41 @@ class AgentBodiesTest {
         var actions = EntityActors.actions(ActorRef.body("body-1", ToolCaller.mod("maid")));
         var error = assertThrows(java.util.concurrent.CompletionException.class, () -> actions.status().join());
         assertEquals(ToolError.UNAVAILABLE, ((ToolException) error.getCause()).code());
+    }
+
+    @Test
+    void anOptionalHoldPortIsDistinctFromAccessDenialAndAnUnavailableProvider() {
+        var capabilities = Set.of(EntityCapability.USE, EntityCapability.INVENTORY);
+        var unregister = EntityActors.register(new EntityProvider() {
+            @Override
+            public Optional<EntityActor> resolve(String id) {
+                return Optional.of(body(id, capabilities, "maid"));
+            }
+
+            @Override
+            public Optional<EntityActions> actions(String id) {
+                return Optional.of(new EntityActions() {});
+            }
+        });
+        var actions = EntityActors.actions(ActorRef.body("body-1", ToolCaller.mod("maid")));
+        assertEquals(ItemHoldState.UNSUPPORTED, actions.itemHold().join());
+        assertFailure(ToolError.UNSUPPORTED_ACTOR, actions.startItemHold());
+        assertFailure(ToolError.UNSUPPORTED_ACTOR, actions.endItemHold("draw", true));
+
+        var stranger = EntityActors.actions(ActorRef.body("body-1", ToolCaller.mod("other")));
+        assertFailure(ToolError.NO_PERMISSION, stranger.itemHold());
+        assertFailure(ToolError.NO_PERMISSION, stranger.startItemHold());
+        assertFailure(ToolError.NO_PERMISSION, stranger.endItemHold("draw", false));
+
+        unregister.run();
+        assertFailure(ToolError.UNAVAILABLE, actions.itemHold());
+        assertFailure(ToolError.UNAVAILABLE, actions.startItemHold());
+        assertFailure(ToolError.UNAVAILABLE, actions.endItemHold("draw", true));
+    }
+
+    private static void assertFailure(ToolError expected, CompletableFuture<?> result) {
+        var error = assertThrows(CompletionException.class, result::join);
+        assertEquals(expected, ((ToolException) error.getCause()).code());
     }
 
     @Test

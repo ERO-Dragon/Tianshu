@@ -17,9 +17,17 @@ public interface ServerToolChannel {
     interface Call {
         CompletableFuture<JsonElement> result();
 
-        /** Asks the provider to stop, keeping the original wait and its deadline active. */
+        /** Requests a cooperative stop, keeping the original wait and deadline active. Acceptance is local only. */
         default boolean requestStop() {
             return false;
+        }
+
+        /** Detailed stop-request result. Acceptance does not confirm remote delivery or action completion. */
+        default StopRequestStatus requestStopStatus() {
+            if (result().isDone()) {
+                return StopRequestStatus.ALREADY_FINISHED;
+            }
+            return requestStop() ? StopRequestStatus.ACCEPTED : StopRequestStatus.UNSUPPORTED;
         }
 
         /** Cancels this request when the channel supports it. */

@@ -17,10 +17,23 @@ public interface ToolCallHandle {
      * A successful request can still race with success or failure. An expired wait or lost connection
      * leaves the outcome unconfirmed.
      *
-     * @return true when this call accepted the first stop request. Read {@link #result()} for the outcome.
+     * @return true when this call locally accepted the first stop request. For a remote call, this does not confirm
+     * delivery to the server. Read {@link #result()} for the action outcome.
      */
     default boolean requestStop() {
         return false;
+    }
+
+    /**
+     * Requests a cooperative stop and explains whether this call locally accepted it, had already accepted one, had
+     * finished, or cannot be stopped. For a remote call, acceptance does not confirm delivery to the server. Existing
+     * implementations remain compatible and report rejected boolean requests as unsupported.
+     */
+    default StopRequestStatus requestStopStatus() {
+        if (result().isDone()) {
+            return StopRequestStatus.ALREADY_FINISHED;
+        }
+        return requestStop() ? StopRequestStatus.ACCEPTED : StopRequestStatus.UNSUPPORTED;
     }
 
     /**

@@ -10,6 +10,7 @@ import com.rheinmetal.tianshu.api.assembly.TickSignals;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.ReservedToolCalls;
 import com.rheinmetal.tianshu.api.tool.ServerToolChannel;
+import com.rheinmetal.tianshu.api.tool.StopRequestStatus;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolConcurrency;
@@ -30,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * The bridge from the registry to the server component.
@@ -65,22 +67,65 @@ public final class ConnectionToolChannel implements ServerToolChannel {
         }
     }
 
-    private record Pending(ToolCaller caller, ToolTransport transport, CallFuture result,
-                           CompletableFuture<JsonElement> response, CompletableFuture<Void> stopRequested) {
+    private static final class Pending {
+        private final ToolCaller caller;
+        private final ToolTransport transport;
+        private final CallFuture result;
+        private final CompletableFuture<JsonElement> response;
+        private final CompletableFuture<Void> stopSignal;
+        private boolean stopRequested;
+
         private Pending(ToolCaller caller, ToolTransport transport) {
-            this(caller, transport, new CallFuture(), new CompletableFuture<>(), new CompletableFuture<>());
+            this.caller = caller;
+            this.transport = transport;
+            this.result = new CallFuture();
+            this.response = new CompletableFuture<>();
+            this.stopSignal = new CompletableFuture<>();
         }
 
-        private boolean requestStop() {
-            return !result.isDone() && !response.isDone() && stopRequested.complete(null);
+        private ToolCaller caller() {
+            return caller;
+        }
+
+        private ToolTransport transport() {
+            return transport;
+        }
+
+        private CallFuture result() {
+            return result;
+        }
+
+        private CompletableFuture<JsonElement> response() {
+            return response;
+        }
+
+        private CompletableFuture<Void> stopSignal() {
+            return stopSignal;
+        }
+
+        /** Called while holding the pending-map lock. */
+        private boolean markStopRequested() {
+            if (stopRequested) {
+                return false;
+            }
+            stopRequested = true;
+            return true;
         }
     }
 
-    private record StartedCall(CompletableFuture<JsonElement> result, BooleanSupplier stopAction,
+    private record StartedCall(CompletableFuture<JsonElement> result, Supplier<StopRequestStatus> stopAction,
                                BooleanSupplier cancelRequest, BooleanSupplier expireWait) implements ServerToolChannel.Call {
         @Override
         public boolean requestStop() {
-            return stopAction.getAsBoolean();
+            return requestStopStatus() == StopRequestStatus.ACCEPTED;
+        }
+
+        @Override
+        public StopRequestStatus requestStopStatus() {
+            if (result.isDone()) {
+                return StopRequestStatus.ALREADY_FINISHED;
+            }
+            return stopAction.get();
         }
 
         @Override
@@ -272,7 +317,7 @@ public final class ConnectionToolChannel implements ServerToolChannel {
                 call.transport().send(wireId, id, args, caller, timeoutMillis);
                 // A retry can already hold a handle to this same pending call. Forward its stop only
                 // after the action has been handed off, once across all waiters and the deadline.
-                call.stopRequested().thenRun(() -> sendControl(ReservedToolCalls.REQUEST_STOP, wireId, call));
+                call.stopSignal().thenRun(() -> sendControl(ReservedToolCalls.REQUEST_STOP, wireId, call));
             }
         } catch (ToolException refusal) {
             call.response().completeExceptionally(refusal);
@@ -287,8 +332,8 @@ public final class ConnectionToolChannel implements ServerToolChannel {
         if (cancellation != CancellationSignal.NEVER && !call.result().isDone()) {
             // Poll only the local cancellation flag while this remote action owns its slot.
             var watch = TickSignals.subscribe(TickSignals.TICK, ignored -> {
-                if (!call.stopRequested().isDone() && cancellation.isCancelled()) {
-                    call.requestStop();
+                if (!call.stopSignal().isDone() && cancellation.isCancelled()) {
+                    requestStop(wireId, call);
                 }
             });
             call.result().whenComplete((reply, error) -> watch.close());
@@ -298,12 +343,30 @@ public final class ConnectionToolChannel implements ServerToolChannel {
 
     private static ServerToolChannel.Call failedCall(ToolException failure) {
         return new StartedCall(CompletableFuture.failedFuture(failure),
-                NO_CANCELLATION, NO_CANCELLATION, NO_CANCELLATION);
+                () -> StopRequestStatus.UNSUPPORTED, NO_CANCELLATION, NO_CANCELLATION);
     }
 
     private static ServerToolChannel.Call startedCall(String wireId, Pending call) {
-        return new StartedCall(call.result(), call::requestStop, () -> INSTANCE.cancelPending(wireId, call, true),
-                () -> INSTANCE.timeoutPending(wireId, call));
+        return new StartedCall(call.result(), () -> INSTANCE.requestStop(wireId, call),
+                () -> INSTANCE.cancelPending(wireId, call, true), () -> INSTANCE.timeoutPending(wireId, call));
+    }
+
+    private StopRequestStatus requestStop(String wireId, Pending expected) {
+        StopRequestStatus status;
+        synchronized (pending) {
+            if (expected.response().isDone()) {
+                return StopRequestStatus.ALREADY_FINISHED;
+            }
+            if (pending.get(wireId) != expected) {
+                return expected.stopRequested ? StopRequestStatus.ALREADY_REQUESTED : StopRequestStatus.UNSUPPORTED;
+            }
+            status = expected.markStopRequested()
+                    ? StopRequestStatus.ACCEPTED : StopRequestStatus.ALREADY_REQUESTED;
+        }
+        // Completing even a repeated signal is safe and lets this caller finish a prior request's interrupted handoff.
+        // CompletableFuture runs the send callback at most once, and only after releasing the map lock.
+        expected.stopSignal().complete(null);
+        return status;
     }
 
     // Replies only carry the wire id. Qualify the caller's retry id before sending it so two modules
@@ -332,13 +395,20 @@ public final class ConnectionToolChannel implements ServerToolChannel {
 
     private boolean timeoutPending(String wireId, Pending expected) {
         // Retire this wait and request a stop before waking callers that may retry the same id.
-        Pending call = claim(wireId, expected);
-        if (call == null) {
-            return false;
+        Pending call;
+        synchronized (pending) {
+            call = pending.get(wireId);
+            if (call == null || (expected != null && call != expected)) {
+                return false;
+            }
+            pending.remove(wireId);
+            call.result().disableCancellation();
+            call.markStopRequested();
         }
+        // Completing the signal may synchronously send a packet, so it must stay outside the map lock.
+        call.stopSignal().complete(null);
         ToolException timeout = ToolException.unconfirmed(ToolError.TIMEOUT,
                 "the client stopped waiting before the action replied");
-        call.requestStop();
         call.response().completeExceptionally(timeout);
         call.result().completeExceptionally(timeout);
         return true;

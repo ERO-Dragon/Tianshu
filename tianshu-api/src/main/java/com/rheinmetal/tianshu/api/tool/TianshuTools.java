@@ -23,6 +23,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * The process-wide tool registry: one place where the kernel, feature modules and third-party mods publish a
@@ -312,13 +313,21 @@ public final class TianshuTools {
                                     : failureEnvelope(translate(failure, id)), started), effectiveRequestId));
                 });
                 return new CallResult(effectiveRequestId, result,
-                        tool.policy().cancelable() ? channelCall::requestStop : null, channelCall::cancel);
+                        tool.policy().cancelable() ? channelCall::requestStopStatus : null, channelCall::cancel);
             }
             CancellationToken stop = tool.policy().cancelable() ? new CancellationToken() : null;
             var result = executeJson(tool, safeArgs, caller, side, stop, null)
                     .thenApply(envelope -> withMetadata(envelope, started));
-            BooleanSupplier request = stop == null ? null : stop::cancel;
-            return new CallResult("", result, request, request);
+            Supplier<StopRequestStatus> request = stop == null ? null : () -> {
+                if (result.isDone()) {
+                    return StopRequestStatus.ALREADY_FINISHED;
+                }
+                if (stop.cancel()) {
+                    return StopRequestStatus.ACCEPTED;
+                }
+                return result.isDone() ? StopRequestStatus.ALREADY_FINISHED : StopRequestStatus.ALREADY_REQUESTED;
+            };
+            return new CallResult("", result, request, stop == null ? null : stop::cancel);
         } catch (ToolException failure) {
             return new CallResult("", CompletableFuture.completedFuture(withMetadata(failureEnvelope(failure), started)));
         }
@@ -331,14 +340,23 @@ public final class TianshuTools {
     }
 
     private record CallResult(String requestId, CompletableFuture<JsonObject> result,
-                              BooleanSupplier stopAction, BooleanSupplier cancelCall) implements ToolCallHandle {
+                              Supplier<StopRequestStatus> stopAction, BooleanSupplier cancelCall)
+            implements ToolCallHandle {
         private CallResult(String requestId, CompletableFuture<JsonObject> result) {
             this(requestId, result, null, null);
         }
 
         @Override
         public boolean requestStop() {
-            return stopAction != null && !result.isDone() && stopAction.getAsBoolean();
+            return requestStopStatus() == StopRequestStatus.ACCEPTED;
+        }
+
+        @Override
+        public StopRequestStatus requestStopStatus() {
+            if (result.isDone()) {
+                return StopRequestStatus.ALREADY_FINISHED;
+            }
+            return stopAction == null ? StopRequestStatus.UNSUPPORTED : stopAction.get();
         }
 
         @Override

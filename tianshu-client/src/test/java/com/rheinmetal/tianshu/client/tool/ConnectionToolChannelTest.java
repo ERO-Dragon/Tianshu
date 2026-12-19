@@ -11,6 +11,7 @@ import com.rheinmetal.tianshu.api.tool.TianshuTool;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCallHandle;
 import com.rheinmetal.tianshu.api.tool.ReservedToolCalls;
+import com.rheinmetal.tianshu.api.tool.StopRequestStatus;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolCategory;
 import com.rheinmetal.tianshu.api.tool.ToolContext;
@@ -26,12 +27,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Type;
-import java.util.List;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -194,11 +197,13 @@ class ConnectionToolChannelTest {
         ToolCallHandle handle = TianshuTools.callHandled(REMOTE, JsonParser.parseString("{}"),
                 ToolCaller.agent(false), ToolSide.CLIENT);
         assertFalse(handle.requestStop());
+        assertEquals(StopRequestStatus.UNSUPPORTED, handle.requestStopStatus());
         assertEquals(REMOTE, lastToolId.get());
         assertFalse(handle.result().isDone());
         assertTrue(handle.cancel());
 
         JsonObject envelope = handle.result().get(2, TimeUnit.SECONDS);
+        assertEquals(StopRequestStatus.ALREADY_FINISHED, handle.requestStopStatus());
         assertFalse(envelope.get("ok").getAsBoolean());
         assertEquals("CANCELLED", envelope.get("code").getAsString());
         assertEquals(ToolId.of("minecraft", "tool.cancel"), lastToolId.get(),
@@ -239,6 +244,7 @@ class ConnectionToolChannelTest {
             assertEquals(wireId, lastArgs.get().getAsJsonObject().get("requestId").getAsString());
             String control = lastRequestId.get();
             assertFalse(action.requestStop());
+            assertEquals(StopRequestStatus.ALREADY_REQUESTED, action.requestStopStatus());
             assertEquals(control, lastRequestId.get());
             ConnectionToolChannel.complete(control, new JsonObject());
             assertFalse(action.result().isDone());
@@ -248,12 +254,90 @@ class ConnectionToolChannelTest {
             var failure = action.result().get(2, TimeUnit.SECONDS);
             assertEquals("UNAVAILABLE", failure.get("code").getAsString());
             assertTrue(TianshuTools.isUnconfirmed(failure));
+            assertEquals(StopRequestStatus.ALREADY_FINISHED, action.requestStopStatus());
             assertTrue(TianshuTools.isUnconfirmed(duplicate.result().get(2, TimeUnit.SECONDS)));
             var retry = TianshuTools.callHandled(id, new JsonObject(), caller, ToolSide.CLIENT, "same");
             assertFalse(action.requestStop());
             assertTrue(retry.requestStop());
         } finally {
             TianshuTools.unregister(id);
+        }
+    }
+
+    @Test
+    void concurrentHandlesShareOneAcceptedStopRequest() throws Exception {
+        ToolId id = ToolId.of("test", "concurrent-stoppable");
+        AtomicInteger stopRequests = new AtomicInteger();
+        AtomicReference<String> actionWireId = new AtomicReference<>();
+        TianshuRuntimePorts.register(ToolTransport.class, (requestId, toolId, args, caller, timeoutMillis) -> {
+            if (toolId.equals(id)) {
+                actionWireId.set(requestId);
+            } else if (toolId.equals(ReservedToolCalls.REQUEST_STOP)) {
+                stopRequests.incrementAndGet();
+            }
+        });
+        TianshuTools.registerBuiltin(new RemoteTool(id, ToolCategory.SERVER_READ,
+                ToolPolicy.forCategory(ToolCategory.SERVER_READ).withCancelable(true)));
+        try {
+            var caller = ToolCaller.agent(false);
+            var first = TianshuTools.callHandled(id, new JsonObject(), caller, ToolSide.CLIENT, "shared-stop");
+            var duplicate = TianshuTools.callHandled(id, new JsonObject(), caller, ToolSide.CLIENT, "shared-stop");
+            var ready = new CountDownLatch(2);
+            var start = new CountDownLatch(1);
+            var firstStatus = CompletableFuture.supplyAsync(() -> requestAfter(start, ready, first));
+            var duplicateStatus = CompletableFuture.supplyAsync(() -> requestAfter(start, ready, duplicate));
+
+            assertTrue(ready.await(2, TimeUnit.SECONDS));
+            start.countDown();
+            var statuses = List.of(firstStatus.get(2, TimeUnit.SECONDS), duplicateStatus.get(2, TimeUnit.SECONDS));
+            assertEquals(1L, statuses.stream().filter(status -> status == StopRequestStatus.ACCEPTED).count());
+            assertEquals(1L, statuses.stream().filter(status -> status == StopRequestStatus.ALREADY_REQUESTED).count());
+            assertEquals(1, stopRequests.get());
+
+            ConnectionToolChannel.complete(actionWireId.get(), new JsonObject());
+            assertEquals(StopRequestStatus.ALREADY_FINISHED, first.requestStopStatus());
+            assertEquals(StopRequestStatus.ALREADY_FINISHED, duplicate.requestStopStatus());
+        } finally {
+            TianshuTools.unregister(id);
+        }
+    }
+
+    @Test
+    void timeoutDoesNotSendASecondStopAfterOneWasAccepted() throws Exception {
+        ToolId id = ToolId.of("test", "stop-then-timeout");
+        AtomicInteger stopRequests = new AtomicInteger();
+        TianshuRuntimePorts.register(ToolTransport.class, (requestId, toolId, args, caller, timeoutMillis) -> {
+            if (toolId.equals(ReservedToolCalls.REQUEST_STOP)) {
+                stopRequests.incrementAndGet();
+            }
+        });
+        TianshuTools.registerBuiltin(new RemoteTool(id, ToolCategory.SERVER_READ,
+                ToolPolicy.forCategory(ToolCategory.SERVER_READ).withCancelable(true).withTimeout(500)));
+        try {
+            var handle = TianshuTools.callHandled(id, new JsonObject(), ToolCaller.agent(false), ToolSide.CLIENT);
+            assertEquals(StopRequestStatus.ACCEPTED, handle.requestStopStatus());
+            assertEquals(1, stopRequests.get());
+
+            JsonObject result = handle.result().get(2, TimeUnit.SECONDS);
+            assertEquals("TIMEOUT", result.get("code").getAsString());
+            assertEquals(1, stopRequests.get());
+            assertEquals(StopRequestStatus.ALREADY_FINISHED, handle.requestStopStatus());
+        } finally {
+            TianshuTools.unregister(id);
+        }
+    }
+
+    private static StopRequestStatus requestAfter(CountDownLatch start, CountDownLatch ready,
+                                                   ToolCallHandle handle) {
+        ready.countDown();
+        try {
+            if (!start.await(2, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("stop-request race did not start");
+            }
+            return handle.requestStopStatus();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("stop-request race was interrupted", interrupted);
         }
     }
 

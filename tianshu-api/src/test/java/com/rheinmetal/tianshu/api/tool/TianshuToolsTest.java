@@ -264,6 +264,7 @@ class TianshuToolsTest {
         assertTrue(handle.requestId().isEmpty());
         assertTrue(handle.requestStop());
         assertTrue(provider.signal.isCancelled());
+        assertEquals(StopRequestStatus.ALREADY_REQUESTED, handle.requestStopStatus());
         assertFalse(handle.requestStop());
         assertFalse(handle.cancel());
         assertFalse(handle.result().isDone());
@@ -271,6 +272,7 @@ class TianshuToolsTest {
         var receipt = handle.result().join();
         assertEquals("CANCELLED", receipt.get("code").getAsString());
         assertFalse(TianshuTools.isUnconfirmed(receipt));
+        assertEquals(StopRequestStatus.ALREADY_FINISHED, handle.requestStopStatus());
         assertFalse(handle.requestStop());
         assertFalse(handle.cancel());
     }
@@ -280,9 +282,10 @@ class TianshuToolsTest {
         var provider = new SlowTool(ToolPolicy.forCategory(ToolCategory.LOCAL).withCancelable(true));
         TianshuTools.registerBuiltin(provider);
         var handle = TianshuTools.callHandled(provider.id(), new JsonObject(), ToolCaller.agent(false), ToolSide.SERVER);
-        assertTrue(handle.cancel());
+        assertEquals(StopRequestStatus.ACCEPTED, handle.requestStopStatus());
         assertTrue(provider.result.complete(new Answer("finished", 1)));
         assertEquals("finished", handle.result().join().getAsJsonObject("result").get("text").getAsString());
+        assertEquals(StopRequestStatus.ALREADY_FINISHED, handle.requestStopStatus());
     }
 
     @Test
@@ -291,10 +294,12 @@ class TianshuToolsTest {
         TianshuTools.registerBuiltin(provider);
         var handle = TianshuTools.callHandled(provider.id(), new JsonObject(), ToolCaller.agent(false), ToolSide.CLIENT);
         assertFalse(handle.requestStop());
+        assertEquals(StopRequestStatus.UNSUPPORTED, handle.requestStopStatus());
         assertFalse(handle.cancel());
         assertFalse(provider.signal.isCancelled());
         assertTrue(provider.result.complete(new Answer("finished", 1)));
         assertTrue(handle.result().join().get("ok").getAsBoolean());
+        assertEquals(StopRequestStatus.ALREADY_FINISHED, handle.requestStopStatus());
     }
 
     @Test
