@@ -56,6 +56,7 @@ public final class ContainerStore implements ItemStore {
         if (moved <= 0) {
             return 0;
         }
+        int before = container.getItem(slot).getCount();
         ItemStack existing = container.getItem(slot);
         if (existing.isEmpty()) {
             ItemStack placed = stack.copy();
@@ -66,7 +67,9 @@ public final class ContainerStore implements ItemStore {
             updated.grow(moved);
             container.setItem(slot, updated);
         }
-        return moved;
+        // Report what the container actually stored. A container is free to clamp what it accepts, and the caller
+        // settles on this number: a predicted one would book a move that never happened.
+        return Math.max(0, container.getItem(slot).getCount() - before);
     }
 
     private int extract(int slot, int amount) {
@@ -74,7 +77,8 @@ public final class ContainerStore implements ItemStore {
         if (existing.isEmpty() || amount <= 0) {
             return 0;
         }
-        int moved = Math.min(amount, existing.getCount());
+        int before = existing.getCount();
+        int moved = Math.min(amount, before);
         ItemStack remaining = existing.copy();
         remaining.shrink(moved);
         if (remaining.isEmpty()) {
@@ -82,7 +86,8 @@ public final class ContainerStore implements ItemStore {
         } else {
             container.setItem(slot, remaining);
         }
-        return moved;
+        // Same as insert: a container that clamps what it takes cannot be settled against the requested amount.
+        return Math.max(0, before - container.getItem(slot).getCount());
     }
 
     @Override

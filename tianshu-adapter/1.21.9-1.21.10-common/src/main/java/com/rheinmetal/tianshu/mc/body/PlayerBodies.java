@@ -30,6 +30,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.thread.ReentrantBlockableEventLoop;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.ValueInput;
@@ -37,6 +38,7 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -163,6 +165,13 @@ public final class PlayerBodies {
             if (players.getPlayer(id) != joining || joining.isRemoved() || joining.level().getEntity(id) != joining) {
                 throw BodyFailure.SPAWN_FAILED.exception();
             }
+            // Vanilla positions a joining player from its saved data or the world spawn, which can be far from where
+            // the caller asked the body to stand; comparing the level alone cannot see a spawn in the same level.
+            if (needsPlacement(joining, level, at)) {
+                if (!joining.teleportTo(level, at.x, at.y, at.z, Set.of(), rotation.x, rotation.y, true)) {
+                    throw BodyFailure.SPAWN_FAILED.exception();
+                }
+            }
             bodies.playerBodyLogin().afterPlayerPlaced(joining, playerData);
             joining.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
             return joining;
@@ -227,6 +236,11 @@ public final class PlayerBodies {
         }
     }
 
+    /** True when the body did not end up where the caller asked it to stand. */
+    private static boolean needsPlacement(ServerPlayer player, ServerLevel level, Vec3 at) {
+        return player.level() != level || player.position().distanceToSqr(at) > 1.0E-4;
+    }
+
     /** Close the connection through the same listener that handles a kick and saves the player. */
     static void release(ServerPlayer player) {
         player.connection.disconnect(Component.empty());
@@ -248,6 +262,13 @@ public final class PlayerBodies {
         BodyPlayer(BodyRegistry bodies, ServerLevel level, GameProfile profile) {
             super(bodies.server(), level, profile, ClientInformation.createDefault());
             this.bodies = bodies;
+        }
+
+        @Override
+        protected void actuallyHurt(ServerLevel level, DamageSource source, float amount) {
+            float previousHealth = getHealth();
+            super.actuallyHurt(level, source, amount);
+            BodyEvents.damaged(this, source, previousHealth);
         }
 
         @Override

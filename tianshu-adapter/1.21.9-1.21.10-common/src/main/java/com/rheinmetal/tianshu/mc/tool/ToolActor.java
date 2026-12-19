@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import com.rheinmetal.tianshu.api.game.DroppedItem;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.Container;
@@ -33,8 +34,15 @@ public interface ToolActor {
     /** The 36-slot main store; never null for an actor that passed the capability check. */
     Container inventory();
 
+    /** Selected inventory slot, or -1 when the actor is empty-handed. */
+    int activeSlot();
+
     boolean operator();
 
-    /** Hands an item back to the world when the inventory cannot take it. */
-    void drop(ItemStack stack);
+    /** A confirmed drop and the cleanup to run if a later delivery in the same craft fails. */
+    record Drop(DroppedItem item, Runnable discard) {
+    }
+
+    /** Returns the drop registered in the world, or throws if the world refuses it. */
+    Drop drop(ItemStack stack);
 }

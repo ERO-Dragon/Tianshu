@@ -135,7 +135,7 @@ public final class FabricServerToolHandler {
             registrations.port(RecipeAvailabilityPort.class, new CraftAvailableSource(server));
             registrations.port(EntityMotionPort.class, new MotionRouter());
             registrations.port(EntityActionPort.class, new ActionRouter());
-            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(server)));
+            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(server, bodies)));
             registrations.port(EntityItemPort.class, new ItemRouter(new AgentItemSource(server, bodies)));
             registrations.port(EntityItemUsePort.class, new UseItemRouter());
             registrations.port(EntityUsePort.class, new EntityUseRouter());

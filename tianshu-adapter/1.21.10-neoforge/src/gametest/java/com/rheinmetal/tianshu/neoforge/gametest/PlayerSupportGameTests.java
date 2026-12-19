@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
@@ -557,7 +558,7 @@ public final class PlayerSupportGameTests {
                         helper.fail(Component.literal("expected two occupied slots, got " + result.items().size() + ": " + result.items()));
                         return;
                     }
-                    if (!result.items().stream().anyMatch(entry -> entry.slot() == 0
+                    if (!result.items().stream().anyMatch(entry -> entry.index() == 0
                             && "minecraft:diamond".equals(entry.itemId()) && entry.count() == 5)) {
                         helper.fail(Component.literal("the diamonds in slot 0 were not reported: " + result.items()));
                         return;
@@ -827,7 +828,7 @@ public final class PlayerSupportGameTests {
         pickaxe.setDamageValue(3);
         player.getInventory().setItem(0, pickaxe);
         AtomicReference<ItemInspectResult> itemRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(0)).whenComplete((read, error) -> itemRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(0))).whenComplete((read, error) -> itemRead.set(read));
         if (itemRead.get() == null || !itemRead.get().read()) {
             helper.fail(Component.literal("the pickaxe could not be inspected: "
                     + (itemRead.get() == null ? "no answer" : itemRead.get().message())));
@@ -846,7 +847,7 @@ public final class PlayerSupportGameTests {
 
         // An empty slot is a refusal with a reason, not a stack with no name.
         AtomicReference<ItemInspectResult> emptyRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(5)).whenComplete((read, error) -> emptyRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(5))).whenComplete((read, error) -> emptyRead.set(read));
         if (emptyRead.get() == null || emptyRead.get().read() || emptyRead.get().message().isBlank()) {
             helper.fail(Component.literal("an empty slot did not come back as a refusal with a reason"));
             return;
@@ -906,7 +907,7 @@ public final class PlayerSupportGameTests {
     public void worldQueriesRespectTheBuildCeiling(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         ServerLevel level = helper.getLevel();
-        int top = level.getMaxY() - 1;
+        int top = level.getMaxY();
         player.setNoGravity(true);
         player.absSnapTo(player.getX(), top + 2, player.getZ(), 0, 0);
         var actor = ActorRef.player(player.getUUID().toString(), true);

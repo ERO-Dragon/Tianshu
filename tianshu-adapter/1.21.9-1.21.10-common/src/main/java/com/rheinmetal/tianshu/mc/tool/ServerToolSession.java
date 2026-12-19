@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.rheinmetal.tianshu.api.game.WorldLocatePort;
+import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.client.tool.BuiltinServerTools;
 import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
@@ -42,6 +43,7 @@ public final class ServerToolSession {
 
     private WorldLocateSource locate;
     private WorldEventSession worldEvents;
+    private ServerTicks ticks;
 
     public void start(MinecraftServer server, ServerCatalogueChannel catalogue,
                       BiConsumer<ServerPlayer, GameFact> sendFact, Consumer<ServerRegistrations> install) {
@@ -49,8 +51,10 @@ public final class ServerToolSession {
         this.server = Objects.requireNonNull(server, "server");
         this.catalogue = Objects.requireNonNull(catalogue, "catalogue");
         registrations = new ServerRegistrations();
+        ticks = ServerTicks.INSTANCE;
         try {
             ServerRegistrations current = registrations;
+            registrations.port(ServerTickPort.class, ticks);
             worldEvents = WorldEventSession.openServer((recipient, event) -> {
                 GameFact fact = GameFact.fromEvent(event);
                 server.execute(() -> {
@@ -152,10 +156,26 @@ public final class ServerToolSession {
     }
 
     public void tick() {
-        ServerTicks.INSTANCE.fire();
+        if (ticks != null) {
+            ticks.fire();
+        }
         if (locate != null) {
             locate.tick();
         }
+    }
+
+    /** The scheduler owned by this server session. */
+    public ServerTickPort tickPort() {
+        if (ticks == null) {
+            throw new IllegalStateException("server tick port needs a running server session");
+        }
+        return ticks;
+    }
+
+    /** Schedules loader-owned delayed work on this session, if one is active. */
+    public Runnable onNextTick(Runnable task) {
+        ServerTicks current = ticks;
+        return current == null ? () -> { } : current.onNextTick(task);
     }
 
     public void stop(MinecraftServer server) {
@@ -168,6 +188,11 @@ public final class ServerToolSession {
 
     private void release() {
         subscriptions.clear();
+        ServerTicks previousTicks = ticks;
+        ticks = null;
+        if (previousTicks != null) {
+            previousTicks.close();
+        }
         server = null;
         catalogue = null;
         if (registrations != null) {
@@ -182,7 +207,6 @@ public final class ServerToolSession {
             }
             registrations.close();
             registrations = null;
-            ServerTicks.INSTANCE.clear();
             ToolCatalogPushRegistry.clear();
             BodyRuntime.stop();
         }

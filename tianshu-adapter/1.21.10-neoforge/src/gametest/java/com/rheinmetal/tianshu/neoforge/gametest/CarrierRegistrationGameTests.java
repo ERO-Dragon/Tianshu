@@ -1,5 +1,9 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
+import com.rheinmetal.tianshu.api.entity.BodyController;
+import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolException;
+import java.util.concurrent.CompletionException;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.BodyRoute;
 import com.rheinmetal.tianshu.api.entity.MoveOptions;
@@ -591,19 +595,16 @@ public final class CarrierRegistrationGameTests {
         var bodies = BodyRuntime.require();
         var statuses = TianshuRuntimePorts
                 .find(com.rheinmetal.tianshu.api.game.ActorStatusPort.class).orElseThrow();
+        // The bench ends at its own barrier, and a body that walks into that barrier is blocked for a real reason.
+        // Spawn deep enough that the reverse walk (12 ticks at walking speed) still ends on open floor, and give the
+        // floor the same depth so the body never stands on air.
         for (int x = 0; x <= 8; x++) {
-            for (int z = 0; z <= 4; z++) {
+            for (int z = 0; z <= 8; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
                         Blocks.STONE.defaultBlockState());
             }
         }
-        for (int x = 0; x <= 8; x++) {
-            for (int y = 5; y <= 6; y++) {
-                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, 2)),
-                        Blocks.STONE.defaultBlockState());
-            }
-        }
-        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, 1)));
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, 5)));
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
                 new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
         // The wall goes one block south of where the body actually stands. Relative coordinates and the structure
@@ -611,6 +612,13 @@ public final class CarrierRegistrationGameTests {
         // is the only anchor that is true for the wall in front of it.
         var stood = ((net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity())
                 .blockPosition();
+        // The reverse walk needs open floor behind the body. If the body did not land inside the bench, that room is
+        // missing and the open-walk check would be measuring the bench barrier instead of open ground; say so here
+        // rather than as a confusing "still against the wall" two steps later.
+        var origin = helper.absolutePos(BlockPos.ZERO);
+        if (stood.getZ() - origin.getZ() < 2) {
+            throw new AssertionError("the body did not land inside the bench; stood=" + stood + " origin=" + origin);
+        }
         for (int dx = -3; dx <= 3; dx++) {
             for (int dy = 0; dy <= 1; dy++) {
                 level.setBlockAndUpdate(stood.offset(dx, dy, 1), Blocks.STONE.defaultBlockState());
@@ -628,7 +636,8 @@ public final class CarrierRegistrationGameTests {
                         throw new AssertionError("the body could not be read: " + status.message());
                     }
                     if (!status.motion().blocked()) {
-                        throw new AssertionError("a body pressed against a wall does not report itself blocked: " + status.motion());
+                        throw new AssertionError("a body pressed against a wall does not report itself blocked: "
+                                + status.motion());
                     }
                     if (!status.motion().onGround()) {
                         throw new AssertionError("a body standing on stone does not report standing: " + status.motion());
@@ -642,8 +651,11 @@ public final class CarrierRegistrationGameTests {
                     var status = statuses.status(
                             ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID))).join();
                     var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
+                    var here = entity.blockPosition();
                     if (entity.horizontalCollision) {
-                        throw new AssertionError("the test body is still against the wall; the open-walk check is void");
+                        throw new AssertionError("the test body is still against the wall; the open-walk check is void:"
+                                + " pos=" + entity.position() + " stood=" + stood + " now=" + here
+                                + " origin=" + helper.absolutePos(BlockPos.ZERO));
                     }
                     if (status.motion().blocked()) {
                         throw new AssertionError("a body walking in the open reports itself blocked: " + status.motion());
@@ -802,7 +814,7 @@ public final class CarrierRegistrationGameTests {
                 .thenWaitUntil(() -> helper.assertTrue(first.isDone(), Component.literal("waiting for the displaced walk")))
                 .thenExecute(() -> {
                     try {
-                        helper.assertTrue(first.join().outcome() == ActionOutcome.REJECTED, Component.literal("the displaced walk must report cancellation"));
+                        helper.assertTrue(first.join().outcome() == ActionOutcome.STOPPED, Component.literal("the displaced walk must report cancellation, got " + first.join().outcome() + " / " + first.join().detail()));
                         helper.assertTrue(actions.routeProgress().map(p -> replacement.equals(p.route())).orElse(false), Component.literal("the displaced walk must preserve its replacement"));
                     } finally {
                         bodies.release(caller.id(), body.id()).join();
@@ -976,5 +988,36 @@ public final class CarrierRegistrationGameTests {
             }
         }
         helper.succeed();
+    }
+
+    /** A cancelled request must leave the registry exactly as it was: no record, no half-spawned carrier. */
+    public void cancelledBodyRequestsKeepTheRegistryIntact(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var registry = new BodyRegistry(level.getServer(), FakePlayer::new, null);
+        var owner = new BodyController(TianshuGameTests.MOD_ID, null);
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var cancelled = registry.spawn(owner, "marker", at, () -> true);
+        if (!cancelledByTool(cancelled) || !registry.states().isEmpty()) {
+            helper.fail(Component.literal("a cancelled spawn must leave no record"));
+            return;
+        }
+        var body = registry.spawn(owner, "marker", at).join();
+        var release = registry.release(owner, body.id(), () -> true);
+        if (!cancelledByTool(release) || registry.state(body.id()).isEmpty()) {
+            helper.fail(Component.literal("a cancelled release must leave the body in place"));
+            return;
+        }
+        registry.release(owner, body.id()).join();
+        helper.succeed();
+    }
+
+    private static boolean cancelledByTool(java.util.concurrent.CompletableFuture<?> result) {
+        try {
+            result.join();
+            return false;
+        } catch (CompletionException failure) {
+            return failure.getCause() instanceof ToolException tool && tool.code() == ToolError.CANCELLED;
+        }
     }
 }
