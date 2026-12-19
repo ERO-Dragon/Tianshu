@@ -161,6 +161,7 @@ public final class LabAcceptanceCases {
         cases.add(aRefusedWalkKeepsItsReceipt());
         cases.add(twoSubjectsPerceiveDifferentTargets());
         cases.add(boundedScansReportTheirCost());
+        cases.add(aTreeBecomesPlanks());
         cases.add(aBodyRefusesAnUnregisteredBody());
         cases.add(theAdapterTakesTheBodyTypeDeclarationsAtStartup());
         cases.add(anActionReachesTheServerAndComesBackExecuted());
@@ -3377,6 +3378,169 @@ public final class LabAcceptanceCases {
                 unregister.run();
             }
         });
+    }
+
+    // ---------------------------------------------------------------- ACC-TREE-1: the whole chain
+
+    private static final String OAK_LOG = "minecraft:oak_log";
+
+    /**
+     * The §11 walk-through, one platform step at a time: find the target, walk to it, mine it, collect it, craft.
+     *
+     * <p>The trees are two placed logs beside the body rather than a grown tree, because the bench must be able to
+     * put the world back exactly. Nothing here asks the model anything: this proves the calls a model would make can
+     * be made in order and that each answer is consistent with the world and the pack.</p>
+     *
+     * <p>The bench instance needs {@code autonomy.ceiling=full} in {@code config/Tianshu/server.properties}: placing
+     * the fixtures is a server action, and the server decides that on its own ceiling rather than on the caller's
+     * claim. The case turns the action switch on for its own duration and restores it.</p>
+     */
+    private static AcceptanceCase aTreeBecomesPlanks() {
+        return receiptCase("ACC-TREE-1", "one named tree is found, walked to, mined, collected and crafted into planks",
+                (fixtures, caller, body, at) -> {
+                    String playerId = localPlayerId();
+                    if (playerId == null) {
+                        throw new ToolExercises.NotApplicable("the bench cannot name the local player");
+                    }
+                    ToolCaller operator = ToolCaller.player(playerId, true);
+                    boolean wasEnabled = TianshuTools.isEnabled(tool("server.setblock"));
+                    TianshuTools.setEnabled(tool("server.setblock"), true);
+                    fixtures.own(() -> {
+                        if (!wasEnabled) {
+                            TianshuTools.clearEnabledOverride(tool("server.setblock"));
+                        }
+                    });
+                    int[] base = logColumn(operator, body, caller, at);
+                    int[] top = {base[0], base[1] + 1, base[2]};
+                    fixtures.own(() -> clearColumn(operator, base));
+
+                    JsonObject scan = scanOf(caller, body, OAK_LOG, 16);
+                    JsonArray hits = scan.getAsJsonArray("blocks");
+                    if (hits.isEmpty() || !sameSpot(hits.get(0).getAsJsonObject(), base)) {
+                        throw new AssertionError("the nearest log should be the one beside the body: " + scan);
+                    }
+                    JsonObject moved = resultOf(callPaced(tool("entity.move"),
+                            args("body", body, "x", base[0] - 1.5D, "y", base[1], "z", base[2] + 0.5D,
+                                    "dimension", at.dimension()),
+                            caller, ToolSide.CLIENT, MINE_BREAK_TIMEOUT_SECONDS));
+                    if (!"DONE".equals(stringOf(moved, "outcome")) && !"NO_EFFECT".equals(stringOf(moved, "outcome"))) {
+                        throw new AssertionError("the body could not walk to the tree: " + moved);
+                    }
+                    for (int[] spot : List.of(base, top)) {
+                        JsonObject mined = resultOf(callPaced(tool("entity.mine"),
+                                args("body", body, "x", spot[0], "y", spot[1], "z", spot[2]),
+                                caller, ToolSide.CLIENT, MINE_BREAK_TIMEOUT_SECONDS));
+                        if (!"DONE".equals(stringOf(mined, "outcome"))
+                                || !"minecraft:air".equals(bodyBlockAt(body, caller, spot))) {
+                            throw new AssertionError("mining " + describe(spot) + " reported " + mined
+                                    + " and left " + bodyBlockAt(body, caller, spot));
+                        }
+                    }
+                    JsonObject pickup = resultOf(callPaced(tool("entity.pickup"),
+                            args("body", body, "radius", 6), caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+                    if (!"NONE".equals(stringOf(pickup, "reason"))
+                            || countOf(bodyInventoryView(body, caller), OAK_LOG) < 2) {
+                        throw new AssertionError("the two logs did not reach the pack: " + pickup);
+                    }
+                    // A crafting table has to be within reach of the body: the bench puts one down beside it.
+                    int[] table = placeTable(operator, body, caller, at, base);
+                    fixtures.own(() -> clearColumn(operator, table));
+                    JsonObject recipes = resultOf(callPaced(tool("entity.craft.available"),
+                            args("body", body, "limit", 64), caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+                    String planks = planksRecipe(recipes);
+                    JsonObject crafted = resultOf(callPaced(tool("entity.craft"),
+                            args("body", body, "recipeId", planks), caller, ToolSide.CLIENT, CRAFT_TIMEOUT_SECONDS));
+                    int made = countOf(bodyInventoryView(body, caller), "minecraft:oak_planks");
+                    boolean craftSucceeded = crafted.has("crafted")
+                            ? crafted.get("crafted").getAsBoolean()
+                            : "DONE".equals(stringOf(crafted, "outcome"));
+                    if (!craftSucceeded || made < 4) {
+                        throw new AssertionError("crafting " + planks + " produced " + made + " planks: " + crafted);
+                    }
+                    return "found " + describe(base) + ", walked there, mined two logs, collected them and crafted "
+                            + made + " planks with " + planks;
+                });
+    }
+
+    private static final long CRAFT_TIMEOUT_SECONDS = 30L;
+
+    /** Places two logs in an empty column beside the body and returns the lower one. */
+    private static int[] logColumn(ToolCaller operator, String body, ToolCaller reader, ActorPosition at) throws Exception {
+        for (int[] offset : PERCEPTION_SPOTS) {
+            int[] base = {(int) Math.floor(at.x()) + offset[0], (int) Math.floor(at.y()), (int) Math.floor(at.z()) + offset[2]};
+            String lower = bodyBlockAt(body, reader, base);
+            String upper = bodyBlockAt(body, reader, new int[]{base[0], base[1] + 1, base[2]});
+            String ground = bodyBlockAt(body, reader, new int[]{base[0], base[1] - 1, base[2]});
+            if (!"minecraft:air".equals(lower) || !"minecraft:air".equals(upper)
+                    || "minecraft:air".equals(ground)) {
+                continue;
+            }
+            placeBlock(operator, base, OAK_LOG);
+            placeBlock(operator, new int[]{base[0], base[1] + 1, base[2]}, OAK_LOG);
+            if (OAK_LOG.equals(bodyBlockAt(body, reader, base))) {
+                return base;
+            }
+        }
+        throw new ToolExercises.NotApplicable("no empty ground beside the body to stand a log on");
+    }
+
+    /** Places a crafting table on empty ground beside the body, skipping the column the logs stand in. */
+    private static int[] placeTable(ToolCaller operator, String body, ToolCaller reader, ActorPosition at,
+                                    int[] used) throws Exception {
+        List<int[]> spots = new ArrayList<>();
+        int[][] extra = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {1, 0, 1}, {-1, 0, -1}};
+        for (int[] offset : extra) {
+            spots.add(new int[]{(int) Math.floor(at.x()) + offset[0], (int) Math.floor(at.y()),
+                    (int) Math.floor(at.z()) + offset[2]});
+        }
+        for (int[] spot : spots) {
+            if (spot[0] == used[0] && spot[1] == used[1] && spot[2] == used[2]) {
+                continue;
+            }
+            if (!"minecraft:air".equals(bodyBlockAt(body, reader, spot))) {
+                continue;
+            }
+            if ("minecraft:air".equals(bodyBlockAt(body, reader, new int[]{spot[0], spot[1] - 1, spot[2]}))) {
+                continue;
+            }
+            placeBlock(operator, spot, "minecraft:crafting_table");
+            if ("minecraft:crafting_table".equals(bodyBlockAt(body, reader, spot))) {
+                return spot;
+            }
+        }
+        throw new ToolExercises.NotApplicable("no room beside the body for a crafting table");
+    }
+
+    private static void clearColumn(ToolCaller operator, int[] base) {
+        try {
+            placeBlock(operator, new int[]{base[0], base[1] + 1, base[2]}, "minecraft:air");
+            placeBlock(operator, base, "minecraft:air");
+        } catch (Exception ignored) {
+            // The body may already have mined them; a failed cleanup is not a case failure.
+        }
+    }
+
+    /** The recipe id in {@code craftable} whose output is oak planks, preferring the plain 1-log recipe. */
+    private static String planksRecipe(JsonObject recipes) {
+        JsonArray list = recipes.has("recipes") ? recipes.getAsJsonArray("recipes")
+                : recipes.has("craftable") ? recipes.getAsJsonArray("craftable") : null;
+        List<String> candidates = new ArrayList<>();
+        if (list != null) {
+            for (var entry : list) {
+                JsonObject recipe = entry.getAsJsonObject();
+                String id = stringOf(recipe, "recipeId");
+                String output = recipe.has("output") ? stringOf(recipe.getAsJsonObject("output"), "itemId")
+                        : stringOf(recipe, "itemId");
+                if ("minecraft:oak_planks".equals(output) || id.contains("oak_planks")) {
+                    candidates.add(id);
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw new AssertionError("no planks recipe was offered: " + recipes);
+        }
+        candidates.sort((left, right) -> left.length() - right.length());
+        return candidates.get(0);
     }
 
     // ---------------------------------------------------------------- ACC-PER-1/2: perception

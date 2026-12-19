@@ -128,7 +128,7 @@ class AcceptanceRunnerTest {
                 "ACC-CAT-4", "ACC-EXP-10", "ACC-DIAG-4", "ACC-BDY-1", "ACC-BDY-2", "ACC-BDY-3", "ACC-BDY-4", "ACC-BDY-7",
                 "ACC-ENT-1", "ACC-ENT-2", "ACC-ENT-3", "ACC-ENT-5", "ACC-ENT-6", "ACC-HUM-1", "ACC-PRT-1",
                 "ACC-RPT-1", "ACC-RPT-2", "ACC-RPT-3",
-                "ACC-PER-1", "ACC-PER-2",
+                "ACC-PER-1", "ACC-PER-2", "ACC-TREE-1",
                 "ACC-HOST-1", "ACC-PRO-1", "ACC-PRO-2", "ACC-PRO-3",
                 "ACC-ACT-1", "ACC-ACT-2", "ACC-ACT-3", "ACC-ACT-4", "ACC-ALL-1", "ACC-ACT-5", "ACC-BDY-8", "ACC-XEN-1", "ACC-XEN-2", "ACC-XEN-4", "ACC-QRY-1", "ACC-INS-1", "ACC-INS-2", "ACC-INS-3", "ACC-LOC-1", "ACC-ENT-4", "ACC-CNR-1", "ACC-GIV-1", "ACC-PLC-1", "ACC-MINE-1", "ACC-MDL-1", "ACC-MDL-2", "ACC-GAME-1", "ACC-GAME-2", "ACC-USE-1",
                 // Named by the intake module's acceptance document, not by the platform matrix: these drive repair and

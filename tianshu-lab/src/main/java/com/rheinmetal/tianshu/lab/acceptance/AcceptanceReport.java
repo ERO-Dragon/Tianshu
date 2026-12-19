@@ -82,6 +82,7 @@ public record AcceptanceReport(String startedAt, List<AcceptanceOutcome> outcome
             new Covered("body mining drops and long-action receipts", List.of("ACC-MINE-1")),
             new Covered("body action receipts", List.of("ACC-RPT-1", "ACC-RPT-2", "ACC-RPT-3")),
             new Covered("perception: two subjects and bounded scan cost", List.of("ACC-PER-1", "ACC-PER-2")),
+            new Covered("whole chain: a named target becomes planks", List.of("ACC-TREE-1")),
             new Covered("live tool examples", List.of("ACC-USE-1")),
             new Covered("model download verification", List.of("ACC-MDL-1", "ACC-MDL-2")),
             new Covered("game context (needs a world)", List.of("ACC-GAME-1", "ACC-GAME-2")),
