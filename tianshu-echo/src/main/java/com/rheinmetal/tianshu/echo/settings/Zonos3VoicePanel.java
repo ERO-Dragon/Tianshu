@@ -188,19 +188,25 @@ final class Zonos3VoicePanel implements AutoCloseable {
         preset = CUSTOM;
         presetName = "";
         if (!basePreset.isEmpty()) {
-            Zonos3Controls.Preset base = metadata.controls().preset(basePreset);
-            if (base != null) {
-                voiceId = knownVoice(base.voice(), voiceId);
+            String voice = knownVoice(basePreset);
+            if (voice.isEmpty()) {
+                // Older custom states stored a preset id here; resolve that preset to the voice it was built on.
+                Zonos3Controls.Preset legacy = metadata.controls().preset(basePreset);
+                voice = legacy == null ? "" : knownVoice(legacy.voice());
+            }
+            if (!voice.isEmpty()) {
+                basePreset = voice;
+                voiceId = voice;
                 referenceSample = "";
                 return;
             }
             basePreset = "";
         }
         if (referenceSample.isBlank()) {
-            Zonos3Controls.Preset matchingVoice = metadata.controls().presetForVoice(voiceId);
-            if (matchingVoice != null) {
-                basePreset = matchingVoice.id();
-                voiceId = knownVoice(matchingVoice.voice(), voiceId);
+            String voice = knownVoice(voiceId);
+            if (!voice.isEmpty()) {
+                basePreset = voice;
+                voiceId = voice;
                 return;
             }
         }
@@ -332,21 +338,26 @@ final class Zonos3VoicePanel implements AutoCloseable {
     }
 
     private void addBaseRows(List<SettingsLayerElement> form) {
-        List<String> options = new ArrayList<>();
-        if (metadata != null) metadata.controls().presets().forEach(choice -> options.add(choice.id()));
-        options.add(AUDIO);
-        form.add(new Select("base", label("base"), () -> basePreset.isEmpty() ? AUDIO : basePreset, () -> options,
-                this::selectBase, id -> AUDIO.equals(id) ? label("base.audio") : label("preset." + id)));
-        if (basePreset.isEmpty()) {
+        form.add(new Select("base", label("base"), () -> customAudio() ? AUDIO : voiceId,
+                this::baseOptions, this::selectBase,
+                id -> AUDIO.equals(id) ? label("base.audio") : UiText.literal(id)));
+        if (customAudio()) {
             addSampleRows(form);
         }
+    }
+
+    private List<String> baseOptions() {
+        List<String> options = new ArrayList<>();
+        if (metadata != null) options.addAll(metadata.voices());
+        options.add(AUDIO);
+        return options;
     }
 
     private void selectBase(String selection) {
         if (closed || presetBusy || metadata == null || !CUSTOM.equals(preset) || selection == null) {
             return;
         }
-        String current = basePreset.isEmpty() ? AUDIO : basePreset;
+        String current = customAudio() ? AUDIO : voiceId;
         if (selection.equals(current)) return;
         preview.stop();
         notice = null;
@@ -357,14 +368,11 @@ final class Zonos3VoicePanel implements AutoCloseable {
             values.clear();
             advanced = false;
         } else {
-            Zonos3Controls.Preset choice = metadata.controls().preset(selection);
-            if (choice == null) return;
-            basePreset = choice.id();
-            voiceId = knownVoice(choice.voice());
+            String voice = knownVoice(selection);
+            if (voice.isEmpty()) return;
+            basePreset = voice;
+            voiceId = voice;
             referenceSample = "";
-            values.clear();
-            values.putAll(choice.values());
-            advanced = true;
         }
         rebuild();
     }
@@ -392,15 +400,18 @@ final class Zonos3VoicePanel implements AutoCloseable {
         List<Zonos3Controls.Axis> axes = metadata.controls().axes();
         List<Zonos3Controls.Axis> identity = axes.stream().filter(Zonos3Controls.Axis::affectsIdentity).toList();
         List<Zonos3Controls.Axis> expression = axes.stream().filter(axis -> !axis.affectsIdentity()).toList();
-        addAxisSection(form, "identity", identity);
-        addAxisSection(form, "expression", expression);
+        List<SettingsLayerElement.VerticalSlider> controls = new ArrayList<>(axes.size());
+        addAxisSection(controls, "identity", identity);
+        addAxisSection(controls, "expression", expression);
+        if (!controls.isEmpty()) {
+            form.add(verticalSliderGroup("axes", controls));
+        }
     }
 
-    private void addAxisSection(List<SettingsLayerElement> form, String key, List<Zonos3Controls.Axis> axes) {
-        if (axes.isEmpty()) return;
-        form.add(status("section." + key, () -> label("advanced." + key)));
+    private void addAxisSection(List<SettingsLayerElement.VerticalSlider> controls,
+                                String key, List<Zonos3Controls.Axis> axes) {
         for (Zonos3Controls.Axis axis : axes) {
-            form.add(slider("axis." + axis.id(), label("axis." + axis.id()),
+            controls.add(verticalSlider("axis." + axis.id(), label("advanced." + key), label("axis." + axis.id()),
                     () -> axis.normalized(values.getOrDefault(axis.id(), 0f)), axis.bipolar() ? -100 : 0, 100,
                     value -> setAxis(axis, value), axis.safeMinimumNormalized(), axis.safeMaximumNormalized(),
                     label("warning")));
@@ -419,7 +430,17 @@ final class Zonos3VoicePanel implements AutoCloseable {
         form.add(text("presetName", label("preset_name"), label("preset_name.hint"),
                 () -> newPresetName, this::setNewPresetName));
         form.add(actions("presetSave",
-                action("savePreset", label("action.save_preset"), this::canSavePreset, this::savePreset)));
+                action("savePreset", label("action.save_preset"), this::canSavePreset, this::savePreset),
+                action("reset", label("action.reset"), alwaysEnabled(), this::resetAdjustments)));
+    }
+
+    private void resetAdjustments() {
+        if (closed || presetBusy) return;
+        preview.stop();
+        values.clear();
+        speed = 1.0;
+        notice = null;
+        rebuild(false);
     }
 
     private void setNewPresetName(String value) {
@@ -739,6 +760,9 @@ final class Zonos3VoicePanel implements AutoCloseable {
             if (!voice.referenceSample().isBlank()) {
                 return label(voice.controls().isEmpty() ? "summary.clone" : "summary.custom",
                         voice.referenceSample());
+            }
+            if (!voice.voiceId().isBlank()) {
+                return label("summary.custom", voice.voiceId());
             }
             if (!voice.basePreset().isBlank()) {
                 return label("summary.custom", label("preset." + voice.basePreset()));

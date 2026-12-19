@@ -150,12 +150,9 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
         if (draft.zonosPlan != null) {
             panel.compound("tts.voice.actions", tts("section.voice_actions"), options -> {},
                     actions -> actions.button("tts.voice.panel", Zonos3VoicePanel.label("open"),
-                                    draft::openVoicePanel, draft::canOpenVoicePanel)
-                            .button("tts.voice.folder", tts("action.voice_folder"), draft::openVoiceLibraryFolder,
-                                    draft.enabled::get),
+                                    draft::openVoicePanel, draft::canOpenVoicePanel),
                     status -> status.row("tts.voice.plan", Zonos3VoicePanel.label("plan"),
-                                    () -> Zonos3VoicePanel.summary(draft.zonosPlan.voice()))
-                            .row("tts.voice.selected", tts("row.voice_selected"), draft::selectedVoiceStatus));
+                                    () -> Zonos3VoicePanel.summary(draft.zonosPlan.voice())));
             return;
         }
         panel.compound("tts.voice.actions", tts("section.voice_actions"), draft.enabled::get, draft::supportsVoiceClone,
@@ -224,7 +221,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             TtsModelService modelService = services.findService(TtsModelService.class).orElse(null);
             TtsVoiceLibraryService library = services.findService(TtsVoiceLibraryService.class).orElse(null);
             this.runtimePage = modelService != null && library != null && services.findService(TtsModuleService.class).isPresent();
-            this.preview = runtimePage ? new TtsPreviewController(ttsModuleService(), scheduler,
+            this.preview = runtimePage ? new TtsPreviewController(this::currentTtsModuleService, scheduler,
                     this::refreshSettingsScreen, message -> context.showStatus(message, 4000)) : null;
             this.voiceSamples = List.of();
             this.catalog = (!runtimePage ? TtsModelInfo.loadCatalog() : modelService.catalog()).stream()
@@ -410,7 +407,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             TtsModelInfo info = resolveModel(selectedModelName.get());
             if (panel != null || zonosPlan == null || !enabled.get() || layers == null) return;
             preview.stop();
-            var listening = new TtsPreviewController(ttsModuleService(), scheduler, () -> {}, message -> {});
+            var listening = new TtsPreviewController(this::currentTtsModuleService, scheduler, () -> {}, message -> {});
             var editor = new Zonos3VoicePanel(info.name, info.bundledVoiceSample, currentPlan(),
                     previewText.get(), listening, voiceLibraryService(), config.getVoiceLibraryPath(),
                     config.getTtsBasePath(), scheduler, filePicker);
@@ -916,8 +913,8 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             return value == null || value.isBlank() ? NO_VOICE_SAMPLE : value;
         }
 
-        private TtsModuleService ttsModuleService() {
-            return services.requireService(TtsModuleService.class);
+        private TtsModuleService currentTtsModuleService() {
+            return services.findService(TtsModuleService.class).orElse(null);
         }
 
         private TtsVoiceLibraryService voiceLibraryService() {

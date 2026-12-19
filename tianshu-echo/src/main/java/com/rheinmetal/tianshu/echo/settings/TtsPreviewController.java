@@ -10,12 +10,13 @@ import com.rheinmetal.tianshu.echo.synthesis.cloud.TtsCloudProfile;
 import java.util.Locale;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import static com.rheinmetal.tianshu.echo.settings.EchoSettingsRegistrySource.tts;
 
 /** One owner of a settings preview. Late callbacks cannot finish a later request. */
 final class TtsPreviewController {
-    private final TtsModuleService service;
+    private final Supplier<TtsModuleService> serviceSupplier;
     private final ClientScheduler scheduler;
     private final Runnable refresh;
     private final Consumer<UiText> report;
@@ -23,19 +24,22 @@ final class TtsPreviewController {
     private boolean requested;
     private UiText status = tts("status.idle");
 
-    TtsPreviewController(TtsModuleService service, ClientScheduler scheduler, Runnable refresh, Consumer<UiText> report) {
-        this.service = service;
+    TtsPreviewController(Supplier<TtsModuleService> serviceSupplier, ClientScheduler scheduler, Runnable refresh,
+                         Consumer<UiText> report) {
+        this.serviceSupplier = serviceSupplier;
         this.scheduler = scheduler;
         this.refresh = refresh;
         this.report = report;
     }
 
     boolean canStart() {
-        return !requested && service.canBeginPreview();
+        TtsModuleService service = serviceSupplier.get();
+        return !requested && service != null && service.canBeginPreview();
     }
 
     boolean running() {
-        return requested || service.previewActive();
+        TtsModuleService service = serviceSupplier.get();
+        return requested || (service != null && service.previewActive());
     }
 
     UiText status() {
@@ -43,15 +47,17 @@ final class TtsPreviewController {
     }
 
     void model(String model, String text, TtsVoiceProfile voice) {
-        start((done, failed) -> service.previewModel(model, text, voice, done, failed));
+        TtsModuleService service = serviceSupplier.get();
+        start(service, (done, failed) -> service.previewModel(model, text, voice, done, failed));
     }
 
     void cloud(TtsCloudProfile cloud, String text) {
-        start((done, failed) -> service.previewCloud(cloud, text, TtsVoiceProfile.defaults(), done, failed));
+        TtsModuleService service = serviceSupplier.get();
+        start(service, (done, failed) -> service.previewCloud(cloud, text, TtsVoiceProfile.defaults(), done, failed));
     }
 
-    private void start(BiConsumer<Runnable, Consumer<TtsFailure>> submit) {
-        if (!canStart()) return;
+    private void start(TtsModuleService service, BiConsumer<Runnable, Consumer<TtsFailure>> submit) {
+        if (service == null || requested || !service.canBeginPreview()) return;
         long id = ++generation;
         requested = true;
         status = tts("status.preview_preparing");
@@ -74,10 +80,13 @@ final class TtsPreviewController {
 
     void stop() {
         ++generation;
-        if (!running()) return;
+        TtsModuleService service = serviceSupplier.get();
+        if (!requested && (service == null || !service.previewActive())) return;
         requested = false;
         status = tts("status.stopped");
-        service.stopPreview("preview stopped");
+        if (service != null) {
+            service.stopPreview("preview stopped");
+        }
         refresh.run();
     }
 }
