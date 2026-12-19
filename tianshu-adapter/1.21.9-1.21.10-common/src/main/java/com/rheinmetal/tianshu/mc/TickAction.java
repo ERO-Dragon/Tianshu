@@ -5,16 +5,19 @@ import com.rheinmetal.tianshu.api.assembly.SignalFailures;
 import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.mc.host.ServerTicks;
 
+import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import java.util.function.UnaryOperator;
 
 /** Owns the server-thread lifetime of one action from start through its last tick. */
 public final class TickAction<T> {
     private final CompletableFuture<T> result = new CompletableFuture<>();
     private Runnable cleanup;
+    private UnaryOperator<T> resultMapper = UnaryOperator.identity();
     private final ActionWaits.Wait budget;
     private final LongSupplier clock;
     private final long startedAt;
@@ -43,6 +46,14 @@ public final class TickAction<T> {
 
     public int elapsedTicks() {
         return elapsedTicks;
+    }
+
+    /** Applies a result transformation after cleanup and before publishing the terminal result. */
+    public void mapResult(UnaryOperator<T> mapper) {
+        if (result.isDone()) {
+            throw new IllegalStateException("the action result is already complete");
+        }
+        resultMapper = Objects.requireNonNull(mapper, "mapper");
     }
 
     /** Check after allowing the final tick to settle, before scheduling further work. */
@@ -81,7 +92,7 @@ public final class TickAction<T> {
 
     public void complete(T value) {
         close();
-        result.complete(value);
+        result.complete(resultMapper.apply(value));
     }
 
     private void fail(RuntimeException failure) {

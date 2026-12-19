@@ -49,7 +49,7 @@ public final class BlockPlaceSource implements BlockPlacePort {
 
     @Override
     public CompletableFuture<BlockPlaceResult> place(ActorRef actor, BlockPlaceRequest request) {
-        return CompletableFuture.supplyAsync(() -> placeNow(actor, request), server);
+        return bodies.supplyOnServer(() -> placeNow(actor, request));
     }
 
     private BlockPlaceResult placeNow(ActorRef actor, BlockPlaceRequest request) {

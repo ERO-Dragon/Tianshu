@@ -598,7 +598,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * <p>A queued task cannot run while the thread that queued it parks waiting for it, so a caller that is already on
      * the server thread (a tick action, a gametest, a tool invoked in turn) has to run inline instead of hopping.</p>
      */
-    <T> CompletableFuture<T> supplyOnServer(java.util.function.Supplier<T> work) {
+    public <T> CompletableFuture<T> supplyOnServer(java.util.function.Supplier<T> work) {
         if (server.isSameThread()) {
             try {
                 return java.util.concurrent.CompletableFuture.completedFuture(work.get());

@@ -50,7 +50,7 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<EquipResult> equip(ActorRef actor, EquipRequest request) {
-        return CompletableFuture.supplyAsync(() -> {
+        return bodies.supplyOnServer(() -> {
             if (actor.kind() != ActorRef.Kind.BODY) {
                 throw new ToolException(ToolError.INVALID_ARGS, "equipping is a body concept");
             }
@@ -65,7 +65,7 @@ public final class AgentItemSource implements EntityItemPort {
             String detail = result.inventorySlot() < 0 ? "cleared " + target.wireName()
                     : "equipped " + result.itemId() + " to " + target.wireName();
             return result.withReport(ActionReports.exactAfter(actor, holder, before, outcome, detail));
-        }, server);
+        });
     }
 
     private EquipResult equipNow(ActorRef actor, EquipRequest request) {
@@ -115,13 +115,13 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<DropResult> drop(ActorRef actor, int slot, int count) {
-        return CompletableFuture.supplyAsync(() -> dropNow(actor, slot, count, null), server);
+        return bodies.supplyOnServer(() -> dropNow(actor, slot, count, null));
     }
 
     @Override
     public CompletableFuture<DropResult> handTo(ActorRef actor, int slot, int count, String target) {
         String wanted = target == null ? "" : target.trim();
-        return CompletableFuture.supplyAsync(() -> dropNow(actor, slot, count, wanted), server);
+        return bodies.supplyOnServer(() -> dropNow(actor, slot, count, wanted));
     }
 
     private DropResult dropNow(ActorRef actor, int slot, int count, String target) {
@@ -187,7 +187,7 @@ public final class AgentItemSource implements EntityItemPort {
 
     @Override
     public CompletableFuture<PickupResult> pickup(ActorRef actor, int radius) {
-        return CompletableFuture.supplyAsync(() -> {
+        return bodies.supplyOnServer(() -> {
             ToolActor holder = requireInventory(actor);
             ActionReports.Capture before = ActionReports.capture(actor, holder);
             int reach = Math.max(1, Math.min(radius, MAX_RADIUS));
@@ -216,7 +216,7 @@ public final class AgentItemSource implements EntityItemPort {
             }
             ActionOutcome outcome = result.items().isEmpty() ? ActionOutcome.NO_EFFECT : ActionOutcome.DONE;
             return result.withReport(ActionReports.exactAfter(actor, holder, before, outcome, pickup.detail(reach)));
-        }, server);
+        });
     }
 
     /** A pack with no empty slots may still accept items that merge with a later stack. */

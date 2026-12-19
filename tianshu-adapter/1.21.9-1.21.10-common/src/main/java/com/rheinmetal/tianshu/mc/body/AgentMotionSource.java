@@ -81,36 +81,38 @@ public final class AgentMotionSource implements EntityMotionPort {
     @Override
     public CompletableFuture<MoveResult> move(ActorRef actor, ActorPosition target, MoveOptions options) {
         var action = new TickAction<MoveResult>(ActionWaits.MOVE);
-        return bodies.supplyOnServer(() -> {
+        return action.start(server, () -> {
             ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
             ActionReports.Capture before = ActionReports.capture(actor, holder);
             BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
             if (body == null || !body.loaded()) {
-                return CompletableFuture.completedFuture(new MoveResult(ActionOutcome.REJECTED, current(actor),
+                action.complete(new MoveResult(ActionOutcome.REJECTED, current(actor),
                         "the agent body is not present"));
+                return;
             }
             boolean cancelled = BodyOperations.cancelled(actor.id());
             if (cancelled || action.pastDeadline()) {
                 ActionOutcome outcome = cancelled ? ActionOutcome.STOPPED : ActionOutcome.TIMED_OUT;
                 String detail = cancelled ? "the call was cancelled" : "the move timed out";
-                return CompletableFuture.completedFuture(new MoveResult(outcome, positionOf(body), detail)
-                        .withReport(ActionReports.after(actor, holder, before, outcome, detail)));
+                action.mapResult(moved -> moved.withReport(ActionReports.after(actor, holder, before,
+                        moved.outcome(), moved.detail())));
+                action.complete(new MoveResult(outcome, positionOf(body), detail));
+                return;
             }
             if (options.mode() != MoveMode.WALK) {
-                MoveResult moved = moveNow(body, target, options);
-                return CompletableFuture.completedFuture(moved.withReport(ActionReports.exactAfter(actor, holder,
-                        before, moved.outcome(), moved.detail())));
+                action.mapResult(moved -> moved.withReport(ActionReports.exactAfter(actor, holder, before,
+                        moved.outcome(), moved.detail())));
+                action.complete(moveNow(body, target, options));
+                return;
             }
-            // Capture, validate and start in one server task, even when the server queues nested submissions.
-            return action.start(Runnable::run, () -> {
-                if (body.entity() instanceof PathfinderMob walker) {
-                    startWalk(actor, body, walker, target, options, action);
-                } else {
-                    startDrivenWalk(actor, body, target, options, action);
-                }
-            }).thenApply(moved -> moved.withReport(ActionReports.after(actor, holder, before,
+            action.mapResult(moved -> moved.withReport(ActionReports.after(actor, holder, before,
                     moved.outcome(), moved.detail())));
-        }).thenCompose(move -> move);
+            if (body.entity() instanceof PathfinderMob walker) {
+                startWalk(actor, body, walker, target, options, action);
+            } else {
+                startDrivenWalk(actor, body, target, options, action);
+            }
+        });
     }
 
     @Override
@@ -236,7 +238,15 @@ public final class AgentMotionSource implements EntityMotionPort {
         var path = navigation.createPath(destination, 0);
         if (path == null || !navigation.moveTo(path, 1.0D)) {
             // A carrier can be a PathfinderMob and still have no usable navigator: a declared body type that never
-            // installed one answers every request with "no path", including a two-block walk on flat ground. The             // world is not out of paths in that case, so plan and follow the route the way every other body walks             // it instead of reporting a failure the world does not support.             stopMotion(walker);             try {                 startDrivenWalk(actor, body, target, options, result);             } catch (RuntimeException refused) {                 result.complete(new MoveResult(ActionOutcome.REJECTED, here, refused.getMessage()));             }
+            // installed one answers every request with "no path", including a two-block walk on flat ground. The
+            // world is not out of paths in that case, so plan and follow the route the way every other body walks
+            // it instead of reporting a failure the world does not support.
+            stopMotion(walker);
+            try {
+                startDrivenWalk(actor, body, target, options, result);
+            } catch (RuntimeException refused) {
+                result.complete(new MoveResult(ActionOutcome.REJECTED, here, refused.getMessage()));
+            }
             return;
         }
         Runnable step = new Runnable() {
