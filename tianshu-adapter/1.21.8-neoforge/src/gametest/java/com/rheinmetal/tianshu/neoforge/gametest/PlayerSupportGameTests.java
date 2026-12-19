@@ -35,6 +35,7 @@ import com.rheinmetal.tianshu.api.game.EntityInspectResult;
 import com.rheinmetal.tianshu.api.game.ItemInspectPort;
 import com.rheinmetal.tianshu.api.game.ItemInspectRequest;
 import com.rheinmetal.tianshu.api.game.ItemInspectResult;
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.game.BlockInteractRequest;
 import com.rheinmetal.tianshu.api.game.CraftPort;
 import com.rheinmetal.tianshu.api.game.CraftableRecipe;
@@ -91,10 +92,16 @@ public final class PlayerSupportGameTests {
     private static final String PLAZA = "plaza";
     /** Long enough for a furnace to finish one item (200 ticks) with room for the round trips around it. */
     private static final int MACHINE_TICKS = 600;
+
+    // The structure block is at Y=0. The template places the stone floor one block above it.
+    private static BlockPos onPlaza(int x, int z) {
+        return new BlockPos(x, 2, z);
+    }
+
     public void placingABlockPutsItInTheWorld(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         player.getInventory().add(new ItemStack(Items.DIRT, 8));
-        BlockPos target = new BlockPos(2, 1, 2);
+        BlockPos target = onPlaza(2, 2);
         BlockPos targetAbsolute = helper.absolutePos(target);
         BlockPlacePort port = port(BlockPlacePort.class, helper);
 
@@ -117,24 +124,25 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> placed.get() != null || refused.get() != null, "block.place"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("placing was refused: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal(String.valueOf("placing was refused: " + reasonOf(refused.get()))));
                         return;
                     }
                     if (!Boolean.TRUE.equals(placed.get())) {
-                        helper.fail(Component.literal("the port did not place it: " + placedMessage.get()));
+                        helper.fail(Component.literal(String.valueOf("the port did not place it: " + placedMessage.get())));
                         return;
                     }
                     helper.assertBlockPresent(Blocks.DIRT, target);
                     if (player.getInventory().countItem(Items.DIRT) != 7) {
-                        helper.fail(Component.literal("the block was placed but no item was consumed: dirt left = "
-                                + player.getInventory().countItem(Items.DIRT)));
+                        helper.fail(Component.literal(String.valueOf("the block was placed but no item was consumed: dirt left = "
+                                + player.getInventory().countItem(Items.DIRT))));
                     }
                 })
                 .thenSucceed();
     }
+
     public void transferringFromAContainerMovesTheStack(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos chest = new BlockPos(1, 1, 1);
+        BlockPos chest = onPlaza(1, 1);
         helper.setBlock(chest, Blocks.CHEST);
         BaseContainerBlockEntity container = helper.getBlockEntity(chest, BaseContainerBlockEntity.class);
         container.setItem(0, new ItemStack(Items.DIAMOND, 5));
@@ -158,27 +166,28 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> moved.get() != null || refused.get() != null, "container.transfer"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("the transfer was refused: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal(String.valueOf("the transfer was refused: " + reasonOf(refused.get()))));
                         return;
                     }
                     if (!Integer.valueOf(5).equals(moved.get())) {
-                        helper.fail(Component.literal("moved " + moved.get() + " instead of 5"));
+                        helper.fail(Component.literal(String.valueOf("moved " + moved.get() + " instead of 5")));
                         return;
                     }
                     if (!container.getItem(0).isEmpty()) {
-                        helper.fail(Component.literal("the chest still holds " + container.getItem(0)));
+                        helper.fail(Component.literal(String.valueOf("the chest still holds " + container.getItem(0))));
                         return;
                     }
                     if (player.getInventory().countItem(Items.DIAMOND) != 5) {
-                        helper.fail(Component.literal("the player did not receive the diamonds: "
-                                + player.getInventory().countItem(Items.DIAMOND)));
+                        helper.fail(Component.literal(String.valueOf("the player did not receive the diamonds: "
+                                + player.getInventory().countItem(Items.DIAMOND))));
                     }
                 })
                 .thenSucceed();
     }
+
     public void craftingAtATableConsumesTheIngredients(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        helper.setBlock(new BlockPos(1, 1, 1), Blocks.CRAFTING_TABLE);
+        helper.setBlock(onPlaza(1, 1), Blocks.CRAFTING_TABLE);
         player.getInventory().add(new ItemStack(Items.OAK_PLANKS, 4));
         CraftPort port = port(CraftPort.class, helper);
 
@@ -198,28 +207,29 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> crafted.get() != null || refused.get() != null, "craft.recipe"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("crafting was refused: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal(String.valueOf("crafting was refused: " + reasonOf(refused.get()))));
                         return;
                     }
                     CraftResult result = crafted.get();
                     if (!result.crafted()) {
-                        helper.fail(Component.literal("crafting did not happen: " + result.message()));
+                        helper.fail(Component.literal(String.valueOf("crafting did not happen: " + result.message())));
                         return;
                     }
                     if (!"minecraft:crafting_table".equals(result.itemId())) {
-                        helper.fail(Component.literal("crafted " + result.itemId() + " instead"));
+                        helper.fail(Component.literal(String.valueOf("crafted " + result.itemId() + " instead")));
                         return;
                     }
                     int planks = player.getInventory().countItem(Items.OAK_PLANKS);
                     if (planks != 0) {
-                        helper.fail(Component.literal("the ingredients were not consumed: planks left = " + planks));
+                        helper.fail(Component.literal(String.valueOf("the ingredients were not consumed: planks left = " + planks)));
                     }
                 })
                 .thenSucceed();
     }
+
     public void aFurnaceBurnsFuelIntoOutput(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos furnace = new BlockPos(1, 1, 1);
+        BlockPos furnace = onPlaza(1, 1);
         helper.setBlock(furnace, Blocks.FURNACE);
         player.getInventory().add(new ItemStack(Items.COAL, 4));
         player.getInventory().add(new ItemStack(Items.RAW_IRON, 2));
@@ -251,7 +261,7 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> step.get() == 1 || refused.get() != null, "the fuel and the input"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("loading the furnace was refused: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal(String.valueOf("loading the furnace was refused: " + reasonOf(refused.get()))));
                     }
                 })
                 // The burn is a world process: give it its 200 ticks plus slack before reading the output.
@@ -269,19 +279,20 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> step.get() == 2 || refused.get() != null, "take_output"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("taking the output was refused: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal(String.valueOf("taking the output was refused: " + reasonOf(refused.get()))));
                         return;
                     }
                     int ingots = player.getInventory().countItem(Items.IRON_INGOT);
                     if (ingots != 1) {
-                        helper.fail(Component.literal("expected one iron ingot in the inventory, found " + ingots));
+                        helper.fail(Component.literal(String.valueOf("expected one iron ingot in the inventory, found " + ingots)));
                     }
                 })
                 .thenSucceed();
     }
+
     public void interactingWithABlockTogglesIt(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos pos = new BlockPos(1, 1, 1);
+        BlockPos pos = onPlaza(1, 1);
         // The lever is given its whole state on purpose: setBlock with the default state puts a wall lever in the air,
         // which drops off before the interaction ever runs and would look like a failure of the port.
         helper.setBlock(pos, Blocks.LEVER.defaultBlockState()
@@ -306,28 +317,22 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> interacted.get() != null || refused.get() != null, "block.interact"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("the interaction was refused: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal(String.valueOf("the interaction was refused: " + reasonOf(refused.get()))));
                         return;
                     }
                     if (!Boolean.TRUE.equals(interacted.get())) {
-                        helper.fail(Component.literal("the port did not interact"));
+                        helper.fail(Component.literal(String.valueOf("the port did not interact")));
                         return;
                     }
                     if (!helper.getBlockState(pos).getValue(LeverBlock.POWERED)) {
-                        helper.fail(Component.literal("the port reported an interaction but the lever did not toggle"));
+                        helper.fail(Component.literal(String.valueOf("the port reported an interaction but the lever did not toggle")));
                     }
                 })
                 .thenSucceed();
     }
+
     public void walkerReachesBothEndsOfAFlatPath(GameTestHelper helper) {
-        for (int x = 0; x <= 2; x++) {
-            for (int z = 0; z <= 2; z++) {
-                helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
-                helper.setBlock(new BlockPos(x, 1, z), Blocks.AIR);
-                helper.setBlock(new BlockPos(x, 2, z), Blocks.AIR);
-            }
-        }
-        BlockPos at = helper.absolutePos(new BlockPos(0, 1, 1));
+        BlockPos at = helper.absolutePos(onPlaza(0, 1));
         String dimension = helper.getLevel().dimension().location().toString();
         ActorPosition start = new ActorPosition(dimension, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
         ActorPosition end = new ActorPosition(dimension, start.x() + 2, start.y(), start.z());
@@ -344,14 +349,14 @@ public final class PlayerSupportGameTests {
             helper.startSequence().thenWaitUntil(await(roundTrip::isDone, "round trip")).thenExecute(() -> {
                 try {
                     if (roundTrip.isCompletedExceptionally()) {
-                        helper.fail(Component.literal(roundTrip.handle((value, failure) -> reasonOf(failure)).join()));
+                        helper.fail(Component.literal(String.valueOf(roundTrip.handle((value, failure) -> reasonOf(failure)).join())));
                         return;
                     }
                     var arrival = roundTrip.join();
                     ActorPosition here = body.position();
                     double dx = here.x() - start.x(), dy = here.y() - start.y(), dz = here.z() - start.z();
                     if (arrival.outcome() != ActionOutcome.DONE || dx * dx + dy * dy + dz * dz > 0.25) {
-                        helper.fail(Component.literal("walker ended at " + here + ": " + arrival.detail()));
+                        helper.fail(Component.literal(String.valueOf("walker ended at " + here + ": " + arrival.detail())));
                     }
                 } finally {
                     spawn.release(TianshuGameTests.MOD_ID, body.id());
@@ -359,10 +364,11 @@ public final class PlayerSupportGameTests {
             }).thenSucceed();
         });
     }
+
     public void aBodyUsesTheItemInItsHand(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         EntitySpawnPort spawn = port(EntitySpawnPort.class, helper);
-        BlockPos at = helper.absolutePos(new BlockPos(0, 1, 0));
+        BlockPos at = helper.absolutePos(onPlaza(0, 0));
         EntityActor body;
         try {
             body = spawn.spawn(TianshuGameTests.MOD_ID, "custom",
@@ -370,7 +376,7 @@ public final class PlayerSupportGameTests {
                                     at.getX() + 0.5D, at.getY(), at.getZ() + 0.5D))
                     .get(5, java.util.concurrent.TimeUnit.SECONDS);
         } catch (Exception refused) {
-            helper.fail(Component.literal("the body could not be spawned: " + reasonOf(refused)));
+            helper.fail(Component.literal(String.valueOf("the body could not be spawned: " + reasonOf(refused))));
             return;
         }
         try {
@@ -411,14 +417,14 @@ public final class PlayerSupportGameTests {
                     .thenWaitUntil(await(() -> step.get() == 1 || refused.get() != null, "item.use"))
                     .thenExecute(() -> {
                         if (refused.get() != null) {
-                            helper.fail(Component.literal("using the item failed: " + reasonOf(refused.get())));
+                            helper.fail(Component.literal(String.valueOf("using the item failed: " + reasonOf(refused.get()))));
                             return;
                         }
                         // A thrown snowball is the world evidence: the item left the hand and became an entity.
                         List<Snowball> thrown = helper.getLevel().getEntitiesOfClass(Snowball.class,
                                 new AABB(at).inflate(16.0D));
                         if (thrown.isEmpty()) {
-                            helper.fail(Component.literal("the body reported a use but no snowball exists in the world"));
+                            helper.fail(Component.literal(String.valueOf("the body reported a use but no snowball exists in the world")));
                         }
                     })
                     .thenSucceed();
@@ -430,9 +436,10 @@ public final class PlayerSupportGameTests {
             }
         }
     }
+
     public void inspectingABlockReadsWhatItHoldsWithoutOpeningIt(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos chest = new BlockPos(1, 1, 1);
+        BlockPos chest = onPlaza(1, 1);
         helper.setBlock(chest, Blocks.CHEST);
         BaseContainerBlockEntity container = helper.getBlockEntity(chest, BaseContainerBlockEntity.class);
         container.setItem(0, new ItemStack(Items.DIAMOND, 5));
@@ -456,31 +463,32 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> read.get() != null || refused.get() != null, "block.inspect"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("the block could not be read: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal(String.valueOf("the block could not be read: " + reasonOf(refused.get()))));
                         return;
                     }
                     BlockInspectResult result = read.get();
                     if (!"minecraft:chest".equals(result.blockId())) {
-                        helper.fail(Component.literal("read " + result.blockId() + " instead of a chest"));
+                        helper.fail(Component.literal(String.valueOf("read " + result.blockId() + " instead of a chest")));
                         return;
                     }
                     // The failure this guards against: an id and a state with nothing inside, which is what a
                     // GUI-bound read gives a caller that never opened the menu.
                     if (result.items().size() != 2) {
-                        helper.fail(Component.literal("expected two occupied slots, got " + result.items().size() + ": " + result.items()));
+                        helper.fail(Component.literal(String.valueOf("expected two occupied slots, got " + result.items().size() + ": " + result.items())));
                         return;
                     }
-                    if (!result.items().stream().anyMatch(entry -> entry.slot() == 0
+                    if (!result.items().stream().anyMatch(entry -> entry.index() == 0
                             && "minecraft:diamond".equals(entry.itemId()) && entry.count() == 5)) {
-                        helper.fail(Component.literal("the diamonds in slot 0 were not reported: " + result.items()));
+                        helper.fail(Component.literal(String.valueOf("the diamonds in slot 0 were not reported: " + result.items())));
                         return;
                     }
                     if (result.energy().present()) {
-                        helper.fail(Component.literal("a vanilla chest reported an energy buffer: " + result.energy()));
+                        helper.fail(Component.literal(String.valueOf("a vanilla chest reported an energy buffer: " + result.energy())));
                     }
                 })
                 .thenSucceed();
     }
+
     public void readingAnActorsOwnStateReportsLiveHealth(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         ActorStatusPort port = port(ActorStatusPort.class, helper);
@@ -495,31 +503,32 @@ public final class PlayerSupportGameTests {
         ActorStatus afterChange = awaitStatus(helper, port, actorId);
 
         if (!actorId.equals(afterChange.id())) {
-            helper.fail(Component.literal("read status for " + afterChange.id() + " instead of the player"));
+            helper.fail(Component.literal(String.valueOf("read status for " + afterChange.id() + " instead of the player")));
             return;
         }
         if (!"survival".equals(afterChange.gameMode())) {
-            helper.fail(Component.literal("expected survival, read " + afterChange.gameMode()));
+            helper.fail(Component.literal(String.valueOf("expected survival, read " + afterChange.gameMode())));
             return;
         }
         if (!afterChange.alive()) {
-            helper.fail(Component.literal("the player is alive but the status says otherwise"));
+            helper.fail(Component.literal(String.valueOf("the player is alive but the status says otherwise")));
             return;
         }
         if (!(first.health() > afterChange.health())) {
-            helper.fail(Component.literal("health did not follow the change: " + first.health() + " then " + afterChange.health()));
+            helper.fail(Component.literal(String.valueOf("health did not follow the change: " + first.health() + " then " + afterChange.health())));
         }
         if (afterChange.health() != 15.0F) {
-            helper.fail(Component.literal("health was set to 15 but the status reads " + afterChange.health()));
+            helper.fail(Component.literal(String.valueOf("health was set to 15 but the status reads " + afterChange.health())));
             return;
         }
         if (afterChange.foodLevel() != 4) {
-            helper.fail(Component.literal("hunger was set to 4 but the status reads " + afterChange.foodLevel()));
+            helper.fail(Component.literal(String.valueOf("hunger was set to 4 but the status reads " + afterChange.foodLevel())));
         }
         if (afterChange.dimension().isBlank()) {
-            helper.fail(Component.literal("the status has no dimension"));
+            helper.fail(Component.literal(String.valueOf("the status has no dimension")));
         }
     }
+
     public void readingTheWorldAroundAnActorReportsItsPositionAndTime(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         WorldInfoPort port = port(WorldInfoPort.class, helper);
@@ -538,24 +547,24 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> read.get() != null || refused.get() != null, "world.info"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("the world could not be read: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal(String.valueOf("the world could not be read: " + reasonOf(refused.get()))));
                         return;
                     }
                     WorldInfo info = read.get();
                     if (!expectedDimension.equals(info.dimension())) {
-                        helper.fail(Component.literal("read dimension " + info.dimension() + " instead of " + expectedDimension));
+                        helper.fail(Component.literal(String.valueOf("read dimension " + info.dimension() + " instead of " + expectedDimension)));
                         return;
                     }
                     if (info.biome().isBlank()) {
-                        helper.fail(Component.literal("the world read has no biome"));
+                        helper.fail(Component.literal(String.valueOf("the world read has no biome")));
                         return;
                     }
                     if (info.difficulty().isBlank()) {
-                        helper.fail(Component.literal("the world read has no difficulty"));
+                        helper.fail(Component.literal(String.valueOf("the world read has no difficulty")));
                         return;
                     }
                     if (info.lightLevel() < 0 || info.lightLevel() > 15) {
-                        helper.fail(Component.literal("light level out of range: " + info.lightLevel()));
+                        helper.fail(Component.literal(String.valueOf("light level out of range: " + info.lightLevel())));
                     }
                 })
                 .thenSucceed();
@@ -575,17 +584,18 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> read.get() != null || refused.get() != null, "body.status"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("the status could not be read: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal(String.valueOf("the status could not be read: " + reasonOf(refused.get()))));
                     }
                 })
                 .thenSucceed();
         return read.get();
     }
+
     public void locatingReportsWhatItSearchedAndWhatItFound(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         WorldLocatePort port = port(WorldLocatePort.class, helper);
         ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
-        String here = helper.getLevel().getBiome(helper.absolutePos(new BlockPos(0, 1, 0))).unwrapKey()
+        String here = helper.getLevel().getBiome(helper.absolutePos(onPlaza(0, 0))).unwrapKey()
                 .map(key -> key.location().toString())
                 .orElse("");
 
@@ -604,22 +614,23 @@ public final class PlayerSupportGameTests {
                         && known.isDone() && local.isDone() && cancelled.isDone(), "world.locate"))
                 .thenExecute(() -> {
                     if (unknown.join().searched() || both.join().searched() || tooFar.join().searched()) {
-                        helper.fail(Component.literal("invalid locate requests must be refused"));
+                        helper.fail(Component.literal(String.valueOf("invalid locate requests must be refused")));
                     }
                     if (!known.join().found() || known.join().distanceBlocks() != 0 || known.join().sampled() != 1) {
-                        helper.fail(Component.literal("the generated-chunk search missed the stored biome at the actor"));
+                        helper.fail(Component.literal(String.valueOf("the generated-chunk search missed the stored biome at the actor")));
                     }
                     LocateResult biome = local.join();
                     if (!biome.found() || biome.sampled() != 1 || biome.distanceBlocks() != 0
                             || !player.blockPosition().equals(new BlockPos(biome.x(), biome.y(), biome.z()))) {
-                        helper.fail(Component.literal("expected the biome at the actor to be the first sample: " + biome));
+                        helper.fail(Component.literal(String.valueOf("expected the biome at the actor to be the first sample: " + biome)));
                     }
                     if (!cancelled.isCancelled()) {
-                        helper.fail(Component.literal("a cancelled locate should stop before sampling"));
+                        helper.fail(Component.literal(String.valueOf("a cancelled locate should stop before sampling")));
                     }
                 })
                 .thenSucceed();
     }
+
     public void listingWhatTheBodyCouldCraftMatchesItsInventory(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         RecipeAvailabilityPort port = port(RecipeAvailabilityPort.class, helper);
@@ -628,7 +639,7 @@ public final class PlayerSupportGameTests {
         // Empty inventory: nothing craftable. This is the half that catches a search that ignores the inventory.
         CraftableRecipeList empty = awaitCraftable(helper, port, actor, 20);
         if (!empty.recipes().isEmpty()) {
-            helper.fail(Component.literal("an empty inventory was reported as able to craft " + empty.recipes().size() + " recipes"));
+            helper.fail(Component.literal(String.valueOf("an empty inventory was reported as able to craft " + empty.recipes().size() + " recipes")));
             return;
         }
 
@@ -644,20 +655,20 @@ public final class PlayerSupportGameTests {
                 .findFirst()
                 .orElse(null);
         if (stickRecipe == null) {
-            helper.fail(Component.literal("sticks are not reported as craftable from 8 planks: " + withPlanks.recipes()));
+            helper.fail(Component.literal(String.valueOf("sticks are not reported as craftable from 8 planks: " + withPlanks.recipes())));
             return;
         }
         if (stickRecipe.needsTable()) {
-            helper.fail(Component.literal("sticks fit a 2x2 grid but were reported as needing a table"));
+            helper.fail(Component.literal(String.valueOf("sticks fit a 2x2 grid but were reported as needing a table")));
             return;
         }
         if (tableRecipe == null) {
-            helper.fail(Component.literal("a crafting table is not reported as craftable from 8 planks"));
+            helper.fail(Component.literal(String.valueOf("a crafting table is not reported as craftable from 8 planks")));
             return;
         }
         // Vanilla's crafting table is itself a 2x2 recipe, so it must NOT need a table. The 3x3 half is the pickaxe.
         if (tableRecipe.needsTable()) {
-            helper.fail(Component.literal("a crafting table is a 2x2 recipe but was reported as needing a table"));
+            helper.fail(Component.literal(String.valueOf("a crafting table is a 2x2 recipe but was reported as needing a table")));
             return;
         }
         player.getInventory().add(new ItemStack(Items.STICK, 4));
@@ -667,21 +678,21 @@ public final class PlayerSupportGameTests {
                 .findFirst()
                 .orElse(null);
         if (pickaxe == null) {
-            helper.fail(Component.literal("a wooden pickaxe is not craftable from planks and sticks: " + withSticks.recipes()));
+            helper.fail(Component.literal(String.valueOf("a wooden pickaxe is not craftable from planks and sticks: " + withSticks.recipes())));
             return;
         }
         if (!pickaxe.needsTable()) {
-            helper.fail(Component.literal("a wooden pickaxe is a 3x3 recipe but was reported as not needing a table"));
+            helper.fail(Component.literal(String.valueOf("a wooden pickaxe is a 3x3 recipe but was reported as not needing a table")));
         }
 
         // The limit is part of the contract: a caller that asks for one gets one, and knows it may be truncated.
         CraftableRecipeList one = awaitCraftable(helper, port, actor, 1);
         if (one.recipes().size() != 1) {
-            helper.fail(Component.literal("limit 1 returned " + one.recipes().size() + " recipes"));
+            helper.fail(Component.literal(String.valueOf("limit 1 returned " + one.recipes().size() + " recipes")));
             return;
         }
         if (!one.truncated()) {
-            helper.fail(Component.literal("a capped answer did not report itself as truncated"));
+            helper.fail(Component.literal(String.valueOf("a capped answer did not report itself as truncated")));
         }
     }
 
@@ -700,12 +711,14 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> read.get() != null || refused.get() != null, "craft.available"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("listing craftable recipes failed: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal(String.valueOf("listing craftable recipes failed: " + reasonOf(refused.get()))));
                     }
                 })
                 .thenSucceed();
         return read.get();
     }
+
+
     public void readingAnEntityAndAStackReportsWhatDecisionsNeed(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         EntityInspectPort entityPort = port(EntityInspectPort.class, helper);
@@ -717,21 +730,21 @@ public final class PlayerSupportGameTests {
         entityPort.inspect(actor, new EntityInspectRequest(player.getUUID().toString()))
                 .whenComplete((read, error) -> entityRead.set(read));
         if (entityRead.get() == null || !entityRead.get().read()) {
-            helper.fail(Component.literal("the player could not be inspected: "
-                    + (entityRead.get() == null ? "no answer" : entityRead.get().message())));
+            helper.fail(Component.literal(String.valueOf("the player could not be inspected: "
+                    + (entityRead.get() == null ? "no answer" : entityRead.get().message()))));
             return;
         }
         if (!"minecraft:player".equals(entityRead.get().typeId())) {
-            helper.fail(Component.literal("read type " + entityRead.get().typeId() + " instead of a player"));
+            helper.fail(Component.literal(String.valueOf("read type " + entityRead.get().typeId() + " instead of a player")));
             return;
         }
         if (entityRead.get().health() != entityRead.get().maxHealth()) {
-            helper.fail(Component.literal("a fresh player should be at full health: "
-                    + entityRead.get().health() + "/" + entityRead.get().maxHealth()));
+            helper.fail(Component.literal(String.valueOf("a fresh player should be at full health: "
+                    + entityRead.get().health() + "/" + entityRead.get().maxHealth())));
             return;
         }
         if (entityRead.get().baby() || entityRead.get().tamed()) {
-            helper.fail(Component.literal("a player was reported as a baby or as tamed"));
+            helper.fail(Component.literal(String.valueOf("a player was reported as a baby or as tamed")));
             return;
         }
 
@@ -740,34 +753,48 @@ public final class PlayerSupportGameTests {
         pickaxe.setDamageValue(3);
         player.getInventory().setItem(0, pickaxe);
         AtomicReference<ItemInspectResult> itemRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(0)).whenComplete((read, error) -> itemRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(0)))
+                .whenComplete((read, error) -> itemRead.set(read));
         if (itemRead.get() == null || !itemRead.get().read()) {
-            helper.fail(Component.literal("the pickaxe could not be inspected: "
-                    + (itemRead.get() == null ? "no answer" : itemRead.get().message())));
+            helper.fail(Component.literal(String.valueOf("the pickaxe could not be inspected: "
+                    + (itemRead.get() == null ? "no answer" : itemRead.get().message()))));
             return;
         }
         if (!itemRead.get().damageable() || itemRead.get().damage() != 3) {
-            helper.fail(Component.literal("damage was not reported: damageable=" + itemRead.get().damageable()
-                    + " damage=" + itemRead.get().damage()));
+            helper.fail(Component.literal(String.valueOf("damage was not reported: damageable=" + itemRead.get().damageable()
+                    + " damage=" + itemRead.get().damage())));
             return;
         }
         if (itemRead.get().remainingDurability() != itemRead.get().maxDamage() - 3) {
-            helper.fail(Component.literal("remaining durability is wrong: " + itemRead.get().remainingDurability()
-                    + " of " + itemRead.get().maxDamage()));
+            helper.fail(Component.literal(String.valueOf("remaining durability is wrong: " + itemRead.get().remainingDurability()
+                    + " of " + itemRead.get().maxDamage())));
             return;
         }
 
         // An empty slot is a refusal with a reason, not a stack with no name.
         AtomicReference<ItemInspectResult> emptyRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(5)).whenComplete((read, error) -> emptyRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(5)))
+                .whenComplete((read, error) -> emptyRead.set(read));
         if (emptyRead.get() == null || emptyRead.get().read() || emptyRead.get().message().isBlank()) {
-            helper.fail(Component.literal("an empty slot did not come back as a refusal with a reason"));
+            helper.fail(Component.literal(String.valueOf("an empty slot did not come back as a refusal with a reason")));
+            return;
+        }
+
+        // A player's container has 41 slots, but only 36 are carried: reaching the worn ones by number would be the
+        // second way to name a helmet, so the read has to refuse the index and point at the name.
+        AtomicReference<ItemInspectResult> wornRead = new AtomicReference<>();
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(39)))
+                .whenComplete((read, error) -> wornRead.set(read));
+        if (wornRead.get() == null || wornRead.get().read() || !wornRead.get().message().contains("not carried")) {
+            helper.fail(Component.literal(String.valueOf("a worn slot was reachable by index: "
+                    + (wornRead.get() == null ? "no answer" : wornRead.get().message()))));
             return;
         }
         // Every read here completes inline on this thread (server.execute runs the task when it is already the server
         // thread), so the assertions above ran against real answers and the test can end.
         helper.succeed();
     }
+
     public void aCommandRunsOnlyAfterAnOperatorApprovesThatExactLine(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         // The source is built with the level an operator would configure; the packaged default is 0 (a plain player),
@@ -781,7 +808,7 @@ public final class PlayerSupportGameTests {
         // formality.
         CommandResult asked = awaitCommand(helper, port, actor, CommandRequest.pending("time set day"));
         if (asked.status() != CommandResult.Status.PENDING_APPROVAL || asked.approvalToken().isBlank()) {
-            helper.fail(Component.literal("the first call did not ask for approval: " + asked));
+            helper.fail(Component.literal(String.valueOf("the first call did not ask for approval: " + asked)));
             return;
         }
 
@@ -789,7 +816,7 @@ public final class PlayerSupportGameTests {
         CommandResult unapproved = awaitCommand(helper, port, actor,
                 CommandRequest.pending("time set day").withApproval(asked.approvalToken()));
         if (unapproved.status() != CommandResult.Status.REJECTED) {
-            helper.fail(Component.literal("an unapproved token ran the command: " + unapproved));
+            helper.fail(Component.literal(String.valueOf("an unapproved token ran the command: " + unapproved)));
             return;
         }
 
@@ -797,12 +824,12 @@ public final class PlayerSupportGameTests {
         CommandResult ran = awaitCommand(helper, port, actor,
                 CommandRequest.pending("time set day").withApproval(asked.approvalToken()));
         if (!ran.ran()) {
-            helper.fail(Component.literal("an approved command did not run: " + ran.status() + " " + ran.message()));
+            helper.fail(Component.literal(String.valueOf("an approved command did not run: " + ran.status() + " " + ran.message())));
             return;
         }
         long dayTime = level.getDayTime() % 24000L;
         if (dayTime != 1000L) {
-            helper.fail(Component.literal("the command ran but the world did not change: dayTime=" + dayTime));
+            helper.fail(Component.literal(String.valueOf("the command ran but the world did not change: dayTime=" + dayTime)));
             return;
         }
 
@@ -810,7 +837,7 @@ public final class PlayerSupportGameTests {
         CommandResult again = awaitCommand(helper, port, actor,
                 CommandRequest.pending("time set day").withApproval(asked.approvalToken()));
         if (again.status() != CommandResult.Status.REJECTED) {
-            helper.fail(Component.literal("a consumed approval ran again: " + again));
+            helper.fail(Component.literal(String.valueOf("a consumed approval ran again: " + again)));
             return;
         }
         helper.succeed();
@@ -821,7 +848,7 @@ public final class PlayerSupportGameTests {
         ServerLevel level = helper.getLevel();
         int top = level.getMaxY();
         player.setNoGravity(true);
-        player.absSnapTo(player.getX(), top + 2, player.getZ(), 0, 0);
+        player.snapTo(player.getX(), top + 2, player.getZ(), 0, 0);
         var actor = ActorRef.player(player.getUUID().toString(), true);
         int x = player.getBlockX();
         int z = player.getBlockZ();
@@ -839,11 +866,9 @@ public final class PlayerSupportGameTests {
                 .thenWaitUntil(await(() -> inside.isDone() && outside.isDone() && known.isDone() && predicted.isDone(),
                         "queries at the build ceiling"))
                 .thenExecute(() -> {
-                    helper.assertTrue(inside.join().inspected() && !outside.join().inspected(),
-                            Component.literal("the top block is the last valid position"));
+                    helper.assertTrue(inside.join().inspected() && !outside.join().inspected(), Component.literal(String.valueOf("the top block is the last valid position")));
                     for (LocateResult result : List.of(known.join(), predicted.join())) {
-                        helper.assertTrue(result.found() && result.y() == top,
-                                Component.literal("a biome match should report the sampled height: " + result));
+                        helper.assertTrue(result.found() && result.y() == top, Component.literal(String.valueOf("a biome match should report the sampled height: " + result)));
                     }
                 })
                 .thenSucceed();
@@ -857,8 +882,7 @@ public final class PlayerSupportGameTests {
         try {
             long target = before == 0 ? 1 : 0;
             var result = new ServerActions().execute(player, "set_time", Map.of("time", "ticks:" + target));
-            helper.assertTrue(result.status() == ServerActionResult.Status.OK && overworld.getDayTime() == target,
-                    Component.literal("time set from the Nether should change the shared day time"));
+            helper.assertTrue(result.status() == ServerActionResult.Status.OK && overworld.getDayTime() == target, Component.literal(String.valueOf("time set from the Nether should change the shared day time")));
         } finally {
             overworld.setDayTime(before);
         }
@@ -876,22 +900,19 @@ public final class PlayerSupportGameTests {
                 runApproved(helper, limited, actor, "time set day"),
                 runApproved(helper, operator, actor, "return fail"),
                 runApproved(helper, operator, actor, "execute unless entity @s run return 1"))) {
-            helper.assertTrue(result.status() == CommandResult.Status.REJECTED && !result.message().isBlank(),
-                    Component.literal("expected a refusal with the dispatch error: " + result));
+            helper.assertTrue(result.status() == CommandResult.Status.REJECTED && !result.message().isBlank(), Component.literal(String.valueOf("expected a refusal with the dispatch error: " + result)));
         }
         CommandResult zero = runApproved(helper, operator, actor, "return 0");
-        helper.assertTrue(zero.ran() && "0".equals(zero.output()),
-                Component.literal("lost a successful zero: " + zero));
+        helper.assertTrue(zero.ran() && "0".equals(zero.output()), Component.literal(String.valueOf("lost a successful zero: " + zero)));
         CommandResult function = runApproved(helper, operator, actor, "function tianshu_ferry:no_return");
-        helper.assertTrue(function.ran() && player.getTags().contains("ran_no_return"),
-                Component.literal("a function can run without returning a value: " + function));
+        helper.assertTrue(function.ran() && player.getTags().contains("ran_no_return"), Component.literal(String.valueOf("a function can run without returning a value: " + function)));
         helper.succeed();
     }
 
     private static CommandResult runApproved(GameTestHelper helper, CommandExecutionPort port, ActorRef actor, String line) {
         CommandRequest request = CommandRequest.pending(line);
         CommandResult pending = awaitCommand(helper, port, actor, request);
-        helper.assertTrue(CommandApprovals.shared().approve(pending.approvalToken()), Component.literal("could not approve " + line));
+        helper.assertTrue(CommandApprovals.shared().approve(pending.approvalToken()), Component.literal(String.valueOf("could not approve " + line)));
         return awaitCommand(helper, port, actor, request.withApproval(pending.approvalToken()));
     }
 
@@ -901,7 +922,7 @@ public final class PlayerSupportGameTests {
         try {
             return port.run(actor, request).get(10, java.util.concurrent.TimeUnit.SECONDS);
         } catch (Exception failure) {
-            helper.fail(Component.literal("running a command failed: " + failure));
+            helper.fail(Component.literal(String.valueOf("running a command failed: " + failure)));
             throw new IllegalStateException(failure);
         }
     }
@@ -911,22 +932,22 @@ public final class PlayerSupportGameTests {
         // and an entity the server cannot find is not someone who can act.
         ServerPlayer player = helper.makeMockServerPlayerInLevel();
         if (player == null) {
-            helper.fail(Component.literal("the harness did not give a server player"));
+            helper.fail(Component.literal(String.valueOf("the harness did not give a server player")));
             throw new IllegalStateException("no server player: the harness refused");
         }
         // Where the player stands is part of the fixture: every operation here is bounded by reach, so a player left at
         // the level spawn would be refused for the wrong reason. Creative is the other half of that: in creative nothing
         // is consumed, so "did the item actually leave the inventory" would pass without the item ever leaving.
         player.setGameMode(GameType.SURVIVAL);
-        BlockPos stand = helper.absolutePos(new BlockPos(0, 1, 0));
-        player.absSnapTo(stand.getX() + 0.5D, stand.getY(), stand.getZ() + 0.5D, 0.0F, 0.0F);
+        BlockPos stand = helper.absolutePos(onPlaza(0, 0));
+        player.snapTo(stand.getX() + 0.5D, stand.getY(), stand.getZ() + 0.5D, 0.0F, 0.0F);
         return player;
     }
 
     private static <T> T port(Class<T> type, GameTestHelper helper) {
         T found = TianshuRuntimePorts.find(type).orElse(null);
         if (found == null) {
-            helper.fail(Component.literal("no " + type.getSimpleName() + " installed: the server session never registered it"));
+            helper.fail(Component.literal(String.valueOf("no " + type.getSimpleName() + " installed: the server session never registered it")));
             throw new IllegalStateException("missing port " + type.getSimpleName());
         }
         return found;

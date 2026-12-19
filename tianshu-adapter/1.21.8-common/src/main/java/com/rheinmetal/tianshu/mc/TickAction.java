@@ -2,28 +2,52 @@ package com.rheinmetal.tianshu.mc;
 
 import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.SignalFailures;
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.mc.host.ServerTicks;
-
 
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Consumer;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /** Owns the server-thread lifetime of one action from start through its last tick. */
 public final class TickAction<T> {
     private final CompletableFuture<T> result = new CompletableFuture<>();
     private Runnable cleanup;
-    private final String name;
+    private final ActionWaits.Wait budget;
+    private final LongSupplier clock;
+    private final long startedAt;
+    private int elapsedTicks;
 
-    private TickAction(String name) {
-        this.name = name;
+    /** Start measuring before queuing work on the server. A slow tick must not extend the caller's wait. */
+    public TickAction(ActionWaits.Wait budget) {
+        this(budget, System::nanoTime);
     }
 
-    public static <T> CompletableFuture<T> start(Executor server, String name, Consumer<TickAction<T>> start) {
-        TickAction<T> action = new TickAction<>(name);
-        server.execute(() -> action.run(() -> start.accept(action)));
-        return action.result;
+    TickAction(ActionWaits.Wait budget, LongSupplier clock) {
+        this.budget = budget;
+        this.clock = clock;
+        this.startedAt = clock.getAsLong();
+    }
+
+    public CompletableFuture<T> start(Executor server, Runnable start) {
+        server.execute(() -> run(start));
+        return result;
+    }
+
+    /** Check before writing. A paused or overloaded server may have spent the budget in very few ticks. */
+    public boolean pastDeadline() {
+        return clock.getAsLong() - startedAt > TimeUnit.MILLISECONDS.toNanos(budget.actionMillis());
+    }
+
+    public int elapsedTicks() {
+        return elapsedTicks;
+    }
+
+    /** Check after allowing the final tick to settle, before scheduling further work. */
+    public boolean lastTick() {
+        return elapsedTicks >= budget.actionTicks();
     }
 
     public void onClose(Runnable cleanup) {
@@ -33,6 +57,7 @@ public final class TickAction<T> {
     public void next(ServerTickPort ticks, Runnable step) {
         ticks.onNextTick(new ServerTicks.PendingAction() {
             public void run() {
+                elapsedTicks++;
                 TickAction.this.run(step);
             }
 
@@ -67,7 +92,7 @@ public final class TickAction<T> {
         }
         result.completeExceptionally(failure);
         if (!(failure instanceof CancellationException)) {
-            SignalFailures.report("action", name, failure);
+            SignalFailures.report("action", budget.tool(), failure);
         }
     }
 

@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.BlockInteractPort;
 import com.rheinmetal.tianshu.api.game.BlockInteractRequest;
 import com.rheinmetal.tianshu.api.game.BlockInteractResult;
@@ -12,7 +13,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ButtonBlock;
@@ -24,11 +24,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.UUID;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Performs the same block interaction a player would, on the server thread.
+ * The 1.21.1 block interaction: performs the same {@code use} the player would, on the server thread.
  *
  * <p>Only harmless blocks are accepted. The switch is the kind of block, not a coordinate or a whitelist of
  * positions, so a door at any position is a door and a furnace is never a door. Range and chunk-load checks keep a
@@ -38,8 +38,6 @@ import java.util.concurrent.CompletableFuture;
  * carries the body's position and inventory and is discarded afterwards.</p>
  */
 public final class BlockInteractSource implements BlockInteractPort {
-
-    private static final double MAX_DISTANCE_SQUARED = 36.0;
 
     private final MinecraftServer server;
     private final BodyRegistry bodies;
@@ -51,94 +49,71 @@ public final class BlockInteractSource implements BlockInteractPort {
 
     @Override
     public CompletableFuture<BlockInteractResult> interact(String playerId, BlockInteractRequest request) {
-        return bodies.supplyOnServer(() -> interactNow(playerId, request));
+        return interact(ActorRef.player(playerId, true), request);
     }
 
     @Override
     public CompletableFuture<BlockInteractResult> interact(ActorRef actor, BlockInteractRequest request) {
-        if (actor.kind() == ActorRef.Kind.PLAYER) {
-            return interact(actor.id(), request);
-        }
-        return bodies.supplyOnServer(() -> interactAsBody(actor, request));
+        return onServerThread(() -> interactNow(actor, request));
     }
 
-    private BlockInteractResult interactNow(String playerId, BlockInteractRequest request) {
-        ServerPlayer player = player(playerId);
-        if (player == null) {
-            return new BlockInteractResult("", false, "the player is not online");
+    private BlockInteractResult interactNow(ActorRef actor, BlockInteractRequest request) {
+        ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+        if (holder == null) {
+            return absent(actor);
         }
-        ServerLevel level = player.level();
+        ServerLevel level = holder.level();
         BlockPos pos = new BlockPos(request.x(), request.y(), request.z());
-        BlockInteractResult refused = check(level, pos, player.position());
-        if (refused != null) {
-            return refused;
+        ActionReach.Check reach = ActionReach.block(level, holder.position(), pos,
+                ActionReach.BLOCK_ACTION_REACH);
+        if (!reach.passed()) {
+            return new BlockInteractResult("", false, reach.detail());
         }
+        Vec3 center = Vec3.atCenterOf(pos);
         BlockState state = level.getBlockState(pos);
-        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
-        InteractionResult outcome = state.useWithoutItem(level, player, hit);
-        return result(state, outcome);
-    }
-
-    private BlockInteractResult interactAsBody(ActorRef actor, BlockInteractRequest request) {
-        BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null || !body.loaded()) {
-            return new BlockInteractResult("", false, "the agent body is not present");
-        }
-        ServerLevel level = body.level();
-        BlockPos pos = new BlockPos(request.x(), request.y(), request.z());
-        BlockInteractResult refused = check(level, pos, body.position());
-        if (refused != null) {
-            return refused;
-        }
-        BlockState state = level.getBlockState(pos);
-        Direction face = Faces.of(null, body.position(), pos);
-        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos).relative(face, 0.5D), face, pos, false);
-        ActionContext context = ActionContext.open(server, actor, bodies).orElse(null);
-        if (context == null) {
-            return new BlockInteractResult("", false, "the agent body is not present");
-        }
-        try (context) {
-            InteractionResult outcome = state.useWithoutItem(level, context.player(), hit);
-            context.commit();
-            return result(state, outcome);
-        }
-    }
-
-    /** Chunk, range and harmlessness in one place, so both actor paths share the same rules. */
-    private static BlockInteractResult check(ServerLevel level, BlockPos pos, Vec3 from) {
-        if (!level.hasChunkAt(pos)) {
-            return new BlockInteractResult("", false, "that chunk is not loaded");
-        }
-        if (pos.distToCenterSqr(from) > MAX_DISTANCE_SQUARED) {
-            return new BlockInteractResult("", false, "the block is out of reach");
-        }
-        Block block = level.getBlockState(pos).getBlock();
-        if (!isHarmless(block)) {
-            ResourceLocation id = BuiltInRegistries.BLOCK.getKey(block);
-            return new BlockInteractResult(id == null ? "" : id.toString(), false,
+        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        String blockId = id == null ? "" : id.toString();
+        if (!isHarmless(state.getBlock())) {
+            return new BlockInteractResult(blockId, false,
                     "only buttons, levers, doors, trapdoors and fence gates may be operated");
         }
-        return null;
-    }
-
-    private static BlockInteractResult result(BlockState state, InteractionResult outcome) {
-        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-        return new BlockInteractResult(id == null ? "" : id.toString(), outcome.consumesAction(),
-                outcome.consumesAction() ? "operated" : "the block did not react");
-    }
-
-    private ServerPlayer player(String playerId) {
-        if (playerId == null || playerId.isBlank()) {
-            return null;
+        ActionContext context = ActionContext.open(server, actor, bodies).orElse(null);
+        if (context == null) {
+            return absent(actor);
         }
-        try {
-            return server.getPlayerList().getPlayer(UUID.fromString(playerId.trim()));
-        } catch (IllegalArgumentException notAUuid) {
-            return null;
+        try (context) {
+            boolean body = actor.kind() == ActorRef.Kind.BODY;
+            Direction face = body ? Faces.of(null, holder.position(), pos) : Direction.UP;
+            BlockHitResult hit = new BlockHitResult(body ? center.relative(face, 0.5D) : center, face, pos, false);
+            ActionReports.Capture before = ActionReports.capture(actor, holder);
+            InteractionResult outcome = state.useWithoutItem(level, context.player(), hit);
+            context.commit();
+            boolean operated = outcome.consumesAction();
+            String message = operated ? "operated" : "the block did not react";
+            return new BlockInteractResult(blockId, operated, message, ActionReports.onBlock(actor,
+                    operated ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT, message, before,
+                    ActionReports.capture(actor, holder), level, pos, state, List.of()).exact());
         }
     }
 
-    private static boolean isHarmless(Block block) {
+    /** Runs the work on the server thread, inline when the call is already there. */
+    private <T> CompletableFuture<T> onServerThread(java.util.function.Supplier<T> work) {
+        if (server.isSameThread()) {
+            try {
+                return CompletableFuture.completedFuture(work.get());
+            } catch (RuntimeException failed) {
+                return CompletableFuture.failedFuture(failed);
+            }
+        }
+        return CompletableFuture.supplyAsync(work::get, server);
+    }
+
+    private static BlockInteractResult absent(ActorRef actor) {
+        return new BlockInteractResult("", false, actor.kind() == ActorRef.Kind.BODY
+                ? "the agent body is not present" : "the player is not online");
+    }
+
+    static boolean isHarmless(Block block) {
         return block instanceof ButtonBlock
                 || block instanceof LeverBlock
                 || block instanceof DoorBlock

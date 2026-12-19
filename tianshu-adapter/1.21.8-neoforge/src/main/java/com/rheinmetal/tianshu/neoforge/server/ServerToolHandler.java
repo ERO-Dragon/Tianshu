@@ -135,7 +135,7 @@ public final class ServerToolHandler {
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe =
                     new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe,
-                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender());
+                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender(), ServerTicks.INSTANCE);
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
@@ -173,7 +173,7 @@ public final class ServerToolHandler {
             registrations.port(RecipeAvailabilityPort.class, new CraftAvailableSource(event.getServer()));
             registrations.port(EntityMotionPort.class, new MotionRouter());
             registrations.port(EntityActionPort.class, new ActionRouter());
-            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(event.getServer())));
+            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(event.getServer(), bodies)));
             registrations.port(EntityItemPort.class, new ItemRouter(new AgentItemSource(event.getServer(), bodies)));
             registrations.port(EntityItemUsePort.class, new UseItemRouter());
             registrations.port(EntityUsePort.class, new EntityUseRouter());

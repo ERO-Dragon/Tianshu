@@ -1,10 +1,12 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
 import com.rheinmetal.tianshu.api.game.BlockPlaceResult;
 import com.rheinmetal.tianshu.mc.body.ActionContext;
+import com.rheinmetal.tianshu.mc.body.BodyEvents;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -21,10 +23,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Finds the item in the actor's inventory and runs vanilla {@link BlockItem#useOn}, so
+ * The 1.21.1 placement: finds the item in the actor's inventory and runs vanilla {@link BlockItem#useOn}, so
  * orientation, waterlogging, block entities and item consumption are the game's own.
  *
  * <p>A body borrows an {@link ActionContext}: the facade carries the body's position, rotation and inventory, and
@@ -33,7 +36,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class BlockPlaceSource implements BlockPlacePort {
 
-    private static final double REACH_SQUARED = 20.25;
     private static final int MAIN_SLOTS = 36;
     private static final int HOTBAR_SLOTS = 9;
 
@@ -47,7 +49,7 @@ public final class BlockPlaceSource implements BlockPlacePort {
 
     @Override
     public CompletableFuture<BlockPlaceResult> place(ActorRef actor, BlockPlaceRequest request) {
-        return bodies.supplyOnServer(() -> placeNow(actor, request));
+        return CompletableFuture.supplyAsync(() -> placeNow(actor, request), server);
     }
 
     private BlockPlaceResult placeNow(ActorRef actor, BlockPlaceRequest request) {
@@ -62,11 +64,10 @@ public final class BlockPlaceSource implements BlockPlacePort {
             return failure("that agent body has no inventory");
         }
         BlockPos pos = new BlockPos(request.x(), request.y(), request.z());
-        if (!holder.level().hasChunkAt(pos)) {
-            return failure("that chunk is not loaded");
-        }
-        if (pos.distToCenterSqr(holder.position()) > REACH_SQUARED) {
-            return failure("the block is out of reach");
+        ActionReach.Check reach = ActionReach.block(holder.level(), holder.position(), pos,
+                ActionReach.BLOCK_PLACE_REACH);
+        if (!reach.passed()) {
+            return failure(reach.detail());
         }
         int slot = findSlot(inventory, request.itemId());
         if (slot < 0) {
@@ -83,6 +84,7 @@ public final class BlockPlaceSource implements BlockPlacePort {
                     : "the player is not online");
         }
         try (context) {
+            ActionReports.Capture beforeCapture = ActionReports.capture(actor, holder);
             // A block is placed with what the hand holds, and a hand only ever holds a hotbar slot. A stack that
             // arrived in the main inventory - a pickup lands wherever the inventory finds room - is moved into the
             // body's own hotbar and selected, which is exactly what a player does before placing; otherwise vanilla
@@ -103,17 +105,31 @@ public final class BlockPlaceSource implements BlockPlacePort {
             BlockState before = holder.level().getBlockState(placed);
             InteractionResult outcome = blockItem.useOn(placeContext);
             context.commit();
-            if (!outcome.consumesAction()) {
-                return failure("the placement had no effect");
+            BlockState state = holder.level().hasChunkAt(placed) ? holder.level().getBlockState(placed) : null;
+            BlockPlaceResult result = placement(placed, before, state, outcome);
+            if (actor.kind() == ActorRef.Kind.BODY && result.placed()) {
+                BodyEvents.blockPlaced(holder.living(), placed, result.blockId());
             }
-            BlockState state = holder.level().getBlockState(placed);
-            if (state == before) {
-                return failure("the item was used but no block appeared at the target");
-            }
-            ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-            return new BlockPlaceResult(id == null ? "" : id.toString(),
-                    placed.getX(), placed.getY(), placed.getZ(), true, "placed");
+            return result.withReport(ActionReports.onBlock(actor,
+                    result.placed() ? ActionOutcome.DONE : ActionOutcome.FAILED, result.message(), beforeCapture,
+                    ActionReports.capture(actor, holder), placed, before, state, List.of()).exact());
         }
+    }
+
+    private static BlockPlaceResult placement(BlockPos placed, BlockState before, BlockState state,
+                                              InteractionResult outcome) {
+        if (!outcome.consumesAction()) {
+            return failure("the placement had no effect");
+        }
+        if (state == null) {
+            return failure("that chunk is not loaded");
+        }
+        if (state == before) {
+            return failure("the item was used but no block appeared at the target");
+        }
+        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        return new BlockPlaceResult(id == null ? "" : id.toString(),
+                placed.getX(), placed.getY(), placed.getZ(), true, "placed");
     }
 
     /** The slot the stack has to be in for vanilla to see it in the main hand: a hotbar slot, selected. */
