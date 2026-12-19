@@ -129,7 +129,11 @@ public final class PlayerBodies {
             players.placeNewPlayer(connection, player,
                     new CommonListenerCookie(player.getGameProfile(), 0, ClientInformation.createDefault(), false));
             requireRegistered(players, player, player.serverLevel());
-            if (!restoring && player.serverLevel() != level) {
+            // A joining player is positioned by vanilla from its saved data or the world spawn, which can be far
+            // from where the caller asked the body to stand. Put it where it was asked for unless this is a
+            // restore, whose position is the saved one; comparing levels alone is not enough, because vanilla can
+            // place the body somewhere else inside the same level.
+            if (!restoring && needsPlacement(player, level, at)) {
                 if (!player.teleportTo(level, at.x, at.y, at.z, Set.of(), yaw, pitch, true)) {
                     throw BodyFailure.SPAWN_FAILED.exception();
                 }
@@ -149,6 +153,11 @@ public final class PlayerBodies {
             }
             throw failure;
         }
+    }
+
+    /** True when the body did not end up where the caller asked it to stand. */
+    private static boolean needsPlacement(ServerPlayer player, ServerLevel level, Vec3 at) {
+        return player.serverLevel() != level || player.position().distanceToSqr(at) > 1.0E-4;
     }
 
     /** A login or dimension change can be cancelled by another mod. */
