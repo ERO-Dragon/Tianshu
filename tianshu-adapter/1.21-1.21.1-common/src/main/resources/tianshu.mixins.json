@@ -3,7 +3,12 @@
   "minVersion": "0.8",
   "package": "com.rheinmetal.tianshu.mc.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["PlayerListMixin", "PlayerEatMixin"],
+  "mixins": [
+    "PlayerListMixin",
+    "PlayerEatMixin",
+    "BodyItemPickupMixin",
+    "EquipmentBreakMixin"
+  ],
   "client": [
     "ClientPacketListenerMixin",
     "LivingEntityRendererMixin"
