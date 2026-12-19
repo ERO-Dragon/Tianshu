@@ -594,7 +594,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * <p>A queued task cannot run while the thread that queued it parks waiting for it, so a caller that is already on
      * the server thread (a tick action, a gametest, a tool invoked in turn) has to run inline instead of hopping.</p>
      */
-    <T> CompletableFuture<T> supplyOnServer(java.util.function.Supplier<T> work) {
+    public <T> CompletableFuture<T> supplyOnServer(java.util.function.Supplier<T> work) {
         if (server.isSameThread()) {
             try {
                 return java.util.concurrent.CompletableFuture.completedFuture(work.get());
@@ -878,8 +878,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
      * means one tick consumes exactly the input set for that tick, and only bodies with no client are touched — a
      * real player is never double-ticked.</p>
      */
-    /** Ticks the platform drove, for tests and for diagnosing a body that will not move. */
-
     private void tickPlayerBodies() {
         // Only the bodies the platform ticks, and nothing at all when there are none: this runs every tick of every
         // world, and the world that never holds a player-typed body should not pay for the ones that do.

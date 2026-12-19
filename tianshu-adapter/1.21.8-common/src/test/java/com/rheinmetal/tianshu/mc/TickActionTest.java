@@ -144,4 +144,22 @@ class TickActionTest {
 
         assertEquals(List.of("new action ran"), events);
     }
+
+    @Test
+    void mapsTheResultAfterCleanup() {
+        var action = new TickAction<String>(ActionWaits.MOVE);
+        List<String> order = new ArrayList<>();
+
+        var result = action.start(Runnable::run, () -> {
+            action.onClose(() -> order.add("cleanup"));
+            action.mapResult(value -> {
+                order.add("map");
+                return value + " reported";
+            });
+            action.complete("finished");
+        });
+
+        assertEquals("finished reported", result.join());
+        assertEquals(List.of("cleanup", "map"), order);
+    }
 }
