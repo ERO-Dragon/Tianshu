@@ -29,7 +29,8 @@ import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolCategory;
 import com.rheinmetal.tianshu.api.tool.ToolContext;
-import com.rheinmetal.tianshu.api.tool.ToolId;
+import com.rheinmetal.tianshu.api.tool.StopRequestStatus;
+import com.rheinmetal.tianshu.api.tool.ToolCallHandle;import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolPermission;
 import com.rheinmetal.tianshu.api.tool.ToolPolicy;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
@@ -162,6 +163,9 @@ public final class LabAcceptanceCases {
         cases.add(twoSubjectsPerceiveDifferentTargets());
         cases.add(boundedScansReportTheirCost());
         cases.add(aTreeBecomesPlanks());
+        cases.add(aLongWalkCanBeStopped());
+        cases.add(aTaskCanBeStartedAndCollected());
+        cases.add(aStolenTargetFailsClearly());
         cases.add(aBodyRefusesAnUnregisteredBody());
         cases.add(theAdapterTakesTheBodyTypeDeclarationsAtStartup());
         cases.add(anActionReachesTheServerAndComesBackExecuted());
@@ -3380,6 +3384,165 @@ public final class LabAcceptanceCases {
         });
     }
 
+    // ---------------------------------------------------------------- ACC-FLOW-1..3: control and disturbances
+
+    /**
+     * A long walk is stopped by the consumer and the original call still reports what happened.
+     *
+     * <p>The point of the handle is that stopping is not a second call with its own answer: the caller keeps waiting
+     * on the first one. This case checks that the receipt says stopped, the body is nowhere near the destination, and
+     * the body can still be asked what it is doing.</p>
+     */
+    private static AcceptanceCase aLongWalkCanBeStopped() {
+        return receiptCase("ACC-FLOW-1", "a long walk is stopped and the original call reports the stop",
+                (fixtures, caller, body, at) -> {
+                    double farX = Math.floor(at.x()) + 60.5D;
+                    JsonObject args = args("body", body, "x", farX, "y", at.y(), "z", at.z(),
+                            "dimension", at.dimension());
+                    ToolCallHandle handle = TianshuTools.callHandled(tool("entity.move"), args, caller, ToolSide.CLIENT);
+                    String seen = "";
+                    for (int attempt = 0; attempt < 40; attempt++) {
+                        Thread.sleep(150L);
+                        JsonObject status = resultOf(callPaced(tool("entity.action"), args("body", body),
+                                caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+                        JsonObject operation = status.has("operation") && status.get("operation").isJsonObject()
+                                ? status.getAsJsonObject("operation") : null;
+                        if (operation != null) {
+                            seen = stringOf(operation, "tool") + "/" + operation.get("progress");
+                            if (operation.get("cancelable").getAsBoolean()) {
+                                break;
+                            }
+                        }
+                        if (handle.result().isDone()) {
+                            throw new AssertionError("the walk finished before it could be stopped");
+                        }
+                    }
+                    StopRequestStatus status = handle.requestStopStatus();
+                    if (status != StopRequestStatus.ACCEPTED && status != StopRequestStatus.ALREADY_REQUESTED) {
+                        throw new AssertionError("the walk did not accept a stop request: " + status + " (" + seen + ")");
+                    }
+                    JsonObject receipt = handle.result().get(MINE_BREAK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    // A stopped call answers as a cancelled envelope whose report still carries the action outcome.
+                    JsonObject report = receipt.has("report") && receipt.get("report").isJsonObject()
+                            ? receipt.getAsJsonObject("report") : new JsonObject();
+                    String outcome = report.has("outcome") ? stringOf(report, "outcome") : stringOf(receipt, "outcome");
+                    String code = stringOf(receipt, "code");
+                    if (!"STOPPED".equals(outcome) && !"CANCELLED".equals(outcome) && !"CANCELLED".equals(code)) {
+                        throw new AssertionError("the stopped walk reported " + outcome + "/" + code + ": " + receipt);
+                    }
+                    outcome = "CANCELLED".equals(code) ? "CANCELLED" : outcome;
+                    ActorPosition landed = AcceptanceEnvironment.awaitLanding(body);
+                    if (landed.x() > Math.floor(at.x()) + 20.0D) {
+                        throw new AssertionError("the body kept walking to " + landed.x() + " after the stop");
+                    }
+                    JsonObject idle = resultOf(callPaced(tool("entity.action"), args("body", body),
+                            caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+                    if (idle.has("operation") && !idle.get("operation").isJsonNull()) {
+                        throw new AssertionError("the body still reports an action after the stop: " + idle);
+                    }
+                    return "stopped a walk at x=" + String.format(java.util.Locale.ROOT, "%.1f", landed.x())
+                            + " with " + outcome + " after the start reported " + seen;
+                });
+    }
+
+    /** A detached call is reachable by task id, and its result arrives without anyone waiting on the first call. */
+    private static AcceptanceCase aTaskCanBeStartedAndCollected() {
+        return receiptCase("ACC-FLOW-2", "a detached tool call is listed, stopped and collected by task id",
+                (fixtures, caller, body, at) -> {
+                    JsonObject moveArgs = args("body", body, "x", Math.floor(at.x()) + 60.5D, "y", at.y(),
+                            "z", at.z(), "dimension", at.dimension());
+                    JsonObject startArgs = new JsonObject();
+                    startArgs.addProperty("tool", "minecraft:entity.move");
+                    startArgs.add("args", moveArgs);
+                    JsonObject start = resultOf(callPaced(tool("task.start"), startArgs,
+                            caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+                    String taskId = stringOf(start, "taskId");
+                    if (taskId.isBlank()) {
+                        throw new AssertionError("task.start did not return a task id: " + start);
+                    }
+                    if (!"caller_query".equals(stringOf(start, "completionDelivery"))) {
+                        throw new AssertionError("task.start must say who collects the result: " + start);
+                    }
+                    Thread.sleep(300L);
+                    JsonObject listed = resultOf(callPaced(tool("task.list"), args(),
+                            caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+                    if (!listed.toString().contains(taskId)) {
+                        throw new AssertionError("the started task is not listed: " + listed);
+                    }
+                    JsonObject stopped = resultOf(callPaced(tool("task.stop"), args("taskId", taskId),
+                            caller, ToolSide.CLIENT, MINE_CALL_TIMEOUT_SECONDS));
+                    String stopRequest = stringOf(stopped, "stopRequest");
+                    if (!"ACCEPTED".equals(stopRequest) && !"ALREADY_REQUESTED".equals(stopRequest)
+                            && !"ALREADY_FINISHED".equals(stopRequest)) {
+                        throw new AssertionError("task.stop did not accept the request: " + stopped);
+                    }
+                    // task.result answers with the task until the call finishes, then carries the original envelope.
+                    JsonObject collected = new JsonObject();
+                    for (int attempt = 0; attempt < 60; attempt++) {
+                        collected = resultOf(callPaced(tool("task.result"), args("taskId", taskId),
+                                caller, ToolSide.CLIENT, MINE_BREAK_TIMEOUT_SECONDS));
+                        if (collected.has("result") && collected.get("result").isJsonObject()
+                                && collected.getAsJsonObject("result").has("ok")) {
+                            collected = collected.getAsJsonObject("result");
+                            break;
+                        }
+                        Thread.sleep(200L);
+                    }
+                    JsonObject collectedReport = collected.has("report") && collected.get("report").isJsonObject()
+                            ? collected.getAsJsonObject("report") : new JsonObject();
+                    String outcome = collectedReport.has("outcome")
+                            ? stringOf(collectedReport, "outcome") : stringOf(collected, "outcome");
+                    if (!"STOPPED".equals(outcome) && !"CANCELLED".equals(outcome)
+                            && !"CANCELLED".equals(stringOf(collected, "code"))) {
+                        throw new AssertionError("the detached call was not stopped by its task id: " + collected);
+                    }
+                    outcome = "STOPPED".equals(outcome) || "CANCELLED".equals(outcome) ? outcome : "CANCELLED";
+                    return "started " + taskId + ", listed it, stopped it and collected a " + outcome + " receipt";
+                });
+    }
+
+    /** A target that disappears before the action is attempted must fail clearly instead of reporting a change. */
+    private static AcceptanceCase aStolenTargetFailsClearly() {
+        return receiptCase("ACC-FLOW-3", "a target that vanished before the action reports no change",
+                (fixtures, caller, body, at) -> {
+                    String playerId = localPlayerId();
+                    if (playerId == null) {
+                        throw new ToolExercises.NotApplicable("the bench cannot name the local player");
+                    }
+                    ToolCaller operator = ToolCaller.player(playerId, true);
+                    boolean wasEnabled = TianshuTools.isEnabled(tool("server.setblock"));
+                    TianshuTools.setEnabled(tool("server.setblock"), true);
+                    fixtures.own(() -> {
+                        if (!wasEnabled) {
+                            TianshuTools.clearEnabledOverride(tool("server.setblock"));
+                        }
+                    });
+                    int[] spot = logColumn(operator, body, caller, at);
+                    fixtures.own(() -> clearColumn(operator, spot));
+                    placeBlock(operator, spot, "minecraft:air");
+                    placeBlock(operator, new int[]{spot[0], spot[1] + 1, spot[2]}, "minecraft:air");
+                    JsonObject mined = callPaced(tool("entity.mine"),
+                            args("body", body, "x", spot[0], "y", spot[1], "z", spot[2]),
+                            caller, ToolSide.CLIENT, MINE_BREAK_TIMEOUT_SECONDS);
+                    JsonObject result = resultOf(mined);
+                    String outcome = stringOf(result, "outcome");
+                    if ("DONE".equals(outcome)) {
+                        throw new AssertionError("mining an empty spot reported DONE: " + mined);
+                    }
+                    JsonObject report = result.has("report") && result.get("report").isJsonObject()
+                            ? result.getAsJsonObject("report") : new JsonObject();
+                    if (report.has("changed") && report.get("changed").getAsBoolean()) {
+                        throw new AssertionError("a failed mine claimed a block change: " + mined);
+                    }
+                    if (!"minecraft:air".equals(bodyBlockAt(body, caller, spot))) {
+                        throw new AssertionError("something appeared where the target had been: "
+                                + bodyBlockAt(body, caller, spot));
+                    }
+                    return "mining the taken target reported " + outcome + " with no block change";
+                });
+    }
+
+    // ---------------------------------------------------------------- ACC-TREE-1: the whole chain
     // ---------------------------------------------------------------- ACC-TREE-1: the whole chain
 
     private static final String OAK_LOG = "minecraft:oak_log";
