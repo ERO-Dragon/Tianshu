@@ -1,6 +1,6 @@
 # 🎮 天枢 · Tianshu
 
-> 一个给 Minecraft 搭 AI 生态的模组系列。
+> 一个打造 Minecraft 的 AI 生态的模组系列。
 
 **NeoForge / Fabric · Minecraft 1.20.1 – 26.4**
 
@@ -57,4 +57,4 @@
 
 ---
 
-*让 Minecraft 长出它自己的 AI 生态。*
+*打造 Minecraft 的 AI 生态。*

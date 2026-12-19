@@ -1,6 +1,6 @@
 # 🎮 Tianshu · 天枢
 
-> A mod family that gives Minecraft its own AI ecosystem.
+> A mod family building Minecraft's AI ecosystem.
 
 **NeoForge / Fabric · Minecraft 1.20.1 – 26.4**
 
@@ -57,4 +57,4 @@ Third-party models and tools under `libs/` keep their own licences, unaffected b
 
 ---
 
-*Let Minecraft grow its own AI ecosystem.*
+*Building Minecraft's AI ecosystem.*
