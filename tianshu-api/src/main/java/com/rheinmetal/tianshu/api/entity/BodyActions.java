@@ -152,6 +152,33 @@ public final class BodyActions {
                 .use(actor, target, holdTicks));
     }
 
+    /** A missing hold handler is a valid answer to the read-only capability check. */
+    public CompletableFuture<ItemHoldState> itemHold() {
+        return call(entry -> {
+            if (!entry.permits(EntityCapability.USE) || !entry.permits(EntityCapability.INVENTORY)) {
+                return CompletableFuture.completedFuture(ItemHoldState.UNSUPPORTED);
+            }
+            return entry.provider().actions(entry.body().id()).flatMap(EntityActions::itemHold)
+                    .map(port -> port.current(actor))
+                    .orElseGet(() -> CompletableFuture.completedFuture(ItemHoldState.UNSUPPORTED));
+        });
+    }
+
+    public CompletableFuture<ItemHoldState> startItemHold() {
+        return call(entry -> port(entry, EntityActions::itemHold, EntityCapability.USE, EntityCapability.INVENTORY)
+                .start(actor));
+    }
+
+    public CompletableFuture<ItemHoldState> endItemHold(String sessionId, boolean release) {
+        return call(entry -> {
+            if (sessionId == null || sessionId.isBlank()) {
+                throw new ToolException(ToolError.INVALID_ARGS, "ending a held use requires its sessionId");
+            }
+            return port(entry, EntityActions::itemHold, EntityCapability.USE, EntityCapability.INVENTORY)
+                    .end(actor, sessionId, release);
+        });
+    }
+
     public CompletableFuture<ActionResult> useOn(String entityId) {
         return call(entry -> port(entry, EntityActions::entityUse, EntityCapability.USE)
                 .useOn(actor, entityId));

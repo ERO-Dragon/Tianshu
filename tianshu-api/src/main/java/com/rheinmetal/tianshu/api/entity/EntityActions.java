@@ -98,6 +98,11 @@ public interface EntityActions {
         return Optional.empty();
     }
 
+    /** Optional even for carriers that can use items in a single call. */
+    default Optional<EntityItemHoldPort> itemHold() {
+        return Optional.empty();
+    }
+
     /** Interacting with an entity, behind {@code entity.use}. */
     default Optional<EntityUsePort> entityUse() {
         return Optional.empty();

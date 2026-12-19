@@ -40,6 +40,10 @@ public final class EntityActors {
         void require(EntityCapability capability) {
             capabilityRefusal(body, capability).ifPresent(error -> { throw error; });
         }
+
+        boolean permits(EntityCapability capability) {
+            return capabilityRefusal(body, capability).isEmpty();
+        }
     }
 
     private static Optional<Entry> lookup(String bodyId) {
@@ -81,6 +85,12 @@ public final class EntityActors {
     /** Every operation resolves the current provider and verifies the caller against the bound target. */
     public static BodyActions actions(ActorRef actor) {
         return new BodyActions(actor);
+    }
+
+    /** Resolve aliases and check access against the same provider before keying an operation or subscription. */
+    public static ActorRef reference(ToolCaller caller, String bodyId) {
+        Entry entry = authorized(ActorRef.body(bodyId, caller));
+        return ActorRef.body(entry.body().id(), caller);
     }
 
     static Entry authorized(ActorRef actor) {

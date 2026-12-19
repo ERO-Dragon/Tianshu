@@ -1,6 +1,11 @@
 package com.rheinmetal.tianshu.client.tool;
 
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
+import com.rheinmetal.tianshu.api.entity.ItemHoldState;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
+import com.rheinmetal.tianshu.api.tool.ToolCaller;
+import com.rheinmetal.tianshu.api.tool.ToolContext;
+import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 import org.junit.jupiter.api.AfterEach;
@@ -29,6 +34,49 @@ class BodyOperationsTest {
         assertTrue(BodyOperations.acquire("body-1").isEmpty());
         ToolException refusal = BodyOperations.acquire("body-1").orElseThrow();
         assertEquals(ToolError.BUSY, refusal.code());
+    }
+
+    @Test
+    void onlyAnAuthorizedObserverSeesTheOriginalActionUntilItAcknowledgesStop() {
+        var unregister = TestBodies.register("body-1");
+        var stop = new AtomicBoolean();
+        var running = new CompletableFuture<String>();
+        var read = new BodyActionTool();
+        var args = new BodyActionTool.Args("body-1");
+        var context = new ToolContext(ToolCaller.player("p", true), ToolSide.SERVER);
+        var stranger = new ToolContext(ToolCaller.player("stranger", false), ToolSide.SERVER);
+        try {
+            var result = BodyOperations.guarded("body-1", stop::get, ActionWaits.MINE, () -> running);
+            BodyOperations.progress("body-1", ActionWaits.MINE, 0.5);
+            assertTrue(read.invoke(stranger, args).isCompletedExceptionally());
+            var state = read.invoke(context, args).join();
+            assertEquals(ItemHoldState.UNSUPPORTED, state.itemHold());
+            assertEquals("entity.mine", state.operation().tool());
+            assertEquals(ActionWaits.MINE.actionMillis(), state.operation().limitMillis());
+            assertEquals(0.5, state.operation().progress());
+            assertTrue(state.operation().cancelable());
+            assertFalse(state.operation().stopRequested());
+            stop.set(true);
+            assertTrue(read.invoke(context, args).join().operation().stopRequested());
+            assertFalse(result.isDone());
+            running.complete("stopped");
+            assertTrue(BodyOperations.current("body-1").isEmpty());
+        } finally {
+            unregister.run();
+        }
+    }
+
+    @Test
+    void aHoldOwnsItsSlotAcrossCallsAndOnlyItsOwnReleaseCanUnlockIt() {
+        Runnable first = BodyOperations.reserveItemHold("body-1");
+        assertEquals(BodyItemHoldTool.ID.name(), BodyOperations.current("body-1").orElseThrow().tool());
+        assertEquals(ToolError.BUSY, BodyOperations.acquire("body-1").orElseThrow().code());
+        first.run();
+        Runnable next = BodyOperations.reserveItemHold("body-1");
+        first.run();
+        assertTrue(BodyOperations.current("body-1").isPresent());
+        next.run();
+        assertTrue(BodyOperations.current("body-1").isEmpty());
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.client.tool;
 
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.BlockFace;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
@@ -27,7 +28,7 @@ import java.util.concurrent.CompletableFuture;
  */
 final class ItemUseOps {
 
-    /** Upper bound for a held use: five seconds of ticks. Anything longer is a use session, which does not exist yet. */
+    /** Explicit hold duration for a single call. Cross-call holds use the carrier's own session. */
     static final int MAX_HOLD_TICKS = 100;
 
     private ItemUseOps() {
@@ -72,7 +73,7 @@ final class ItemUseOps {
         }
         ItemUseTarget use = target;
         int ticks = holdTicks == null ? 0 : Math.max(0, holdTicks);
-        return ActorScope.guarded(actor, context,
+        return ActorScope.guarded(actor, context, ActionWaits.ITEM_USE,
                 () -> TianshuRuntimePorts.find(EntityItemUsePort.class)
                         .map(port -> port.use(actor, use, ticks).thenApply(ActionAnswers::settled))
                         .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,
