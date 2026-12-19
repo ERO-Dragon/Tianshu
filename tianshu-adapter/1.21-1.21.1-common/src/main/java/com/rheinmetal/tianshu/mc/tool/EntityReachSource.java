@@ -155,21 +155,17 @@ public final class EntityReachSource implements EntityReachPort {
         return ActionReach.result(level, reach);
     }
 
+    /**
+     * The stack a place would use, by the same rule the place itself applies: only the main inventory can be a source.
+     * An item that a body carries in armour or the off hand is reported missing here instead of being promised and then
+     * refused by the place.
+     */
     private static ItemStack findItem(BodyRegistry.BodyState body, String requestedItem) {
         if (body.inventory() == null) {
             return ItemStack.EMPTY;
         }
-        ResourceLocation requested = ResourceLocation.tryParse(requestedItem);
-        if (requested == null) {
-            return ItemStack.EMPTY;
-        }
-        for (int slot = 0; slot < body.inventory().getContainerSize(); slot++) {
-            ItemStack stack = body.inventory().getItem(slot);
-            if (requested.equals(BuiltInRegistries.ITEM.getKey(stack.getItem()))) {
-                return stack;
-            }
-        }
-        return ItemStack.EMPTY;
+        int slot = BlockPlaceSource.findPlaceableSlot(body.inventory(), requestedItem);
+        return slot < 0 ? ItemStack.EMPTY : body.inventory().getItem(slot);
     }
 
     private static boolean sameDimension(ServerLevel level, String dimension) {
