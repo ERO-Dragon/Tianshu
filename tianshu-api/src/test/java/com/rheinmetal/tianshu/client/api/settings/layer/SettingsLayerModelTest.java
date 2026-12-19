@@ -89,6 +89,45 @@ final class SettingsLayerModelTest {
     }
 
     @Test
+    void verticalSliderClampsLiveValuesAndPreservesSectionAndSafeRange() {
+        AtomicReference<Double> value = new AtomicReference<>(150.0);
+        var slider = SettingsLayerElements.verticalSlider("pitch", UiText.key("section.identity"),
+                UiText.key("axis.pitch"), value::get, -100, 100, value::set,
+                -60, 40, UiText.key("warning.safe_range"));
+
+        assertEquals("section.identity", slider.section().value());
+        assertEquals(100, slider.currentValue());
+        assertTrue(slider.hasSafeRange());
+        slider.setter().accept(-80);
+        assertEquals(-80, value.get());
+    }
+
+    @Test
+    void verticalSliderGroupCopiesItsItemsAndRejectsDuplicateIds() {
+        var first = SettingsLayerElements.verticalSlider("first", TITLE, () -> 0, -100, 100, ignored -> { });
+        var second = SettingsLayerElements.verticalSlider("second", TITLE, () -> 0, 0, 100, ignored -> { });
+        var source = new ArrayList<>(List.of(first, second));
+        var group = SettingsLayerElements.verticalSliderGroup("axes", source);
+        source.clear();
+
+        assertEquals(List.of(first, second), group.sliders());
+        assertThrows(IllegalArgumentException.class, () ->
+                SettingsLayerElements.verticalSliderGroup("duplicate", List.of(first, first)));
+    }
+
+    @Test
+    void verticalSliderRejectsInvalidRangesAndNonFiniteLiveValuesUseTheMinimum() {
+        var slider = SettingsLayerElements.verticalSlider("axis", TITLE, () -> Double.NaN, -1, 1, ignored -> { });
+        assertEquals(-1, slider.currentValue());
+        assertFalse(slider.hasSafeRange());
+        assertThrows(IllegalArgumentException.class, () ->
+                SettingsLayerElements.verticalSlider("invalid", TITLE, null, 2, 2, null));
+        assertThrows(IllegalArgumentException.class, () ->
+                new SettingsLayerElement.VerticalSlider("invalid", null, TITLE, null,
+                        0, 1, null, -1, 0, null));
+    }
+
+    @Test
     void pickerKeepsStableIdsWhenLabelsAreTranslatedAndTheSourceChanges() {
         AtomicReference<String> selected = new AtomicReference<>("one");
         var options = new ArrayList<>(List.of("one", "", "two", "one"));

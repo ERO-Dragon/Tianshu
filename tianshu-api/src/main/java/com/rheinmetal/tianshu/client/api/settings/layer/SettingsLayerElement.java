@@ -30,6 +30,8 @@ public sealed interface SettingsLayerElement permits
         SettingsLayerElement.Form,
         SettingsLayerElement.Select,
         SettingsLayerElement.Slider,
+        SettingsLayerElement.VerticalSlider,
+        SettingsLayerElement.VerticalSliderGroup,
         SettingsLayerElement.Actions,
         SettingsLayerElement.Status {
 
@@ -150,8 +152,9 @@ public sealed interface SettingsLayerElement permits
     }
 
     /**
-     * A scrolling viewport between fixed layer controls. Its children are ordinary controls, not
-     * additional viewports. Keep the same children until a structural change requires re-layout.
+     * A vertically scrolling viewport between fixed layer controls. Its children are ordinary controls,
+     * not additional vertical viewports. A horizontal slider group is allowed as a child because it
+     * keeps its own horizontal viewport without changing the form's vertical layout.
      */
     record Form(String id, Supplier<java.util.List<SettingsLayerElement>> contents) implements SettingsLayerElement {
         public Form {
@@ -237,6 +240,65 @@ public sealed interface SettingsLayerElement permits
 
         public boolean hasSafeRange() {
             return safeMin > min || safeMax < max;
+        }
+    }
+
+    /**
+     * One vertical value control. A slider group lays out these same controls side by side, so a single
+     * control and a grouped control share the same value and range contract.
+     *
+     * @param section optional heading for the contiguous section this control belongs to
+     */
+    record VerticalSlider(String id, UiText section, UiText label, DoubleSupplier value,
+                          double min, double max, DoubleConsumer setter,
+                          double safeMin, double safeMax, UiText warning) implements SettingsLayerElement {
+        public VerticalSlider {
+            id = SettingsLayerModel.requireId(id);
+            section = section == null ? UiText.literal("") : section;
+            label = label == null ? UiText.literal("") : label;
+            value = value == null ? () -> min : value;
+            setter = setter == null ? ignored -> { } : setter;
+            warning = warning == null ? UiText.literal("") : warning;
+            if (!Double.isFinite(max - min) || max <= min) {
+                throw new IllegalArgumentException("Vertical slider needs a finite positive range");
+            }
+            if (!(min <= safeMin && safeMin <= safeMax && safeMax <= max)) {
+                throw new IllegalArgumentException("Recommended interval must be inside the vertical slider range");
+            }
+        }
+
+        public VerticalSlider(String id, UiText label, DoubleSupplier value, double min, double max,
+                              DoubleConsumer setter) {
+            this(id, null, label, value, min, max, setter, min, max, null);
+        }
+
+        public VerticalSlider(String id, UiText section, UiText label, DoubleSupplier value,
+                              double min, double max, DoubleConsumer setter) {
+            this(id, section, label, value, min, max, setter, min, max, null);
+        }
+
+        public double currentValue() {
+            double current = value.getAsDouble();
+            return Double.isFinite(current) ? Math.max(min, Math.min(max, current)) : min;
+        }
+
+        public boolean hasSafeRange() {
+            return safeMin > min || safeMax < max;
+        }
+    }
+
+    /** A horizontally arranged group of vertical value controls. */
+    record VerticalSliderGroup(String id, java.util.List<VerticalSlider> sliders)
+            implements SettingsLayerElement {
+        public VerticalSliderGroup {
+            id = SettingsLayerModel.requireId(id);
+            sliders = sliders == null ? java.util.List.of() : java.util.List.copyOf(sliders);
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            for (VerticalSlider slider : sliders) {
+                if (!ids.add(slider.id())) {
+                    throw new IllegalArgumentException("Duplicate vertical slider id: " + slider.id());
+                }
+            }
         }
     }
 

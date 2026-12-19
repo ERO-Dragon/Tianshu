@@ -62,4 +62,24 @@ final class SettingsLayoutTest {
         assertTrue(second.visible());
         assertEquals(42, layout.contentHeight());
     }
+
+    @Test
+    void intersectionExcludesItemsThatOnlyTouchViewportEdges() {
+        SettingsViewport viewport = new SettingsViewport(20, 80, 0);
+
+        assertFalse(viewport.intersects(0, 20));
+        assertFalse(viewport.intersects(80, 20));
+        assertTrue(viewport.intersects(19, 2));
+        assertTrue(viewport.intersects(79, 2));
+    }
+
+    @Test
+    void rowsRemainVisibleWhenOnlyPartOfThemIntersectsTheViewport() {
+        SettingsLayout layout = new SettingsLayout(20, new SettingsViewport(20, 80, 10));
+
+        SettingsLayoutItem row = layout.row();
+
+        assertEquals(10, row.screenY());
+        assertTrue(row.visible());
+    }
 }

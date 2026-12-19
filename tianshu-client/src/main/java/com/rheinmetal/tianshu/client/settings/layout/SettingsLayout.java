@@ -25,7 +25,7 @@ public final class SettingsLayout {
     }
 
     public SettingsLayoutItem row() {
-        lastRow = next(SettingsLayoutMetrics.ROW_HEIGHT);
+        lastRow = nextIntersecting(SettingsLayoutMetrics.ROW_HEIGHT);
         return lastRow;
     }
 

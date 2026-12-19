@@ -73,6 +73,27 @@ public final class SettingsLayerElements {
                 safeMin, safeMax, warning);
     }
 
+    /** One vertical continuous value control. */
+    public static SettingsLayerElement.VerticalSlider verticalSlider(
+            String id, UiText label, DoubleSupplier value, double min, double max, DoubleConsumer setter) {
+        return new SettingsLayerElement.VerticalSlider(id, label, value, min, max, setter);
+    }
+
+    /** One vertical control with an optional section heading and recommended interval. */
+    public static SettingsLayerElement.VerticalSlider verticalSlider(
+            String id, UiText section, UiText label, DoubleSupplier value,
+            double min, double max, DoubleConsumer setter,
+            double safeMin, double safeMax, UiText warning) {
+        return new SettingsLayerElement.VerticalSlider(id, section, label, value, min, max, setter,
+                safeMin, safeMax, warning);
+    }
+
+    /** A horizontally arranged set of vertical controls. */
+    public static SettingsLayerElement.VerticalSliderGroup verticalSliderGroup(
+            String id, List<SettingsLayerElement.VerticalSlider> sliders) {
+        return new SettingsLayerElement.VerticalSliderGroup(id, sliders);
+    }
+
     /** A row of buttons. */
     public static SettingsLayerElement.Actions actions(String id, SettingsLayerElement.Action... actions) {
         return new SettingsLayerElement.Actions(id, List.of(actions));
