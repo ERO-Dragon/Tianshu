@@ -24,7 +24,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class TianshuGameTests {
     static final String MOD_ID = "tianshu_ferry";
-    /** A 3x3 stone platform: {@code data/tianshu_ferry/structure/plaza.nbt}, the fixture every test stands on. */
+    /** Small interaction platform: {@code data/tianshu_ferry/structure/plaza.nbt}. */
     private static final String PLAZA = "plaza";
     /** The one tool whose registration is a fact about the server session, not about any module being installed. */
     private static final ToolId SERVER_TOOL = ToolId.parse("minecraft:server.xp");

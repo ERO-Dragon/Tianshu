@@ -16,7 +16,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
 import java.util.List;
@@ -29,14 +28,6 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
-    /**
-     * Longest text a single-line entry may hold.
-     *
-     * <p>Minecraft's {@code EditBox} defaults to 32 characters, which silently truncates anything
-     * longer — an API key is longer than that, so leaving the default in place turns a correctly
-     * pasted credential into a rejected one with no visible cause.
-     */
-    private static final int TEXT_ENTRY_MAX_LENGTH = 512;
     private static final int ROW_LABEL_MIN_WIDTH = 88;
     private static final ControlSizing SWITCH_CONTROL = new ControlSizing(48, 56, 60);
     private static final ControlSizing SELECT_CONTROL = new ControlSizing(72, 96, 112);
@@ -268,24 +259,20 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
 
     private void renderTextEntry(SettingsTemplateModel.TextEntry text, boolean active) {
         finishGridRow();
-        SettingsLayoutItem label = layout.next(12);
+        SettingsLayoutItem label = layout.nextIntersecting(12);
         Component labelComponent = safeComponent(text.label(), Component.empty());
         addIfVisible(new SettingsTextWidget(contentX(), label.screenY(), contentWidth(), SettingsLayoutMetrics.LABEL_HEIGHT, labelComponent, active ? 0xA0A0A0 : 0x606060), label, active);
         SettingsLayoutItem item = layout.row();
-        EditBox box = new EditBox(font, contentX(), item.screenY(), Math.min(360, contentWidth()), SettingsLayoutMetrics.CONTROL_HEIGHT, labelComponent);
-        box.setMaxLength(TEXT_ENTRY_MAX_LENGTH);
-        box.setValue(safeGet(text.getter(), ""));
-        box.setResponder(value -> text.setter().accept(value));
+        SettingsEditBox box = new SettingsEditBox(font, contentX(), item.screenY(), Math.min(360, contentWidth()),
+                labelComponent, safeGet(text.getter(), ""), text.setter());
         addIfVisible(box, item, active);
         layout.gap();
     }
 
     private void renderCompactTextEntry(SettingsTemplateModel.TextEntry text, boolean active, SettingsLayoutItem item, int buttonX, int buttonWidth) {
         Component labelComponent = safeComponent(text.label(), Component.empty());
-        EditBox box = new EditBox(font, buttonX, item.screenY(), buttonWidth, SettingsLayoutMetrics.CONTROL_HEIGHT, labelComponent);
-        box.setMaxLength(TEXT_ENTRY_MAX_LENGTH);
-        box.setValue(safeGet(text.getter(), ""));
-        box.setResponder(value -> text.setter().accept(value));
+        SettingsEditBox box = new SettingsEditBox(font, buttonX, item.screenY(), buttonWidth,
+                labelComponent, safeGet(text.getter(), ""), text.setter());
         addIfVisible(box, item, active);
     }
 
@@ -417,7 +404,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         boolean groupActive = safeBoolean(group.enabled(), true);
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
-            renderListItems(group, groupActive, false, contentWidth());
+            renderListItems(group, groupActive, contentWidth());
             renderActionEntries(group.footerActions(), group.enabled());
         });
     }
@@ -431,7 +418,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderOptionEntries(group.controls(), groupActive, true);
-            renderListItems(group.list(), groupActive, false, contentWidth());
+            renderListItems(group.list(), groupActive, contentWidth());
         });
     }
 
@@ -484,11 +471,11 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         layout = new SettingsLayout(slot.screenY(), viewport);
         // Reserve the track before measuring cards so its appearance cannot change wrapping or scroll height.
         int rowWidth = Math.max(1, SettingsScrollbar.contentRightBeforeTrack(x + width) - contentX());
-        renderListItems(list, active, true, rowWidth);
+        renderListItems(list, active, rowWidth);
         return layout.contentHeight();
     }
 
-    private <T> void renderListItems(SettingsTemplateModel.ListGroup<T> group, boolean groupActive, boolean allowPartialVisibility, int rowWidth) {
+    private <T> void renderListItems(SettingsTemplateModel.ListGroup<T> group, boolean groupActive, int rowWidth) {
         List<T> items = safeList(safeGet(group.items(), List.of()));
         if (items.isEmpty()) {
             SettingsLayoutItem item = layout.row();
@@ -506,9 +493,9 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             if (group.carder() != null) {
                 SettingsListCard card = safeApply(group.carder(), value, SettingsListCard.text(UiText.literal("")));
                 int cardHeight = SettingsListCardWidget.heightFor(font, card, bodyWidth);
-                item = allowPartialVisibility ? layout.nextIntersecting(cardHeight) : layout.next(cardHeight);
-                // Build the widget only when the row is on screen: its constructor lays the text out, and
-                // off-screen rows used to pay for that layout and then be discarded.
+                item = layout.nextIntersecting(cardHeight);
+                // Build the widget only when the row intersects the viewport. The screen clips it to the
+                // viewport, so a row entering or leaving the window can render its visible part.
                 if (item.visible()) {
                     addIfVisible(new SettingsListCardWidget(rowX, item.screenY(), bodyWidth, cardHeight, card, () -> runActionAndRefresh(() -> safeAccept(group.onSelect(), value))), item, groupActive);
                 }
@@ -516,7 +503,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
                 Component valueLabel = safeLabel(group.labeler(), value);
                 Component label = active ? Component.translatable("tianshu.gui.settings.list.selected", valueLabel) : valueLabel;
                 int itemHeight = Math.max(SettingsLayoutMetrics.CONTROL_HEIGHT, SettingsListItemWidget.heightFor(font, label, bodyWidth));
-                item = allowPartialVisibility ? layout.nextIntersecting(itemHeight) : layout.next(itemHeight);
+                item = layout.nextIntersecting(itemHeight);
                 if (item.visible()) {
                     addIfVisible(new SettingsListItemWidget(rowX, item.screenY(), bodyWidth, itemHeight, label, groupActive ? 0xD0D0D0 : 0x606060, () -> runActionAndRefresh(() -> safeAccept(group.onSelect(), value))), item, groupActive);
                 }
@@ -525,8 +512,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             for (int i = 0; i < actions.size(); i++) {
                 if (row.stacked() && i % row.buttonsPerLine() == 0) {
                     layout.gap();
-                    item = allowPartialVisibility ? layout.nextIntersecting(SettingsLayoutMetrics.CONTROL_HEIGHT)
-                            : layout.next(SettingsLayoutMetrics.CONTROL_HEIGHT);
+                    item = layout.nextIntersecting(SettingsLayoutMetrics.CONTROL_HEIGHT);
                     buttonX = rowX;
                 }
                 if (item.visible()) {
@@ -614,7 +600,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         if (font.width(label) > rowLabelWidth) {
             rowHeight = Math.max(rowHeight, SettingsLayoutMetrics.ROW_HEIGHT);
         }
-        SettingsLayoutItem row = layout.next(rowHeight);
+        SettingsLayoutItem row = layout.nextIntersecting(rowHeight);
         addIfVisible(new SettingsTextWidget(contentX(), row.screenY() + Math.max(0, (row.height() - SettingsLayoutMetrics.LABEL_HEIGHT) / 2), rowLabelWidth, SettingsLayoutMetrics.LABEL_HEIGHT, label, active ? 0xA0A0A0 : 0x606060), row, active);
         controlRenderer.accept(new ControlRowItem(row, row.screenY(), controlX, controlWidth));
         layout.gap();
