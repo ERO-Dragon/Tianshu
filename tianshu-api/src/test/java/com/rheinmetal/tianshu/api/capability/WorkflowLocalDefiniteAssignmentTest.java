@@ -55,6 +55,20 @@ class WorkflowLocalDefiniteAssignmentTest {
         assertInvalid(List.of(step), Map.of(), List.of());
     }
 
+    @Test
+    void anEventStreamLocalCannotAlsoBeWrittenByANode() {
+        var step = WorkflowStep.of("record", "test:record")
+                .withUpdate("history", WorkflowValue.constant("replaced"));
+        var stream = WorkflowEventStream.duringRun("test:changed", "body", "history", ignored -> true);
+
+        var failure = assertThrows(IllegalArgumentException.class, () -> new WorkflowDeclaration(
+                CapabilityId.of("test", "stream_collision"), "reject ambiguous stream writes",
+                List.of(WorkflowInput.required("body", WorkflowInput.Type.TEXT, "Observed entity")),
+                List.of(step), Map.of("history", WorkflowValue.local("history")), 1, true, ActorRef.Kind.BODY,
+                List.of(), List.of(stream)));
+        assertTrue(failure.getMessage().contains("conflicts with another local write"), failure.getMessage());
+    }
+
     private static WorkflowEventRule event() {
         return WorkflowEventRule.duringRun("test:changed", "body", "retreat", ignored -> true);
     }

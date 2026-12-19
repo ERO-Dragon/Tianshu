@@ -27,7 +27,8 @@ final class WorkflowValidator {
     }
 
     static void validate(CapabilityId id, List<WorkflowInput> inputs, List<WorkflowStep> steps,
-                         Map<String, WorkflowValue> outputs, List<WorkflowEventRule> events) {
+                         Map<String, WorkflowValue> outputs, List<WorkflowEventRule> events,
+                         List<WorkflowEventStream> eventStreams) {
         Set<String> inputNames = new HashSet<>();
         for (WorkflowInput input : inputs) {
             if (!inputNames.add(input.name())) {
@@ -46,19 +47,34 @@ final class WorkflowValidator {
         // Either the plan is a list or it is a graph: mixing the two makes "where does this go next" unanswerable.
         boolean routed = steps.stream().anyMatch(WorkflowStep::routed);
         for (var rule : events) {
-            boolean entityInput = inputs.stream().anyMatch(input -> input.name().equals(rule.entityInput())
-                    && input.type() == WorkflowInput.Type.TEXT && (input.required() || input.defaultValue() != null));
+            boolean entityInput = hasEntityInput(inputs, rule.entityInput());
             if (!entityInput || !nodeIndex.containsKey(rule.destination())
                     || (!rule.node().isEmpty() && !nodeIndex.containsKey(rule.node()))) {
                 throw problem(id, "invalid input, scope or destination in event rule for " + rule.eventType());
+            }
+        }
+        Set<String> streamLocals = new HashSet<>();
+        for (var stream : eventStreams) {
+            if (!hasEntityInput(inputs, stream.entityInput())
+                    || (!stream.node().isEmpty() && !nodeIndex.containsKey(stream.node()))) {
+                throw problem(id, "invalid input or scope in event stream for " + stream.eventType());
+            }
+            if (!streamLocals.add(stream.local())) {
+                throw problem(id, "declares event stream local '" + stream.local() + "' twice");
             }
         }
         Set<String> localNames = new HashSet<>();
         steps.forEach(step -> localNames.addAll(step.update().keySet()));
         events.stream().map(WorkflowEventRule::captureLocal).filter(java.util.Objects::nonNull)
                 .forEach(localNames::add);
+        for (String local : streamLocals) {
+            if (localNames.contains(local)) {
+                throw problem(id, "event stream local '" + local + "' conflicts with another local write");
+            }
+            localNames.add(local);
+        }
         WorkflowGraph graph = graph(id, steps, nodeIndex, routed, events);
-        Map<Integer, Set<String>> assigned = requireValidPaths(id, steps, graph);
+        Map<Integer, Set<String>> assigned = requireValidPaths(id, steps, graph, streamLocals);
 
         // Check references exist here. Definite assignment is checked against every graph path below.
         for (int index = 0; index < steps.size(); index++) {
@@ -98,6 +114,11 @@ final class WorkflowValidator {
 
     private record WorkflowGraph(int end, int start, Map<Integer, List<Edge>> next,
                                  Map<Integer, List<Integer>> previous) {}
+
+    private static boolean hasEntityInput(List<WorkflowInput> inputs, String name) {
+        return inputs.stream().anyMatch(input -> input.name().equals(name)
+                && input.type() == WorkflowInput.Type.TEXT && (input.required() || input.defaultValue() != null));
+    }
 
     /** Build control-flow edges with the locals assigned by each kind of transition. */
     private static WorkflowGraph graph(CapabilityId id, List<WorkflowStep> steps, Map<String, Integer> indices,
@@ -163,8 +184,8 @@ final class WorkflowValidator {
     }
 
     private static Map<Integer, Set<String>> requireValidPaths(CapabilityId id, List<WorkflowStep> steps,
-                                                                WorkflowGraph graph) {
-        Map<Integer, Set<String>> assigned = definitelyAssigned(graph);
+                                                                WorkflowGraph graph, Set<String> initialLocals) {
+        Map<Integer, Set<String>> assigned = definitelyAssigned(graph, initialLocals);
         Set<Integer> canEnd = new HashSet<>();
         ArrayDeque<Integer> pending = new ArrayDeque<>();
         pending.add(graph.end());
@@ -186,10 +207,10 @@ final class WorkflowValidator {
     }
 
     /** Propagate the locals guaranteed on every path, intersecting at joins and across loop back-edges. */
-    private static Map<Integer, Set<String>> definitelyAssigned(WorkflowGraph graph) {
+    private static Map<Integer, Set<String>> definitelyAssigned(WorkflowGraph graph, Set<String> initialLocals) {
         Map<Integer, Set<String>> assigned = new HashMap<>();
         ArrayDeque<Integer> pending = new ArrayDeque<>();
-        assigned.put(graph.start(), Set.of());
+        assigned.put(graph.start(), Set.copyOf(initialLocals));
         pending.add(graph.start());
 
         while (!pending.isEmpty()) {
@@ -274,7 +295,7 @@ final class WorkflowValidator {
         }
         if (value.localName() != null && !localNames.contains(value.localName())) {
             throw problem(id, "reads local '" + value.localName() + "' (" + consumer
-                    + "), which no node update or event capture declares");
+                    + "), which no node update, event capture or event stream declares");
         }
     }
 

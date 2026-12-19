@@ -90,7 +90,8 @@ public final class WorkflowExecutor {
         RunBudget run = budget == null ? WorkflowBudget.forPlan(plan) : budget;
         WorkflowRunState state;
         try {
-            state = new WorkflowRunState(WorkflowBinder.bindInputs(plan, args == null ? new JsonObject() : args));
+            state = new WorkflowRunState(WorkflowBinder.bindInputs(plan, args == null ? new JsonObject() : args),
+                    plan.eventStreams());
         } catch (WorkflowBinder.BindingException refused) {
             return CompletableFuture.completedFuture(WorkflowRun.rejected(plan.id(), total, refused.getMessage()));
         }
@@ -112,6 +113,7 @@ public final class WorkflowExecutor {
         private final WorldEventSession session;
         private final WorkflowEventObservation runEvents;
         private final Map<String, List<WorkflowEventRule>> rules = new HashMap<>();
+        private final Map<String, List<WorkflowEventStream>> streams = new HashMap<>();
 
         Run(WorkflowDeclaration plan, ToolCaller caller, ToolSide side, CancellationSignal stop, RunBudget budget,
             WorkflowRunState state) {
@@ -122,10 +124,13 @@ public final class WorkflowExecutor {
             this.budget = budget;
             this.state = state;
             this.total = plan.stepCount();
-            session = plan.events().isEmpty() ? null : WorldEventSession.current(side);
-            runEvents = new WorkflowEventObservation(session);
+            session = plan.events().isEmpty() && plan.eventStreams().isEmpty() ? null : WorldEventSession.current(side);
+            runEvents = new WorkflowEventObservation(session, state);
             for (var rule : plan.events()) {
                 rules.computeIfAbsent(rule.node(), ignored -> new ArrayList<>()).add(rule);
+            }
+            for (var stream : plan.eventStreams()) {
+                streams.computeIfAbsent(stream.node(), ignored -> new ArrayList<>()).add(stream);
             }
             for (int at = 0; at < plan.steps().size(); at++) {
                 indexByName.put(plan.steps().get(at).name(), at);
@@ -133,11 +138,12 @@ public final class WorkflowExecutor {
         }
 
         CompletableFuture<WorkflowRun> start() {
-            if (rules.isEmpty() || stop.isCancelled()) return from(0, 0);
+            if (rules.isEmpty() && streams.isEmpty() || stop.isCancelled()) return from(0, 0);
             if (session == null) {
                 return CompletableFuture.completedFuture(WorkflowRun.rejected(plan.id(), total, "world event session unavailable"));
             }
-            var running = runEvents.open(rules.getOrDefault("", List.of()), state, caller, side, budget, stop)
+            var running = runEvents.open(rules.getOrDefault("", List.of()), streams.getOrDefault("", List.of()),
+                            caller, side, budget, stop)
                     .thenCompose(ignored -> from(0, 0));
             running.whenComplete((result, error) -> runEvents.close());
             return running;
@@ -195,10 +201,13 @@ public final class WorkflowExecutor {
             } catch (IllegalArgumentException unavailable) {
                 return CompletableFuture.completedFuture(failed(index, node, executed, unavailable.getMessage()));
             }
-            List<WorkflowEventRule> localRules = rules.get(node.name());
-            if (localRules == null) return dispatch(index, executed, node, nodeArgs, heartbeat, probe, null);
-            var local = new WorkflowEventObservation(session);
-            return local.open(localRules, state, caller, side, budget, stop).thenCompose(ignored ->
+            List<WorkflowEventRule> localRules = rules.getOrDefault(node.name(), List.of());
+            List<WorkflowEventStream> localStreams = streams.getOrDefault(node.name(), List.of());
+            if (localRules.isEmpty() && localStreams.isEmpty()) {
+                return dispatch(index, executed, node, nodeArgs, heartbeat, probe, null);
+            }
+            var local = new WorkflowEventObservation(session, state);
+            return local.open(localRules, localStreams, caller, side, budget, stop).thenCompose(ignored ->
                     dispatch(index, executed, node, nodeArgs, heartbeat, probe, local))
                     .whenComplete((result, error) -> local.close());
         }
@@ -207,9 +216,18 @@ public final class WorkflowExecutor {
                 ServerTickPort heartbeat, CapabilityHandler probe, WorkflowEventObservation local) {
             String initialFailure = local == null ? null : local.failure();
             if (initialFailure == null) initialFailure = runEvents.failure();
-            if (initialFailure != null) return CompletableFuture.completedFuture(failed(index, node, executed, initialFailure));
-            if (stop.isCancelled()) return CompletableFuture.completedFuture(stopped(executed));
-            if (budget.expired()) return CompletableFuture.completedFuture(exhausted(index, executed));
+            if (initialFailure != null) {
+                if (local != null) local.close();
+                return CompletableFuture.completedFuture(failed(index, node, executed, initialFailure));
+            }
+            if (stop.isCancelled()) {
+                if (local != null) local.close();
+                return CompletableFuture.completedFuture(stopped(executed));
+            }
+            if (budget.expired()) {
+                if (local != null) local.close();
+                return CompletableFuture.completedFuture(exhausted(index, executed));
+            }
             var initialRoute = runEvents.take();
             if (initialRoute == null && local != null) initialRoute = local.take();
             if (initialRoute != null) {
@@ -219,6 +237,7 @@ public final class WorkflowExecutor {
             }
             String tooLong = doesNotFit(node);
             if (tooLong != null) {
+                if (local != null) local.close();
                 return CompletableFuture.completedFuture(failed(index, node, executed, tooLong, ToolError.TIMEOUT));
             }
             RunBudget nodeBudget = budget.limitedToSeconds(node.timeoutSeconds());
@@ -293,6 +312,7 @@ public final class WorkflowExecutor {
         }
 
         private WorkflowRun stopped(int executed) {
+            runEvents.close();
             return WorkflowRun.stoppedAt(plan.id(), executed, total, WorkflowBinder.outputs(plan, state, true),
                     records, terminalReport());
         }
@@ -306,6 +326,7 @@ public final class WorkflowExecutor {
         }
 
         private WorkflowRun finish(int executed) {
+            runEvents.close();
             try {
                 return WorkflowRun.finished(plan.id(), executed, total, WorkflowBinder.outputs(plan, state, false), records);
             } catch (WorkflowBinder.BindingException missing) {
@@ -361,6 +382,7 @@ public final class WorkflowExecutor {
 
         private WorkflowRun failed(int index, WorkflowStep node, int executed, String reason, ToolError code,
                                    boolean unconfirmed) {
+            runEvents.close();
             records.add(new WorkflowRun.StepRecord(index, node.name(), node.capability(), false, reason));
             return WorkflowRun.failedAt(plan.id(), executed, total, index,
                     describe(index, node, reason), WorkflowBinder.outputs(plan, state, true), records, code,

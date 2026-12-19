@@ -31,7 +31,8 @@ public record WorkflowDeclaration(
         int expectedSeconds,
         boolean changesWorld,
         ActorRef.Kind actorKind,
-        List<WorkflowEventRule> events
+        List<WorkflowEventRule> events,
+        List<WorkflowEventStream> eventStreams
 ) {
 
     public WorkflowDeclaration {
@@ -52,13 +53,20 @@ public record WorkflowDeclaration(
         steps = named(steps);
         outputs = outputs == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(outputs));
         events = events == null ? List.of() : List.copyOf(events);
-        WorkflowValidator.validate(id, inputs, steps, outputs, events);
+        eventStreams = eventStreams == null ? List.of() : List.copyOf(eventStreams);
+        WorkflowValidator.validate(id, inputs, steps, outputs, events, eventStreams);
     }
 
     public WorkflowDeclaration(CapabilityId id, String description, List<WorkflowInput> inputs,
                                List<WorkflowStep> steps, Map<String, WorkflowValue> outputs, int expectedSeconds,
                                boolean changesWorld, ActorRef.Kind actorKind) {
         this(id, description, inputs, steps, outputs, expectedSeconds, changesWorld, actorKind, List.of());
+    }
+
+    public WorkflowDeclaration(CapabilityId id, String description, List<WorkflowInput> inputs,
+                               List<WorkflowStep> steps, Map<String, WorkflowValue> outputs, int expectedSeconds,
+                               boolean changesWorld, ActorRef.Kind actorKind, List<WorkflowEventRule> events) {
+        this(id, description, inputs, steps, outputs, expectedSeconds, changesWorld, actorKind, events, List.of());
     }
 
     public WorkflowDeclaration(CapabilityId id, String description, List<WorkflowStep> steps,
