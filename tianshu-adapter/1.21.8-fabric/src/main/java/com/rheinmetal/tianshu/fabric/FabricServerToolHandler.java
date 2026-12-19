@@ -89,9 +89,11 @@ public final class FabricServerToolHandler {
     }
 
     public static void register(FabricGameFactCollector facts) {
+        // A body that dies with keepInventory off is taken over by the registry; with the rule on, vanilla keeps
+        // the inventory and the death stays vanilla, so the two conditions are not the same one negated twice.
         ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> BodyRuntime.current()
-                .map(bodies -> !bodies.onDeath(entity,
-                        ((net.minecraft.server.level.ServerLevel) entity.level()).getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY)))
+                .map(bodies -> !((net.minecraft.server.level.ServerLevel) entity.level()).getGameRules()
+                        .getBoolean(GameRules.RULE_KEEPINVENTORY) || !bodies.onDeath(entity, true))
                 .orElse(true));
         // Declarations that cannot work are reported once modules have published; an empty audit logs nothing.
         ServerLifecycleEvents.SERVER_STARTED.register(server -> com.rheinmetal.tianshu.api.capability.CapabilityDiagnostics
