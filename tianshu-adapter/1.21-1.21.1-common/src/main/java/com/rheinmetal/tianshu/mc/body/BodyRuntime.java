@@ -30,6 +30,9 @@ public final class BodyRuntime {
     }
 
     public static synchronized void stop() {
+        if (registry != null) {
+            registry.itemHolds().close();
+        }
         if (unregister != null) {
             unregister.run();
         }

@@ -7,6 +7,7 @@ import com.rheinmetal.tianshu.api.entity.EntityAppearancePort;
 import com.rheinmetal.tianshu.api.entity.EntityInputPort;
 import com.rheinmetal.tianshu.api.entity.EntityItemPort;
 import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
+import com.rheinmetal.tianshu.api.entity.EntityItemHoldPort;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
 import com.rheinmetal.tianshu.api.entity.EntityQueryPort;
 import com.rheinmetal.tianshu.api.game.ActorStatus;
@@ -54,6 +55,7 @@ public final class CarrierActions implements EntityActions {
     private final ContainerTransferPort transfer;
     private final BlockMachinePort machine;
     private final EntityItemUsePort itemUse;
+    private final EntityItemHoldPort itemHold;
     private final EntityUsePort entityUse;
     private final ItemInspectPort itemInspect;
 
@@ -76,6 +78,7 @@ public final class CarrierActions implements EntityActions {
         this.transfer = new ContainerTransferSource(server, probe);
         this.machine = new BlockMachineSource(server);
         this.itemUse = new AgentItemUseSource(server, bodies);
+        this.itemHold = bodies.itemHolds();
         this.entityUse = new AgentEntityUseSource(bodies);
         // One item read for every carrier kind: the platform's own reader is what a created body answers with, and a
         // module that keeps its items elsewhere answers with its own port instead.
@@ -145,6 +148,11 @@ public final class CarrierActions implements EntityActions {
     @Override
     public Optional<EntityItemUsePort> itemUse() {
         return Optional.of(itemUse);
+    }
+
+    @Override
+    public Optional<EntityItemHoldPort> itemHold() {
+        return Optional.of(itemHold);
     }
 
     @Override

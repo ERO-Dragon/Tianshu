@@ -14,6 +14,7 @@ import com.rheinmetal.tianshu.api.game.DroppedItem;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
+import com.rheinmetal.tianshu.mc.body.BodyEvents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -211,6 +212,7 @@ public final class AgentItemSource implements EntityItemPort {
             PickupResult result = pickup.result();
             if (!result.items().isEmpty()) {
                 InventorySync.inventoryChanged(holder);
+                if (actor.kind() == ActorRef.Kind.BODY) BodyEvents.pickedUp(holder.living(), result.items());
             }
             ActionOutcome outcome = result.items().isEmpty() ? ActionOutcome.NO_EFFECT : ActionOutcome.DONE;
             return result.withReport(ActionReports.exactAfter(actor, holder, before, outcome, pickup.detail(reach)));

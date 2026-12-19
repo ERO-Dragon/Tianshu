@@ -190,6 +190,7 @@ public final class AgentItemUseSource implements EntityItemUsePort {
                 }
                 player.getUseItem().onUseTick(level, player, remaining);
                 remaining--;
+                BodyOperations.progress(actorId, ActionWaits.ITEM_USE, (double) result.elapsedTicks() / hold);
                 if (remaining <= 0) {
                     ItemStack after = player.getUseItem().finishUsingItem(level, player);
                     player.setItemInHand(InteractionHand.MAIN_HAND, after);

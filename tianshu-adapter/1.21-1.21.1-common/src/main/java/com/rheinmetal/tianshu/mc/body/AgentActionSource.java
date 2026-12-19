@@ -198,6 +198,7 @@ public final class AgentActionSource implements EntityActionPort {
                 int nextStage = (int) (progress * 10.0D);
                 if (stage != nextStage) {
                     stage = nextStage;
+                    BodyOperations.progress(actor.id(), ActionWaits.MINE, progress);
                     level.destroyBlockProgress(carrier.getId(), pos, nextStage);
                 }
                 result.next(ticks, this);
@@ -221,6 +222,7 @@ public final class AgentActionSource implements EntityActionPort {
                     Block.dropResources(state, level, pos, blockEntity, carrier, lootTool);
                 }
                 dropped = ActionReports.newDrops(level, Vec3.atCenterOf(pos), 2.0D, present);
+                BodyEvents.blockBroken(body, pos, blockId);
                 return true;
             }
 

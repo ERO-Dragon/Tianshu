@@ -6,6 +6,7 @@ import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
 import com.rheinmetal.tianshu.api.game.BlockPlaceResult;
 import com.rheinmetal.tianshu.mc.body.ActionContext;
+import com.rheinmetal.tianshu.mc.body.BodyEvents;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -108,6 +109,9 @@ public final class BlockPlaceSource implements BlockPlacePort {
             context.commit();
             BlockState state = holder.level().hasChunkAt(placed) ? holder.level().getBlockState(placed) : null;
             BlockPlaceResult result = placement(placed, before, state, outcome);
+            if (actor.kind() == ActorRef.Kind.BODY && result.placed()) {
+                BodyEvents.blockPlaced(holder.living(), placed, result.blockId());
+            }
             return result.withReport(ActionReports.onBlock(actor,
                     result.placed() ? ActionOutcome.DONE : ActionOutcome.FAILED, result.message(), beforeCapture,
                     ActionReports.capture(actor, holder), placed, before, state, List.of()).exact());

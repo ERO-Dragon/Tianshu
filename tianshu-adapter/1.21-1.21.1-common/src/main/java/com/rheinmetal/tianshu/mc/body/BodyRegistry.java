@@ -36,11 +36,13 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Marker;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -65,6 +67,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private final Map<UUID, EntityAccess> accessPolicies = new LinkedHashMap<>();
     private final Map<UUID, Set<UUID>> trusted = new LinkedHashMap<>();
     private final Map<UUID, EnumMap<EntitySlot, ItemStack>> equipment = new LinkedHashMap<>();
+    private final Map<ServerPlayer, ActionContext> borrowed = new IdentityHashMap<>();
     /**
      * Inputs a driver is holding, each with the tick it stops counting.
      *
@@ -103,7 +106,12 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private final PlayerPayloadSender payloads;
     private final ServerTickPort ticks;
     private final EntityActions actions;
+    private final HumanItemHolds itemHolds = new HumanItemHolds(this);
     private final BodyPersistence persistence = new BodyPersistence();
+
+    HumanItemHolds itemHolds() {
+        return itemHolds;
+    }
 
     public BodyPersistence persistence() {
         return persistence;
@@ -147,13 +155,20 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     /** Sets the active main slot; {@code slot=-1} clears it. Returns false when the body is not live. */
     public boolean setActiveSlot(String bodyId, int slot) {
         UUID id = parse(bodyId);
-        if (id == null || !bodies.containsKey(id) || slot < -1 || slot >= INVENTORY_SIZE) {
+        BodyState body = id == null ? null : bodies.get(id);
+        if (body == null || slot < -1 || slot >= INVENTORY_SIZE) {
             return false;
+        }
+        if (slot != activeSlots.getOrDefault(id, -1)) {
+            itemHolds.interrupt(id, "the active slot changed");
         }
         if (slot < 0) {
             activeSlots.remove(id);
         } else {
             activeSlots.put(id, slot);
+            if (Inventory.isHotbarSlot(slot) && body.entity() instanceof ServerPlayer player) {
+                player.getInventory().selected = slot;
+            }
         }
         return true;
     }
@@ -170,15 +185,22 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     /** Sets the policy; owner is the default, so it is stored as "no entry". Returns false for an unknown body. */
     public boolean setAccess(String bodyId, EntityAccess access) {
         UUID id = parse(bodyId);
-        if (id == null || !bodies.containsKey(id) || access == null) {
+        BodyState state = id == null ? null : bodies.get(id);
+        if (state == null || access == null) {
             return false;
         }
-        if (access == EntityAccess.OWNER) {
-            accessPolicies.remove(id);
-        } else {
-            accessPolicies.put(id, access);
+        if (accessPolicies.getOrDefault(id, EntityAccess.OWNER) != access) {
+            if (access == EntityAccess.OWNER) accessPolicies.remove(id);
+            else accessPolicies.put(id, access);
+            BodyEvents.accessChanged(state, access);
         }
         return true;
+    }
+
+    /** Loading a saved policy is not a new grant. */
+    void restoreAccess(UUID id, EntityAccess policy, Set<UUID> players) {
+        if (policy != EntityAccess.OWNER) accessPolicies.put(id, policy);
+        if (!players.isEmpty()) trusted.put(id, new LinkedHashSet<>(players));
     }
 
     /** The players the owner trusted for this body. */
@@ -192,25 +214,26 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     public boolean trust(String bodyId, UUID player) {
         UUID id = parse(bodyId);
-        if (id == null || !bodies.containsKey(id) || player == null) {
+        BodyState state = id == null ? null : bodies.get(id);
+        if (state == null || player == null) {
             return false;
         }
-        trusted.computeIfAbsent(id, ignored -> new LinkedHashSet<>()).add(player);
+        if (trusted.computeIfAbsent(id, ignored -> new LinkedHashSet<>()).add(player)) {
+            BodyEvents.trustChanged(state, player, true);
+        }
         return true;
     }
 
     public boolean untrust(String bodyId, UUID player) {
         UUID id = parse(bodyId);
-        if (id == null || player == null) {
+        BodyState state = id == null ? null : bodies.get(id);
+        if (state == null || player == null) {
             return false;
         }
         Set<UUID> players = trusted.get(id);
-        if (players == null) {
-            return true;
-        }
-        players.remove(player);
-        if (players.isEmpty()) {
-            trusted.remove(id);
+        if (players != null && players.remove(player)) {
+            if (players.isEmpty()) trusted.remove(id);
+            BodyEvents.trustChanged(state, player, false);
         }
         return true;
     }
@@ -420,6 +443,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     /** Drops every trace of one body: the record and the per-body tables that belong to it. */
     private void forget(UUID id) {
+        itemHolds.forget(id);
         BodyState state = bodies.remove(id);
         activeSlots.remove(id);
         accessPolicies.remove(id);
@@ -440,6 +464,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     private void disconnectBody(BodyState state) {
+        itemHolds.interrupt(state.id(), "the body disconnected");
         state.detach();
         if (server.isRunning() && !server.isStopped()) {
             state.setShouldBeOnline(false);
@@ -878,7 +903,9 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                 continue;
             }
             if (state.entity() instanceof net.minecraft.server.level.ServerPlayer player && !player.isRemoved()) {
+                itemHolds.beforeTick(player);
                 player.doTick();
+                itemHolds.afterTick(player);
             }
         }
     }
@@ -1255,6 +1282,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         if (state == null || state.entity() != entity) {
             return false;
         }
+        itemHolds.interrupt(state.id(), "the body died");
         if (keepInventory) {
             if (entity instanceof LivingEntity living) {
                 living.setHealth(living.getMaxHealth());
@@ -1262,6 +1290,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             }
             return true;
         }
+        BodyEvents.died(state);
         if (entity instanceof ServerPlayer player) {
             // Vanilla drops player inventory during death. End the login after that handler has run.
             ticks.onNextTick(() -> {
@@ -1317,6 +1346,22 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             return Optional.empty();
         }
         return Optional.of(actions);
+    }
+
+    void track(ServerPlayer player, ActionContext context) {
+        borrowed.put(player, context);
+    }
+
+    void untrack(ServerPlayer player) {
+        borrowed.remove(player);
+    }
+
+    ActionContext borrowedBy(ServerPlayer player) {
+        return borrowed.get(player);
+    }
+
+    boolean hasBorrowedPlayer(UUID bodyId) {
+        return borrowed.keySet().stream().anyMatch(player -> bodyId.equals(player.getUUID()));
     }
 
     ServerPlayer actionPlayer(BodyState body) {
@@ -1621,6 +1666,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             if (kind == BodyKind.CUSTOM && current.level() instanceof ServerLevel level) {
                 ((PlayerLoginCache) level.getServer().getPlayerList()).tianshu$discardUnregisteredPlayer(id);
             }
+            BodyEvents.unloaded(this);
         }
     }
 }
