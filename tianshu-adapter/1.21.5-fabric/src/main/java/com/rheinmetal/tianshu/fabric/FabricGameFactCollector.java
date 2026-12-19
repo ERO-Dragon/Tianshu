@@ -109,9 +109,10 @@ public final class FabricGameFactCollector {
                 send(player, WorldEventTypes.EVENT_SLEEP, Map.of());
             }
         });
-        // No damage fact on this line: ServerLivingEntityEvents.AFTER_DAMAGE arrived in a later Fabric API, and the
-        // newest release for Minecraft 1.21 (0.102.0+1.21) does not have it. `damage_taken` and `fall_damage` are
-        // therefore declared absent in ServerFactCoverageTest instead of being published from somewhere else.
+        // The damage facts come from Fabric's own server-side answer. It has existed since Fabric API 0.125.3, and
+        // this line builds against 0.128.2+1.21.5, so both are published here. (The 1.21 line cannot: its last
+        // release, 0.102.0+1.21, predates the event and declares the pair absent instead.)
+        ServerLivingEntityEvents.AFTER_DAMAGE.register(this::onDamage);
         ServerLivingEntityEvents.AFTER_DEATH.register(this::onDeath);
         PlayerBlockBreakEvents.AFTER.register(this::onBlockBroken);
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> onPlayerJoin(handler.getPlayer()));
@@ -137,6 +138,25 @@ public final class FabricGameFactCollector {
                 }
             }
         }
+    }
+
+    /**
+     * The damage that actually landed, which is the number a caller can match against a health reading.
+     *
+     * <p>Fabric hands over both the raw amount and the amount after armour and resistance; only the second one
+     * happened, so that is what the fact reports. Falling keeps its own fact name because a consumer watching
+     * "why did health drop" wants the difference.</p>
+     */
+    private void onDamage(LivingEntity entity, DamageSource source, float baseDamage, float damageTaken, boolean blocked) {
+        if (!(entity instanceof ServerPlayer player) || damageTaken <= 0.0F) {
+            return;
+        }
+        Map<String, String> values = new HashMap<>();
+        values.put(WorldEventTypes.VALUE_AMOUNT, Integer.toString(Math.round(damageTaken)));
+        // Falling gets its own line here too; see the NeoForge collector for why the message id is the test.
+        send(player, source != null && "fall".equals(source.getMsgId())
+                ? WorldEventTypes.EVENT_FALL_DAMAGE
+                : WorldEventTypes.EVENT_DAMAGE_TAKEN, values);
     }
 
     /** Two facts, one event: the player's own death, and a kill the player made. */

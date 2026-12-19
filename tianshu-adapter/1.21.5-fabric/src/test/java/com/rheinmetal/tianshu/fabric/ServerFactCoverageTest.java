@@ -25,6 +25,7 @@ final class ServerFactCoverageTest {
 
     /** Produced through a native Fabric server event. */
     private static final Set<String> PRODUCED = Set.of(
+            "EVENT_DAMAGE_TAKEN",
             "EVENT_PLAYER_DEATH",
             "EVENT_MOB_KILLED",
             "EVENT_BLOCK_BROKEN",
@@ -37,15 +38,14 @@ final class ServerFactCoverageTest {
     /**
      * Would need a mixin or a poll; absent here, and their consumers simply receive nothing on this loader.
      *
-     * <p>The two damage facts are on this list for the 1.21 line only: {@code ServerLivingEntityEvents.AFTER_DAMAGE}
-     * arrived in a later Fabric API, and 0.102.0+1.21 is the last release for that Minecraft version. The 1.21.1
-     * adapter has a handler for both, but it does not deliver {@code fall_damage} either — that was observed in game
-     * and is recorded in {@code doc/功能/游戏内事件.md} §9.1 — so "produced" in this table only ever means "the code
-     * subscribes and publishes", never "a player has seen it".</p>
+     * <p>Neither damage fact is on this list on this line: {@code ServerLivingEntityEvents.AFTER_DAMAGE} has existed
+     * since Fabric API 0.125.3 and this adapter builds against 0.128.2+1.21.5, so the collector subscribes and both
+     * are published. Only the 1.21 line has to declare them absent, because its last release (0.102.0+1.21) predates
+     * the event. {@code fall_damage} is published by the same handler but was never observed in game — that is in
+     * {@code doc/功能/游戏内事件.md} §9.1 — so "produced" in this table only ever means "the code subscribes and
+     * publishes", never "a player has seen it".</p>
      */
     private static final Set<String> ABSENT = Set.of(
-            "EVENT_DAMAGE_TAKEN",
-            "EVENT_FALL_DAMAGE",
             "EVENT_ITEM_CRAFTED",
             "EVENT_FISHING_CATCH",
             "EVENT_TAMED",
