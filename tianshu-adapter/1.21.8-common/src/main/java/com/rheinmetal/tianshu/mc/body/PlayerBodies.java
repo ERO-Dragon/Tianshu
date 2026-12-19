@@ -14,6 +14,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
+import net.minecraft.util.thread.ReentrantBlockableEventLoop;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,6 +31,8 @@ import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 
 import java.util.UUID;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
  * The durable player behind a {@code human} body.
@@ -130,8 +134,7 @@ public final class PlayerBodies {
         }
         var connection = new SilentConnection();
         try {
-            players.placeNewPlayer(connection, player,
-                    new CommonListenerCookie(player.getGameProfile(), 0, ClientInformation.createDefault(), false));
+            placePlayer(server, connection, player);
             requireRegistered(players, player, player.level());
             // A joining player is positioned by vanilla from its saved data or the world spawn, which can be far
             // from where the caller asked the body to stand — observed on 1.21.8, where placeNewPlayer moved the
@@ -162,6 +165,28 @@ public final class PlayerBodies {
     /** True when the body did not end up where the caller asked it to stand. */
     private static boolean needsPlacement(ServerPlayer player, ServerLevel level, Vec3 at) {
         return player.level() != level || player.position().distanceToSqr(at) > 1.0E-4;
+    }
+
+    /**
+     * Vanilla waits for entity loads in the nine login chunks. When a tick is out of time the server only pumps those
+     * queues inside a server task, so a body that logs in from a tick callback would wait for work that cannot run
+     * until that tick returns. Enter the server-task scope inline and let the login finish here.
+     */
+    private static void placePlayer(MinecraftServer server, SilentConnection connection, BodyPlayer player) {
+        ReentrantBlockableEventLoop<TickTask> tasks = server;
+        var cookie = CommonListenerCookie.createInitial(player.getGameProfile(), false);
+        try {
+            CompletableFuture.runAsync(() -> server.getPlayerList().placeNewPlayer(connection, player, cookie),
+                    task -> tasks.doRunTask(server.wrapRunnable(task))).join();
+        } catch (CompletionException failure) {
+            if (failure.getCause() instanceof RuntimeException cause) {
+                throw cause;
+            }
+            if (failure.getCause() instanceof Error error) {
+                throw error;
+            }
+            throw failure;
+        }
     }
 
     /** A login or dimension change can be cancelled by another mod. */
