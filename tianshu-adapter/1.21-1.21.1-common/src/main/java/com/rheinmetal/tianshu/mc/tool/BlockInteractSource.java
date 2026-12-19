@@ -39,8 +39,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class BlockInteractSource implements BlockInteractPort {
 
-    private static final double MAX_DISTANCE_SQUARED = 36.0;
-
     private final MinecraftServer server;
     private final BodyRegistry bodies;
 
@@ -66,13 +64,12 @@ public final class BlockInteractSource implements BlockInteractPort {
         }
         ServerLevel level = holder.level();
         BlockPos pos = new BlockPos(request.x(), request.y(), request.z());
-        if (!level.hasChunkAt(pos)) {
-            return new BlockInteractResult("", false, "that chunk is not loaded");
+        ActionReach.Check reach = ActionReach.block(level, holder.position(), pos,
+                ActionReach.BLOCK_ACTION_REACH);
+        if (!reach.passed()) {
+            return new BlockInteractResult("", false, reach.detail());
         }
         Vec3 center = Vec3.atCenterOf(pos);
-        if (holder.position().distanceToSqr(center) > MAX_DISTANCE_SQUARED) {
-            return new BlockInteractResult("", false, "the block is out of reach");
-        }
         BlockState state = level.getBlockState(pos);
         ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
         String blockId = id == null ? "" : id.toString();
@@ -104,7 +101,7 @@ public final class BlockInteractSource implements BlockInteractPort {
                 ? "the agent body is not present" : "the player is not online");
     }
 
-    private static boolean isHarmless(Block block) {
+    static boolean isHarmless(Block block) {
         return block instanceof ButtonBlock
                 || block instanceof LeverBlock
                 || block instanceof DoorBlock

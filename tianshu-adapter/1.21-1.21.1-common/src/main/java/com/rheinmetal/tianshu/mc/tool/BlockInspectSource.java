@@ -39,8 +39,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class BlockInspectSource implements BlockInspectPort {
 
-    private static final double MAX_DISTANCE_SQUARED = 36.0;
-
     private final MinecraftServer server;
     private final BlockStorageProbe probe;
 
@@ -62,17 +60,10 @@ public final class BlockInspectSource implements BlockInspectPort {
                     : "the player is not online");
         }
         BlockPos pos = new BlockPos(request.x(), request.y(), request.z());
-        // Below the floor and outside a loaded chunk are different answers to the same question, and the caller acts
-        // on them differently: one is a bad coordinate it should stop asking about, the other is a chunk it can wait
-        // for. Reporting both as "not loaded" made a y below the world read as a streaming problem.
-        if (pos.getY() < holder.level().getMinBuildHeight() || pos.getY() >= holder.level().getMaxBuildHeight()) {
-            return BlockInspectResult.failure("that position is outside the world");
-        }
-        if (!holder.level().isLoaded(pos)) {
-            return BlockInspectResult.failure("that block is in a chunk that is not loaded");
-        }
-        if (holder.position().distanceToSqr(Vec3.atCenterOf(pos)) > MAX_DISTANCE_SQUARED) {
-            return BlockInspectResult.failure("the block is out of reach");
+        ActionReach.Check reach = ActionReach.block(holder.level(), holder.position(), pos,
+                ActionReach.BLOCK_ACTION_REACH);
+        if (!reach.passed()) {
+            return BlockInspectResult.failure(reach.detail());
         }
         BlockState state = holder.level().getBlockState(pos);
         String blockId = idOrEmpty(BuiltInRegistries.BLOCK.getKey(state.getBlock()));

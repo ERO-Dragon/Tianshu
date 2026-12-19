@@ -36,7 +36,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class BlockPlaceSource implements BlockPlacePort {
 
-    private static final double REACH_SQUARED = 20.25;
     private static final int MAIN_SLOTS = 36;
     private static final int HOTBAR_SLOTS = 9;
 
@@ -65,11 +64,10 @@ public final class BlockPlaceSource implements BlockPlacePort {
             return failure("that agent body has no inventory");
         }
         BlockPos pos = new BlockPos(request.x(), request.y(), request.z());
-        if (!holder.level().hasChunkAt(pos)) {
-            return failure("that chunk is not loaded");
-        }
-        if (distanceSquared(holder.position(), pos) > REACH_SQUARED) {
-            return failure("the block is out of reach");
+        ActionReach.Check reach = ActionReach.block(holder.level(), holder.position(), pos,
+                ActionReach.BLOCK_PLACE_REACH);
+        if (!reach.passed()) {
+            return failure(reach.detail());
         }
         int slot = findSlot(inventory, request.itemId());
         if (slot < 0) {
@@ -161,13 +159,6 @@ public final class BlockPlaceSource implements BlockPlacePort {
             }
         }
         return -1;
-    }
-
-    private static double distanceSquared(Vec3 from, BlockPos pos) {
-        double dx = from.x - (pos.getX() + 0.5);
-        double dy = from.y - (pos.getY() + 0.5);
-        double dz = from.z - (pos.getZ() + 0.5);
-        return dx * dx + dy * dy + dz * dz;
     }
 
     private static BlockPlaceResult failure(String message) {

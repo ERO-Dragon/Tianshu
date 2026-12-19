@@ -14,6 +14,7 @@ import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.game.DroppedItem;
 import com.rheinmetal.tianshu.mc.tool.ActionReports;
+import com.rheinmetal.tianshu.mc.tool.ActionReach;
 import com.rheinmetal.tianshu.mc.tool.ToolActor;
 import com.rheinmetal.tianshu.mc.tool.ToolActors;
 import net.minecraft.core.BlockPos;
@@ -24,12 +25,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 import java.util.Set;
@@ -46,7 +47,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class AgentActionSource implements EntityActionPort {
 
-    private static final double REACH_SQUARED = 36.0;
     private static final float BASE_ATTACK_DAMAGE = 1.0F;
 
     private final MinecraftServer server;
@@ -83,12 +83,10 @@ public final class AgentActionSource implements EntityActionPort {
             return;
         }
         BlockPos pos = new BlockPos(target.x(), target.y(), target.z());
-        if (!level.hasChunkAt(pos)) {
-            result.complete(ActionResult.rejected("that chunk is not loaded"));
-            return;
-        }
-        if (distanceSquared(body.position(), pos) > REACH_SQUARED) {
-            result.complete(ActionResult.rejected("the block is out of reach"));
+        ActionReach.Check initialReach = ActionReach.block(level, body.position(), pos,
+                ActionReach.BLOCK_ACTION_REACH);
+        if (!initialReach.passed()) {
+            result.complete(ActionResult.rejected(initialReach.detail()));
             return;
         }
         BlockState initial = level.getBlockState(pos);
@@ -145,8 +143,10 @@ public final class AgentActionSource implements EntityActionPort {
                     finish(ActionOutcome.REJECTED, "the target is in another dimension");
                     return;
                 }
-                if (!level.hasChunkAt(pos)) {
-                    finish(ActionOutcome.REJECTED, "that chunk is not loaded");
+                ActionReach.Check currentReach = ActionReach.block(level, body.position(), pos,
+                        ActionReach.BLOCK_ACTION_REACH);
+                if (!currentReach.passed()) {
+                    finish(ActionOutcome.REJECTED, currentReach.detail());
                     return;
                 }
                 BlockState current = level.getBlockState(pos);
@@ -157,10 +157,6 @@ public final class AgentActionSource implements EntityActionPort {
                 ItemStack held = activeSlot < 0 ? ItemStack.EMPTY : body.inventory().getItem(activeSlot);
                 if (bodies.activeSlot(body.id().toString()) != activeSlot || !ItemStack.matches(held, player.getMainHandItem())) {
                     finish(ActionOutcome.REJECTED, "the equipped item changed");
-                    return;
-                }
-                if (distanceSquared(body.position(), pos) > REACH_SQUARED) {
-                    finish(ActionOutcome.REJECTED, "the block is out of reach");
                     return;
                 }
                 if (BodyOperations.cancelled(actor.id())) {
@@ -254,8 +250,10 @@ public final class AgentActionSource implements EntityActionPort {
         if (victim == null || victim.isRemoved()) {
             return ActionResult.rejected("the target entity is not present");
         }
-        if (body.position().distanceToSqr(victim.position()) > REACH_SQUARED) {
-            return ActionResult.rejected("the target is out of reach");
+        ActionReach.Check reach = ActionReach.entity(body.level(), body.position(), victim,
+                ActionReach.BLOCK_ACTION_REACH);
+        if (!reach.passed()) {
+            return ActionResult.rejected(reach.detail());
         }
         ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
         ActionReports.Capture before = ActionReports.capture(actor, holder);
@@ -311,13 +309,6 @@ public final class AgentActionSource implements EntityActionPort {
         } catch (IllegalArgumentException notAUuid) {
             return null;
         }
-    }
-
-    private static double distanceSquared(Vec3 from, BlockPos pos) {
-        double dx = from.x - (pos.getX() + 0.5);
-        double dy = from.y - (pos.getY() + 0.5);
-        double dz = from.z - (pos.getZ() + 0.5);
-        return dx * dx + dy * dy + dz * dz;
     }
 
 }

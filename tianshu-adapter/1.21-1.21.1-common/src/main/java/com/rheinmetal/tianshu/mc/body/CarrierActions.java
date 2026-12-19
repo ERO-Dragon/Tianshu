@@ -10,6 +10,7 @@ import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityItemHoldPort;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
 import com.rheinmetal.tianshu.api.entity.EntityQueryPort;
+import com.rheinmetal.tianshu.api.entity.EntityReachPort;
 import com.rheinmetal.tianshu.api.game.ActorStatus;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
 import com.rheinmetal.tianshu.api.game.BlockInteractPort;
@@ -25,6 +26,7 @@ import com.rheinmetal.tianshu.mc.tool.BlockInteractSource;
 import com.rheinmetal.tianshu.mc.tool.BlockMachineSource;
 import com.rheinmetal.tianshu.mc.tool.BlockPlaceSource;
 import com.rheinmetal.tianshu.mc.tool.BodyQuerySource;
+import com.rheinmetal.tianshu.mc.tool.EntityReachSource;
 import com.rheinmetal.tianshu.mc.tool.ContainerTransferSource;
 import com.rheinmetal.tianshu.mc.tool.CraftSource;
 import com.rheinmetal.tianshu.mc.tool.ItemInspectSource;
@@ -49,6 +51,7 @@ public final class CarrierActions implements EntityActions {
     private final EntityActionPort action;
     private final EntityItemPort items;
     private final EntityQueryPort query;
+    private final EntityReachPort reach;
     private final BlockPlacePort placement;
     private final BlockInteractPort interaction;
     private final CraftPort craft;
@@ -72,6 +75,7 @@ public final class CarrierActions implements EntityActions {
         this.action = new AgentActionSource(server, bodies);
         this.items = new AgentItemSource(server, bodies);
         this.query = new BodyQuerySource(server, bodies);
+        this.reach = new EntityReachSource(server, bodies);
         this.placement = new BlockPlaceSource(server, bodies);
         this.interaction = new BlockInteractSource(server, bodies);
         this.craft = new CraftSource(server);
@@ -113,6 +117,11 @@ public final class CarrierActions implements EntityActions {
     @Override
     public Optional<EntityQueryPort> query() {
         return Optional.of(query);
+    }
+
+    @Override
+    public Optional<EntityReachPort> reach() {
+        return Optional.of(reach);
     }
 
     @Override
