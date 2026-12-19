@@ -70,6 +70,23 @@ final class SettingsLayerBoundaryTest {
         assertTrue(refresh < dim, "state is read before anything is drawn from it");
     }
 
+    /**
+     * Exactly one of the two screens blurs, and the flag that says who draws the page also says who blurs it.
+     *
+     * <p>1.21.10 allows one blur per frame. Under a layer stack the page below renders its own background, so this
+     * screen has to stay out of it; where this screen draws the page, {@code render} paints no background and this
+     * screen is the only one that can blur. Getting the pair backwards is a crash either way — no blur, or two.</p>
+     */
+    @Test
+    void exactlyOneOfTheTwoScreensBlurs() throws Exception {
+        String host = read(HOST);
+        assertTrue(host.contains("protected void renderBlurredBackground(GuiGraphics graphics)"),
+                "the layer decides whether it blurs at all");
+        String body = methodBody(host, "protected void renderBlurredBackground(GuiGraphics graphics)");
+        assertTrue(body.contains("if (drawParent)"), "the same flag that draws the page decides the blur");
+        assertTrue(body.contains("super.renderBlurredBackground(graphics)"), "the blur happens on the drawing side");
+    }
+
     @Test
     void closingRestoresTheReplacedPageOrPopsTheLayerStack() throws Exception {
         String source = read(HOST);

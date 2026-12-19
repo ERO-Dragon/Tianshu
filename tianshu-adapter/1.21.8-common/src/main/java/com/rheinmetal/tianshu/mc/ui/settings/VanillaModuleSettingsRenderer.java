@@ -614,7 +614,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         if (font.width(label) > rowLabelWidth) {
             rowHeight = Math.max(rowHeight, SettingsLayoutMetrics.ROW_HEIGHT);
         }
-        SettingsLayoutItem row = layout.next(rowHeight);
+        SettingsLayoutItem row = layout.nextIntersecting(rowHeight);
         addIfVisible(new SettingsTextWidget(contentX(), row.screenY() + Math.max(0, (row.height() - SettingsLayoutMetrics.LABEL_HEIGHT) / 2), rowLabelWidth, SettingsLayoutMetrics.LABEL_HEIGHT, label, active ? 0xFFA0A0A0 : 0xFF606060), row, active);
         controlRenderer.accept(new ControlRowItem(row, row.screenY(), controlX, controlWidth));
         layout.gap();
