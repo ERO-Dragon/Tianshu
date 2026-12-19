@@ -189,6 +189,22 @@ public final class PlayerBodies {
             BodyEvents.damaged(this, source, previousHealth);
         }
 
+        /**
+         * A body has no client to wait for, so the "client has loaded" gate is already satisfied.
+         *
+         * <p>Since 1.21.2 {@code ServerPlayer.isInvulnerableTo} ends with {@code || !hasClientLoaded()}, and the flag
+         * starts false with a 60-tick countdown that a real client shortens by answering. A body never answers: its
+         * connection is the silent carrier below. Left alone, every hit on a human body inside the first three
+         * seconds is dropped as "invulnerable" and no {@code body_damage_taken} is raised — which is exactly the
+         * window in which a tool call tends to land. Answering honestly is narrower than overriding
+         * {@code isInvulnerableTo}: creative mode, spectators and dimension changes still refuse damage on their own,
+         * and this stays true across the respawn path that resets the flag.</p>
+         */
+        @Override
+        public boolean hasClientLoaded() {
+            return true;
+        }
+
         @Override
         public void disconnect() {
             super.disconnect();
