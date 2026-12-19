@@ -23,7 +23,6 @@ import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolException;
-import com.rheinmetal.tianshu.mc.host.ServerTicks;
 import com.rheinmetal.tianshu.mc.host.PlayerBodyLogin;
 import com.rheinmetal.tianshu.mc.host.PlayerLoginCache;
 import com.rheinmetal.tianshu.mc.tool.Inventories;
@@ -1284,11 +1283,15 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         BodyEvents.died(state);
         if (entity instanceof ServerPlayer player) {
             // Vanilla drops player inventory during death. End the login after that handler has run.
-            ServerTicks.INSTANCE.onNextTick(() -> {
-                if (player.isDeadOrDying() && state.entity() == player) {
-                    despawn(state.id().toString());
-                }
-            });
+            // Ask the runtime for the live session's scheduler instead of holding one: a scheduler captured on this
+            // registry would outlive the session that owned it and be closed when the next world starts.
+            com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts
+                    .find(com.rheinmetal.tianshu.api.assembly.ServerTickPort.class)
+                    .ifPresent(ticks -> ticks.onNextTick(() -> {
+                        if (player.isDeadOrDying() && state.entity() == player) {
+                            despawn(state.id().toString());
+                        }
+                    }));
             return false;
         }
         dropAll(state);

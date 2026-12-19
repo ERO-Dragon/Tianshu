@@ -10,6 +10,9 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 /**
  * The adapter's tick source for one server session.
  *
+ * <p>Owned by that session and closed with it: a closed instance stays closed, so sharing one across sessions
+ * would hand the next world a scheduler that silently drops everything queued on it. A later world gets a new one.</p>
+ *
  * <p>Tasks scheduled while the queue is being drained wait for the next tick, so a self-rescheduling task can never
  * spin inside one tick.</p>
  *
@@ -28,8 +31,6 @@ public final class ServerTicks implements ServerTickPort {
     private final Object lifecycle = new Object();
     private boolean closed;
 
-    /** The session-wide instance the platform registers as a port; a tool session may also own its own. */
-    public static final ServerTicks INSTANCE = new ServerTicks();
 
     public ServerTicks() {
     }

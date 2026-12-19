@@ -51,7 +51,9 @@ public final class ServerToolSession {
         this.server = Objects.requireNonNull(server, "server");
         this.catalogue = Objects.requireNonNull(catalogue, "catalogue");
         registrations = new ServerRegistrations();
-        ticks = ServerTicks.INSTANCE;
+        // One scheduler per server session: closing it stops this session's queued work, and a world opened later
+        // in the same process gets a live one instead of the closed leftover.
+        ticks = new ServerTicks();
         try {
             ServerRegistrations current = registrations;
             registrations.port(ServerTickPort.class, ticks);
