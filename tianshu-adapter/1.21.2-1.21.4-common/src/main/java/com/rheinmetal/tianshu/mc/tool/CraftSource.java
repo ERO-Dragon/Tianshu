@@ -1,9 +1,11 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.CraftPort;
 import com.rheinmetal.tianshu.api.game.CraftRequest;
 import com.rheinmetal.tianshu.api.game.CraftResult;
+import com.rheinmetal.tianshu.api.game.DroppedItem;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -19,6 +21,7 @@ import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.level.block.Blocks;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -33,7 +36,7 @@ import java.util.concurrent.CompletableFuture;
 public final class CraftSource implements CraftPort {
 
     private static final int CRAFTING_TABLE_RADIUS = 4;
-    private static final int MAIN_INVENTORY_SIZE = 36;
+    private static final int MAIN_INVENTORY_SIZE = InventorySnapshots.MAIN_SLOTS;
 
     private final MinecraftServer server;
 
@@ -49,11 +52,18 @@ public final class CraftSource implements CraftPort {
 
     @Override
     public CompletableFuture<CraftResult> craft(ActorRef actor, CraftRequest request) {
-        return CompletableFuture.supplyAsync(() -> craftNow(actor, request), server);
+        return CompletableFuture.supplyAsync(() -> {
+            ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+            ActionReports.Capture before = ActionReports.capture(actor, holder);
+            List<DroppedItem> drops = new ArrayList<>();
+            CraftResult result = craftNow(actor, holder, request, drops);
+            return result.withReport(ActionReports.of(ActionReports.subjectOf(actor),
+                    result.crafted() ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT, result.message(), before,
+                    ActionReports.capture(actor, holder), drops, List.of()).exact());
+        }, server);
     }
 
-    private CraftResult craftNow(ActorRef actor, CraftRequest request) {
-        ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+    private static CraftResult craftNow(ActorRef actor, ToolActor holder, CraftRequest request, List<DroppedItem> drops) {
         if (holder == null) {
             return failure(actor.kind() == ActorRef.Kind.BODY
                     ? "the agent body is not present"
@@ -89,7 +99,7 @@ public final class CraftSource implements CraftPort {
         if (assignment == null) {
             return failure("the actor is missing ingredients");
         }
-        List<ItemStack> grid = new java.util.ArrayList<>(width * height);
+        List<ItemStack> grid = new ArrayList<>(width * height);
         for (int i = 0; i < width * height; i++) {
             int slot = i < assignment.length ? assignment[i] : -1;
             grid.add(slot < 0 ? ItemStack.EMPTY : inventory.getItem(slot).copyWithCount(1));
@@ -102,33 +112,58 @@ public final class CraftSource implements CraftPort {
         if (crafted.isEmpty()) {
             return failure("the recipe produces nothing");
         }
-        settle(holder, assignment, crafted, crafting.getRemainingItems(input));
+        drops.addAll(settle(holder, assignment, crafted, crafting.getRemainingItems(input)));
         return new CraftResult(BuiltInRegistries.ITEM.getKey(crafted.getItem()).toString(), crafted.getCount(),
                 true, "crafted");
     }
 
-    static void settle(ToolActor holder, int[] assignment, ItemStack crafted, List<ItemStack> leftovers) {
-        for (int slot : assignment) {
-            if (slot >= 0) {
-                holder.inventory().removeItem(slot, 1);
+    /** A recipe settles as one change, including the containers returned by its ingredients. */
+    static List<DroppedItem> settle(ToolActor holder, int[] assignment, ItemStack crafted, List<ItemStack> leftovers) {
+        Container inventory = holder.inventory();
+        ItemStack[] before = new ItemStack[MAIN_INVENTORY_SIZE];
+        for (int slot = 0; slot < before.length; slot++) {
+            before[slot] = inventory.getItem(slot).copy();
+        }
+        List<ToolActor.Drop> drops = new ArrayList<>();
+        try {
+            for (int slot : assignment) {
+                if (slot >= 0) {
+                    inventory.removeItem(slot, 1);
+                }
             }
+            deliver(holder, crafted, drops);
+            for (ItemStack remaining : leftovers) {
+                deliver(holder, remaining, drops);
+            }
+        } catch (RuntimeException | Error failure) {
+            rollback(inventory, before, drops, failure);
+            throw failure;
         }
-        deliver(holder, crafted);
-        for (ItemStack remaining : leftovers) {
-            deliver(holder, remaining);
-        }
-        // Ingredients left and a product arrived: the player has to be told, or the change stays invisible on their
-        // screen until an inventory screen happens to refresh.
         InventorySync.inventoryChanged(holder);
+        return drops.stream().map(ToolActor.Drop::item).toList();
     }
 
-    private static void deliver(ToolActor holder, ItemStack stack) {
-        if (!stack.isEmpty()) {
-            int placed = Inventories.add(holder.inventory(), stack, MAIN_INVENTORY_SIZE);
-            if (placed < stack.getCount()) {
-                holder.drop(stack.copyWithCount(stack.getCount() - placed));
+    private static void deliver(ToolActor holder, ItemStack stack, List<ToolActor.Drop> drops) {
+        if (stack.isEmpty()) {
+            return;
+        }
+        int placed = Inventories.add(holder.inventory(), stack, MAIN_INVENTORY_SIZE);
+        if (placed < stack.getCount()) {
+            drops.add(holder.drop(stack.copyWithCount(stack.getCount() - placed)));
+        }
+    }
+
+    private static void rollback(Container inventory, ItemStack[] before, List<ToolActor.Drop> drops, Throwable failure) {
+        for (ToolActor.Drop drop : drops) {
+            Inventories.undo(failure, drop.discard());
+        }
+        for (int slot = 0; slot < before.length; slot++) {
+            if (!ItemStack.matches(inventory.getItem(slot), before[slot])) {
+                int index = slot;
+                Inventories.undo(failure, () -> inventory.setItem(index, before[index]));
             }
         }
+        Inventories.undo(failure, inventory::setChanged);
     }
 
     static int[] assignIngredients(Container inventory, List<Ingredient> ingredients) {
@@ -174,7 +209,7 @@ public final class CraftSource implements CraftPort {
         for (BlockPos pos : BlockPos.betweenClosed(
                 center.offset(-CRAFTING_TABLE_RADIUS, -2, -CRAFTING_TABLE_RADIUS),
                 center.offset(CRAFTING_TABLE_RADIUS, 2, CRAFTING_TABLE_RADIUS))) {
-            if (level.getBlockState(pos).is(Blocks.CRAFTING_TABLE)) {
+            if (level.hasChunkAt(pos) && level.getBlockState(pos).is(Blocks.CRAFTING_TABLE)) {
                 return true;
             }
         }

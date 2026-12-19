@@ -5,9 +5,13 @@ import com.rheinmetal.tianshu.mc.tool.Inventories;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,16 +26,28 @@ import java.util.UUID;
 public final class ActionContext implements AutoCloseable {
 
     private final ServerPlayer player;
+    private final BodyRegistry bodies;
+    private final BodyRegistry.BodyState body;
+    private record Broken(Item item, EquipmentSlot slot) {}
+    private final List<Broken> broken = new ArrayList<>();
     private final Container target;
     private final int firstSlot;
     private final int copiedSlots;
     private boolean committed;
 
-    private ActionContext(ServerPlayer player, Container target, int firstSlot, int copiedSlots) {
+    private ActionContext(ServerPlayer player, BodyRegistry bodies, BodyRegistry.BodyState body,
+                          int firstSlot, int copiedSlots) {
         this.player = player;
-        this.target = target;
+        this.bodies = bodies;
+        this.body = body;
+        this.target = body == null ? null : body.inventory();
         this.firstSlot = firstSlot;
         this.copiedSlots = copiedSlots;
+        if (body != null) bodies.track(player, this);
+    }
+
+    void equipmentBroken(Item item, EquipmentSlot slot) {
+        broken.add(new Broken(item, slot));
     }
 
     /** The player or facade to pass to vanilla APIs; never null for an opened context. */
@@ -52,7 +68,11 @@ public final class ActionContext implements AutoCloseable {
         committed = true;
         Inventory working = inventory();
         for (int slot = 0; slot < copiedSlots; slot++) {
-            target.setItem(firstSlot + slot, working.getItem(slot).copy());
+            // Vanilla keeps the actual stack reference while the carrier draws a bow or raises a shield.
+            ItemStack result = working.getItem(slot);
+            if (!ItemStack.matches(target.getItem(firstSlot + slot), result)) {
+                target.setItem(firstSlot + slot, result.copy());
+            }
         }
         for (int slot = copiedSlots; slot < working.getContainerSize(); slot++) {
             ItemStack returned = working.getItem(slot);
@@ -65,11 +85,15 @@ public final class ActionContext implements AutoCloseable {
             }
         }
         target.setChanged();
+        for (var event : broken) {
+            BodyEvents.equipmentBroken(body, event.item(), event.slot());
+        }
     }
 
     @Override
     public void close() {
         if (target != null) {
+            bodies.untrack(player);
             player.discard();
         }
     }
@@ -80,9 +104,9 @@ public final class ActionContext implements AutoCloseable {
             if (player == null) {
                 return Optional.empty();
             }
-            return Optional.of(new ActionContext(player, null, 0, 0));
+            return Optional.of(new ActionContext(player, bodies, null, 0, 0));
         }
-        return borrow(actor, bodies, 0, Inventory.INVENTORY_SIZE);
+        return bodies.state(actor.id()).flatMap(body -> borrow(body, bodies, 0, Inventory.INVENTORY_SIZE));
     }
 
     /**
@@ -93,12 +117,15 @@ public final class ActionContext implements AutoCloseable {
         if (actor.kind() != ActorRef.Kind.BODY || activeSlot < -1 || activeSlot >= Inventory.INVENTORY_SIZE) {
             return Optional.empty();
         }
-        return borrow(actor, bodies, activeSlot, activeSlot < 0 ? 0 : 1);
+        return bodies.state(actor.id()).flatMap(body -> {
+            bodies.itemHolds().requireFreeHand(body.id());
+            return borrow(body, bodies, activeSlot, activeSlot < 0 ? 0 : 1);
+        });
     }
 
-    private static Optional<ActionContext> borrow(ActorRef actor, BodyRegistry bodies, int firstSlot, int copiedSlots) {
-        BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null || !body.loaded() || body.inventory() == null) {
+    private static Optional<ActionContext> borrow(BodyRegistry.BodyState body, BodyRegistry bodies,
+                                                   int firstSlot, int copiedSlots) {
+        if (!body.loaded() || body.inventory() == null) {
             return Optional.empty();
         }
         Container target = body.inventory();
@@ -109,7 +136,7 @@ public final class ActionContext implements AutoCloseable {
                 working.setItem(slot, target.getItem(firstSlot + slot).copy());
             }
             working.selected = 0;
-            return Optional.of(new ActionContext(acting, target, firstSlot, copiedSlots));
+            return Optional.of(new ActionContext(acting, bodies, body, firstSlot, copiedSlots));
         } catch (RuntimeException | Error failure) {
             acting.discard();
             throw failure;

@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.fabric;
 
 import com.rheinmetal.tianshu.mc.event.PlayerFoodConsumption;
+import com.rheinmetal.tianshu.mc.body.PlayerBodies;
 import com.rheinmetal.tianshu.mc.network.GameFact;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
 import com.rheinmetal.tianshu.mc.network.GameFactDelivery;
@@ -273,6 +274,8 @@ public final class FabricGameFactCollector {
 
     private void publishPickups(MinecraftServer server) {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            // Managed bodies record exact pickups, including partial transfers, at the inventory write.
+            if (PlayerBodies.isBody(player)) continue;
             Map<String, Integer> current = new HashMap<>();
             for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
                 net.minecraft.world.item.ItemStack stack = player.getInventory().getItem(slot);

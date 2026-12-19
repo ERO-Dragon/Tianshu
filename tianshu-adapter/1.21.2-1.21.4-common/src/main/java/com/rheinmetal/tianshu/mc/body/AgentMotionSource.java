@@ -3,8 +3,12 @@ package com.rheinmetal.tianshu.mc.body;
 import com.rheinmetal.tianshu.api.entity.BodyToolException;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.mc.TickAction;
+import com.rheinmetal.tianshu.mc.tool.ActionReports;
+import com.rheinmetal.tianshu.mc.tool.ToolActor;
+import com.rheinmetal.tianshu.mc.tool.ToolActors;
 
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.api.entity.ActionResult;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
@@ -13,8 +17,6 @@ import com.rheinmetal.tianshu.api.entity.MoveMode;
 import com.rheinmetal.tianshu.api.entity.MoveOptions;
 import com.rheinmetal.tianshu.api.entity.MoveResult;
 import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
-import com.rheinmetal.tianshu.api.tool.ToolError;
-import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.client.tool.BodyOperations;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import net.minecraft.server.MinecraftServer;
@@ -27,7 +29,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The 1.21.1 motion: teleport and turn for every carrier, plus real walking for the {@code WALKER} carrier.
+ * Movement and turning for bodies with a live carrier.
  *
  * <p>Walking uses vanilla navigation and finishes through the server tick port: the future completes when the body
  * arrives, when the path ends short, or when the walk times out — never with a "started" that pretends to be
@@ -35,7 +37,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class AgentMotionSource implements EntityMotionPort {
 
-    private static final int WALK_TIMEOUT_TICKS = 600;
     /** Same threshold Promaid uses for "she has not moved for 40 ticks": stuck, not slowly progressing. */
     private static final int STALL_TICKS = 40;
 
@@ -79,28 +80,50 @@ public final class AgentMotionSource implements EntityMotionPort {
 
     @Override
     public CompletableFuture<MoveResult> move(ActorRef actor, ActorPosition target, MoveOptions options) {
-        if (options.mode() != MoveMode.WALK) {
-            return CompletableFuture.supplyAsync(() -> moveNow(actor, target, options), server);
-        }
-        return TickAction.start(server, "walk", result -> {
-            if (nativeWalker(actor) != null) {
-                startWalk(actor, target, options, result);
-            } else {
-                startDrivenWalk(actor, target, options, result);
+        var action = new TickAction<MoveResult>(ActionWaits.MOVE);
+        return bodies.supplyOnServer(() -> {
+            ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+            ActionReports.Capture before = ActionReports.capture(actor, holder);
+            BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
+            if (body == null || !body.loaded()) {
+                return CompletableFuture.completedFuture(new MoveResult(ActionOutcome.REJECTED, current(actor),
+                        "the agent body is not present"));
             }
-        });
+            boolean cancelled = BodyOperations.cancelled(actor.id());
+            if (cancelled || action.pastDeadline()) {
+                ActionOutcome outcome = cancelled ? ActionOutcome.STOPPED : ActionOutcome.TIMED_OUT;
+                String detail = cancelled ? "the call was cancelled" : "the move timed out";
+                return CompletableFuture.completedFuture(new MoveResult(outcome, positionOf(body), detail)
+                        .withReport(ActionReports.after(actor, holder, before, outcome, detail)));
+            }
+            if (options.mode() != MoveMode.WALK) {
+                MoveResult moved = moveNow(body, target, options);
+                return CompletableFuture.completedFuture(moved.withReport(ActionReports.exactAfter(actor, holder,
+                        before, moved.outcome(), moved.detail())));
+            }
+            // Capture, validate and start in one server task, even when the server queues nested submissions.
+            return action.start(Runnable::run, () -> {
+                if (body.entity() instanceof PathfinderMob walker) {
+                    startWalk(actor, body, walker, target, options, action);
+                } else {
+                    startDrivenWalk(actor, body, target, options, action);
+                }
+            }).thenApply(moved -> moved.withReport(ActionReports.after(actor, holder, before,
+                    moved.outcome(), moved.detail())));
+        }).thenCompose(move -> move);
     }
 
     @Override
     public CompletableFuture<ActionResult> look(ActorRef actor, ActorPosition target) {
-        return CompletableFuture.supplyAsync(() -> lookNow(actor, target), server);
+        return bodies.supplyOnServer(() -> {
+            ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+            ActionReports.Capture before = ActionReports.capture(actor, holder);
+            ActionResult result = lookNow(actor, target);
+            return result.withReport(ActionReports.exactAfter(actor, holder, before, result.outcome(), result.detail()));
+        });
     }
 
-    private MoveResult moveNow(ActorRef actor, ActorPosition target, MoveOptions options) {
-        BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
-            return new MoveResult(ActionOutcome.REJECTED, current(actor), "the agent body is not present");
-        }
+    private static MoveResult moveNow(BodyRegistry.BodyState body, ActorPosition target, MoveOptions options) {
         ActorPosition here = positionOf(body);
         if (options.mode() == MoveMode.FLY) {
             return new MoveResult(ActionOutcome.REJECTED, here, "this body cannot fly");
@@ -121,13 +144,8 @@ public final class AgentMotionSource implements EntityMotionPort {
      * terminal status. Keeping it here rather than in a second tool means there is one verb for "walk over there" and
      * one place where "there" is decided.</p>
      */
-    private void startDrivenWalk(ActorRef actor, ActorPosition target, MoveOptions options,
-                                 TickAction<MoveResult> result) {
-        BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
-            result.complete(new MoveResult(ActionOutcome.REJECTED, current(actor), "the agent body is not present"));
-            return;
-        }
+    private void startDrivenWalk(ActorRef actor, BodyRegistry.BodyState body, ActorPosition target,
+                                 MoveOptions options, TickAction<MoveResult> result) {
         ActorPosition here = positionOf(body);
         if (!here.dimension().equals(target.dimension())) {
             result.complete(new MoveResult(ActionOutcome.REJECTED, here, "this body cannot change dimension"));
@@ -157,20 +175,18 @@ public final class AgentMotionSource implements EntityMotionPort {
         var run = bodies.followRouteOnServer(actor, route, routeOptions);
         result.onClose(() -> bodies.stopPendingMove(body.id(), run));
         Runnable step = new Runnable() {
-            private int elapsed;
-
             @Override
             public void run() {
-                if (BodyOperations.cancelled(actor.id())) {
-                    throw new ToolException(ToolError.CANCELLED, "the call was cancelled");
-                }
+                // A settled route wins over a later cancellation request.
                 switch (bodies.moveStatus(body.id(), run)) {
                     case ARRIVED -> finish(ActionOutcome.DONE, "walked");
                     case FAILED -> finish(ActionOutcome.REJECTED, "no path to the target");
-                    case CANCELLED -> finish(ActionOutcome.REJECTED, "the walk was cancelled");
+                    case CANCELLED -> finish(ActionOutcome.STOPPED, "the walk was cancelled");
                     case FOLLOWING -> {
-                        if (++elapsed > WALK_TIMEOUT_TICKS) {
-                            finish(ActionOutcome.REJECTED, "the walk timed out");
+                        if (BodyOperations.cancelled(actor.id())) {
+                            finish(ActionOutcome.STOPPED, "the call was cancelled");
+                        } else if (result.pastDeadline() || result.lastTick()) {
+                            finish(ActionOutcome.TIMED_OUT, "the walk timed out");
                         } else {
                             result.next(ticks, this);
                         }
@@ -180,32 +196,18 @@ public final class AgentMotionSource implements EntityMotionPort {
 
             private void finish(ActionOutcome outcome, String detail) {
                 // The route is left readable on purpose: a terminal status is evidence, and the next move replaces it.
-                result.complete(new MoveResult(outcome, current(actor), detail));
+                result.complete(new MoveResult(outcome, positionOf(body), detail));
             }
         };
         result.next(ticks, step);
     }
-    /** The carrier when it can find its own way; null for a body the platform has to drive. */
-    private PathfinderMob nativeWalker(ActorRef actor) {
-        BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        return body != null && body.entity() instanceof PathfinderMob walker ? walker : null;
-    }
-    /** Starts vanilla navigation and completes the move when the body arrives, runs out of path or times out. */
-    private void startWalk(ActorRef actor, ActorPosition target, MoveOptions options,
-                           TickAction<MoveResult> result) {
-        BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
-            result.complete(new MoveResult(ActionOutcome.REJECTED, current(actor), "the agent body is not present"));
-            return;
-        }
+
+    /** Starts vanilla navigation and completes when the walk settles. */
+    private void startWalk(ActorRef actor, BodyRegistry.BodyState body, PathfinderMob walker,
+                           ActorPosition target, MoveOptions options, TickAction<MoveResult> result) {
         ActorPosition here = positionOf(body);
         if (!here.dimension().equals(target.dimension())) {
             result.complete(new MoveResult(ActionOutcome.REJECTED, here, "this body cannot change dimension"));
-            return;
-        }
-        if (!(body.entity() instanceof PathfinderMob walker)) {
-            result.complete(new MoveResult(ActionOutcome.REJECTED, here,
-                    "this body cannot walk; it only teleports"));
             return;
         }
         ServerTickPort ticks = TianshuRuntimePorts.find(ServerTickPort.class).orElse(null);
@@ -222,29 +224,31 @@ public final class AgentMotionSource implements EntityMotionPort {
             stopMotion(walker);
             double settled = Math.sqrt(walker.position().distanceToSqr(target.x(), target.y(), target.z()));
             result.complete(new MoveResult(settled <= arriveRadius ? ActionOutcome.DONE : ActionOutcome.REJECTED,
-                    new ActorPosition(body.level().dimension().location().toString(),
+                    new ActorPosition(walker.level().dimension().location().toString(),
                             walker.getX(), walker.getY(), walker.getZ()),
                     settled <= arriveRadius ? "walked" : "the body moved off the target before the answer"));
             return;
         }
         PathNavigation navigation = walker.getNavigation();
-        result.onClose(navigation::stop);
+        result.onClose(() -> stopMotion(walker));
         // Vanilla's coordinate overload accepts a path ending one block short, including the starting block.
         var destination = net.minecraft.core.BlockPos.containing(target.x(), target.y(), target.z());
         var path = navigation.createPath(destination, 0);
         if (path == null || !navigation.moveTo(path, 1.0D)) {
             // A carrier can be a PathfinderMob and still have no usable navigator: a declared body type that never
-            // installed one answers every request with "no path", including a two-block walk on flat ground. Plan and
-            // follow the route the way every other body walks it instead.
+            // A carrier can be a PathfinderMob and still have no usable navigator: a declared body type that never
+            // installed one answers every request with "no path", including a two-block walk on flat ground. The
+            // world is not out of paths in that case, so plan and follow the route the way every other body walks
+            // it instead of reporting a failure the world does not support.
+            stopMotion(walker);
             try {
-                startDrivenWalk(actor, target, options, result);
+                startDrivenWalk(actor, body, target, options, result);
             } catch (RuntimeException refused) {
                 result.complete(new MoveResult(ActionOutcome.REJECTED, here, refused.getMessage()));
             }
             return;
         }
         Runnable step = new Runnable() {
-            private int elapsed;
             private double anchorX = walker.getX();
             private double anchorY = walker.getY();
             private double anchorZ = walker.getZ();
@@ -252,11 +256,16 @@ public final class AgentMotionSource implements EntityMotionPort {
 
             @Override
             public void run() {
-                if (BodyOperations.cancelled(actor.id())) {
-                    throw new ToolException(ToolError.CANCELLED, "the call was cancelled");
-                }
-                if (walker.isRemoved()) {
+                if (walker.isRemoved() || body.entity() != walker) {
                     finish(ActionOutcome.REJECTED, "the body disappeared");
+                    return;
+                }
+                if (!walker.level().dimension().location().toString().equals(target.dimension())) {
+                    finish(ActionOutcome.REJECTED, "the target is in another dimension");
+                    return;
+                }
+                if (walker.position().distanceToSqr(target.x(), target.y(), target.z()) <= arriveSquared) {
+                    finish(ActionOutcome.DONE, "walked");
                     return;
                 }
                 double movedX = walker.getX() - anchorX;
@@ -271,11 +280,8 @@ public final class AgentMotionSource implements EntityMotionPort {
                     finish(ActionOutcome.REJECTED, "the walk stalled");
                     return;
                 }
-                if (walker.position().distanceToSqr(target.x(), target.y(), target.z()) <= arriveSquared) {
-                    finish(ActionOutcome.DONE, "walked");
-                    return;
-                }
-                if (navigation.isDone()) {
+                boolean finalStep = navigation.isDone();
+                if (finalStep) {
                     var feet = walker.blockPosition();
                     boolean overTarget = feet.getX() == destination.getX() && feet.getZ() == destination.getZ();
                     if (!overTarget) {
@@ -296,36 +302,25 @@ public final class AgentMotionSource implements EntityMotionPort {
                                 "the path ended at " + walker.blockPosition() + " short of " + destination);
                         return;
                     }
-                    // Navigation finishes at a block waypoint. The caller requested a position inside that block.
-                    walker.getMoveControl().setWantedPosition(target.x(), target.y(), target.z(), 1.0D);
                 }
-                if (++elapsed >= WALK_TIMEOUT_TICKS) {
-                    finish(ActionOutcome.REJECTED, "the walk timed out");
+                if (BodyOperations.cancelled(actor.id())) {
+                    finish(ActionOutcome.STOPPED, "the call was cancelled");
                     return;
+                }
+                if (result.pastDeadline() || result.lastTick()) {
+                    finish(ActionOutcome.TIMED_OUT, "the walk timed out");
+                    return;
+                }
+                if (finalStep) {
+                    // Navigation ends at a block waypoint. Walk the last part to the requested position.
+                    walker.getMoveControl().setWantedPosition(target.x(), target.y(), target.z(), 1.0D);
                 }
                 result.next(ticks, this);
             }
 
             private void finish(ActionOutcome outcome, String detail) {
-                // The answer and the world have to agree at the moment of answering. Two things broke that:
-                // the reported position came from the registry (fixed below by measuring the walker), and the body kept
-                // being pushed toward the target after the outcome was decided — `navigation.stop()` only ran when the
-                // action closed, so a caller reading the body right afterwards saw where it had drifted to, not where
-                // the walk stopped. So: stop the motion the walk started, then measure, and refuse to call an arrival an
-                // arrival that cannot be measured now.
-                stopMotion(walker);
-                double distance = Math.sqrt(walker.position().distanceToSqr(target.x(), target.y(), target.z()));
-                ActionOutcome settled = outcome;
-                String why = detail;
-                if (outcome == ActionOutcome.DONE && distance > arriveRadius) {
-                    settled = ActionOutcome.REJECTED;
-                    why = "stopped " + String.format(java.util.Locale.ROOT, "%.2f", distance)
-                            + " blocks short of the target";
-                }
-                result.complete(new MoveResult(settled,
-                        new ActorPosition(body.level().dimension().location().toString(),
-                                walker.getX(), walker.getY(), walker.getZ()),
-                        why));
+                // TickAction releases the navigator and its movement before publishing this result.
+                result.complete(new MoveResult(outcome, positionOf(body), detail));
             }
         };
         result.next(ticks, step);
@@ -340,7 +335,7 @@ public final class AgentMotionSource implements EntityMotionPort {
 
     private ActionResult lookNow(ActorRef actor, ActorPosition target) {
         BodyRegistry.BodyState body = bodies.state(actor.id()).orElse(null);
-        if (body == null) {
+        if (body == null || !body.loaded()) {
             return ActionResult.rejected("the agent body is not present");
         }
         if (!positionOf(body).dimension().equals(target.dimension())) {
@@ -370,6 +365,6 @@ public final class AgentMotionSource implements EntityMotionPort {
 
     private static ActorPosition positionOf(BodyRegistry.BodyState body) {
         Vec3 at = body.position();
-        return new ActorPosition(body.level().dimension().location().toString(), at.x, at.y, at.z);
+        return new ActorPosition(body.dimensionId(), at.x, at.y, at.z);
     }
 }

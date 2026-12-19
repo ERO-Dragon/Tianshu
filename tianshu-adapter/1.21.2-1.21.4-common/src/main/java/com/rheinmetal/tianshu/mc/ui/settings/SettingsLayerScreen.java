@@ -1,18 +1,21 @@
 package com.rheinmetal.tianshu.mc.ui.settings;
 
+import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerElement;
 import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
+import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -35,6 +38,7 @@ public final class SettingsLayerScreen extends Screen {
     private final Screen parent;
     private final SettingsLayerModel layer;
     private VanillaSettingsLayerRenderer renderer;
+    private SettingsSelectionPanel<String> selectionPanel;
     private final boolean drawParent;
     private boolean closed;
 
@@ -65,7 +69,9 @@ public final class SettingsLayerScreen extends Screen {
         if (drawParent && (parent.width != width || parent.height != height)) {
             parent.resize(minecraft, width, height);
         }
-        renderer = new VanillaSettingsLayerRenderer(this::addLayerWidget, this::onClose);
+        setDragging(false);
+        selectionPanel = null;
+        renderer = new VanillaSettingsLayerRenderer(this::addLayerWidget, this::onClose, this::openSelectionPanel);
         renderer.build(layer, font, width, height);
         if (renderer.initialFocus() != null) {
             setInitialFocus(renderer.initialFocus());
@@ -74,7 +80,14 @@ public final class SettingsLayerScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        renderer.refresh(layer);
+        if (renderer.refresh()) {
+            // Vanilla clears the previous focus path as well as the old controls.
+            rebuildWidgets();
+        }
+        if (getFocused() instanceof AbstractWidget widget && !widget.visible) {
+            setFocused(null);
+            setDragging(false);
+        }
         if (drawParent) {
             // No layer stack here: the page this screen replaced is not drawn by anyone else.
             parent.render(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE, partialTick);
@@ -85,20 +98,41 @@ public final class SettingsLayerScreen extends Screen {
         // With a layer stack, the page below is already drawn at a lower depth; drawing it again here would
         // put its text above this panel, so this screen starts with the dim and the panel.
         graphics.fill(0, 0, width, height, DIM_COLOR);
-        renderer.render(graphics, font, layer, mouseX, mouseY);
+        int contentX = selectionPanel == null ? mouseX : Integer.MIN_VALUE;
+        int contentY = selectionPanel == null ? mouseY : Integer.MIN_VALUE;
+        renderer.render(graphics, font, layer, contentX, contentY);
         for (GuiEventListener child : children()) {
-            if (child instanceof Renderable renderable) {
-                renderable.render(graphics, mouseX, mouseY, partialTick);
-            }
+            renderer.renderWidget(graphics, child, contentX, contentY, partialTick);
+        }
+        if (selectionPanel != null) {
+            selectionPanel.render(graphics, font, width, height, mouseX, mouseY);
+        }
+    }
+
+    private void openSelectionPanel(SettingsLayerElement.Select select) {
+        List<String> options = select.availableOptions();
+        if (!options.isEmpty()) {
+            selectionPanel = new SettingsSelectionPanel<>(select.label(), options, select.currentValue(),
+                    select.labeler(), selected -> {
+                        if (select.availableOptions().contains(selected)) {
+                            select.setter().accept(selected);
+                        }
+                    }, () -> selectionPanel = null, renderer.scrollbarDrag);
         }
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (selectionPanel != null) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                selectionPanel.mouseClicked(font, width, height, mouseX, mouseY);
+            }
+            return true;
+        }
         if (renderer.mouseClicked(mouseX, mouseY, button)) {
             return true;
         }
-        if (super.mouseClicked(mouseX, mouseY, button)) {
+        if (dispatchWidgetClick(mouseX, mouseY, button)) {
             return true;
         }
         if (button == 0 && !renderer.contains(mouseX, mouseY)) {
@@ -107,9 +141,35 @@ public final class SettingsLayerScreen extends Screen {
         return true;
     }
 
+    private boolean dispatchWidgetClick(double mouseX, double mouseY, int button) {
+        if (renderer.formViewportContains(mouseX, mouseY)) {
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
+        List<AbstractWidget> formWidgets = new ArrayList<>();
+        List<Boolean> visibility = new ArrayList<>();
+        for (GuiEventListener child : children()) {
+            if (child instanceof AbstractWidget widget && renderer.isFormWidget(widget)) {
+                formWidgets.add(widget);
+                visibility.add(widget.visible);
+                widget.visible = false;
+            }
+        }
+        try {
+            return super.mouseClicked(mouseX, mouseY, button);
+        } finally {
+            for (int i = 0; i < formWidgets.size(); i++) {
+                formWidgets.get(i).visible = visibility.get(i);
+            }
+        }
+    }
+
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (renderer.mouseScrolled(mouseX, mouseY, scrollY)) {
+        if (selectionPanel != null) {
+            selectionPanel.mouseScrolled(scrollY);
+            return true;
+        }
+        if (renderer.mouseScrolled(mouseX, mouseY, scrollX, scrollY)) {
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -117,12 +177,33 @@ public final class SettingsLayerScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        return renderer.scrollbarDrag.drag(mouseY, button) || super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+        return renderer.scrollbarDrag.drag(mouseY, button) || selectionPanel != null
+                || super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
     }
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        return renderer.scrollbarDrag.release(button) || super.mouseReleased(mouseX, mouseY, button);
+        if (renderer.scrollbarDrag.release(button) || selectionPanel != null) {
+            setDragging(false);
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (selectionPanel != null) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                selectionPanel = null;
+            }
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean charTyped(char codePoint, int modifiers) {
+        return selectionPanel != null || super.charTyped(codePoint, modifiers);
     }
 
     @Override
