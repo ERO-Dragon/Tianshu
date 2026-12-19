@@ -12,10 +12,15 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Renderable;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -32,11 +37,13 @@ import java.util.function.Consumer;
  * not drawn here: it is already on screen as a lower layer of the GUI stack, and painting it again would
  * put its text above this panel.
  *
- * <p>A layer has at most one scrollable region: a list, a checkbox group or a form.
+ * <p>A layer has at most one vertically scrollable region: a list, a checkbox group or a form. A
+ * {@link SettingsVerticalSliderGroup} may add its own horizontal viewport inside that region.
  */
 final class VanillaSettingsLayerRenderer {
     private static final int PANEL_MARGIN = 16;
     private static final int MAX_PANEL_WIDTH = 320;
+    private static final int DEFAULT_VERTICAL_CONTROL_HEIGHT = 196;
     private static final int VISIBLE_ROWS = 8;
     private static final int ROW_HEIGHT = SettingsLayoutMetrics.CONTROL_HEIGHT;
     private static final int ACTION_WIDTH = 96;
@@ -57,7 +64,10 @@ final class VanillaSettingsLayerRenderer {
     private SettingsLayerElement.Form form;
     private List<SettingsLayerElement> formContents = List.of();
     private int formHeight;
+    private int verticalControlHeight = DEFAULT_VERTICAL_CONTROL_HEIGHT;
     private final List<FormWidget> formWidgets = new ArrayList<>();
+    private final Set<AbstractWidget> formWidgetSet = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final List<SettingsVerticalSliderGroup> verticalSliderGroups = new ArrayList<>();
 
     private record FormWidget(AbstractWidget widget, int originalY) { }
     private int panelX;
@@ -97,8 +107,10 @@ final class VanillaSettingsLayerRenderer {
      * walks share {@link #heightOf}, so they cannot disagree about how tall the panel is.
      */
     void build(SettingsLayerModel layer, Font font, int screenWidth, int screenHeight) {
-        panelWidth = Math.max(1, Math.min(MAX_PANEL_WIDTH, screenWidth - 2 * PANEL_MARGIN));
-        contentWidth = panelWidth - 2 * SettingsLayoutMetrics.SECTION_PADDING;
+        int availableWidth = Math.max(1, screenWidth - 2 * PANEL_MARGIN);
+        panelWidth = Math.min(availableWidth, preferredPanelWidth(layer));
+        contentWidth = Math.max(1, panelWidth - 2 * SettingsLayoutMetrics.SECTION_PADDING);
+        verticalSliderGroups.clear();
         // A list or checkbox group scrolls in rows, a variable-height form scrolls in pixels.
         boolean hasRows = false;
         for (SettingsLayerElement element : layer.elements()) {
@@ -112,13 +124,24 @@ final class VanillaSettingsLayerRenderer {
                 hasRows = visibleRows > 0;
             }
         }
+        int fixedHeight = fixedLayerHeight(layer, font, contentWidth);
+        int availableControlHeight = Math.max(1, screenHeight - 2 * PANEL_MARGIN - fixedHeight);
+        int topLevelVerticalControls = verticalControlCount(layer.elements());
+        boolean formHasVerticalControls = verticalControlCount(formContents) > 0;
+        int verticalControlSlots = topLevelVerticalControls + (formHasVerticalControls ? 1 : 0);
+        verticalControlHeight = verticalControlSlots == 0
+                ? DEFAULT_VERTICAL_CONTROL_HEIGHT
+                : Math.min(DEFAULT_VERTICAL_CONTROL_HEIGHT,
+                        Math.max(1, availableControlHeight / verticalControlSlots));
+        int availableFormHeight = Math.max(1,
+                availableControlHeight - topLevelVerticalControls * verticalControlHeight);
         int height = SettingsLayoutMetrics.SECTION_PADDING * 2
                 + font.lineHeight + SettingsLayoutMetrics.SECTION_GAP;
         for (SettingsLayerElement element : layer.elements()) {
             height += heightOf(element, font, contentWidth) + SettingsLayoutMetrics.ROW_GAP;
         }
         if (form != null) {
-            int available = Math.max(ROW_HEIGHT, screenHeight - 2 * PANEL_MARGIN - height);
+            int available = Math.max(ROW_HEIGHT, availableFormHeight);
             formHeight = measureForm(font, contentWidth);
             if (formHeight > available) {
                 formHeight = measureForm(font, SettingsScrollbar.contentRightBeforeTrack(contentWidth));
@@ -126,9 +149,9 @@ final class VanillaSettingsLayerRenderer {
             listHeight = Math.min(formHeight, available);
             height += listHeight;
         } else if (hasRows) {
-            int fixedHeight = height - visibleRows * ROW_HEIGHT;
-            visibleRows = clamp((screenHeight - 2 * PANEL_MARGIN - fixedHeight) / ROW_HEIGHT, 1, visibleRows);
-            height = fixedHeight + visibleRows * ROW_HEIGHT;
+            int rowFixedHeight = height - visibleRows * ROW_HEIGHT;
+            visibleRows = clamp((screenHeight - 2 * PANEL_MARGIN - rowFixedHeight) / ROW_HEIGHT, 1, visibleRows);
+            height = rowFixedHeight + visibleRows * ROW_HEIGHT;
         }
         panelHeight = height;
         panelX = (screenWidth - panelWidth) / 2;
@@ -169,6 +192,7 @@ final class VanillaSettingsLayerRenderer {
 
     private void addFormWidget(AbstractWidget widget) {
         formWidgets.add(new FormWidget(widget, widget.getY()));
+        formWidgetSet.add(widget);
         widgetSink.accept(widget);
     }
 
@@ -176,9 +200,42 @@ final class VanillaSettingsLayerRenderer {
         for (FormWidget placement : formWidgets) {
             AbstractWidget widget = placement.widget();
             int y = placement.originalY() - listOffset;
-            widget.setY(y);
-            widget.visible = y >= listTop && y + widget.getHeight() <= listTop + listHeight;
+            if (widget instanceof SettingsVerticalSliderGroup sliderGroup) {
+                sliderGroup.syncPosition(widget.getX(), y, widget.getWidth(), widget.getHeight());
+            } else {
+                widget.setY(y);
+            }
+            widget.visible = y < listTop + listHeight && y + widget.getHeight() > listTop;
         }
+    }
+
+    void renderWidget(GuiGraphics graphics, GuiEventListener child, int mouseX, int mouseY, float partialTick) {
+        if (!(child instanceof Renderable renderable)) {
+            return;
+        }
+        if (!(child instanceof AbstractWidget widget) || !formWidgetSet.contains(widget)) {
+            renderable.render(graphics, mouseX, mouseY, partialTick);
+            return;
+        }
+        int clipRight = scrollbar().contentRight();
+        if (clipRight <= contentX || listHeight <= 0) {
+            return;
+        }
+        graphics.enableScissor(contentX, listTop, clipRight, listTop + listHeight);
+        try {
+            renderable.render(graphics, mouseX, mouseY, partialTick);
+        } finally {
+            graphics.disableScissor();
+        }
+    }
+
+    boolean formViewportContains(double mouseX, double mouseY) {
+        return form != null && mouseX >= contentX && mouseX < scrollbar().contentRight()
+                && mouseY >= listTop && mouseY < listTop + listHeight;
+    }
+
+    boolean isFormWidget(AbstractWidget widget) {
+        return formWidgetSet.contains(widget);
     }
 
     /** Rebuild only on a structural change. Ordinary value updates keep the active caret and drag. */
@@ -224,7 +281,12 @@ final class VanillaSettingsLayerRenderer {
     }
 
     /** The wheel scrolls the list window only while the pointer is over it. */
-    boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
+    boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        for (SettingsVerticalSliderGroup sliderGroup : verticalSliderGroups) {
+            if (sliderGroup.scrollHorizontally(mouseX, mouseY, scrollX, scrollY)) {
+                return true;
+            }
+        }
         if (!insideList(mouseX, mouseY)) {
             return false;
         }
@@ -271,9 +333,55 @@ final class VanillaSettingsLayerRenderer {
         return initialFocus;
     }
 
+    private int preferredPanelWidth(SettingsLayerModel layer) {
+        long preferred = MAX_PANEL_WIDTH;
+        for (SettingsLayerElement element : layer.elements()) {
+            if (element instanceof SettingsLayerElement.Form described) {
+                for (SettingsLayerElement child : described.elements()) {
+                    preferred = Math.max(preferred, preferredElementPanelWidth(child));
+                }
+            } else {
+                preferred = Math.max(preferred, preferredElementPanelWidth(element));
+            }
+        }
+        return (int) Math.min(Integer.MAX_VALUE, preferred);
+    }
+
+    private long preferredElementPanelWidth(SettingsLayerElement element) {
+        if (element instanceof SettingsLayerElement.VerticalSliderGroup group) {
+            return (long) SettingsVerticalSliderGroup.preferredWidth(group)
+                    + SettingsLayoutMetrics.SECTION_PADDING * 2L;
+        }
+        if (element instanceof SettingsLayerElement.VerticalSlider) {
+            return (long) VerticalSliderGroupLayout.COLUMN_WIDTH + SettingsLayoutMetrics.SECTION_PADDING * 2L;
+        }
+        return MAX_PANEL_WIDTH;
+    }
+
+    private int fixedLayerHeight(SettingsLayerModel layer, Font font, int width) {
+        int height = SettingsLayoutMetrics.SECTION_PADDING * 2
+                + font.lineHeight + SettingsLayoutMetrics.SECTION_GAP;
+        for (SettingsLayerElement element : layer.elements()) {
+            if (element instanceof SettingsLayerElement.Form
+                    || element instanceof SettingsLayerElement.VerticalSlider
+                    || element instanceof SettingsLayerElement.VerticalSliderGroup) {
+                height += SettingsLayoutMetrics.ROW_GAP;
+                continue;
+            }
+            height += heightOf(element, font, width) + SettingsLayoutMetrics.ROW_GAP;
+        }
+        return height;
+    }
+
     private int heightOf(SettingsLayerElement element, Font font, int width) {
         if (element instanceof SettingsLayerElement.Form) {
             return 0; // Uses the space left after all fixed controls have been measured.
+        }
+        if (element instanceof SettingsLayerElement.VerticalSliderGroup group) {
+            return group.sliders().isEmpty() ? 0 : verticalControlHeight;
+        }
+        if (element instanceof SettingsLayerElement.VerticalSlider) {
+            return verticalControlHeight;
         }
         if (element instanceof SettingsLayerElement.Select || element instanceof SettingsLayerElement.Slider) {
             return SettingsLayoutMetrics.CONTROL_HEIGHT;
@@ -302,6 +410,16 @@ final class VanillaSettingsLayerRenderer {
     }
 
     private int place(SettingsLayerElement element, Font font, int cursorY, int width, Consumer<AbstractWidget> sink) {
+        if (element instanceof SettingsLayerElement.VerticalSlider slider) {
+            placeVerticalSliders(List.of(slider), cursorY, width, font, sink);
+            return cursorY + verticalControlHeight;
+        }
+        if (element instanceof SettingsLayerElement.VerticalSliderGroup group) {
+            if (!group.sliders().isEmpty()) {
+                placeVerticalSliders(group.sliders(), cursorY, width, font, sink);
+            }
+            return cursorY + heightOf(group, font, width);
+        }
         if (element instanceof SettingsLayerElement.Slider slider) {
             SettingsSlider control = new SettingsSlider(contentX, cursorY, width, ROW_HEIGHT, slider);
             bindings.add(() -> control.syncValue(slider.currentValue()));
@@ -387,6 +505,26 @@ final class VanillaSettingsLayerRenderer {
             sink.accept(line);
         }
         return cursorY + font.lineHeight;
+    }
+
+    private void placeVerticalSliders(List<SettingsLayerElement.VerticalSlider> sliders,
+                                      int y, int width, Font font, Consumer<AbstractWidget> sink) {
+        SettingsVerticalSliderGroup control = new SettingsVerticalSliderGroup(
+                contentX, y, width, verticalControlHeight, sliders, font);
+        verticalSliderGroups.add(control);
+        sink.accept(control);
+    }
+
+    private int verticalControlCount(List<SettingsLayerElement> elements) {
+        int count = 0;
+        for (SettingsLayerElement element : elements) {
+            if (element instanceof SettingsLayerElement.VerticalSlider
+                    || (element instanceof SettingsLayerElement.VerticalSliderGroup group
+                    && !group.sliders().isEmpty())) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private int actionColumns(SettingsLayerElement.Actions actions, int width) {

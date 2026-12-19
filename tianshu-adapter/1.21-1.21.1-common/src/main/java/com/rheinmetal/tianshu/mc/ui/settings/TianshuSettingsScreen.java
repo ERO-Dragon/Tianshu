@@ -43,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 public final class TianshuSettingsScreen extends Screen {
     private static final Component TITLE = Component.translatable("tianshu.gui.settings.title");
@@ -68,6 +69,8 @@ public final class TianshuSettingsScreen extends Screen {
     private int cachedLayoutWidth = -1;
     private int cachedLayoutHeight = -1;
     private final Map<SettingsScrollRegion, VisibleRegion> visibleRegionCache = new java.util.IdentityHashMap<>();
+    /** Top-level module controls are children for input, but are rendered separately under the panel clip. */
+    private final List<AbstractWidget> panelWidgets = new ArrayList<>();
     private Button saveButton;
     private final List<Runnable> actionStateUpdates = new ArrayList<>();
     private SettingsSelectionPanel<?> selectionPanel;
@@ -119,6 +122,7 @@ public final class TianshuSettingsScreen extends Screen {
         rebuildQueued = false;
         armedKeyBinding = null;
         clearWidgets();
+        panelWidgets.clear();
         actionStateUpdates.clear();
         // The scroll regions below are new objects; clips cached against the old ones are unreachable.
         visibleRegionCache.clear();
@@ -269,7 +273,10 @@ public final class TianshuSettingsScreen extends Screen {
     }
 
     public void addSettingsWidget(AbstractWidget widget) {
-        addRenderableWidget(widget);
+        panelWidgets.add(widget);
+        // Keep the widget in the child list for the normal Screen input and focus dispatch. Rendering is
+        // handled below so partially visible controls are clipped to the right panel viewport.
+        addWidget(widget);
     }
 
     void addActionButton(Button button, BooleanSupplier enabled) {
@@ -370,6 +377,7 @@ public final class TianshuSettingsScreen extends Screen {
         updateActionStates();
         super.render(guiGraphics, contentMouseX, contentMouseY, partialTick);
         SettingsScreenLayout layout = pageLayout();
+        renderPanelWidgets(guiGraphics, contentMouseX, contentMouseY, partialTick, layout);
         renderScrollRegionWidgets(guiGraphics, contentMouseX, contentMouseY, partialTick);
         drawRightPanelDecorationBorders(guiGraphics, layout);
         chrome.drawForeground(guiGraphics, font, width, height, TITLE, LEFT_TITLE, selectedCategory(), statusMessage());
@@ -422,7 +430,54 @@ public final class TianshuSettingsScreen extends Screen {
             }
             return true;
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return dispatchPanelAwareClick(mouseX, mouseY, button);
+    }
+
+    private boolean dispatchPanelAwareClick(double mouseX, double mouseY, int button) {
+        if (contentViewportContains(mouseX, mouseY)) {
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
+        return withPanelWidgetsHidden(() -> super.mouseClicked(mouseX, mouseY, button));
+    }
+
+    private boolean contentViewportContains(double mouseX, double mouseY) {
+        SettingsScreenLayout layout = pageLayout();
+        int contentRight = SettingsScrollbar.contentRightBeforeTrack(chrome.scrollbar(layout, rightPanelScroll).right());
+        return mouseX >= layout.rightX() + 1 && mouseX < contentRight
+                && mouseY >= layout.viewportTop() && mouseY < layout.viewportBottom();
+    }
+
+    private void renderPanelWidgets(GuiGraphics graphics, int mouseX, int mouseY, float partialTick,
+                                    SettingsScreenLayout layout) {
+        int clipLeft = layout.rightX() + 1;
+        int clipRight = SettingsScrollbar.contentRightBeforeTrack(
+                chrome.scrollbar(layout, rightPanelScroll).right());
+        if (clipRight <= clipLeft) {
+            return;
+        }
+        graphics.enableScissor(clipLeft, layout.viewportTop(), clipRight, layout.viewportBottom());
+        try {
+            for (AbstractWidget widget : panelWidgets) {
+                widget.render(graphics, mouseX, mouseY, partialTick);
+            }
+        } finally {
+            graphics.disableScissor();
+        }
+    }
+
+    private <T> T withPanelWidgetsHidden(Supplier<T> action) {
+        List<Boolean> states = new ArrayList<>(panelWidgets.size());
+        for (AbstractWidget widget : panelWidgets) {
+            states.add(widget.visible);
+            widget.visible = false;
+        }
+        try {
+            return action.get();
+        } finally {
+            for (int i = 0; i < panelWidgets.size() && i < states.size(); i++) {
+                panelWidgets.get(i).visible = states.get(i);
+            }
+        }
     }
 
     @Override
@@ -490,7 +545,10 @@ public final class TianshuSettingsScreen extends Screen {
     private void clearPointerFocus(int mouseX, int mouseY) {
         if (isDragging()) return;
         for (var child : children()) {
-            if (child instanceof AbstractWidget widget && !(widget instanceof EditBox) && widget.isFocused() && !widget.isMouseOver(mouseX, mouseY)) {
+            boolean outsidePanelViewport = child instanceof AbstractWidget widget
+                    && panelWidgets.contains(widget) && !contentViewportContains(mouseX, mouseY);
+            if (child instanceof AbstractWidget widget && !(widget instanceof EditBox) && widget.isFocused()
+                    && (outsidePanelViewport || !widget.isMouseOver(mouseX, mouseY))) {
                 widget.setFocused(false);
             }
         }

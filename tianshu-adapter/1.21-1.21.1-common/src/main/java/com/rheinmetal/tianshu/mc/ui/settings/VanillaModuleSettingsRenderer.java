@@ -259,7 +259,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
 
     private void renderTextEntry(SettingsTemplateModel.TextEntry text, boolean active) {
         finishGridRow();
-        SettingsLayoutItem label = layout.next(12);
+        SettingsLayoutItem label = layout.nextIntersecting(12);
         Component labelComponent = safeComponent(text.label(), Component.empty());
         addIfVisible(new SettingsTextWidget(contentX(), label.screenY(), contentWidth(), SettingsLayoutMetrics.LABEL_HEIGHT, labelComponent, active ? 0xA0A0A0 : 0x606060), label, active);
         SettingsLayoutItem item = layout.row();
@@ -404,7 +404,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         boolean groupActive = safeBoolean(group.enabled(), true);
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
-            renderListItems(group, groupActive, false, contentWidth());
+            renderListItems(group, groupActive, contentWidth());
             renderActionEntries(group.footerActions(), group.enabled());
         });
     }
@@ -418,7 +418,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         renderSection(groupActive, () -> {
             renderGroupTitle(group.title(), groupActive);
             renderOptionEntries(group.controls(), groupActive, true);
-            renderListItems(group.list(), groupActive, false, contentWidth());
+            renderListItems(group.list(), groupActive, contentWidth());
         });
     }
 
@@ -471,11 +471,11 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         layout = new SettingsLayout(slot.screenY(), viewport);
         // Reserve the track before measuring cards so its appearance cannot change wrapping or scroll height.
         int rowWidth = Math.max(1, SettingsScrollbar.contentRightBeforeTrack(x + width) - contentX());
-        renderListItems(list, active, true, rowWidth);
+        renderListItems(list, active, rowWidth);
         return layout.contentHeight();
     }
 
-    private <T> void renderListItems(SettingsTemplateModel.ListGroup<T> group, boolean groupActive, boolean allowPartialVisibility, int rowWidth) {
+    private <T> void renderListItems(SettingsTemplateModel.ListGroup<T> group, boolean groupActive, int rowWidth) {
         List<T> items = safeList(safeGet(group.items(), List.of()));
         if (items.isEmpty()) {
             SettingsLayoutItem item = layout.row();
@@ -493,9 +493,9 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             if (group.carder() != null) {
                 SettingsListCard card = safeApply(group.carder(), value, SettingsListCard.text(UiText.literal("")));
                 int cardHeight = SettingsListCardWidget.heightFor(font, card, bodyWidth);
-                item = allowPartialVisibility ? layout.nextIntersecting(cardHeight) : layout.next(cardHeight);
-                // Build the widget only when the row is on screen: its constructor lays the text out, and
-                // off-screen rows used to pay for that layout and then be discarded.
+                item = layout.nextIntersecting(cardHeight);
+                // Build the widget only when the row intersects the viewport. The screen clips it to the
+                // viewport, so a row entering or leaving the window can render its visible part.
                 if (item.visible()) {
                     addIfVisible(new SettingsListCardWidget(rowX, item.screenY(), bodyWidth, cardHeight, card, () -> runActionAndRefresh(() -> safeAccept(group.onSelect(), value))), item, groupActive);
                 }
@@ -503,7 +503,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
                 Component valueLabel = safeLabel(group.labeler(), value);
                 Component label = active ? Component.translatable("tianshu.gui.settings.list.selected", valueLabel) : valueLabel;
                 int itemHeight = Math.max(SettingsLayoutMetrics.CONTROL_HEIGHT, SettingsListItemWidget.heightFor(font, label, bodyWidth));
-                item = allowPartialVisibility ? layout.nextIntersecting(itemHeight) : layout.next(itemHeight);
+                item = layout.nextIntersecting(itemHeight);
                 if (item.visible()) {
                     addIfVisible(new SettingsListItemWidget(rowX, item.screenY(), bodyWidth, itemHeight, label, groupActive ? 0xD0D0D0 : 0x606060, () -> runActionAndRefresh(() -> safeAccept(group.onSelect(), value))), item, groupActive);
                 }
@@ -512,8 +512,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
             for (int i = 0; i < actions.size(); i++) {
                 if (row.stacked() && i % row.buttonsPerLine() == 0) {
                     layout.gap();
-                    item = allowPartialVisibility ? layout.nextIntersecting(SettingsLayoutMetrics.CONTROL_HEIGHT)
-                            : layout.next(SettingsLayoutMetrics.CONTROL_HEIGHT);
+                    item = layout.nextIntersecting(SettingsLayoutMetrics.CONTROL_HEIGHT);
                     buttonX = rowX;
                 }
                 if (item.visible()) {
@@ -601,7 +600,7 @@ final class VanillaModuleSettingsRenderer implements ModuleSettingsRenderer {
         if (font.width(label) > rowLabelWidth) {
             rowHeight = Math.max(rowHeight, SettingsLayoutMetrics.ROW_HEIGHT);
         }
-        SettingsLayoutItem row = layout.next(rowHeight);
+        SettingsLayoutItem row = layout.nextIntersecting(rowHeight);
         addIfVisible(new SettingsTextWidget(contentX(), row.screenY() + Math.max(0, (row.height() - SettingsLayoutMetrics.LABEL_HEIGHT) / 2), rowLabelWidth, SettingsLayoutMetrics.LABEL_HEIGHT, label, active ? 0xA0A0A0 : 0x606060), row, active);
         controlRenderer.accept(new ControlRowItem(row, row.screenY(), controlX, controlWidth));
         layout.gap();

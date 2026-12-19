@@ -7,7 +7,6 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -15,6 +14,7 @@ import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -102,9 +102,7 @@ public final class SettingsLayerScreen extends Screen {
         int contentY = selectionPanel == null ? mouseY : Integer.MIN_VALUE;
         renderer.render(graphics, font, layer, contentX, contentY);
         for (GuiEventListener child : children()) {
-            if (child instanceof Renderable renderable) {
-                renderable.render(graphics, contentX, contentY, partialTick);
-            }
+            renderer.renderWidget(graphics, child, contentX, contentY, partialTick);
         }
         if (selectionPanel != null) {
             selectionPanel.render(graphics, font, width, height, mouseX, mouseY);
@@ -134,7 +132,7 @@ public final class SettingsLayerScreen extends Screen {
         if (renderer.mouseClicked(mouseX, mouseY, button)) {
             return true;
         }
-        if (super.mouseClicked(mouseX, mouseY, button)) {
+        if (dispatchWidgetClick(mouseX, mouseY, button)) {
             return true;
         }
         if (button == 0 && !renderer.contains(mouseX, mouseY)) {
@@ -143,13 +141,35 @@ public final class SettingsLayerScreen extends Screen {
         return true;
     }
 
+    private boolean dispatchWidgetClick(double mouseX, double mouseY, int button) {
+        if (renderer.formViewportContains(mouseX, mouseY)) {
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
+        List<AbstractWidget> formWidgets = new ArrayList<>();
+        List<Boolean> visibility = new ArrayList<>();
+        for (GuiEventListener child : children()) {
+            if (child instanceof AbstractWidget widget && renderer.isFormWidget(widget)) {
+                formWidgets.add(widget);
+                visibility.add(widget.visible);
+                widget.visible = false;
+            }
+        }
+        try {
+            return super.mouseClicked(mouseX, mouseY, button);
+        } finally {
+            for (int i = 0; i < formWidgets.size(); i++) {
+                formWidgets.get(i).visible = visibility.get(i);
+            }
+        }
+    }
+
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (selectionPanel != null) {
             selectionPanel.mouseScrolled(scrollY);
             return true;
         }
-        if (renderer.mouseScrolled(mouseX, mouseY, scrollY)) {
+        if (renderer.mouseScrolled(mouseX, mouseY, scrollX, scrollY)) {
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
