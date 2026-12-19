@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.client.tool;
 
 import com.google.gson.JsonObject;
+import com.rheinmetal.tianshu.api.agent.AgentSession;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.ActionReport;
@@ -39,13 +40,15 @@ class PlatformContractTest {
     private static final ToolId ECHO = ToolId.of("test", "contract.echo");
     private static final ToolId BLOCK = ToolId.of("test", "contract.block");
     private final CompletableFuture<JsonObject> action = new CompletableFuture<>();
+    private final AtomicReference<ToolContext> actionContext = new AtomicReference<>();
     private final AtomicBoolean holdNextReply = new AtomicBoolean();
     private final AtomicReference<ServerToolDispatch.Reply> heldReply = new AtomicReference<>();
 
     @BeforeEach
     void setUp() {
-        TianshuTools.registerBuiltin(new ContractTool(ECHO, CompletableFuture.completedFuture(payload("pong"))));
-        TianshuTools.registerBuiltin(new ContractTool(BLOCK, action));
+        TianshuTools.registerBuiltin(new ContractTool(ECHO, CompletableFuture.completedFuture(payload("pong")),
+                new AtomicReference<>()));
+        TianshuTools.registerBuiltin(new ContractTool(BLOCK, action, actionContext));
         var client = new ToolCallClient((requestId, id, args, module) -> {});
         TianshuRuntimePorts.register(ToolTransport.class, (requestId, id, args, caller, timeoutMillis) ->
                 ServerToolDispatch.respond(caller, requestId, id.toString(), args == null ? "{}" : args.toString())
@@ -133,6 +136,46 @@ class PlatformContractTest {
     }
 
     @Test
+    void aCooperativeStopWaitsForTheServerToRelinquishTheAction() throws Exception {
+        var handle = AgentSession.client(ToolCaller.agent(false)).callHandled(BLOCK, new JsonObject());
+        assertTrue(handle.requestStop());
+        assertTrue(actionContext.get().cancellation().isCancelled());
+        assertFalse(handle.requestStop());
+        assertFalse(handle.result().isDone());
+
+        var report = ActionReport.of(ActionSubject.BODY, ActionOutcome.STOPPED, "stopped");
+        action.completeExceptionally(ToolException.carrying(ToolError.CANCELLED, "stopped", report));
+        var receipt = handle.result().get(2, TimeUnit.SECONDS);
+        assertEquals("CANCELLED", receipt.get("code").getAsString());
+        assertFalse(TianshuTools.isUnconfirmed(receipt));
+        assertEquals(report, TianshuTools.readActionReport(receipt.get("report")));
+        assertFalse(handle.requestStop());
+    }
+
+    @Test
+    void successRacingWithAStopReachesTheOriginalCaller() throws Exception {
+        var handle = AgentSession.client(ToolCaller.agent(false)).callHandled(BLOCK, new JsonObject());
+        assertTrue(handle.requestStop());
+        action.complete(payload("finished"));
+        var receipt = handle.result().get(2, TimeUnit.SECONDS);
+        assertTrue(receipt.get("ok").getAsBoolean());
+        assertEquals("finished", receipt.getAsJsonObject("result").get("value").getAsString());
+    }
+
+    @Test
+    void failureRacingWithAStopKeepsItsReasonAndReport() throws Exception {
+        var handle = AgentSession.client(ToolCaller.agent(false)).callHandled(BLOCK, new JsonObject());
+        assertTrue(handle.requestStop());
+        var report = ActionReport.of(ActionSubject.BODY, ActionOutcome.FAILED, "blocked");
+        action.completeExceptionally(ToolException.carrying(ToolError.FAILED, "blocked", report));
+        var receipt = handle.result().get(2, TimeUnit.SECONDS);
+        assertEquals("FAILED", receipt.get("code").getAsString());
+        assertEquals("blocked", receipt.get("message").getAsString());
+        assertFalse(TianshuTools.isUnconfirmed(receipt));
+        assertEquals(report, TianshuTools.readActionReport(receipt.get("report")));
+    }
+
+    @Test
     void cancellingAHandledCallEndsTheWaitWithoutConfirmingTheActionStopped() throws Exception {
         ToolCallHandle handle = TianshuTools.callHandled(BLOCK, new JsonObject(), ToolCaller.agent(false),
                 com.rheinmetal.tianshu.api.tool.ToolSide.CLIENT);
@@ -151,7 +194,7 @@ class PlatformContractTest {
         return object;
     }
 
-    private record ContractTool(ToolId id, CompletableFuture<JsonObject> result)
+    private record ContractTool(ToolId id, CompletableFuture<JsonObject> result, AtomicReference<ToolContext> active)
             implements TianshuTool<JsonObject, JsonObject> {
 
         @Override
@@ -162,6 +205,11 @@ class PlatformContractTest {
         @Override
         public String description() {
             return "Contract test tool.";
+        }
+
+        @Override
+        public ToolPolicy policy() {
+            return ToolPolicy.forCategory(category()).withCancelable(id.equals(BLOCK));
         }
 
         @Override
@@ -176,6 +224,7 @@ class PlatformContractTest {
 
         @Override
         public CompletableFuture<JsonObject> invoke(ToolContext context, JsonObject args) {
+            active.set(context);
             return result;
         }
     }

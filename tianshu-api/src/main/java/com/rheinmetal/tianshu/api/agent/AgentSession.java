@@ -133,7 +133,7 @@ public final class AgentSession {
         return TianshuTools.callJson(ToolId.of(id.namespace(), id.name()), args, caller, side);
     }
 
-    /** Same call with a handle, so the agent can cancel an in-flight server call. */
+    /** Same call with a handle for {@link ToolCallHandle#requestStop()} and the original action's receipt. */
     public ToolCallHandle callHandled(ToolId id, JsonElement args) {
         return TianshuTools.callHandled(id, args, caller, side);
     }

@@ -13,9 +13,14 @@ import java.util.concurrent.CompletableFuture;
  */
 public interface ServerToolChannel {
 
-    /** One started request, keeping its result and terminal controls tied to the same attempt. */
+    /** One started request, keeping its result and controls tied to the same attempt. */
     interface Call {
         CompletableFuture<JsonElement> result();
+
+        /** Asks the provider to stop, keeping the original wait and its deadline active. */
+        default boolean requestStop() {
+            return false;
+        }
 
         /** Cancels this request when the channel supports it. */
         boolean cancel();
@@ -56,8 +61,8 @@ public interface ServerToolChannel {
     }
 
     /**
-     * Starts a request and returns its terminal controls. The default implementation delegates controls by request id
-     * and caller. A channel that needs controls bound to the exact attempt must override this method.
+     * Starts a request and returns its controls. The default delegates cancellation and expiry by request id
+     * and caller. Override this method to support cooperative stops bound to the exact attempt.
      */
     default Call startCall(String requestId, ToolId id, JsonElement args, ToolCaller caller, long timeoutMillis,
                            CancellationSignal cancellation) {

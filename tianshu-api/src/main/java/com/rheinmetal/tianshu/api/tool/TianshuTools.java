@@ -311,12 +311,14 @@ public final class TianshuTools {
                                     ? successEnvelope(value)
                                     : failureEnvelope(translate(failure, id)), started), effectiveRequestId));
                 });
-                return new CallResult(effectiveRequestId, result, channelCall::cancel);
+                return new CallResult(effectiveRequestId, result,
+                        tool.policy().cancelable() ? channelCall::requestStop : null, channelCall::cancel);
             }
             CancellationToken stop = tool.policy().cancelable() ? new CancellationToken() : null;
             var result = executeJson(tool, safeArgs, caller, side, stop, null)
                     .thenApply(envelope -> withMetadata(envelope, started));
-            return new CallResult("", result, stop == null ? null : stop::cancel);
+            BooleanSupplier request = stop == null ? null : stop::cancel;
+            return new CallResult("", result, request, request);
         } catch (ToolException failure) {
             return new CallResult("", CompletableFuture.completedFuture(withMetadata(failureEnvelope(failure), started)));
         }
@@ -329,14 +331,19 @@ public final class TianshuTools {
     }
 
     private record CallResult(String requestId, CompletableFuture<JsonObject> result,
-                              BooleanSupplier requestStop) implements ToolCallHandle {
+                              BooleanSupplier stopAction, BooleanSupplier cancelCall) implements ToolCallHandle {
         private CallResult(String requestId, CompletableFuture<JsonObject> result) {
-            this(requestId, result, null);
+            this(requestId, result, null, null);
+        }
+
+        @Override
+        public boolean requestStop() {
+            return stopAction != null && !result.isDone() && stopAction.getAsBoolean();
         }
 
         @Override
         public boolean cancel() {
-            return requestStop != null && !result.isDone() && requestStop.getAsBoolean();
+            return cancelCall != null && !result.isDone() && cancelCall.getAsBoolean();
         }
     }
 

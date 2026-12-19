@@ -193,6 +193,8 @@ class ConnectionToolChannelTest {
     void aHandledCallCanBeCancelledAndTheServerIsNotified() throws Exception {
         ToolCallHandle handle = TianshuTools.callHandled(REMOTE, JsonParser.parseString("{}"),
                 ToolCaller.agent(false), ToolSide.CLIENT);
+        assertFalse(handle.requestStop());
+        assertEquals(REMOTE, lastToolId.get());
         assertFalse(handle.result().isDone());
         assertTrue(handle.cancel());
 
@@ -220,6 +222,39 @@ class ConnectionToolChannelTest {
         assertFalse(two.result().isDone());
         ConnectionToolChannel.complete(secondWire, args);
         assertTrue(two.result().join().get("ok").getAsBoolean());
+    }
+
+    @Test
+    void aStopBelongsToOneAttemptAndKeepsTheWaitUntilDisconnect() throws Exception {
+        ToolId id = ToolId.of("test", "stoppable");
+        TianshuTools.registerBuiltin(new RemoteTool(id, ToolCategory.SERVER_READ,
+                ToolPolicy.forCategory(ToolCategory.SERVER_READ).withCancelable(true)));
+        try {
+            var caller = ToolCaller.agent(false);
+            var action = TianshuTools.callHandled(id, new JsonObject(), caller, ToolSide.CLIENT, "same");
+            var duplicate = TianshuTools.callHandled(id, new JsonObject(), caller, ToolSide.CLIENT, "same");
+            String wireId = lastRequestId.get();
+            assertTrue(duplicate.requestStop());
+            assertEquals(ReservedToolCalls.REQUEST_STOP, lastToolId.get());
+            assertEquals(wireId, lastArgs.get().getAsJsonObject().get("requestId").getAsString());
+            String control = lastRequestId.get();
+            assertFalse(action.requestStop());
+            assertEquals(control, lastRequestId.get());
+            ConnectionToolChannel.complete(control, new JsonObject());
+            assertFalse(action.result().isDone());
+            assertFalse(duplicate.result().isDone());
+
+            ConnectionToolChannel.abandonConnection("connection ended");
+            var failure = action.result().get(2, TimeUnit.SECONDS);
+            assertEquals("UNAVAILABLE", failure.get("code").getAsString());
+            assertTrue(TianshuTools.isUnconfirmed(failure));
+            assertTrue(TianshuTools.isUnconfirmed(duplicate.result().get(2, TimeUnit.SECONDS)));
+            var retry = TianshuTools.callHandled(id, new JsonObject(), caller, ToolSide.CLIENT, "same");
+            assertFalse(action.requestStop());
+            assertTrue(retry.requestStop());
+        } finally {
+            TianshuTools.unregister(id);
+        }
     }
 
     @Test

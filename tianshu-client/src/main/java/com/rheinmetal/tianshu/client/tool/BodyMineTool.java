@@ -87,7 +87,7 @@ public final class BodyMineTool implements TianshuTool<BodyMineTool.Args, Action
             return CompletableFuture.failedFuture(refusal.get());
         }
         BlockTarget target = BodyTargets.block(BodyTargets.dimension(args.dimension(), body.position().dimension()), args.x(), args.y(), args.z());
-        return ActorScope.guarded(scope.actor(), context,
+        return ActorScope.guarded(scope.actor(), context, ActionWaits.MINE,
                 () -> TianshuRuntimePorts.find(EntityActionPort.class)
                         .map(port -> port.mine(scope.actor(), target).thenApply(ActionAnswers::settled))
                         .orElseGet(() -> CompletableFuture.failedFuture(new ToolException(ToolError.UNAVAILABLE,

@@ -13,6 +13,17 @@ public interface ToolCallHandle {
     CompletableFuture<JsonObject> result();
 
     /**
+     * Asks a cancelable action to stop and keeps waiting for its original receipt, locally or remotely.
+     * A successful request can still race with success or failure. An expired wait or lost connection
+     * leaves the outcome unconfirmed.
+     *
+     * @return true when this call accepted the first stop request. Read {@link #result()} for the outcome.
+     */
+    default boolean requestStop() {
+        return false;
+    }
+
+    /**
      * Requests cancellation. A local tool declaring {@link ToolPolicy#cancelable()} receives a cooperative
      * signal. Its result stays pending until the tool responds or the wait expires. A remote cancellation
      * abandons the wait and asks the server to stop. In either case an action can finish before it stops.

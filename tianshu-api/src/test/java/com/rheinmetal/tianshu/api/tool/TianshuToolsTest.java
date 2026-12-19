@@ -262,14 +262,16 @@ class TianshuToolsTest {
         TianshuTools.registerBuiltin(provider);
         var handle = TianshuTools.callHandled(provider.id(), new JsonObject(), ToolCaller.agent(false), ToolSide.CLIENT);
         assertTrue(handle.requestId().isEmpty());
-        assertTrue(handle.cancel());
+        assertTrue(handle.requestStop());
         assertTrue(provider.signal.isCancelled());
+        assertFalse(handle.requestStop());
         assertFalse(handle.cancel());
         assertFalse(handle.result().isDone());
         assertTrue(provider.result.completeExceptionally(new ToolException(ToolError.CANCELLED, "stopped")));
         var receipt = handle.result().join();
         assertEquals("CANCELLED", receipt.get("code").getAsString());
         assertFalse(TianshuTools.isUnconfirmed(receipt));
+        assertFalse(handle.requestStop());
         assertFalse(handle.cancel());
     }
 
@@ -288,6 +290,7 @@ class TianshuToolsTest {
         var provider = new SlowTool(ToolPolicy.forCategory(ToolCategory.LOCAL));
         TianshuTools.registerBuiltin(provider);
         var handle = TianshuTools.callHandled(provider.id(), new JsonObject(), ToolCaller.agent(false), ToolSide.CLIENT);
+        assertFalse(handle.requestStop());
         assertFalse(handle.cancel());
         assertFalse(provider.signal.isCancelled());
         assertTrue(provider.result.complete(new Answer("finished", 1)));

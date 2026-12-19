@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.client.tool;
 
+import com.rheinmetal.tianshu.api.entity.ActionWaits;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
@@ -46,12 +47,11 @@ final class ActorScope {
             bodyId = caller.id();
         }
         if (bodyId != null && !bodyId.isBlank()) {
-            String trimmed = bodyId.trim();
-            Optional<ToolException> denied = EntityActors.checkAccess(caller, trimmed);
-            if (denied.isPresent()) {
-                return new ActorScope(null, denied.get());
+            try {
+                return new ActorScope(EntityActors.reference(caller, bodyId.trim()), null);
+            } catch (ToolException denied) {
+                return new ActorScope(null, denied);
             }
-            return new ActorScope(ActorRef.body(trimmed, caller), null);
         }
         if (module) {
             return new ActorScope(null, BodyFailure.BODY_REQUIRED.exception());
@@ -114,11 +114,11 @@ final class ActorScope {
      * Runs a long body operation under the body's single-operation slot, binding the call's cancellation signal so
      * the server-side tick loop can observe a cancel or timeout.
      */
-    static <T> CompletableFuture<T> guarded(ActorRef actor, ToolContext context,
+    static <T> CompletableFuture<T> guarded(ActorRef actor, ToolContext context, ActionWaits.Wait budget,
                                             Supplier<CompletableFuture<T>> operation) {
         if (actor.kind() != ActorRef.Kind.BODY) {
             return operation.get();
         }
-        return BodyOperations.guarded(actor.id(), context.cancellation(), operation);
+        return BodyOperations.guarded(actor.id(), context.cancellation(), budget, operation);
     }
 }

@@ -113,7 +113,7 @@ public final class BodyMoveTool implements TianshuTool<BodyMoveTool.Args, MoveRe
                     "unknown movement mode: " + args.mode()));
         }
         ActorPosition target = BodyTargets.position(BodyTargets.dimension(args.dimension(), body.position().dimension()), args.x(), args.y(), args.z());
-        return ActorScope.guarded(scope.actor(), context,
+        return ActorScope.guarded(scope.actor(), context, ActionWaits.MOVE,
                 () -> TianshuRuntimePorts.find(EntityMotionPort.class)
                         .map(port -> port.move(scope.actor(), target,
                                         new MoveOptions(mode, MoveOptions.DEFAULT.arriveRadius()))

@@ -31,6 +31,7 @@ public final class BuiltinServerTools {
         server.accept(new ItemInspectTool());
         server.accept(new BodyItemInspectTool());
         server.accept(new BodyStatusTool());
+        server.accept(new BodyActionTool());
         server.accept(new WorldInfoTool());
         server.accept(new BodyWorldInfoTool());
         WorldLocateTool.tools().forEach(server);
@@ -56,5 +57,6 @@ public final class BuiltinServerTools {
         server.accept(new BodyGiveTool());
         server.accept(new EntityUseTool());
         server.accept(new BodyItemUseTool());
+        server.accept(new BodyItemHoldTool());
     }
 }
