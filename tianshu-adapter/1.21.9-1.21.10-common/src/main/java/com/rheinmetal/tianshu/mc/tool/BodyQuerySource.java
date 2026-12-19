@@ -31,10 +31,14 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -238,7 +242,8 @@ public final class BodyQuerySource implements EntityQueryPort {
         Vec3 start = living.getEyePosition();
         Vec3 requestedEnd = start.add(living.getViewVector(1.0F).scale(maxDistance));
         RaySegment loadedRay = loadedRay(holder.level(), start, requestedEnd);
-        BlockHitResult blockHit = holder.level().clip(new ClipContext(
+        BlockGetter loadedBlocks = loadedBlockView(holder.level());
+        BlockHitResult blockHit = loadedBlocks.clip(new ClipContext(
                 start, loadedRay.end(), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, living));
         boolean hasBlockHit = blockHit.getType() != HitResult.Type.MISS;
         double nearestDistance = !hasBlockHit
@@ -297,6 +302,41 @@ public final class BodyQuerySource implements EntityQueryPort {
 
     private static ActorPosition position(ServerLevel level, Vec3 position) {
         return new ActorPosition(level.dimension().location().toString(), position.x, position.y, position.z);
+    }
+
+    /**
+     * Ray clipping may visit a neighboring block because of boundary rounding. Restrict every block lookup so that
+     * even that edge case cannot ask the server level to load a chunk during a read-only gaze query.
+     */
+    private static BlockGetter loadedBlockView(ServerLevel level) {
+        return new BlockGetter() {
+            @Override
+            public BlockEntity getBlockEntity(BlockPos pos) {
+                return level.hasChunkAt(pos) ? level.getBlockEntity(pos) : null;
+            }
+
+            @Override
+            public BlockState getBlockState(BlockPos pos) {
+                return level.hasChunkAt(pos) ? level.getBlockState(pos) : Blocks.AIR.defaultBlockState();
+            }
+
+            @Override
+            public FluidState getFluidState(BlockPos pos) {
+                return level.hasChunkAt(pos)
+                        ? level.getFluidState(pos)
+                        : Blocks.AIR.defaultBlockState().getFluidState();
+            }
+
+            @Override
+            public int getHeight() {
+                return level.getHeight();
+            }
+
+            @Override
+            public int getMinY() {
+                return level.getMinY();
+            }
+        };
     }
 
     private static RaySegment loadedRay(ServerLevel level, Vec3 start, Vec3 end) {
