@@ -47,6 +47,7 @@ public final class BuiltinServerTools {
         server.accept(new BodyInputTool());
         server.accept(new BodyLookTool());
         server.accept(new BodyGazeTool());
+        server.accept(new BodyReachTool());
         server.accept(new BodyMineTool());
         server.accept(new BodyAttackTool());
         server.accept(new BodyScanTool());

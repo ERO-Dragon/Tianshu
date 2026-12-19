@@ -16,9 +16,11 @@ import com.rheinmetal.tianshu.api.tool.ToolConcurrency;
 import com.rheinmetal.tianshu.api.tool.ToolId;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.api.tool.ToolSpec;
+import com.rheinmetal.tianshu.api.tool.StopRequestStatus;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -136,6 +138,31 @@ public final class AgentSession {
     /** Same call with a handle for {@link ToolCallHandle#requestStop()} and the original action's receipt. */
     public ToolCallHandle callHandled(ToolId id, JsonElement args) {
         return TianshuTools.callHandled(id, args, caller, side);
+    }
+
+    /** Starts a tool call under this caller's identity and keeps its result available by task id. */
+    public AgentTask startTask(ToolId id, JsonElement args) {
+        return AgentTaskRegistry.start(id, args, caller, side);
+    }
+
+    /** Active and retained tasks started by this caller on this side. */
+    public List<AgentTask> tasks() {
+        return AgentTaskRegistry.list(caller, side);
+    }
+
+    /** Inspects a task started by this caller on this side. */
+    public Optional<AgentTask> task(String id) {
+        return AgentTaskRegistry.inspect(id, caller, side);
+    }
+
+    /** Requests cooperative stopping of a task started by this caller on this side. */
+    public Optional<StopRequestStatus> stopTask(String id) {
+        return AgentTaskRegistry.stop(id, caller, side);
+    }
+
+    /** Reads the original tool envelope after a task completes. */
+    public Optional<AgentTaskResult> taskResult(String id) {
+        return AgentTaskRegistry.result(id, caller, side);
     }
 
     /**

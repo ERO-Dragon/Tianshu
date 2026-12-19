@@ -39,6 +39,7 @@ public final class ClientTools {
         local.accept(new PackListTool());
         local.accept(new PackSetTool());
         local.accept(new CapabilityReadTool());
+        AgentTaskTool.all().forEach(local);
         // Speaking is a local act; the server actions are declarations the server owns the implementations for.
         local.accept(new SayTool());
         BuiltinServerTools.forEach(server);
@@ -54,6 +55,7 @@ public final class ClientTools {
         TianshuTools.unregister(PackListTool.ID);
         TianshuTools.unregister(PackSetTool.ID);
         TianshuTools.unregister(CapabilityReadTool.ID);
+        AgentTaskTool.all().forEach(tool -> TianshuTools.unregister(tool));
         ServerActionTools.ids().forEach(TianshuTools::unregister);
         TianshuTools.unregister(SayTool.ID);
         ServerToolDeclarations.clearForTests();
