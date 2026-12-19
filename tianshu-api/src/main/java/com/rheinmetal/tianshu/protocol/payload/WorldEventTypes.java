@@ -49,6 +49,25 @@ public final class WorldEventTypes {
     /** A chat line is a world event with a speaker, not a second payload kind. */
     public static final String EVENT_CHAT_MESSAGE = "chat_message";
 
+    /** A managed body is the subject. The player, if any, is the recipient. */
+    public static final String EVENT_BODY_DAMAGE_TAKEN = "body_damage_taken";
+    public static final String EVENT_BODY_DEATH = "body_death";
+    public static final String EVENT_BODY_ITEM_PICKUP = "body_item_pickup";
+    public static final String EVENT_BODY_EQUIPMENT_BROKEN = "body_equipment_broken";
+    public static final String EVENT_BODY_BLOCK_BROKEN = "body_block_broken";
+    public static final String EVENT_BODY_BLOCK_PLACED = "body_block_placed";
+    public static final String EVENT_BODY_ACCESS_CHANGED = "body_access_changed";
+    public static final String EVENT_BODY_UNLOADED = "body_unloaded";
+
+    /** Tracking range and the server-side lifetime of a managed body are independent. */
+    public static boolean isBodyEvent(String type) {
+        return switch (type) {
+            case EVENT_BODY_DAMAGE_TAKEN, EVENT_BODY_DEATH, EVENT_BODY_ITEM_PICKUP, EVENT_BODY_EQUIPMENT_BROKEN,
+                    EVENT_BODY_BLOCK_BROKEN, EVENT_BODY_BLOCK_PLACED, EVENT_BODY_ACCESS_CHANGED, EVENT_BODY_UNLOADED -> true;
+            default -> false;
+        };
+    }
+
     /** The effect name a fact refers to, resolved by the server. */
     public static final String VALUE_EFFECT_NAME = "effectName";
     public static final String VALUE_AMOUNT = "amount";
@@ -73,6 +92,15 @@ public final class WorldEventTypes {
     public static final String VALUE_ENTITY_ID = "entityId";
     /** UUID of the individual subject of a module event. Built-in entityId can denote a registry type. */
     public static final String VALUE_ENTITY_UUID = "entityUuid";
+    public static final String VALUE_HEALTH = "health";
+    public static final String VALUE_CAUSE = "cause";
+    public static final String VALUE_SLOT = "slot";
+    public static final String VALUE_ACCESS = "access";
+    public static final String VALUE_TRUSTED = "trusted";
+    public static final String VALUE_TARGET_PLAYER = "targetPlayer";
+    public static final String VALUE_X = "x";
+    public static final String VALUE_Y = "y";
+    public static final String VALUE_Z = "z";
     public static final String VALUE_ENTITY_NAME = "entityName";
     /** The vanilla death message, already localized by the server, and the dimension a fact happened in. */
     public static final String VALUE_DEATH_MESSAGE = "deathMessage";

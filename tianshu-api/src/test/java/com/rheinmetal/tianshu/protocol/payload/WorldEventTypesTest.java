@@ -39,10 +39,18 @@ final class WorldEventTypesTest {
                 Map.entry(WorldEventTypes.EVENT_FRIEND_JOIN, "friend_join"),
                 Map.entry(WorldEventTypes.EVENT_FRIEND_LEAVE, "friend_leave"),
                 Map.entry(WorldEventTypes.EVENT_ITEM_PICKUP, "item_pickup"),
+                Map.entry(WorldEventTypes.EVENT_BODY_DAMAGE_TAKEN, "body_damage_taken"),
+                Map.entry(WorldEventTypes.EVENT_BODY_DEATH, "body_death"),
+                Map.entry(WorldEventTypes.EVENT_BODY_ITEM_PICKUP, "body_item_pickup"),
+                Map.entry(WorldEventTypes.EVENT_BODY_EQUIPMENT_BROKEN, "body_equipment_broken"),
+                Map.entry(WorldEventTypes.EVENT_BODY_BLOCK_BROKEN, "body_block_broken"),
+                Map.entry(WorldEventTypes.EVENT_BODY_BLOCK_PLACED, "body_block_placed"),
+                Map.entry(WorldEventTypes.EVENT_BODY_ACCESS_CHANGED, "body_access_changed"),
+                Map.entry(WorldEventTypes.EVENT_BODY_UNLOADED, "body_unloaded"),
                 Map.entry(WorldEventTypes.EVENT_TRADE, "trade"),
                 Map.entry(WorldEventTypes.EVENT_BOSS_ENGAGE, "boss_engage"),
                 Map.entry(WorldEventTypes.EVENT_CHAT_MESSAGE, "chat_message")
-        ), 22);
+        ), 30);
     }
 
     @Test
@@ -64,13 +72,23 @@ final class WorldEventTypesTest {
                 Map.entry(WorldEventTypes.VALUE_ITEM_NAME, "itemName"),
                 Map.entry(WorldEventTypes.VALUE_COUNT, "count"),
                 Map.entry(WorldEventTypes.VALUE_ENTITY_ID, "entityId"),
+                Map.entry(WorldEventTypes.VALUE_ENTITY_UUID, "entityUuid"),
+                Map.entry(WorldEventTypes.VALUE_HEALTH, "health"),
+                Map.entry(WorldEventTypes.VALUE_CAUSE, "cause"),
+                Map.entry(WorldEventTypes.VALUE_SLOT, "slot"),
+                Map.entry(WorldEventTypes.VALUE_ACCESS, "access"),
+                Map.entry(WorldEventTypes.VALUE_TRUSTED, "trusted"),
+                Map.entry(WorldEventTypes.VALUE_TARGET_PLAYER, "targetPlayer"),
+                Map.entry(WorldEventTypes.VALUE_X, "x"),
+                Map.entry(WorldEventTypes.VALUE_Y, "y"),
+                Map.entry(WorldEventTypes.VALUE_Z, "z"),
                 Map.entry(WorldEventTypes.VALUE_ENTITY_NAME, "entityName"),
                 Map.entry(WorldEventTypes.VALUE_DEATH_MESSAGE, "deathMessage"),
                 Map.entry(WorldEventTypes.VALUE_DIMENSION, "dimension"),
                 Map.entry(WorldEventTypes.VALUE_DIMENSION_NAME, "dimensionName"),
                 Map.entry(WorldEventTypes.VALUE_BLOCK_ID, "blockId"),
                 Map.entry(WorldEventTypes.VALUE_BLOCK_NAME, "blockName")
-        ), 22);
+        ), 32);
     }
 
     private static void assertLiterals(List<Map.Entry<String, String>> expected, int size) {

@@ -104,14 +104,27 @@ public final class WorldEventSession implements AutoCloseable {
         if (listeners.isEmpty()) disconnect();
     }
 
-    /** Forget only subscriptions belonging to the departing entity in this world. */
+    /** A vanilla unload also happens when an entity merely leaves the client's tracking range. */
     public void entityUnloaded(String entity) {
-        Map<String, List<Listener>> removed;
-        synchronized (this) {
-            removed = listeners.remove(entity);
-            if (removed == null) return;
-            if (listeners.isEmpty()) disconnect();
-        }
+        dispatchUnload(detach(entity, false));
+    }
+
+    /** Managed bodies have their own authoritative end of observation, independent of visibility. */
+    private synchronized Map<String, List<Listener>> detach(String entity, boolean body) {
+        var types = listeners.get(entity);
+        if (types == null) return Map.of();
+        Map<String, List<Listener>> removed = new HashMap<>();
+        types.entrySet().removeIf(entry -> {
+            if (WorldEventTypes.isBodyEvent(entry.getKey()) != body) return false;
+            removed.put(entry.getKey(), entry.getValue());
+            return true;
+        });
+        if (types.isEmpty()) listeners.remove(entity);
+        if (listeners.isEmpty()) disconnect();
+        return removed;
+    }
+
+    private static void dispatchUnload(Map<String, List<Listener>> removed) {
         removed.forEach((type, bucket) -> bucket.forEach(listener -> {
             try {
                 listener.unloaded().run();
@@ -127,13 +140,17 @@ public final class WorldEventSession implements AutoCloseable {
 
     private void deliver(WorldEventPayload event, long token) {
         List<Listener> recipients;
+        Map<String, List<Listener>> removed = Map.of();
         synchronized (this) {
             if (listeners.isEmpty() || (token >= 0 && token != generation)) return;
-            var types = listeners.get(event.values().getOrDefault(WorldEventTypes.VALUE_ENTITY_UUID, event.playerId()));
+            String entity = event.values().getOrDefault(WorldEventTypes.VALUE_ENTITY_UUID, event.playerId());
+            var types = listeners.get(entity);
             if (types == null) return;
-            var bucket = types.get(event.eventType());
-            if (bucket == null) return;
-            recipients = List.copyOf(bucket);
+            recipients = List.copyOf(types.getOrDefault(event.eventType(), List.of()));
+            if (WorldEventTypes.EVENT_BODY_UNLOADED.equals(event.eventType())) {
+                // Detach before callbacks so subscriptions opened by a callback belong to the next incarnation.
+                removed = detach(entity, true);
+            }
         }
         for (var listener : recipients) {
             try {
@@ -142,6 +159,7 @@ public final class WorldEventSession implements AutoCloseable {
                 SignalFailures.report("world-events", event.eventType(), failure);
             }
         }
+        dispatchUnload(removed);
     }
 
     private void disconnect() {

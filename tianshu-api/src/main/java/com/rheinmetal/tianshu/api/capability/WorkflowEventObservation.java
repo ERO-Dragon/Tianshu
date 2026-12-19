@@ -1,11 +1,13 @@
 package com.rheinmetal.tianshu.api.capability;
 
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
+import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.RunBudget;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventPayload;
+import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +20,7 @@ final class WorkflowEventObservation implements AutoCloseable {
     private final List<Runnable> releases = new ArrayList<>();
     private boolean closed;
     private String destination;
+    private String terminalSubject;
     private String failure;
 
     WorkflowEventObservation(WorldEventSession session) {
@@ -33,7 +36,8 @@ final class WorkflowEventObservation implements AutoCloseable {
                 if (session == null || session.closed()) throw new IllegalStateException("world event session unavailable");
                 if (input == null || !input.isJsonPrimitive() || !input.getAsJsonPrimitive().isString()
                         || input.getAsString().isBlank()) throw new IllegalArgumentException("missing entity input " + rule.entityInput());
-                String entity = input.getAsString();
+                String entity = side == ToolSide.SERVER && WorldEventTypes.isBodyEvent(rule.eventType())
+                        ? EntityActors.reference(caller, input.getAsString()).id() : input.getAsString();
                 releases.add(session.subscribe(rule.eventType(), entity, event -> receive(rule, event),
                         () -> unloaded(entity)));
             }
@@ -61,13 +65,19 @@ final class WorkflowEventObservation implements AutoCloseable {
     }
 
     private synchronized void unloaded(String entity) {
-        if (!closed) failure = "observed entity unloaded: " + entity;
+        if (!closed && !entity.equals(terminalSubject)) failure = "observed entity unloaded: " + entity;
     }
 
     private synchronized void receive(WorkflowEventRule rule, WorldEventPayload event) {
         if (closed || destination != null || failure != null || session.closed()) return;
         try {
-            if (rule.condition().test(event)) destination = rule.destination();
+            if (rule.condition().test(event)) {
+                destination = rule.destination();
+                if (WorldEventTypes.EVENT_BODY_UNLOADED.equals(rule.eventType())
+                        || WorldEventTypes.EVENT_BODY_DEATH.equals(rule.eventType())) {
+                    terminalSubject = event.values().get(WorldEventTypes.VALUE_ENTITY_UUID);
+                }
+            }
         } catch (RuntimeException invalid) {
             failure = "event " + rule.eventType() + ": " + invalid;
         }

@@ -2,6 +2,10 @@ package com.rheinmetal.tianshu.api.capability;
 
 import com.google.gson.JsonObject;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.ActorPosition;
+import com.rheinmetal.tianshu.api.entity.EntityActor;
+import com.rheinmetal.tianshu.api.entity.EntityActors;
+import com.rheinmetal.tianshu.api.entity.EntityCapability;
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.ToolAutonomy;
@@ -9,11 +13,14 @@ import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.tool.ToolPermission;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.protocol.payload.WorldEventPayload;
+import com.rheinmetal.tianshu.protocol.payload.WorldEventTypes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -186,6 +193,53 @@ class WorkflowEventRulesTest {
         first.receipt.complete(success());
         assertTrue(running.get(2, TimeUnit.SECONDS).failure().contains("entity unloaded"));
         assertEquals(0, retreats.get());
+    }
+
+    @Test
+    void leavingClientTrackingDoesNotCloseAnAuthoritativeBodyObservation() {
+        var events = new AtomicInteger();
+        var unloaded = new AtomicInteger();
+        try (var client = WorldEventSession.open(ToolSide.CLIENT)) {
+            client.subscribe(WorldEventTypes.EVENT_BODY_DAMAGE_TAKEN, "npc-a",
+                    event -> events.incrementAndGet(), unloaded::incrementAndGet);
+            client.entityUnloaded("npc-a");
+            client.publish(bodyEvent(WorldEventTypes.EVENT_BODY_DAMAGE_TAKEN, "npc-b"));
+            client.publish(bodyEvent(WorldEventTypes.EVENT_BODY_DAMAGE_TAKEN, "npc-a"));
+            assertEquals(1, events.get());
+            assertEquals(0, unloaded.get());
+            client.publish(bodyEvent(WorldEventTypes.EVENT_BODY_UNLOADED, "npc-a"));
+            assertEquals(1, unloaded.get());
+            assertFalse(client.hasSubscribers());
+        }
+    }
+
+    @Test
+    void anExplicitTerminalRuleSurvivesRemovalOfItsSubject() throws Exception {
+        record Body(String id, String ownerModule, boolean operator, ActorPosition position,
+                    Set<EntityCapability> capabilities) implements EntityActor {}
+        var body = new Body("npc-a", caller.id(), false, new ActorPosition("world", 0, 0, 0), Set.of());
+        var unregister = EntityActors.register(id -> body.id().equals(id) ? Optional.of(body) : Optional.empty());
+        try {
+            var running = run(WorkflowEventRule.duringRun(WorldEventTypes.EVENT_BODY_DEATH,
+                    "body", "retreat", event -> true));
+            var active = first.signal();
+            server.publish(bodyEvent(WorldEventTypes.EVENT_BODY_DEATH, "npc-b"));
+            assertFalse(active.isCancelled());
+            server.publish(bodyEvent(WorldEventTypes.EVENT_BODY_DEATH, "npc-a"));
+            server.publish(bodyEvent(WorldEventTypes.EVENT_BODY_UNLOADED, "npc-a"));
+            assertTrue(active.isCancelled());
+            assertFalse(server.hasSubscribers());
+            first.receipt.complete(success());
+            var result = running.get(2, TimeUnit.SECONDS);
+            assertTrue(result.completed(), result.failure());
+            assertEquals(1, retreats.get());
+        } finally {
+            unregister.run();
+        }
+    }
+
+    private static WorldEventPayload bodyEvent(String type, String id) {
+        return new WorldEventPayload(type, "owner", "world", Map.of(WorldEventTypes.VALUE_ENTITY_UUID, id), 1);
     }
 
     @Test
