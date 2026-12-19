@@ -101,6 +101,15 @@ class CapabilityReadToolTest {
         assertEquals("UNKNOWN_TOOL", call("{\"id\":\"minecraft:player-tools\"}").get("code").getAsString());
     }
 
+    @Test
+    void taskToolsArePublishedAsTheirOwnSkill() throws Exception {
+        JsonObject manual = call("{\"id\":\"tianshu:task-tools\"}");
+        assertTrue(manual.get("ok").getAsBoolean(), manual.toString());
+        String text = manual.getAsJsonObject("result").get("text").getAsString();
+        assertTrue(text.contains("# 工具任务"));
+        assertTrue(text.contains("minecraft:entity.mine"));
+    }
+
     private static JsonObject call(String json) throws Exception {
         return TianshuTools.callJson(CapabilityReadTool.ID, JsonParser.parseString(json),
                         ToolCaller.agent(true), ToolSide.CLIENT)

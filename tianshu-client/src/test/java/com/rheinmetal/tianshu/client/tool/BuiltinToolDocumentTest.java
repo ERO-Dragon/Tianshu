@@ -29,6 +29,7 @@ class BuiltinToolDocumentTest {
                     if (tool.id().equals(CapabilityReadTool.ID)) {
                         verifyReaderGuide(tool, "player-tools");
                         verifyReaderGuide(tool, "entity-tools");
+                        verifyReaderGuide(tool, "task-tools");
                     } else {
                         verifyReference(tool);
                     }
@@ -56,7 +57,7 @@ class BuiltinToolDocumentTest {
 
     private void verifyReference(TianshuTool<?, ?> tool) throws Exception {
         var name = tool.id().name();
-        var skill = name.startsWith("entity.") ? "entity-tools" : "player-tools";
+        var skill = skillFor(name);
         var path = "/tianshu/skills/" + skill + "/references/" + name + ".md";
         try (var input = getClass().getResourceAsStream(path)) {
             assertNotNull(input, path);
@@ -86,5 +87,15 @@ class BuiltinToolDocumentTest {
             }
             assertTrue(hasCall && hasResult, "Expected a call and its result");
         }
+    }
+
+    private static String skillFor(String toolName) {
+        if (toolName.startsWith("entity.")) {
+            return "entity-tools";
+        }
+        if (toolName.startsWith("task.")) {
+            return "task-tools";
+        }
+        return "player-tools";
     }
 }

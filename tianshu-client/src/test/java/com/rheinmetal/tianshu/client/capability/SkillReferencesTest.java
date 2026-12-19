@@ -65,6 +65,15 @@ class SkillReferencesTest {
     }
 
     @Test
+    void genericTaskDocumentsBelongToTheTaskSkill() {
+        var document = SkillReferences.of(CapabilityId.parse("minecraft:task.start"));
+
+        assertTrue(document.isPresent());
+        assertEquals(CapabilityId.parse("tianshu:task-tools"), document.get().skill());
+        assertEquals("references/task.start.md", document.get().path());
+    }
+
+    @Test
     void sameNamedToolsReadTheirOwnManuals(@TempDir Path root) throws Exception {
         CapabilityId otherMine = CapabilityId.parse("other:entity.mine");
         assertTrue(SkillReferences.of(otherMine).isEmpty());
