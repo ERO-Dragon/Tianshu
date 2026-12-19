@@ -47,6 +47,11 @@ public interface EntityActions {
         return Optional.empty();
     }
 
+    /** Action-specific, read-only preflight for the body's current position. */
+    default Optional<EntityReachPort> reach() {
+        return Optional.empty();
+    }
+
     /** Picking up and equipping, behind {@code body.pickup} and {@code body.equip}. */
     default Optional<EntityItemPort> items() {
         return Optional.empty();

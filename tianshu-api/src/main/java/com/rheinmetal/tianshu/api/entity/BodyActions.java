@@ -73,6 +73,21 @@ public final class BodyActions {
                 .attack(actor, target));
     }
 
+    /** Checks the current prerequisites for one action without changing the world. */
+    public CompletableFuture<EntityReachResult> reach(EntityReachRequest request) {
+        if (request == null) {
+            return CompletableFuture.failedFuture(new ToolException(ToolError.INVALID_ARGS,
+                    "an action reach request is required"));
+        }
+        EntityCapability capability = switch (request.action()) {
+            case MINE -> EntityCapability.MINE;
+            case ATTACK -> EntityCapability.ATTACK;
+            case PLACE -> EntityCapability.PLACE;
+            case INTERACT -> EntityCapability.USE;
+        };
+        return call(entry -> port(entry, EntityActions::reach, capability).check(actor, request));
+    }
+
     public CompletableFuture<PickupResult> pickup(int radius) {
         return call(entry -> port(entry, EntityActions::items, EntityCapability.INVENTORY)
                 .pickup(actor, radius));
