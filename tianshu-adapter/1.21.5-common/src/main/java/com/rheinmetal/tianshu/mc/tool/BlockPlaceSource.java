@@ -69,7 +69,7 @@ public final class BlockPlaceSource implements BlockPlacePort {
         if (!reach.passed()) {
             return failure(reach.detail());
         }
-        int slot = findSlot(inventory, request.itemId());
+        int slot = findPlaceableSlot(inventory, request.itemId());
         if (slot < 0) {
             return failure("the actor has no " + request.itemId());
         }
@@ -147,7 +147,12 @@ public final class BlockPlaceSource implements BlockPlacePort {
         return hotbar;
     }
 
-    private static int findSlot(Container inventory, String itemId) {
+    /**
+     * The slots a place may take the item from: the main inventory, which is what vanilla lets a player swap into its
+     * hand. Armour and the off hand are not place sources, so a caller that asks "can this be placed" has to use this
+     * same rule or it will promise a place that the place itself then refuses.
+     */
+    static int findPlaceableSlot(Container inventory, String itemId) {
         for (int slot = 0; slot < MAIN_SLOTS; slot++) {
             ItemStack stack = inventory.getItem(slot);
             if (stack.isEmpty()) {
