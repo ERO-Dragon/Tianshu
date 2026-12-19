@@ -9,6 +9,17 @@ public final class Inventories {
     private Inventories() {
     }
 
+    /** Preserve the original transfer failure and keep undoing the remaining changes if one cleanup fails. */
+    static void undo(Throwable failure, Runnable cleanup) {
+        try {
+            cleanup.run();
+        } catch (RuntimeException | Error problem) {
+            if (problem != failure) {
+                failure.addSuppressed(problem);
+            }
+        }
+    }
+
     /**
      * How many of {@code stack} would fit, without touching the inventory.
      *
@@ -61,7 +72,9 @@ public final class Inventories {
             inventory.setItem(slot, placed);
             remaining -= placed.getCount();
         }
-        inventory.setChanged();
+        if (remaining < stack.getCount()) {
+            inventory.setChanged();
+        }
         return stack.getCount() - remaining;
     }
 }

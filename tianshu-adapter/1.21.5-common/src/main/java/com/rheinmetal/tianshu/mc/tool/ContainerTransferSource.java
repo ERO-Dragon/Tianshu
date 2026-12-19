@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.ContainerTransferPort;
 import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
 import com.rheinmetal.tianshu.api.game.ContainerTransferResult;
@@ -41,7 +42,13 @@ public final class ContainerTransferSource implements ContainerTransferPort {
 
     @Override
     public CompletableFuture<ContainerTransferResult> transfer(ActorRef actor, ContainerTransferRequest request) {
-        return CompletableFuture.supplyAsync(() -> transferNow(actor, request), server);
+        return CompletableFuture.supplyAsync(() -> {
+            ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+            ActionReports.Capture before = ActionReports.capture(actor, holder);
+            ContainerTransferResult result = transferNow(actor, request);
+            return result.withReport(ActionReports.exactAfter(actor, holder, before,
+                    result.moved() > 0 ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT, result.message()));
+        }, server);
     }
 
     private ContainerTransferResult transferNow(ActorRef actor, ContainerTransferRequest request) {

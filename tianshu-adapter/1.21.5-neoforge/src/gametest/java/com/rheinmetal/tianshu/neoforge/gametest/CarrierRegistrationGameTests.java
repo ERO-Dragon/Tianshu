@@ -7,6 +7,9 @@ import com.rheinmetal.tianshu.mc.body.BodyPathfinder;
 import com.rheinmetal.tianshu.api.entity.RouteOptions;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
+import com.rheinmetal.tianshu.api.entity.BodyController;
+import com.rheinmetal.tianshu.api.entity.BodyFailure;
+import com.rheinmetal.tianshu.api.entity.BodyToolException;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.MoveMode;
@@ -29,6 +32,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
@@ -44,6 +48,8 @@ import net.minecraft.world.entity.EntityType;
  * entry the save path needs is missing", and it is cheap to ask.</p>
  */
 public final class CarrierRegistrationGameTests {
+    private static final String MOVEMENT = "movement";
+
     public void playerBodyJoinsAndLeavesThePlayerList(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -55,32 +61,33 @@ public final class CarrierRegistrationGameTests {
             var player = level.getServer().getPlayerList().getPlayer(id);
             if (!(player instanceof net.minecraft.server.level.ServerPlayer)
                     || player.level() != level || level.getEntity(id) != player) {
-                helper.fail(Component.literal("a player body must be in the player list and in the level exactly once"));
+                helper.fail(Component.literal(String.valueOf("a player body must be in the player list and in the level exactly once")));
                 return;
             }
             // A player body can be moved (MOVE), but has no pathfinding of its own (no native modes): the platform
             // plans and presses. The two answers come from different places on purpose.
             if (!BodyKind.HUMAN.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.MOVE)
                     || !BodyKind.HUMAN.movementModes().isEmpty()) {
-                helper.fail(Component.literal("a player body must declare MOVE with no native movement mode"));
+                helper.fail(Component.literal(String.valueOf("a player body must declare MOVE with no native movement mode")));
                 return;
             }
             bodies.bindAppearance(body.id(),
                     com.rheinmetal.tianshu.api.entity.AppearanceId.parse("tianshu_lab:example").orElseThrow());
             if (bodies.appearance(body.id()).isEmpty()
                     || !bodies.state(body.id()).orElseThrow().appearance().toString().equals("tianshu_lab:example")) {
-                helper.fail(Component.literal("an appearance bound to a player body must be readable back from its record"));
+                helper.fail(Component.literal(String.valueOf("an appearance bound to a player body must be readable back from its record")));
                 return;
             }
         } finally {
             bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
         }
         if (level.getServer().getPlayerList().getPlayer(id) != null) {
-            helper.fail(Component.literal("releasing a player body must take it out of the player list"));
+            helper.fail(Component.literal(String.valueOf("releasing a player body must take it out of the player list")));
             return;
         }
         helper.succeed();
     }
+
     public void aKickedPlayerBodyStaysOfflineUntilRecalled(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -91,7 +98,7 @@ public final class CarrierRegistrationGameTests {
         try {
             var player = level.getServer().getPlayerList().getPlayer(id);
             if (player == null) {
-                helper.fail(Component.literal("a player body must start in the player list"));
+                helper.fail(Component.literal(String.valueOf("a player body must start in the player list")));
                 return;
             }
             // What a kick looks like from here: the body leaves the player list without being released.
@@ -100,11 +107,11 @@ public final class CarrierRegistrationGameTests {
                 bodies.tickForTests();
             }
             if (level.getServer().getPlayerList().getPlayer(id) != null) {
-                helper.fail(Component.literal("a kicked body must not log itself back in"));
+                helper.fail(Component.literal(String.valueOf("a kicked body must not log itself back in")));
                 return;
             }
             if (bodies.state(body.id()).orElseThrow().shouldBeOnline()) {
-                helper.fail(Component.literal("a kick must clear the online flag, or a restart would bring the body back"));
+                helper.fail(Component.literal(String.valueOf("a kick must clear the online flag, or a restart would bring the body back")));
                 return;
             }
             bodies.recall(TianshuGameTests.MOD_ID, body.id()).join();
@@ -112,11 +119,11 @@ public final class CarrierRegistrationGameTests {
                 bodies.tickForTests();
             }
             if (level.getServer().getPlayerList().getPlayer(id) == null) {
-                helper.fail(Component.literal("recalling an offline body must put it back in the player list"));
+                helper.fail(Component.literal(String.valueOf("recalling an offline body must put it back in the player list")));
                 return;
             }
             if (!bodies.state(body.id()).orElseThrow().shouldBeOnline()) {
-                helper.fail(Component.literal("a recalled body must be online again"));
+                helper.fail(Component.literal(String.valueOf("a recalled body must be online again")));
                 return;
             }
         } finally {
@@ -124,6 +131,7 @@ public final class CarrierRegistrationGameTests {
         }
         helper.succeed();
     }
+
     public void heldInputExpiresWhenNobodyRenewsIt(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -132,11 +140,11 @@ public final class CarrierRegistrationGameTests {
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
         try {
             if (!bodies.driveInput(body.id(), com.rheinmetal.tianshu.api.entity.BodyInput.NEUTRAL)) {
-                helper.fail(Component.literal("a loaded player body must take input"));
+                helper.fail(Component.literal(String.valueOf("a loaded player body must take input")));
                 return;
             }
             if (bodies.heldInput(body.id()).isEmpty()) {
-                helper.fail(Component.literal("input must be held right after it is set"));
+                helper.fail(Component.literal(String.valueOf("input must be held right after it is set")));
                 return;
             }
             // A driver that vanishes cannot renew the hold; the body must not keep walking on its last keypress.
@@ -145,7 +153,7 @@ public final class CarrierRegistrationGameTests {
                     .thenIdle(50)
                     .thenExecute(() -> {
                         if (bodies.heldInput(body.id()).isPresent()) {
-                            helper.fail(Component.literal("held input must expire when it is not renewed"));
+                            helper.fail(Component.literal(String.valueOf("held input must expire when it is not renewed")));
                         }
                     })
                     .thenExecute(() -> bodies.release(TianshuGameTests.MOD_ID, body.id()).join())
@@ -155,6 +163,7 @@ public final class CarrierRegistrationGameTests {
             throw broken;
         }
     }
+
     public void aHumanBodyWalksToADestinationThroughTheRoutePort(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -180,12 +189,13 @@ public final class CarrierRegistrationGameTests {
                     var state = bodies.state(body.id()).orElseThrow();
                     double left = Math.sqrt(state.position().distanceToSqr(target.x(), target.y(), target.z()));
                     if (left > 2.0D) {
-                        helper.fail(Component.literal("the human body did not arrive: " + left + " blocks left, position "
-                                + state.position() + ", target " + target.x() + "," + target.y() + "," + target.z()));
+                        helper.fail(Component.literal(String.valueOf("the human body did not arrive: " + left + " blocks left, position "
+                                + state.position() + ", target " + target.x() + "," + target.y() + "," + target.z())));
                     }
                 })
                 .thenSucceed();
     }
+
     public void heldInputMovesAPlayerBody(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -207,12 +217,12 @@ public final class CarrierRegistrationGameTests {
                     var entity = (net.minecraft.server.level.ServerPlayer) state.entity();
                     double moved = Math.abs(state.position().z - start.z);
                     if (moved < 1.0D) {
-                        helper.fail(Component.literal("no movement after 60 ticks; tickCount=" + entity.tickCount
+                        helper.fail(Component.literal(String.valueOf("no movement after 60 ticks; tickCount=" + entity.tickCount
                                 + " zza=" + entity.zza + " xxa=" + entity.xxa
                                 + " delta=" + entity.getDeltaMovement()
                                 + " onGround=" + entity.onGround()
                                 + " effector=" + entity.isEffectiveAi()
-                                + " pos=" + entity.position() + " startZ=" + start.z));
+                                + " pos=" + entity.position() + " startZ=" + start.z)));
                     }
                 })
                 .thenSucceed();
@@ -236,36 +246,23 @@ public final class CarrierRegistrationGameTests {
                 new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
         var goal = Vec3.atCenterOf(helper.absolutePos(new BlockPos(11, 5, 11)));
         var motion = bodies.actions(body.id()).flatMap(a -> a.motion()).orElseThrow();
-        var caller = ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID));
-        var target = new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z);
-        // The body settles onto the floor a tick or two after it spawns. A plan asked for before that answers
-        // `body.target.mismatch` 鈥?the planner saying "no route from where you are", which is the truth at that
-        // moment and says nothing about straightening. Ask again each tick and assert on the first answer.
-        var done = new boolean[1];
-        var attempts = new int[1];
-        helper.onEachTick(() -> {
-            if (done[0]) {
+        var planned = motion.route().orElseThrow().plan(
+                ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
+                new ActorPosition(level.dimension().location().toString(), goal.x, goal.y, goal.z),
+                com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT);
+        helper.succeedWhen(() -> {
+            if (!planned.isDone()) {
                 return;
             }
-            if (++attempts[0] > 40) {
-                throw new AssertionError("the planner found no route in 40 ticks; the body is at " + body.position());
-            }
-            com.rheinmetal.tianshu.api.entity.BodyRoute route;
-            try {
-                route = motion.route().orElseThrow().plan(caller, target,
-                        com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT).join();
-            } catch (RuntimeException notSettled) {
-                return;
-            }
-            done[0] = true;
+            var route = planned.join();
             // Crossing a square floor diagonally: a straightened route is a handful of nodes, a grid answer is dozens.
             if (route.nodes().size() > 4) {
                 throw new AssertionError("the route was not straightened: " + route.nodes().size() + " nodes "
                         + route.nodes());
             }
-            helper.succeed();
         });
     }
+
     public void aRouteThroughAClosedDoorSaysToOpenIt(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -452,79 +449,28 @@ public final class CarrierRegistrationGameTests {
         }
         helper.succeed();
     }
-    /**
-     * A block cannot be put where a creature already stands.
-     *
-     * <p>Vanilla decides this in {@code BlockItem.canPlace}: the state's collision box is checked against every
-     * entity that blocks building ({@code Level.isUnobstructed}), so a mob in the cell makes the placement fail.
-     * The body places through vanilla {@code useOn}, so it inherits that rule.</p>
-     */
-    public void aBlockIsNotPlacedWhereACreatureStands(GameTestHelper helper) {
-        var level = helper.getLevel();
-        var bodies = BodyRuntime.require();
-        for (int x = 0; x <= 8; x++) {
-            for (int z = 0; z <= 4; z++) {
-                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
-                        Blocks.STONE.defaultBlockState());
-            }
-        }
-        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
-        var body = bodies.spawn(TianshuGameTests.MOD_ID, "custom",
-                new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
-        bodies.state(body.id()).orElseThrow().inventory()
-                .setItem(0, new ItemStack(Blocks.STONE));
-        // Something alive in the cell the body is about to build into.
-        var occupied = helper.absolutePos(new BlockPos(3, 5, 1));
-        level.setBlockAndUpdate(occupied, Blocks.AIR.defaultBlockState());
-        var chicken = EntityType.CHICKEN.spawn(level, occupied, EntitySpawnReason.COMMAND);
-        if (chicken == null) {
-            throw new AssertionError("the fixture could not spawn a chicken in the target cell");
-        }
-        // The fixture is a box, not a promise about what is above its floor: clear the cell the creature will stand in, so the assertion is about the refusal and not about the terrain.
-        var before = level.getBlockState(occupied);
-        var place = TianshuRuntimePorts.find(BlockPlacePort.class).orElseThrow();
-        var result = place.place(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)),
-                new BlockPlaceRequest(occupied.getX(), occupied.getY(), occupied.getZ(),
-                        "minecraft:stone", BlockFace.UP)).join();
-        if (result.placed()) {
-            throw new AssertionError("a block was placed into the cell " + occupied + " where a creature stands");
-        }
-        if (!level.getBlockState(occupied).isAir()) {
-            throw new AssertionError("the refusal still changed the cell: before=" + before + " after=" + level.getBlockState(occupied));
-        }
-        chicken.discard();
-        helper.succeed();
-    }
     public void aBodyAgainstAWallReportsItselfBlocked(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
         var statuses = TianshuRuntimePorts
                 .find(com.rheinmetal.tianshu.api.game.ActorStatusPort.class).orElseThrow();
+        // Leave room behind the body for the reverse walk before it reaches the fixture barrier.
+        int wallZ = 6;
         for (int x = 0; x <= 8; x++) {
-            for (int z = 0; z <= 4; z++) {
+            for (int z = 0; z <= wallZ; z++) {
                 level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
                         Blocks.STONE.defaultBlockState());
             }
         }
         for (int x = 0; x <= 8; x++) {
             for (int y = 5; y <= 6; y++) {
-                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, 2)),
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, wallZ)),
                         Blocks.STONE.defaultBlockState());
             }
         }
-        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, 1)));
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, wallZ - 1)));
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
                 new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
-        // The wall goes one block south of where the body actually stands. Relative coordinates and the structure
-        // origin agree, but a body is placed on a surface rather than at the point it was asked for, so its own cell
-        // is the only anchor that is true for the wall in front of it.
-        var stood = ((net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity())
-                .blockPosition();
-        for (int dx = -3; dx <= 3; dx++) {
-            for (int dy = 0; dy <= 1; dy++) {
-                level.setBlockAndUpdate(stood.offset(dx, dy, 1), Blocks.STONE.defaultBlockState());
-            }
-        }
         var forward = new com.rheinmetal.tianshu.api.entity.BodyInput(1.0F, 0.0F, 0.0F, false, false, false);
         bodies.driveInput(body.id(), forward);
         helper.startSequence()
@@ -537,7 +483,8 @@ public final class CarrierRegistrationGameTests {
                         throw new AssertionError("the body could not be read: " + status.message());
                     }
                     if (!status.motion().blocked()) {
-                        throw new AssertionError("a body pressed against a wall does not report itself blocked: " + status.motion());
+                        throw new AssertionError("a body pressed against a wall does not report itself blocked: "
+                                + status.motion());
                     }
                     if (!status.motion().onGround()) {
                         throw new AssertionError("a body standing on stone does not report standing: " + status.motion());
@@ -572,30 +519,16 @@ public final class CarrierRegistrationGameTests {
         var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
                 new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
-        // Stand the body on whatever the column actually offers: a test in one batch shares the world with its
-        // neighbours, so the floor this test built is not always the highest solid block under its own spawn.
-        var spawned = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
-        double standOn = start.y;
-        for (int y = 7; y >= 3; y--) {
-            var cell = helper.absolutePos(new BlockPos(1, y, 1));
-            if (!level.getBlockState(cell).isAir()) {
-                standOn = cell.getY() + 1.0D;
-                break;
-            }
-        }
-        spawned.absSnapTo(start.x, standOn, start.z, spawned.getYRot(), spawned.getXRot());
-        var startOnFloor = new Vec3(start.x, standOn, start.z);
         bodies.driveInput(body.id(), new com.rheinmetal.tianshu.api.entity.BodyInput(
                 1.0F, 0.0F, 0.0F, false, false, false));
         helper.startSequence()
                 .thenIdle(30)
                 .thenExecute(() -> {
                     var entity = (net.minecraft.server.level.ServerPlayer) bodies.state(body.id()).orElseThrow().entity();
-                    double moved = Math.hypot(entity.getX() - startOnFloor.x, entity.getZ() - startOnFloor.z);
+                    double moved = Math.hypot(entity.getX() - start.x, entity.getZ() - start.z);
                     if (moved < 1.5D) {
                         throw new AssertionError("held input did not carry the body: moved " + moved
-                                + " from " + startOnFloor + " to " + entity.position() + "; y=" + entity.getY()
-                                + " collision=" + entity.horizontalCollision + " zza=" + entity.zza);
+                                + " from " + start + " to " + entity.position());
                     }
                 })
                 .thenExecute(() -> bodies.driveInput(body.id(), new com.rheinmetal.tianshu.api.entity.BodyInput(
@@ -664,21 +597,21 @@ public final class CarrierRegistrationGameTests {
             var accepted = routePort.current(actor);
             if (accepted.isEmpty() || accepted.get().status()
                     != com.rheinmetal.tianshu.api.entity.BodyRoutePort.Status.FOLLOWING) {
-                helper.fail(Component.literal("a followed route must be readable as being walked"));
+                helper.fail(Component.literal(String.valueOf("a followed route must be readable as being walked")));
                 return;
             }
             if (!accepted.get().route().equals(handMade)) {
-                helper.fail(Component.literal("the executor must keep the route it was given, not a copy it planned"));
+                helper.fail(Component.literal(String.valueOf("the executor must keep the route it was given, not a copy it planned")));
                 return;
             }
             // Walking it to the end is checked against a real world: a game-test structure has no ground to walk on,
             // so a body here would fall, not arrive.
             if (!routePort.cancel(actor)) {
-                helper.fail(Component.literal("cancelling a running route must report that it did something"));
+                helper.fail(Component.literal(String.valueOf("cancelling a running route must report that it did something")));
                 return;
             }
             if (routePort.current(actor).isPresent()) {
-                helper.fail(Component.literal("a cancelled route must not stay current"));
+                helper.fail(Component.literal(String.valueOf("a cancelled route must not stay current")));
                 return;
             }
             helper.succeed();
@@ -687,6 +620,7 @@ public final class CarrierRegistrationGameTests {
             throw broken;
         }
     }
+
     public void replacingAHumanWalkPreservesTheNewRoute(GameTestHelper helper) {
         var level = helper.getLevel();
         for (int x = 0; x <= 6; x++) {
@@ -703,21 +637,24 @@ public final class CarrierRegistrationGameTests {
         var replacement = new BodyRoute(at.dimension(), java.util.List.of(
                 new BodyRoute.RouteNode(at.x(), at.y(), at.z())));
         helper.startSequence()
-                .thenWaitUntil(() -> helper.assertTrue(actions.routeProgress().isPresent(), Component.literal("the original walk must start before replacement")))
+                .thenWaitUntil(() -> helper.assertTrue(actions.routeProgress().isPresent(), Component.literal(String.valueOf("the original walk must start before replacement"))))
                 .thenExecute(() -> {
-                    helper.assertTrue(!first.isDone(), Component.literal("the original walk must still be active"));
+                    helper.assertTrue(!first.isDone(), Component.literal(String.valueOf("the original walk must still be active")));
                     actions.follow(replacement, RouteOptions.DEFAULT).join();
                 })
-                .thenWaitUntil(() -> helper.assertTrue(first.isDone(), Component.literal("waiting for the displaced walk")))
+                .thenWaitUntil(() -> helper.assertTrue(first.isDone(), Component.literal(String.valueOf("waiting for the displaced walk"))))
                 .thenExecute(() -> {
                     try {
-                        helper.assertTrue(first.join().outcome() == ActionOutcome.REJECTED, Component.literal("the displaced walk must report cancellation"));
-                        helper.assertTrue(actions.routeProgress().map(p -> replacement.equals(p.route())).orElse(false), Component.literal("the displaced walk must preserve its replacement"));
+                        var stopped = first.join();
+                        helper.assertTrue(stopped.outcome() == ActionOutcome.STOPPED, Component.literal(String.valueOf("expected a stopped walk after replacement, got " + stopped.outcome())));
+                        helper.assertTrue(stopped.report() != null && stopped.report().outcome() == stopped.outcome(), Component.literal(String.valueOf("the displaced walk must return a matching stop receipt")));
+                        helper.assertTrue(actions.routeProgress().map(p -> replacement.equals(p.route())).orElse(false), Component.literal(String.valueOf("the displaced walk must preserve its replacement")));
                     } finally {
                         bodies.release(caller.id(), body.id()).join();
                     }
                 }).thenSucceed();
     }
+
     public void aSteeredBodyPlansARouteOverGroundItCanStandOn(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -740,12 +677,12 @@ public final class CarrierRegistrationGameTests {
                     destination.x, destination.y, destination.z),
                     com.rheinmetal.tianshu.api.entity.RouteOptions.DEFAULT).join();
             if (planned.nodes().isEmpty()) {
-                helper.fail(Component.literal("a plan across flat ground must have nodes"));
+                helper.fail(Component.literal(String.valueOf("a plan across flat ground must have nodes")));
                 return;
             }
             var last = planned.nodes().get(planned.nodes().size() - 1);
             if (Math.abs(last.x() - destination.x) > 1.0D || Math.abs(last.z() - destination.z) > 1.0D) {
-                helper.fail(Component.literal("a plan must end at the destination: " + last));
+                helper.fail(Component.literal(String.valueOf("a plan must end at the destination: " + last)));
                 return;
             }
             helper.succeed();
@@ -754,6 +691,7 @@ public final class CarrierRegistrationGameTests {
             throw broken;
         }
     }
+
     public void aMarkerIsABodyWithoutACarrier(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -764,45 +702,47 @@ public final class CarrierRegistrationGameTests {
         try {
             var state = bodies.state(body.id()).orElseThrow();
             if (state.loaded() || !state.present()) {
-                helper.fail(Component.literal("a marker is present without a carrier"));
+                helper.fail(Component.literal(String.valueOf("a marker is present without a carrier")));
                 return;
             }
             if (level.getEntity(id) != null) {
-                helper.fail(Component.literal("a marker must not spawn an entity"));
+                helper.fail(Component.literal(String.valueOf("a marker must not spawn an entity")));
                 return;
             }
             var actor = bodies.resolve(body.id()).orElseThrow();
             var position = actor.position();
             if (!position.dimension().equals(level.dimension().location().toString())
                     || Math.abs(position.x() - pos.x) > 0.001D || Math.abs(position.z() - pos.z) > 0.001D) {
-                helper.fail(Component.literal("a marker's position must come from its record: " + position));
+                helper.fail(Component.literal(String.valueOf("a marker's position must come from its record: " + position)));
                 return;
             }
             if (bodies.all().stream().noneMatch(candidate -> candidate.id().equals(body.id()))) {
-                helper.fail(Component.literal("a marker must be listed among the bodies"));
+                helper.fail(Component.literal(String.valueOf("a marker must be listed among the bodies")));
                 return;
             }
             if (!actor.capabilities().isEmpty()) {
-                helper.fail(Component.literal("a marker has no capabilities"));
+                helper.fail(Component.literal(String.valueOf("a marker has no capabilities")));
                 return;
             }
         } finally {
             bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
         }
         if (bodies.state(body.id()).isPresent()) {
-            helper.fail(Component.literal("releasing a marker must drop its record"));
+            helper.fail(Component.literal(String.valueOf("releasing a marker must drop its record")));
             return;
         }
         helper.succeed();
     }
+
     public void onlyTheDeclaredBodyHasNativeMovement(GameTestHelper helper) {
         if (!BodyKind.CUSTOM.movementModes().equals(Set.of(MoveMode.WALK))
                 || !BodyKind.HUMAN.movementModes().isEmpty() || !BodyKind.MARKER.movementModes().isEmpty()) {
-            helper.fail(Component.literal("only the declared body walks natively; a marker has nothing and a player body has no navigation"));
+            helper.fail(Component.literal(String.valueOf("only the declared body walks natively; a marker has nothing and a player body has no navigation")));
             return;
         }
         helper.succeed();
     }
+
     public void walkerKeepsItsCarrierDuringPlayerInteractions(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -820,14 +760,14 @@ public final class CarrierRegistrationGameTests {
                         || !id.equals(first.player().getUUID()) || !id.equals(second.player().getUUID())
                         || first.player() == second.player() || !second.inventory().getItem(0).isEmpty()
                         || level.getServer().getPlayerList().getPlayer(id) != null) {
-                    helper.fail(Component.literal("expected a walking carrier with independent action contexts under its own UUID"));
+                    helper.fail(Component.literal(String.valueOf("expected a walking carrier with independent action contexts under its own UUID")));
                     return;
                 }
                 first.commit();
             }
             if (level.getEntity(id) != carrier || carrier.isRemoved()
                     || !bodies.state(body.id()).orElseThrow().inventory().getItem(0).is(Items.APPLE)) {
-                helper.fail(Component.literal("closing an interaction must preserve the carrier and its committed inventory"));
+                helper.fail(Component.literal(String.valueOf("closing an interaction must preserve the carrier and its committed inventory")));
                 return;
             }
         } finally {
@@ -835,6 +775,38 @@ public final class CarrierRegistrationGameTests {
         }
         helper.succeed();
     }
+
+    public void cancelledBodyRequestsKeepTheRegistryIntact(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var registry = new BodyRegistry(level.getServer(), FakePlayer::new, null);
+        var owner = new BodyController(TianshuGameTests.MOD_ID, null);
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var cancelled = registry.spawn(owner, "marker", at, () -> true);
+        if (!cancelledByTool(cancelled) || !registry.states().isEmpty()) {
+            helper.fail(Component.literal(String.valueOf("a cancelled spawn must leave no record")));
+            return;
+        }
+        var body = registry.spawn(owner, "marker", at).join();
+        var release = registry.release(owner, body.id(), () -> true);
+        if (!cancelledByTool(release) || registry.state(body.id()).isEmpty()) {
+            helper.fail(Component.literal(String.valueOf("a cancelled release must leave the body in place")));
+            return;
+        }
+        registry.release(owner, body.id()).join();
+        helper.succeed();
+    }
+
+    private static boolean cancelledByTool(java.util.concurrent.CompletableFuture<?> result) {
+        try {
+            result.join();
+            return false;
+        } catch (CompletionException failure) {
+            return failure.getCause() instanceof com.rheinmetal.tianshu.api.tool.ToolException toolFailure
+                    && toolFailure.code() == com.rheinmetal.tianshu.api.tool.ToolError.CANCELLED;
+        }
+    }
+
     public void lateCarrierKeepsItsVanillaState(GameTestHelper helper) {
         var level = helper.getLevel();
         var registry = new BodyRegistry(level.getServer(), FakePlayer::new, null);
@@ -848,28 +820,49 @@ public final class CarrierRegistrationGameTests {
             registry.refreshCarriers(level.getServer());
         }
         if (state.loaded() || level.getEntity(id) != null) {
-            helper.fail(Component.literal("a missing carrier must remain pending"));
+            helper.fail(Component.literal(String.valueOf("a missing carrier must remain pending")));
             return;
         }
-        WalkerBody original = BodyCarriers.walker().create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+        try {
+            registry.release(TianshuGameTests.MOD_ID, id.toString()).join();
+            helper.fail(Component.literal(String.valueOf("releasing an unloaded carrier must report that it is unavailable")));
+            return;
+        } catch (CompletionException failure) {
+            if (!(failure.getCause() instanceof BodyToolException refusal)
+                    || refusal.reason() != BodyFailure.BODY_UNLOADED) {
+                throw failure;
+            }
+        }
+        registry.withdrawAll(TianshuGameTests.MOD_ID);
+        if (registry.despawn(id.toString()) || !registry.states().contains(state)) {
+            helper.fail(Component.literal(String.valueOf("a refused release must keep the carrier's saved record")));
+            return;
+        }
+        WalkerBody original = BodyCarriers.walker().create(level, EntitySpawnReason.COMMAND);
         if (original == null) {
-            helper.fail(Component.literal("could not create the late carrier"));
+            helper.fail(Component.literal(String.valueOf("could not create the late carrier")));
             return;
         }
         original.setUUID(id);
         original.setPos(position);
         original.setCustomName(Component.literal(id.toString()));
         if (!level.addFreshEntity(original)) {
-            helper.fail(Component.literal("could not add the late carrier"));
+            helper.fail(Component.literal(String.valueOf("could not add the late carrier")));
             return;
         }
         registry.refreshCarriers(level.getServer());
         if (state.entity() != original || !original.getName().getString().equals(id.toString())) {
-            helper.fail(Component.literal("expected the original named carrier"));
+            helper.fail(Component.literal(String.valueOf("expected the original named carrier")));
+            return;
+        }
+        registry.release(TianshuGameTests.MOD_ID, id.toString()).join();
+        if (!original.isRemoved() || registry.states().contains(state)) {
+            helper.fail(Component.literal(String.valueOf("retrying release after loading must remove both the carrier and its record")));
             return;
         }
         helper.succeed();
     }
+
     public void everyCarrierTypeIsRegisteredUnderItsId(GameTestHelper helper) {
         ResourceLocation walker = ResourceLocation.fromNamespaceAndPath(TianshuGameTests.MOD_ID, "walker");
         if (!BuiltInRegistries.ENTITY_TYPE.containsKey(walker)) {

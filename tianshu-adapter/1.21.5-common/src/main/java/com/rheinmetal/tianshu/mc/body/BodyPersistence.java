@@ -21,6 +21,7 @@ import net.minecraft.world.level.storage.LevelResource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -266,16 +267,16 @@ public final class BodyPersistence {
             bodies.applyEquipment(restored);
         }
         EntityAccess access = parseAccess(Tags.string(tag, "access"));
-        bodies.setAccess(id.toString(), access);
+        var players = new LinkedHashSet<UUID>();
         ListTag trusted = Tags.list(tag, "trusted", Tag.TAG_STRING);
         for (int index = 0; index < trusted.size(); index++) {
             try {
-                bodies.trust(id.toString(), UUID.fromString(Tags.string(trusted, index)));
+                players.add(UUID.fromString(Tags.string(trusted, index)));
             } catch (IllegalArgumentException notAUuid) {
                 LOGGER.warn("body.load.invalid_trusted_id");
             }
         }
-        return;
+        bodies.restoreAccess(id, access, players);
     }
 
     private static EntityAccess parseAccess(String name) {
