@@ -87,8 +87,8 @@ public final class BlockMachineSource implements BlockMachinePort {
             return failure(machine, request, "only furnace-family machines are supported");
         }
         MachineOpResult outcome = switch (request.operation()) {
-            case "insert_fuel" -> insertFuel(inventory, furnace, machine, request);
-            case "insert_input" -> insertInput(inventory, level, furnace, machine, request);
+            case "insert_fuel" -> insert(inventory, level, furnace, SLOT_FUEL, machine, request);
+            case "insert_input" -> insert(inventory, level, furnace, SLOT_INPUT, machine, request);
             case "take_output" -> takeOutput(inventory, furnace, machine, request);
             default -> failure(machine, request, "unknown operation");
         };
@@ -100,46 +100,26 @@ public final class BlockMachineSource implements BlockMachinePort {
         return outcome;
     }
 
-    private MachineOpResult insertFuel(Container inventory, AbstractFurnaceBlockEntity furnace, String machine,
-                                       MachineOpRequest request) {
+    static MachineOpResult insert(Container inventory, ServerLevel level, AbstractFurnaceBlockEntity furnace,
+                                  int slot, String machine, MachineOpRequest request) {
         ItemStack source = inventory.getItem(request.playerSlot());
         if (source.isEmpty()) {
             return failure(machine, request, "the actor slot is empty");
         }
-        if (!((net.minecraft.server.level.ServerLevel) furnace.getLevel()).fuelValues().isFuel(source)) {
+        if (slot == SLOT_FUEL && !level.fuelValues().isFuel(source)) {
             return failure(machine, request, "that item is not a fuel");
         }
-        if (!furnace.canPlaceItem(SLOT_FUEL, source)) {
-            return failure(machine, request, "that item cannot go in the fuel slot");
-        }
-        int moved = moveIntoSlot(furnace, SLOT_FUEL, source);
-        if (moved <= 0) {
-            return failure(machine, request, "the fuel slot is full");
-        }
-        // A fully drained stack identifies itself as air.
-        String item = itemId(source);
-        source.shrink(moved);
-        inventory.setChanged();
-        return new MachineOpResult(machine, request.operation(), item, moved, "inserted");
-    }
-
-    private MachineOpResult insertInput(Container inventory, ServerLevel level, AbstractFurnaceBlockEntity furnace,
-                                        String machine, MachineOpRequest request) {
-        ItemStack source = inventory.getItem(request.playerSlot());
-        if (source.isEmpty()) {
-            return failure(machine, request, "the actor slot is empty");
-        }
-        if (!hasRecipe(level, furnace, source)) {
+        if (slot == SLOT_INPUT && !hasRecipe(level, furnace, source)) {
             return failure(machine, request, "that item has no smelting recipe for this furnace");
         }
-        if (!furnace.canPlaceItem(SLOT_INPUT, source)) {
-            return failure(machine, request, "that item cannot go in the input slot");
+        if (!furnace.canPlaceItem(slot, source)) {
+            return failure(machine, request, slot == SLOT_FUEL
+                    ? "that item cannot go in the fuel slot" : "that item cannot go in the input slot");
         }
-        int moved = moveIntoSlot(furnace, SLOT_INPUT, source);
+        int moved = moveIntoSlot(furnace, slot, source);
         if (moved <= 0) {
-            return failure(machine, request, "the input slot is full");
+            return failure(machine, request, slot == SLOT_FUEL ? "the fuel slot is full" : "the input slot is full");
         }
-        // A fully drained stack identifies itself as air.
         String item = itemId(source);
         source.shrink(moved);
         inventory.setChanged();
