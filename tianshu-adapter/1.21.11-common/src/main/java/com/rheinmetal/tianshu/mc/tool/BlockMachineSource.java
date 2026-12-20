@@ -112,15 +112,7 @@ public final class BlockMachineSource implements BlockMachinePort {
         if (!furnace.canPlaceItem(SLOT_FUEL, source)) {
             return failure(machine, request, "that item cannot go in the fuel slot");
         }
-        int moved = moveIntoSlot(furnace, SLOT_FUEL, source);
-        if (moved <= 0) {
-            return failure(machine, request, "the fuel slot is full");
-        }
-        // A fully drained stack identifies itself as air.
-        String item = itemId(source);
-        source.shrink(moved);
-        inventory.setChanged();
-        return new MachineOpResult(machine, request.operation(), item, moved, "inserted");
+        return insert(inventory, furnace, SLOT_FUEL, machine, request, "the fuel slot is full");
     }
 
     private MachineOpResult insertInput(Container inventory, ServerLevel level, AbstractFurnaceBlockEntity furnace,
@@ -135,9 +127,16 @@ public final class BlockMachineSource implements BlockMachinePort {
         if (!furnace.canPlaceItem(SLOT_INPUT, source)) {
             return failure(machine, request, "that item cannot go in the input slot");
         }
-        int moved = moveIntoSlot(furnace, SLOT_INPUT, source);
+        return insert(inventory, furnace, SLOT_INPUT, machine, request, "the input slot is full");
+    }
+
+    /** Completes an insertion after the operation-specific item checks have passed. */
+    static MachineOpResult insert(Container inventory, AbstractFurnaceBlockEntity furnace, int slot, String machine,
+                                  MachineOpRequest request, String fullMessage) {
+        ItemStack source = inventory.getItem(request.playerSlot());
+        int moved = moveIntoSlot(furnace, slot, source);
         if (moved <= 0) {
-            return failure(machine, request, "the input slot is full");
+            return failure(machine, request, fullMessage);
         }
         // A fully drained stack identifies itself as air.
         String item = itemId(source);

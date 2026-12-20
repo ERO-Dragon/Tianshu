@@ -1,13 +1,17 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
+import com.rheinmetal.tianshu.api.game.MachineOpRequest;
 import com.rheinmetal.tianshu.neoforge.integration.NeoForgeItemStore;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.neoforged.neoforge.transfer.item.ItemResource;
 import net.neoforged.neoforge.transfer.item.ItemStacksResourceHandler;
 import net.neoforged.neoforge.transfer.transaction.TransactionContext;
@@ -16,6 +20,32 @@ import net.neoforged.neoforge.transfer.transaction.TransactionContext;
 public final class ItemStoreTransferGameTests {
     private static final ContainerTransferRequest TAKE = new ContainerTransferRequest(0, 0, 0, 1, 2, 5, true);
     private static final ContainerTransferRequest PUT = new ContainerTransferRequest(0, 0, 0, 1, 2, 5, false);
+
+    public static void furnaceInsertionHonorsCapacityAndPreservesTheRemainder(GameTestHelper helper) {
+        FurnaceBlockEntity furnace = new FurnaceBlockEntity(BlockPos.ZERO, Blocks.FURNACE.defaultBlockState()) {
+            @Override
+            public int getMaxStackSize(ItemStack stack) {
+                return 4;
+            }
+        };
+        SimpleContainer actor = new SimpleContainer(1);
+        actor.setItem(0, new ItemStack(Items.RAW_IRON, 6));
+        MachineOpRequest request = new MachineOpRequest(0, 0, 0, "insert_input", 0);
+
+        var first = BlockMachineSource.insert(actor, furnace, 0, "minecraft:furnace", request,
+                "the input slot is full");
+        helper.assertTrue(first.moved() == 4 && furnace.getItem(0).getCount() == 4
+                && actor.getItem(0).getCount() == 2,
+                Component.literal("an empty input slot must respect the furnace limit"));
+
+        furnace.removeItem(0, 1);
+        var second = BlockMachineSource.insert(actor, furnace, 0, "minecraft:furnace", request,
+                "the input slot is full");
+        helper.assertTrue(second.moved() == 1 && furnace.getItem(0).getCount() == 4
+                && actor.getItem(0).getCount() == 1,
+                Component.literal("merging must debit only the remaining space"));
+        helper.succeed();
+    }
 
     public static void partialTransfersPreserveBothSlots(GameTestHelper helper) {
         SimpleContainer actor = new SimpleContainer(3);

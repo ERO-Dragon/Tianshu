@@ -57,6 +57,8 @@ public final class TianshuTestFunctions {
         add(event, bench, "resolves_tag_based_recipe_results", 100, RECIPE::resolvesTagBasedRecipeResults);
         add(event, bench, "status_follows_the_providers_live_entity", 200, EXTERNAL::statusFollowsTheProvidersLiveEntity);
         add(event, bench, "partial_transfers_preserve_both_slots", 100, ItemStoreTransferGameTests::partialTransfersPreserveBothSlots);
+        add(event, bench, "furnace_insertion_honors_capacity_and_preserves_the_remainder", 100,
+                ItemStoreTransferGameTests::furnaceInsertionHonorsCapacityAndPreservesTheRemainder);
         // These five left the registry during the 1.21.11 migration; the bodies are back in the test classes, so the
         // entries come back with them. A test that is not registered is a test that cannot fail.
         add(event, bench, "cancelled_player_body_join_leaves_no_login", 100, CARRIER::cancelledPlayerBodyJoinLeavesNoLogin);
