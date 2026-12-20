@@ -4,6 +4,7 @@ import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
 import com.rheinmetal.tianshu.neoforge.integration.NeoForgeItemStore;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -58,6 +59,46 @@ public final class ItemStoreTransferGameTests {
         }
         helper.assertValueEqual(actor.getItem(2).getCount(), 5, Component.literal("source restored"));
         helper.assertValueEqual(chest.getItem(1).getCount(), 2, Component.literal("target restored"));
+        helper.succeed();
+    }
+
+    public static void vanillaContainersControlExtraction(GameTestHelper helper) {
+        final class VetoingContainer extends SimpleContainer {
+            private boolean allowTake;
+            private int removalCalls;
+
+            private VetoingContainer() {
+                super(2);
+            }
+
+            @Override
+            public boolean canTakeItem(Container target, int slot, ItemStack stack) {
+                return allowTake;
+            }
+
+            @Override
+            public ItemStack removeItem(int slot, int amount) {
+                removalCalls++;
+                return super.removeItem(slot, Math.min(2, amount));
+            }
+        }
+
+        SimpleContainer actor = new SimpleContainer(3);
+        VetoingContainer chest = new VetoingContainer();
+        chest.setItem(1, new ItemStack(Items.DIAMOND, 5));
+        ItemStore store = new ContainerStore(chest);
+
+        helper.assertValueEqual(ContainerTransferSource.move(actor, store, TAKE).moved(), 0,
+                Component.literal("container vetoes extraction"));
+        helper.assertValueEqual(chest.getItem(1).getCount(), 5, Component.literal("veto keeps container slot"));
+        helper.assertValueEqual(chest.removalCalls, 0, Component.literal("veto avoids removal"));
+
+        chest.allowTake = true;
+        helper.assertValueEqual(ContainerTransferSource.move(actor, store, TAKE).moved(), 2,
+                Component.literal("container controls removal amount"));
+        helper.assertValueEqual(actor.getItem(2).getCount(), 2, Component.literal("only returned items transferred"));
+        helper.assertValueEqual(chest.getItem(1).getCount(), 3, Component.literal("container slot debited once"));
+        helper.assertValueEqual(chest.removalCalls, 1, Component.literal("removeItem called once"));
         helper.succeed();
     }
 

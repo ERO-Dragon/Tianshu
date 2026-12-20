@@ -22,8 +22,8 @@ class ContainerTransferSourceBoundaryTest {
     @Test
     void transferMovesByTheRequestedSlotThroughTheResolvedStore() throws Exception {
         String transfer = read(SOURCES + "ContainerTransferSource.java");
-        assertTrue(transfer.contains("inventory.getItem(request.playerSlot())"));
-        assertTrue(transfer.contains("block.stackIn(request.containerSlot())"));
+        // The tool validates both slots and hands the move to the block store, which owns the settlement for its
+        // medium: vanilla containers settle by snapshot, loader handlers through their own transaction.
         assertTrue(transfer.contains("block.transfer(inventory, request, offered)"));
         assertFalse(transfer.contains("Inventories.add"));
         // The block side is resolved through the shared resolution, which is what makes its slot numbers the ones
@@ -34,10 +34,18 @@ class ContainerTransferSourceBoundaryTest {
     @Test
     void theStoreHonorsSlotCapacityBeforeAnythingIsWritten() throws Exception {
         String transfer = read(SOURCES + "ContainerTransferSource.java");
+        String store = read(SOURCES + "ItemStore.java");
+        String settlement = read(SOURCES + "ItemStoreTransfer.java");
         String container = read(SOURCES + "ContainerStore.java");
-        assertTrue(transfer.contains("isSameItemSameComponents(target, source)"), "a slot holding another item takes nothing");
-        assertTrue(container.contains("container.getMaxStackSize(stack)"), "capacity comes from the container");
-        assertTrue(container.contains("container.canPlaceItem(index, stack)"), "the container's own rule decides");
+        assertTrue(store.contains("default int transfer("), "the store owns the settlement");
+        assertTrue(transfer.contains("block.transfer("), "the move is delegated to the block store");
+        assertTrue(settlement.contains("probe.extract("), "the source is probed before anything is debited");
+        assertTrue(settlement.contains("target.insert("), "the target's accepted count decides how much moves");
+        assertTrue(settlement.contains("source.extract(sourceSlot, inserted)"),
+                "the debit must match what the target accepted");
+        assertTrue(settlement.contains("beginMutation()"), "both sides stage their writes and restore on refusal");
+        assertTrue(container.contains("container.getMaxStackSize(stack)"), "capacity follows the item stack");
+        assertTrue(container.contains("container.canPlaceItem(slot, stack)"), "the container's own rule decides");
     }
 
     @Test

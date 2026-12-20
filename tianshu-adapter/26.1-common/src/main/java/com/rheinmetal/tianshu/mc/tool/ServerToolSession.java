@@ -2,6 +2,7 @@ package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.rheinmetal.tianshu.api.game.WorldLocatePort;
+import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.client.tool.BuiltinServerTools;
 import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
@@ -14,7 +15,6 @@ import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
-import net.minecraft.server.permissions.Permissions;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -28,6 +28,7 @@ import java.util.function.Consumer;
  * Loaders report login and channel changes. Only an active tool channel needs a subscription.
  */
 public final class ServerToolSession {
+
     private MinecraftServer server;
 
     private ServerCatalogueChannel catalogue;
@@ -41,6 +42,7 @@ public final class ServerToolSession {
 
     private WorldLocateSource locate;
     private WorldEventSession worldEvents;
+    private ServerTicks ticks;
 
     public void start(MinecraftServer server, ServerCatalogueChannel catalogue,
                       BiConsumer<ServerPlayer, GameFact> sendFact, Consumer<ServerRegistrations> install) {
@@ -48,8 +50,12 @@ public final class ServerToolSession {
         this.server = Objects.requireNonNull(server, "server");
         this.catalogue = Objects.requireNonNull(catalogue, "catalogue");
         registrations = new ServerRegistrations();
+        // One scheduler per server session: closing it stops this session's queued work, and a world opened later
+        // in the same process gets a live one instead of the closed leftover.
+        ticks = new ServerTicks();
         try {
             ServerRegistrations current = registrations;
+            registrations.port(ServerTickPort.class, ticks);
             worldEvents = WorldEventSession.openServer((recipient, event) -> {
                 GameFact fact = GameFact.fromEvent(event);
                 server.execute(() -> {
@@ -95,7 +101,7 @@ public final class ServerToolSession {
         // Refreshes run off-thread. Resolve the current player and permissions only when sending.
         ToolCatalogPushRegistry.register(id.toString(), views -> withPlayer(owner, connection, current -> {
             if (subscriptions.get(id) == subscription && catalogue.ready(current)) {
-                boolean operator = current.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
+                boolean operator = current.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
                 catalogue.send(current, views.forPlayer(operator));
             }
         }));
@@ -151,10 +157,26 @@ public final class ServerToolSession {
     }
 
     public void tick() {
-        ServerTicks.INSTANCE.fire();
+        if (ticks != null) {
+            ticks.fire();
+        }
         if (locate != null) {
             locate.tick();
         }
+    }
+
+    /** The scheduler owned by this server session. */
+    public ServerTickPort tickPort() {
+        if (ticks == null) {
+            throw new IllegalStateException("server tick port needs a running server session");
+        }
+        return ticks;
+    }
+
+    /** Schedules loader-owned delayed work on this session, if one is active. */
+    public Runnable onNextTick(Runnable task) {
+        ServerTicks current = ticks;
+        return current == null ? () -> { } : current.onNextTick(task);
     }
 
     public void stop(MinecraftServer server) {
@@ -167,6 +189,11 @@ public final class ServerToolSession {
 
     private void release() {
         subscriptions.clear();
+        ServerTicks previousTicks = ticks;
+        ticks = null;
+        if (previousTicks != null) {
+            previousTicks.close();
+        }
         server = null;
         catalogue = null;
         if (registrations != null) {
@@ -181,7 +208,6 @@ public final class ServerToolSession {
             }
             registrations.close();
             registrations = null;
-            ServerTicks.INSTANCE.clear();
             ToolCatalogPushRegistry.clear();
             BodyRuntime.stop();
         }
