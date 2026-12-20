@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.mc.tool;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.BlockMachinePort;
+import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
 import com.rheinmetal.tianshu.api.game.MachineOpRequest;
 import com.rheinmetal.tianshu.api.game.MachineOpResult;
 import net.minecraft.core.BlockPos;
@@ -11,7 +12,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
+import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlastFurnaceBlockEntity;
@@ -22,7 +25,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The 1.21.1 machine operation, limited to the furnace family.
+ * Machine operations for the furnace family.
  *
  * <p>Each operation only touches the slot it names and only after checking that the item belongs there: fuel must
  * be fuel, input must have a smelting recipe, and the result slot must have something to take. Any other block
@@ -86,8 +89,8 @@ public final class BlockMachineSource implements BlockMachinePort {
             return failure(machine, request, "only furnace-family machines are supported");
         }
         MachineOpResult outcome = switch (request.operation()) {
-            case "insert_fuel" -> insertFuel(inventory, furnace, machine, request);
-            case "insert_input" -> insertInput(inventory, level, furnace, machine, request);
+            case "insert_fuel" -> insert(inventory, level, furnace, SLOT_FUEL, machine, request);
+            case "insert_input" -> insert(inventory, level, furnace, SLOT_INPUT, machine, request);
             case "take_output" -> takeOutput(inventory, furnace, machine, request);
             default -> failure(machine, request, "unknown operation");
         };
@@ -99,51 +102,32 @@ public final class BlockMachineSource implements BlockMachinePort {
         return outcome;
     }
 
-    private MachineOpResult insertFuel(Container inventory, AbstractFurnaceBlockEntity furnace, String machine,
-                                       MachineOpRequest request) {
+    static MachineOpResult insert(Container inventory, ServerLevel level, AbstractFurnaceBlockEntity furnace,
+                                  int slot, String machine, MachineOpRequest request) {
         ItemStack source = inventory.getItem(request.playerSlot());
         if (source.isEmpty()) {
             return failure(machine, request, "the actor slot is empty");
         }
-        if (!AbstractFurnaceBlockEntity.isFuel(source)) {
+        if (slot == SLOT_FUEL && !AbstractFurnaceBlockEntity.isFuel(source)) {
             return failure(machine, request, "that item is not a fuel");
         }
-        if (!furnace.canPlaceItem(SLOT_FUEL, source)) {
-            return failure(machine, request, "that item cannot go in the fuel slot");
-        }
-        int moved = moveIntoSlot(furnace, SLOT_FUEL, source, source.getCount());
-        if (moved <= 0) {
-            return failure(machine, request, "the fuel slot is full");
-        }
-        String item = itemId(source);
-        source.shrink(moved);
-        inventory.setChanged();
-        return new MachineOpResult(machine, request.operation(), item, moved, "inserted");
-    }
-
-    private MachineOpResult insertInput(Container inventory, ServerLevel level, AbstractFurnaceBlockEntity furnace,
-                                        String machine, MachineOpRequest request) {
-        ItemStack source = inventory.getItem(request.playerSlot());
-        if (source.isEmpty()) {
-            return failure(machine, request, "the actor slot is empty");
-        }
-        if (!hasRecipe(level, furnace, source)) {
+        if (slot == SLOT_INPUT && !hasRecipe(level, furnace, source)) {
             return failure(machine, request, "that item has no smelting recipe for this furnace");
         }
-        if (!furnace.canPlaceItem(SLOT_INPUT, source)) {
-            return failure(machine, request, "that item cannot go in the input slot");
+        if (!furnace.canPlaceItem(slot, source)) {
+            return failure(machine, request, slot == SLOT_FUEL
+                    ? "that item cannot go in the fuel slot" : "that item cannot go in the input slot");
         }
-        int moved = moveIntoSlot(furnace, SLOT_INPUT, source, source.getCount());
-        if (moved <= 0) {
-            return failure(machine, request, "the input slot is full");
+        var transfer = new ContainerTransferRequest(request.x(), request.y(), request.z(), slot,
+                request.playerSlot(), source.getCount(), false);
+        var result = ContainerTransferSource.move(inventory, new ContainerStore(furnace), transfer);
+        if (result.moved() <= 0) {
+            return failure(machine, request, result.message());
         }
-        String item = itemId(source);
-        source.shrink(moved);
-        inventory.setChanged();
-        return new MachineOpResult(machine, request.operation(), item, moved, "inserted");
+        return new MachineOpResult(machine, request.operation(), result.itemId(), result.moved(), "inserted");
     }
 
-    private MachineOpResult takeOutput(Container inventory, AbstractFurnaceBlockEntity furnace, String machine,
+    private static MachineOpResult takeOutput(Container inventory, AbstractFurnaceBlockEntity furnace, String machine,
                                        MachineOpRequest request) {
         ItemStack result = furnace.getItem(SLOT_RESULT);
         if (result.isEmpty()) {
@@ -160,15 +144,13 @@ public final class BlockMachineSource implements BlockMachinePort {
         return new MachineOpResult(machine, request.operation(), item, moved, "taken");
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
     private static boolean hasRecipe(ServerLevel level, AbstractFurnaceBlockEntity furnace, ItemStack source) {
         return level.getRecipeManager()
-                .getRecipeFor(recipeType(furnace), new net.minecraft.world.SimpleContainer(source), level)
+                .getRecipeFor(recipeType(furnace), new SimpleContainer(source), level)
                 .isPresent();
     }
 
-    @SuppressWarnings("rawtypes")
-    private static RecipeType recipeType(AbstractFurnaceBlockEntity furnace) {
+    private static RecipeType<? extends AbstractCookingRecipe> recipeType(AbstractFurnaceBlockEntity furnace) {
         if (furnace instanceof BlastFurnaceBlockEntity) {
             return RecipeType.BLASTING;
         }
@@ -176,27 +158,6 @@ public final class BlockMachineSource implements BlockMachinePort {
             return RecipeType.SMOKING;
         }
         return RecipeType.SMELTING;
-    }
-
-    private static int moveIntoSlot(AbstractFurnaceBlockEntity furnace, int slot, ItemStack source, int wanted) {
-        ItemStack target = furnace.getItem(slot);
-        if (!target.isEmpty() && !ItemStack.isSameItemSameComponents(target, source)) {
-            return 0;
-        }
-        int room = target.isEmpty() ? source.getMaxStackSize() : source.getMaxStackSize() - target.getCount();
-        int moved = Math.min(wanted, room);
-        if (moved <= 0) {
-            return 0;
-        }
-        if (target.isEmpty()) {
-            ItemStack placed = source.copy();
-            placed.setCount(moved);
-            furnace.setItem(slot, placed);
-        } else {
-            target.grow(moved);
-        }
-        furnace.setChanged();
-        return moved;
     }
 
     private static double distanceSquared(Vec3 from, BlockPos pos) {
