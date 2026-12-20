@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.neoforge.server;
 
 import com.rheinmetal.tianshu.mc.event.PlayerFacts;
+import com.rheinmetal.tianshu.mc.body.PlayerBodies;
 import com.rheinmetal.tianshu.mc.network.GameFact;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
 import com.rheinmetal.tianshu.mc.network.GameFactDelivery;
@@ -199,7 +200,7 @@ public final class GameFactCollector {
     /** Two facts, one event: the player's own death, and a kill the player made. */
     public void onLivingDeath(LivingDeathEvent event) {
         LivingEntity dying = event.getEntity();
-        if (dying == null) {
+        if (dying == null || PlayerBodies.isBody(dying)) {
             return;
         }
         if (dying instanceof ServerPlayer player) {

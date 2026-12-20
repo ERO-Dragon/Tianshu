@@ -33,7 +33,6 @@ import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
-import net.minecraft.world.level.GameRules;
 import com.rheinmetal.tianshu.mc.tool.WorldInfoSource;
 import com.rheinmetal.tianshu.mc.tool.ActorStatusSource;
 import com.rheinmetal.tianshu.mc.tool.CraftAvailableSource;
@@ -118,10 +117,15 @@ public final class ServerToolHandler {
             return;
         }
         BodyRuntime.current().ifPresent(bodies -> {
-            boolean keep = event.getEntity().level().getGameRules()
-                    .getBoolean(GameRules.RULE_KEEPINVENTORY);
-            if (bodies.onDeath(event.getEntity(), keep)) {
+            if (bodies.preventDeath(event.getEntity())) {
                 event.setCanceled(true);
+            } else if (bodies.tracks(event.getEntity())) {
+                // Wait for later cancellation listeners and vanilla's death handling before settling the body.
+                SESSION.onNextTick(() -> {
+                    if (!event.isCanceled()) {
+                        bodies.completeDeath(event.getEntity());
+                    }
+                });
             }
         });
     }
@@ -134,7 +138,7 @@ public final class ServerToolHandler {
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe =
                     new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe,
-                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender(), SESSION.tickPort());
+                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender());
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
             // The operator's ceiling on server-side tools; read live from the config so a reload takes effect.

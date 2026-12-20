@@ -64,7 +64,6 @@ import com.rheinmetal.tianshu.mc.body.ActionPlayerFactory;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.minecraft.world.level.GameRules;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -90,10 +89,13 @@ public final class FabricServerToolHandler {
     }
 
     public static void register(FabricGameFactCollector facts) {
-        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> BodyRuntime.current()
-                .map(bodies -> !bodies.onDeath(entity,
-                        entity.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY)))
-                .orElse(true));
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
+                BodyRuntime.current().map(bodies -> !bodies.preventDeath(entity)).orElse(true));
+        // Player deaths can reach AFTER_DEATH twice (the living-entity mixin and the server-player mixin both call
+        // it); completeDeath only settles a record that is still present and still owned by that entity.
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) ->
+                BodyRuntime.current().filter(bodies -> bodies.tracks(entity))
+                        .ifPresent(bodies -> SESSION.onNextTick(() -> bodies.completeDeath(entity))));
         // Declarations that cannot work are reported once modules have published; an empty audit logs nothing.
         ServerLifecycleEvents.SERVER_STARTED.register(server -> com.rheinmetal.tianshu.api.capability.CapabilityDiagnostics
                 .report(problem -> org.slf4j.LoggerFactory.getLogger("tianshu").warn("tianshu: {}", problem)));
@@ -102,7 +104,7 @@ public final class FabricServerToolHandler {
             // One probe for the whole session: the block side of inspect and transfer must resolve the same store.
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe = new FabricBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(server, actionPlayers, blockProbe,
-                    new com.rheinmetal.tianshu.fabric.FabricPayloadSender(), SESSION.tickPort());
+                    new com.rheinmetal.tianshu.fabric.FabricPayloadSender());
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(server));
             SESSION.onNextTick(() -> bodies.persistence().load(server, bodies));
