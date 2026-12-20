@@ -43,7 +43,7 @@ public final class BodyQueryGameTests {
                 .thenExecute(() -> {
                     try {
                         GazeResult gaze = result.join();
-                        helper.assertTrue(gaze.hit(), "the zombie should intersect the body view ray");
+                        helper.assertTrue(gaze.hit(), "expected the zombie at " + zombie.position() + ", got " + gaze);
                         helper.assertTrue(gaze.capturedAtMillis() > 0L,
                                 "gaze results should record when the view ray was sampled");
                         helper.assertTrue(gaze.target().kind() == GazeTargetKind.ENTITY,

@@ -114,7 +114,7 @@ public final class BodyEventGameTests {
                 int helmets = level.getEntitiesOfClass(ItemEntity.class, mob.getBoundingBox().inflate(4.0D),
                         drop -> drop.getItem().is(Items.IRON_HELMET))
                         .stream().mapToInt(drop -> drop.getItem().getCount()).sum();
-                helper.assertTrue(helmets == 1, "equipment drops");
+                helper.assertTrue(helmets == 1, "expected one helmet drop, got " + helmets);
             } finally {
                 unsubscribe.run();
                 bodies.despawn(id);

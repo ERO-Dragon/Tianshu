@@ -44,7 +44,8 @@ public final class BodyPersistenceGameTests {
         original.setEquipment(id.toString(), EntitySlot.HEAD, new ItemStack(Items.IRON_HELMET));
         helper.assertTrue(original.bindAppearance(id.toString(), TEST_APPEARANCE),
                 "a custom body must accept an appearance before persistence");
-        CompoundTag snapshot = BodyPersistence.snapshot(server, original);
+        CompoundTag snapshot = BodyPersistence.snapshot(original);
+        helper.assertTrue(snapshot.getInt("DataVersion") > 0, "the native item format needs a data version");
 
         var malformed = snapshot.copy();
         var strings = new ListTag();
@@ -80,8 +81,19 @@ public final class BodyPersistenceGameTests {
         assertIncomplete(helper, snapshot, "oversized stack",
                 body -> first(body, "inventory").getCompound("item")
                         .putInt("Count", inventory.getItem(0).getMaxStackSize() + 1));
+        assertIncomplete(helper, snapshot, "malformed item data",
+                body -> first(body, "inventory").getCompound("item").putString("tag", "invalid"));
         assertIncomplete(helper, snapshot, "unknown item id",
                 body -> first(body, "inventory").getCompound("item").putString("id", "minecraft:no_such_item"));
+
+        // Simulate an invalid external write after the container accepted a valid stack.
+        inventory.getItem(0).setCount(inventory.getItem(0).getMaxStackSize() + 1);
+        try {
+            BodyPersistence.snapshot(original);
+            helper.fail("an oversized stack must not replace the last readable snapshot");
+        } catch (IllegalArgumentException expected) {
+            helper.assertTrue("body.save.invalid_item_count".equals(expected.getMessage()), "unexpected rejection");
+        }
 
         var legacy = first(snapshot, "bodies");
         legacy.remove("equipment");
@@ -141,7 +153,7 @@ public final class BodyPersistenceGameTests {
             firstRegistry.give(id, new ItemStack(Items.APPLE, 3));
             firstRegistry.setEquipment(id, EntitySlot.HEAD, new ItemStack(Items.IRON_HELMET));
             firstRegistry.setActiveSlot(id, 0);
-            var online = BodyPersistence.snapshot(server, firstRegistry);
+            var online = BodyPersistence.snapshot(firstRegistry);
             var record = first(online, "bodies");
             helper.assertFalse(record.contains("inventory") || record.contains("equipment"),
                     "human items must be stored only in playerdata");
@@ -167,7 +179,7 @@ public final class BodyPersistenceGameTests {
                     "restoring a human must preserve the player's inventory and equipment");
 
             player.connection.disconnect(Component.empty());
-            var offline = BodyPersistence.snapshot(server, restored);
+            var offline = BodyPersistence.snapshot(restored);
             restored.despawn(id);
             helper.assertTrue(BodyPersistence.restoreSnapshot(server, afterKick, offline),
                     "restore the offline player");

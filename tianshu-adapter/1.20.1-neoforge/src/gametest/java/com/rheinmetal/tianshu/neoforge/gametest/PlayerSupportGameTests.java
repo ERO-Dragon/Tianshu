@@ -560,7 +560,6 @@ public final class PlayerSupportGameTests {
 
     @GameTest(template = PLAZA, timeoutTicks = 300)
     public void aBodyUsesTheItemInItsHand(GameTestHelper helper) {
-        ServerPlayer player = mockPlayer(helper);
         EntitySpawnPort spawn = port(EntitySpawnPort.class, helper);
         BlockPos at = helper.absolutePos(onPlaza(0, 0));
         EntityActor body;
@@ -575,12 +574,19 @@ public final class PlayerSupportGameTests {
         }
         // The item has to arrive by the body's own route: drop it in the world, pick it up, put it in the hand. An
         // inventory written from the outside would prove nothing about the ports.
-        helper.getLevel().addFreshEntity(new ItemEntity(helper.getLevel(),
-                at.getX() + 0.5D, at.getY() + 0.2D, at.getZ() + 0.5D, new ItemStack(Items.SNOWBALL, 4)));
+        var feet = body.position();
+        var snowballs = new ItemEntity(helper.getLevel(),
+                feet.x(), feet.y() + 0.2D, feet.z(), new ItemStack(Items.SNOWBALL, 4));
+        if (!helper.getLevel().addFreshEntity(snowballs)) {
+            spawn.release(TianshuGameTests.MOD_ID, body.id()).join();
+            helper.fail("the test snowballs must enter the world");
+            return;
+        }
         var actions = EntityActors.actions(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)));
         var use = actions.pickup(2).thenCompose(picked -> {
             helper.assertTrue(picked.items().stream().anyMatch(item ->
-                    item.itemId().equals("minecraft:snowball") && item.count() == 4), "pickup returned " + picked);
+                    item.itemId().equals("minecraft:snowball") && item.count() == 4),
+                    "pickup returned " + picked);
             return actions.equip(new EquipRequest(0, EntitySlot.MAIN_HAND));
         }).thenCompose(equipped -> {
             helper.assertTrue(equipped.itemId().equals("minecraft:snowball") && equipped.count() == 4,

@@ -10,6 +10,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.NumericTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
@@ -29,6 +30,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.UUID;
@@ -69,14 +71,17 @@ public final class BodyPersistence {
             return;
         }
         Path path = server.getWorldPath(LevelResource.ROOT).resolve(FILE);
-        Path temporary = path.resolveSibling(FILE + ".tmp");
         try {
+            CompoundTag root = snapshot(bodies);
             Files.createDirectories(path.getParent());
-            // Write beside the real file, then swap: a crash mid-write must never leave a half file where a good one
-            // was. This generation's NBT file API takes `File`.
-            NbtIo.writeCompressed(snapshot(server, bodies), temporary.toFile());
-            replaceAtomically(temporary, path);
-        } catch (IOException failure) {
+            Path temporary = Files.createTempFile(path.getParent(), FILE, ".tmp");
+            try {
+                NbtIo.writeCompressed(root, temporary.toFile());
+                replaceAtomically(temporary, path);
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
+        } catch (IOException | RuntimeException failure) {
             LOGGER.warn("body.save.failed", failure);
         }
     }
@@ -124,7 +129,7 @@ public final class BodyPersistence {
             LOGGER.warn("body.load.unsupported_format");
             return false;
         }
-        var restoredIds = new java.util.HashSet<UUID>();
+        var restoredIds = new HashSet<UUID>();
         boolean complete = true;
         for (int index = 0; index < saved.size(); index++) {
             CompoundTag record = saved.getCompound(index);
@@ -239,7 +244,7 @@ public final class BodyPersistence {
             }
             ItemStack stack = decodeItem(entry);
             // SimpleContainer.setItem would silently clamp this stack.
-            if (stack.getCount() > stack.getMaxStackSize()) {
+            if (stack.getCount() > inventory.getMaxStackSize()) {
                 throw new IllegalArgumentException("body.load.invalid_item_count");
             }
             inventory.setItem(slot.getAsInt(), stack);
@@ -260,14 +265,7 @@ public final class BodyPersistence {
         return equipment;
     }
 
-    /**
-     * Reads one stack and refuses anything this era's reader would silently repair.
-     *
-     * <p>1.20.1 has no component-aware strict codec: {@link ItemStack#of} returns an empty stack for an unknown item
-     * and reads {@code Count} as a signed byte, so a missing or malformed count would become a default or a clamped
-     * stack. The checks below are what makes a damaged entry fail its record instead: a known id, a numeric count
-     * that survives the byte read, and a parsed stack whose count is exactly that number.</p>
-     */
+    /** Legacy NBT reads Count as a signed byte and silently ignores malformed item data. */
     private static ItemStack decodeItem(CompoundTag entry) {
         if (!(entry.get("item") instanceof CompoundTag item)) {
             throw new IllegalArgumentException("body.load.invalid_item");
@@ -282,6 +280,9 @@ public final class BodyPersistence {
         if (!(item.get("Count") instanceof NumericTag count)) {
             throw new IllegalArgumentException("body.load.invalid_item_count");
         }
+        if (item.contains("tag") && !item.contains("tag", Tag.TAG_COMPOUND)) {
+            throw new IllegalArgumentException("body.load.invalid_item");
+        }
         ItemStack stack = ItemStack.of(item.copy());
         if (stack.isEmpty() || count.getAsDouble() != stack.getCount()
                 || count.getAsDouble() < 1 || count.getAsDouble() > stack.getMaxStackSize()) {
@@ -290,9 +291,10 @@ public final class BodyPersistence {
         return stack;
     }
 
-    static CompoundTag snapshot(MinecraftServer server, BodyRegistry bodies) {
+    static CompoundTag snapshot(BodyRegistry bodies) {
         CompoundTag root = new CompoundTag();
         root.putInt("version", VERSION);
+        NbtUtils.addCurrentDataVersion(root);
         ListTag saved = new ListTag();
         for (BodyRegistry.BodyState state : bodies.states()) {
             CompoundTag tag = new CompoundTag();
@@ -333,7 +335,7 @@ public final class BodyPersistence {
                 }
                 CompoundTag item = new CompoundTag();
                 item.putString("slot", slot.name());
-                item.put("item", writtenStack(stack));
+                item.put("item", encodeItem(stack, Byte.MAX_VALUE));
                 equipment.add(item);
             }
             tag.put("equipment", equipment);
@@ -346,7 +348,7 @@ public final class BodyPersistence {
                     }
                     CompoundTag item = new CompoundTag();
                     item.putInt("slot", slot);
-                    item.put("item", writtenStack(stack));
+                    item.put("item", encodeItem(stack, state.inventory().getMaxStackSize()));
                     inventory.add(item);
                 }
             }
@@ -356,14 +358,13 @@ public final class BodyPersistence {
         return root;
     }
 
-    /**
-     * Writes one stack into a fresh compound. Before 1.20.5 a stack is plain NBT with no component layer and no
-     * version stamp, so the whole operation is "save into a new tag".
-     */
-    private static CompoundTag writtenStack(ItemStack stack) {
-        CompoundTag saved = new CompoundTag();
-        stack.save(saved);
-        return saved;
+    /** Refuse an unreadable snapshot before it can replace the last successful save. */
+    private static CompoundTag encodeItem(ItemStack stack, int slotLimit) {
+        int count = stack.getCount();
+        if (count < 1 || count > Math.min(slotLimit, Byte.MAX_VALUE) || count > stack.getMaxStackSize()) {
+            throw new IllegalArgumentException("body.save.invalid_item_count");
+        }
+        return stack.save(new CompoundTag());
     }
 
     private static EntityAccess parseAccess(String name) {

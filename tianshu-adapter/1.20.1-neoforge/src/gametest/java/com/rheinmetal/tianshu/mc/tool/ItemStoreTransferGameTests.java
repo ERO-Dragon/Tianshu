@@ -1,13 +1,17 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
+import com.rheinmetal.tianshu.api.game.MachineOpRequest;
 import com.rheinmetal.tianshu.neoforge.TianshuNeoForge;
 import com.rheinmetal.tianshu.neoforge.integration.NeoForgeItemStore;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import net.minecraftforge.items.ItemStackHandler;
@@ -74,6 +78,27 @@ public final class ItemStoreTransferGameTests {
         helper.assertTrue(ContainerTransferSource.move(actor, new ContainerStore(limited), PUT).moved() == 0, "silently clamped write");
         helper.assertTrue(actor.getItem(2).getCount() == 5, "source after clamped write");
         helper.assertTrue(limited.getItem(1).isEmpty(), "target after clamped write");
+        helper.succeed();
+    }
+
+    @GameTest(template = PLAZA, timeoutTicks = 100)
+    public void furnaceInsertionHonorsCapacityAndPreservesTheRemainder(GameTestHelper helper) {
+        var furnace = new FurnaceBlockEntity(BlockPos.ZERO, Blocks.FURNACE.defaultBlockState()) {
+            @Override
+            public int getMaxStackSize() {
+                return 4;
+            }
+        };
+        var actor = new SimpleContainer(1);
+        actor.setItem(0, new ItemStack(Items.COAL, 6));
+        var request = new MachineOpRequest(0, 0, 0, "insert_fuel", 0);
+        var first = BlockMachineSource.insert(actor, helper.getLevel(), furnace, 1, "minecraft:furnace", request);
+        helper.assertTrue(first.moved() == 4 && furnace.getItem(1).getCount() == 4 && actor.getItem(0).getCount() == 2,
+                "an empty fuel slot must respect the furnace limit");
+        furnace.removeItem(1, 1);
+        var second = BlockMachineSource.insert(actor, helper.getLevel(), furnace, 1, "minecraft:furnace", request);
+        helper.assertTrue(second.moved() == 1 && furnace.getItem(1).getCount() == 4 && actor.getItem(0).getCount() == 1,
+                "merging must debit only the remaining space");
         helper.succeed();
     }
 
