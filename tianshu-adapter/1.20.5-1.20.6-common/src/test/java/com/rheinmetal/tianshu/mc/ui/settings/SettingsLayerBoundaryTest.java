@@ -64,6 +64,36 @@ final class SettingsLayerBoundaryTest {
     }
 
     @Test
+    void layerPreservesHorizontalWheelInputForVerticalSliderGroups() throws Exception {
+        String host = read(HOST);
+        assertTrue(host.contains("renderer.mouseScrolled(mouseX, mouseY, scrollX, scrollY)"),
+                "the layer must not discard horizontal wheel input");
+
+        String renderer = read(RENDERER);
+        String scroll = methodBody(renderer, "boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY)");
+        assertTrue(scroll.contains("sliderGroup.scrollHorizontally(mouseX, mouseY, scrollX, scrollY)"),
+                "a horizontal slider group gets first chance to consume the wheel");
+        assertTrue(scroll.indexOf("sliderGroup.scrollHorizontally") < scroll.indexOf("insideList(mouseX, mouseY)"),
+                "the form's vertical scroll must not swallow the group's horizontal scroll");
+    }
+
+    @Test
+    void partiallyVisibleFormControlsAreClippedAndCannotReceiveClicksOutsideTheFormViewport() throws Exception {
+        String renderer = read(RENDERER);
+        String positioning = methodBody(renderer, "private void positionForm");
+        String controlRender = methodBody(renderer, "void renderWidget");
+        String host = read(HOST);
+        String clickDispatch = methodBody(host, "private boolean dispatchWidgetClick");
+
+        assertTrue(positioning.contains("y < listTop + listHeight"));
+        assertTrue(positioning.contains("y + widget.getHeight() > listTop"));
+        assertTrue(controlRender.contains("enableScissor"));
+        assertTrue(controlRender.contains("disableScissor"));
+        assertTrue(clickDispatch.contains("formViewportContains"));
+        assertTrue(clickDispatch.contains("widget.visible = false"));
+    }
+
+    @Test
     void closingRestoresTheReplacedPageOrPopsTheLayerStack() throws Exception {
         String source = read(HOST);
 
