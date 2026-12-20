@@ -58,6 +58,29 @@ public final class BodyQueryGameTests {
     }
 
     @GameTest(template = "movement", timeoutTicks = 200)
+    public void gazePicksAnEntityContainingTheEye(GameTestHelper helper) {
+        TestBody body = bodyAt(helper, new BlockPos(1, 2, 1));
+        var zombie = helper.spawn(EntityType.ZOMBIE, 1, 3, 1);
+        Vec3 eye = body.registry().state(body.id()).orElseThrow().entity().getEyePosition();
+        zombie.setPos(eye.x, eye.y - 0.5D, eye.z);
+        CompletableFuture<GazeResult> result = body.query().gaze(body.actor(), new GazeRequest(8.0D));
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(result.isDone(), "waiting for gaze"))
+                .thenExecute(() -> {
+                    try {
+                        GazeResult gaze = result.join();
+                        helper.assertTrue(gaze.hit() && gaze.target().kind() == GazeTargetKind.ENTITY
+                                        && zombie.getStringUUID().equals(gaze.target().targetId()),
+                                "expected the zombie containing the eye, got " + gaze.target());
+                        helper.assertTrue(gaze.target().distance() == 0.0D, "distance from inside the target");
+                    } finally {
+                        body.release();
+                    }
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "movement", timeoutTicks = 200)
     public void gazeLetsABlockOccludeAnEntityBehindIt(GameTestHelper helper) {
         TestBody body = bodyAt(helper, new BlockPos(1, 2, 1));
         helper.spawn(EntityType.ZOMBIE, 1, 3, 8);

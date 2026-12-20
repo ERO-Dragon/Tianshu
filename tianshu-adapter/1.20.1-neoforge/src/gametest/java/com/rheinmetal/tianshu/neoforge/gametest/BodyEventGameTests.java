@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.api.entity.BlockTarget;
 import com.rheinmetal.tianshu.api.entity.BodyController;
 import com.rheinmetal.tianshu.api.entity.EntityAccess;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
+import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
@@ -31,11 +32,15 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static com.rheinmetal.tianshu.protocol.payload.WorldEventTypes.*;
 
@@ -77,6 +82,96 @@ public final class BodyEventGameTests {
             bodies.despawn(custom.id());
         }
         helper.succeed();
+    }
+
+    @GameTest(template = "plaza")
+    public void onlyCommittedDeathsReleaseBodiesAndDropEquipment(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        String id = bodies.spawn(TianshuGameTests.MOD_ID, "custom", position(helper)).join().id();
+        var state = bodies.state(id).orElseThrow();
+        var mob = (LivingEntity) state.entity();
+        var deaths = new ArrayList<WorldEventPayload>();
+        var unsubscribe = WorldEventSession.current(ToolSide.SERVER).subscribe(EVENT_BODY_DEATH, id, deaths::add);
+        try {
+            bodies.setEquipment(id, EntitySlot.HEAD, new ItemStack(Items.IRON_HELMET));
+            bodies.applyEquipment(state);
+            cancelLethalHit(helper, mob);
+        } catch (RuntimeException | Error failure) {
+            unsubscribe.run();
+            bodies.despawn(id);
+            throw failure;
+        }
+        helper.startSequence().thenIdle(2).thenExecute(() -> {
+            try {
+                helper.assertTrue(deaths.isEmpty() && bodies.state(id).orElseThrow() == state
+                                && mob.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET),
+                        "a cancelled death must preserve the body and its equipment");
+                mob.kill();
+                helper.assertTrue(mob.isDeadOrDying(), "the second hit must kill the custom body");
+                helper.assertTrue(bodies.state(id).isEmpty(), "a dead custom body must leave the registry");
+                expect(deaths, EVENT_BODY_DEATH, id, "", VALUE_ENTITY_UUID, id);
+                int helmets = level.getEntitiesOfClass(ItemEntity.class, mob.getBoundingBox().inflate(4.0D),
+                        drop -> drop.getItem().is(Items.IRON_HELMET))
+                        .stream().mapToInt(drop -> drop.getItem().getCount()).sum();
+                helper.assertTrue(helmets == 1, "equipment drops");
+            } finally {
+                unsubscribe.run();
+                bodies.despawn(id);
+            }
+        }).thenSucceed();
+    }
+
+    @GameTest(template = "plaza")
+    public void aDeadHumanLeavesThePlayerList(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        String id = bodies.spawn(TianshuGameTests.MOD_ID, "human", position(helper)).join().id();
+        var player = (ServerPlayer) bodies.state(id).orElseThrow().entity();
+        var players = level.getServer().getPlayerList();
+        var deaths = new ArrayList<WorldEventPayload>();
+        var unsubscribe = WorldEventSession.current(ToolSide.SERVER).subscribe(EVENT_BODY_DEATH, id, deaths::add);
+        try {
+            cancelLethalHit(helper, player);
+        } catch (RuntimeException | Error failure) {
+            unsubscribe.run();
+            bodies.despawn(id);
+            throw failure;
+        }
+        helper.startSequence().thenExecute(() -> {
+            helper.assertTrue(deaths.isEmpty() && bodies.state(id).isPresent()
+                            && players.getPlayer(player.getUUID()) == player,
+                    "a cancelled death must leave the same human online");
+        }).thenIdle(22).thenExecute(() -> {
+            player.kill();
+            helper.assertTrue(player.isDeadOrDying(), "the second hit must kill the human");
+        }).thenIdle(2).thenExecute(() -> {
+            try {
+                expect(deaths, EVENT_BODY_DEATH, id, "", VALUE_ENTITY_UUID, id);
+                helper.assertTrue(bodies.state(id).isEmpty() && players.getPlayer(player.getUUID()) == null,
+                        "the registry and player list must release a dead human together");
+            } finally {
+                unsubscribe.run();
+                bodies.despawn(id);
+            }
+        }).thenSucceed();
+    }
+
+    private static void cancelLethalHit(GameTestHelper helper, LivingEntity entity) {
+        Consumer<LivingDeathEvent> prevent = event -> {
+            if (event.getEntity() == entity) {
+                event.setCanceled(true);
+                entity.setHealth(1.0F);
+            }
+        };
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, prevent);
+        try {
+            entity.invulnerableTime = 0;
+            entity.hurt(helper.getLevel().damageSources().fellOutOfWorld(), entity.getMaxHealth() * 2);
+            helper.assertTrue(entity.isAlive() && entity.getHealth() == 1.0F, "expected a late death cancellation");
+        } finally {
+            MinecraftForge.EVENT_BUS.unregister(prevent);
+        }
     }
 
     @GameTest(template = "plaza")
