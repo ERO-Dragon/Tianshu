@@ -9,10 +9,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingRecipe;
-import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeType;
-import net.minecraft.world.item.crafting.ShapedRecipe;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -52,11 +50,19 @@ public final class CraftAvailableSource implements RecipeAvailabilityPort {
             if (!(held.value() instanceof CraftingRecipe recipe) || recipe.getType() != RecipeType.CRAFTING) {
                 continue;
             }
-            List<Ingredient> required = requiredIngredients(recipe);
-            if (required.isEmpty() || CraftSource.assignIngredients(holder.inventory(), required) == null) {
+            CraftSource.Grid grid = CraftSource.Grid.of(recipe);
+            if (!grid.supported()) {
                 continue;
             }
-            ItemStack output = RecipeOutputs.assembled(recipe, required, server.registryAccess());
+            int[] assignment = CraftSource.assignIngredients(holder.inventory(), grid.ingredients());
+            if (assignment == null) {
+                continue;
+            }
+            var input = grid.input(holder.inventory(), assignment);
+            if (!recipe.matches(input, holder.level())) {
+                continue;
+            }
+            ItemStack output = recipe.assemble(input, holder.level().registryAccess());
             if (output.isEmpty()) {
                 continue;
             }
@@ -65,7 +71,7 @@ public final class CraftAvailableSource implements RecipeAvailabilityPort {
                     held.id().toString(),
                     outputId == null ? "" : outputId.toString(),
                     output.getCount(),
-                    needsTable(recipe, required.size())));
+                    grid.needsTable()));
             if (craftable.size() >= bounded) {
                 break;
             }
@@ -73,22 +79,4 @@ public final class CraftAvailableSource implements RecipeAvailabilityPort {
         return new CraftableRecipeList(craftable, bounded);
     }
 
-    /** The placement's ingredients; 1.21.2 already drops the padding of a shaped grid, so there is nothing to skip. */
-    private static List<Ingredient> requiredIngredients(CraftingRecipe recipe) {
-        return recipe.placementInfo().ingredients();
-    }
-
-
-    /**
-     * Whether a player's own 2x2 grid cannot hold this one.
-     *
-     * <p>Shaped recipes are decided by their declared width and height, because a 2x3 recipe cannot be rotated into a
-     * 2x2 grid; shapeless ones by their count, because four slots is what the grid has.</p>
-     */
-    private static boolean needsTable(CraftingRecipe recipe, int requiredSlots) {
-        if (recipe instanceof ShapedRecipe shaped) {
-            return shaped.getWidth() > 2 || shaped.getHeight() > 2;
-        }
-        return requiredSlots > 4;
-    }
 }

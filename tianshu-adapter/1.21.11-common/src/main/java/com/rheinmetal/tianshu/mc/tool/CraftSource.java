@@ -88,37 +88,26 @@ public final class CraftSource implements CraftPort {
         if (!(recipe instanceof CraftingRecipe crafting)) {
             return failure("only crafting-table recipes are supported");
         }
-        PlacementInfo placement = crafting.placementInfo();
-        List<Ingredient> ingredients = placement.ingredients();
-        // A shapeless recipe that fits a 2x2 grid is craftable in the player grid, with no table; a shaped one keeps
-        // the grid it declares. Anything larger needs a table.
-        int width = crafting instanceof ShapedRecipe shaped ? shaped.getWidth() : (ingredients.size() > 4 ? 3 : 2);
-        int height = crafting instanceof ShapedRecipe shaped ? shaped.getHeight() : width;
-        if (width > 3 || height > 3 || ingredients.size() > width * height) {
+        Grid grid = Grid.of(crafting);
+        if (!grid.supported()) {
             return failure("only crafting-table recipes are supported");
         }
-        if ((width > 2 || height > 2) && !craftingTableNearby(BlockPos.containing(holder.position()), level)) {
+        if (grid.needsTable() && !craftingTableNearby(BlockPos.containing(holder.position()), level)) {
             return failure("a crafting table is required nearby");
         }
-        int[] assignment = assignIngredients(inventory, ingredients);
+        int[] assignment = assignIngredients(inventory, grid.ingredients());
         if (assignment == null) {
             // Say what was wanted: "missing ingredients" alone cannot tell a give that never arrived from a recipe
             // this line reads differently.
-            return failure("the actor is missing ingredients for " + id + ": " + wanted(ingredients) + "; holds " + held(inventory));
+            return failure("the actor is missing ingredients for " + id + ": " + wanted(grid.ingredients())
+                    + "; holds " + held(inventory));
         }
         // 1.21.5 hands out the placement as "which ingredient goes in which grid cell", and the recipe is matched
         // against that grid. Filling the cells in ingredient order instead would shift every shape that has a gap
         // (a pickaxe, a torch) and the recipe would refuse a grid that was built from its own ingredients.
-        List<ItemStack> grid = new java.util.ArrayList<>(width * height);
-        IntList cells = placement.slotsToIngredientIndex();
-        for (int cell = 0; cell < width * height; cell++) {
-            int ingredient = cell < cells.size() ? cells.getInt(cell) : -1;
-            int slot = ingredient < 0 || ingredient >= assignment.length ? -1 : assignment[ingredient];
-            grid.add(slot < 0 ? ItemStack.EMPTY : inventory.getItem(slot).copyWithCount(1));
-        }
-        CraftingInput input = CraftingInput.of(width, height, grid);
+        CraftingInput input = grid.input(inventory, assignment);
         if (!crafting.matches(input, level)) {
-            return failure("the ingredients at hand do not match " + id + ": " + wanted(ingredients));
+            return failure("the ingredients at hand do not match " + id + ": " + wanted(grid.ingredients()));
         }
         ItemStack crafted = crafting.assemble(input, level.registryAccess());
         if (crafted.isEmpty()) {
@@ -127,6 +116,42 @@ public final class CraftSource implements CraftPort {
         drops.addAll(settle(holder, assignment, crafted, crafting.getRemainingItems(input)));
         return new CraftResult(BuiltInRegistries.ITEM.getKey(crafted.getItem()).toString(), crafted.getCount(),
                 true, "crafted");
+    }
+
+    /** The grid a recipe is laid out on, shared by availability and execution. */
+    record Grid(int width, int height, List<Ingredient> ingredients, IntList slotsToIngredientIndex) {
+
+        private static final int PLAYER_SIDE = 2;
+        private static final int TABLE_SIDE = 3;
+
+        static Grid of(CraftingRecipe recipe) {
+            PlacementInfo placement = recipe.placementInfo();
+            List<Ingredient> ingredients = placement.ingredients();
+            int width = recipe instanceof ShapedRecipe shaped ? shaped.getWidth()
+                    : (ingredients.size() > 4 ? TABLE_SIDE : PLAYER_SIDE);
+            int height = recipe instanceof ShapedRecipe shaped ? shaped.getHeight() : width;
+            return new Grid(width, height, ingredients, placement.slotsToIngredientIndex());
+        }
+
+        boolean supported() {
+            return !ingredients.isEmpty() && width > 0 && height > 0
+                    && width <= TABLE_SIDE && height <= TABLE_SIDE && ingredients.size() <= width * height;
+        }
+
+        boolean needsTable() {
+            return width > PLAYER_SIDE || height > PLAYER_SIDE;
+        }
+
+        CraftingInput input(Container inventory, int[] assignment) {
+            List<ItemStack> stacks = new ArrayList<>(width * height);
+            for (int cell = 0; cell < width * height; cell++) {
+                int ingredient = cell < slotsToIngredientIndex.size()
+                        ? slotsToIngredientIndex.getInt(cell) : -1;
+                int slot = ingredient < 0 || ingredient >= assignment.length ? -1 : assignment[ingredient];
+                stacks.add(slot < 0 ? ItemStack.EMPTY : inventory.getItem(slot).copyWithCount(1));
+            }
+            return CraftingInput.of(width, height, stacks);
+        }
     }
 
     /** A recipe settles as one change, including the containers returned by its ingredients. */
