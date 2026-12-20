@@ -142,6 +142,10 @@ public final class FabricGameFactCollector {
     /** Two facts, one event: the player's own death, and a kill the player made. */
     private void onDeath(LivingEntity dying, DamageSource source) {
         if (dying instanceof ServerPlayer player) {
+            // A body is not a player: its death belongs to the registry, not to the player-death fact.
+            if (PlayerBodies.isBody(player)) {
+                return;
+            }
             Map<String, String> values = new HashMap<>();
             values.put(WorldEventTypes.VALUE_DEATH_MESSAGE, player.getCombatTracker().getDeathMessage().getString());
             values.put(WorldEventTypes.VALUE_DIMENSION, dimensionId(player.level()));

@@ -86,25 +86,18 @@ public final class CraftSource implements CraftPort {
         if (!(recipe instanceof CraftingRecipe crafting)) {
             return failure("only crafting-table recipes are supported");
         }
-        if (!craftingTableNearby(BlockPos.containing(holder.position()), level)) {
-            return failure("a crafting table is required nearby");
-        }
-        int width = crafting instanceof ShapedRecipe shaped ? shaped.getWidth() : 3;
-        int height = crafting instanceof ShapedRecipe shaped ? shaped.getHeight() : 3;
-        List<Ingredient> ingredients = crafting.getIngredients();
-        if (width > 3 || height > 3 || ingredients.size() > width * height) {
+        Grid grid = Grid.of(crafting);
+        if (!grid.supported()) {
             return failure("only crafting-table recipes are supported");
         }
-        int[] assignment = assignIngredients(inventory, ingredients);
+        if (grid.needsTable() && !craftingTableNearby(BlockPos.containing(holder.position()), level)) {
+            return failure("a crafting table is required nearby");
+        }
+        int[] assignment = assignIngredients(inventory, grid.ingredients());
         if (assignment == null) {
             return failure("the actor is missing ingredients");
         }
-        List<ItemStack> grid = new ArrayList<>(width * height);
-        for (int i = 0; i < width * height; i++) {
-            int slot = i < assignment.length ? assignment[i] : -1;
-            grid.add(slot < 0 ? ItemStack.EMPTY : inventory.getItem(slot).copyWithCount(1));
-        }
-        CraftingContainer input = new CraftingGrid(width, height, grid);
+        CraftingContainer input = grid.input(inventory, assignment);
         if (!crafting.matches(input, level)) {
             return failure("the actor is missing ingredients");
         }
@@ -176,6 +169,46 @@ public final class CraftSource implements CraftPort {
             }
         }
         return assigned;
+    }
+
+    /**
+     * The grid a recipe is laid out on.
+     *
+     * <p>1.20.6 has no placement map, so a shaped recipe is laid out by its declared size and a shapeless one by
+     * whether vanilla itself says it fits the player's 2x2 grid. The player's own grid needs no table; anything
+     * larger does, which is the same rule {@code CraftAvailableSource} reports to callers.</p>
+     */
+    record Grid(int width, int height, List<Ingredient> ingredients) {
+
+        private static final int PLAYER_SIDE = 2;
+        private static final int TABLE_SIDE = 3;
+
+        static Grid of(CraftingRecipe recipe) {
+            List<Ingredient> ingredients = recipe.getIngredients();
+            if (recipe instanceof ShapedRecipe shaped) {
+                return new Grid(shaped.getWidth(), shaped.getHeight(), ingredients);
+            }
+            int side = recipe.canCraftInDimensions(PLAYER_SIDE, PLAYER_SIDE) ? PLAYER_SIDE : TABLE_SIDE;
+            return new Grid(side, side, ingredients);
+        }
+
+        boolean supported() {
+            return !ingredients.isEmpty() && width > 0 && height > 0
+                    && width <= TABLE_SIDE && height <= TABLE_SIDE && ingredients.size() <= width * height;
+        }
+
+        boolean needsTable() {
+            return width > PLAYER_SIDE || height > PLAYER_SIDE;
+        }
+
+        CraftingContainer input(Container inventory, int[] assignment) {
+            List<ItemStack> stacks = new ArrayList<>(width * height);
+            for (int cell = 0; cell < width * height; cell++) {
+                int slot = cell < assignment.length ? assignment[cell] : -1;
+                stacks.add(slot < 0 ? ItemStack.EMPTY : inventory.getItem(slot).copyWithCount(1));
+            }
+            return new CraftingGrid(width, height, stacks);
+        }
     }
 
     /** Move an earlier flexible ingredient if it occupies the only slot suitable for this one. */
