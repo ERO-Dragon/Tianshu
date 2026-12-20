@@ -89,16 +89,11 @@ public final class FabricServerToolHandler {
     }
 
     public static void register(FabricGameFactCollector facts) {
-        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
-            if (!(entity.level() instanceof net.minecraft.server.level.ServerLevel level)
-                    || !level.getGameRules().get(GameRules.KEEP_INVENTORY)) {
-                return true;
-            }
-            return BodyRuntime.current().map(bodies -> !bodies.onDeath(entity, true)).orElse(true);
-        });
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
+                BodyRuntime.current().map(bodies -> !bodies.preventDeath(entity)).orElse(true));
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (entity.level() instanceof net.minecraft.server.level.ServerLevel) {
-                BodyRuntime.current().ifPresent(bodies -> bodies.onDeath(entity, false));
+                BodyRuntime.current().ifPresent(bodies -> SESSION.onNextTick(() -> bodies.completeDeath(entity)));
             }
         });
         // Declarations that cannot work are reported once modules have published; an empty audit logs nothing.

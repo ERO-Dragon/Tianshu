@@ -88,15 +88,17 @@ public final class CraftSource implements CraftPort {
         if (!(recipe instanceof CraftingRecipe crafting)) {
             return failure("only crafting-table recipes are supported");
         }
-        if (!craftingTableNearby(BlockPos.containing(holder.position()), level)) {
-            return failure("a crafting table is required nearby");
-        }
-        int width = crafting instanceof ShapedRecipe shaped ? shaped.getWidth() : 3;
-        int height = crafting instanceof ShapedRecipe shaped ? shaped.getHeight() : 3;
         PlacementInfo placement = crafting.placementInfo();
         List<Ingredient> ingredients = placement.ingredients();
+        // A shapeless recipe that fits a 2x2 grid is craftable in the player grid, with no table; a shaped one keeps
+        // the grid it declares. Anything larger needs a table.
+        int width = crafting instanceof ShapedRecipe shaped ? shaped.getWidth() : (ingredients.size() > 4 ? 3 : 2);
+        int height = crafting instanceof ShapedRecipe shaped ? shaped.getHeight() : width;
         if (width > 3 || height > 3 || ingredients.size() > width * height) {
             return failure("only crafting-table recipes are supported");
+        }
+        if ((width > 2 || height > 2) && !craftingTableNearby(BlockPos.containing(holder.position()), level)) {
+            return failure("a crafting table is required nearby");
         }
         int[] assignment = assignIngredients(inventory, ingredients);
         if (assignment == null) {

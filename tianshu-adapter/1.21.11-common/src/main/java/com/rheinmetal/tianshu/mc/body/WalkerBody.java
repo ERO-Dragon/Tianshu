@@ -32,6 +32,19 @@ public class WalkerBody extends PathfinderMob {
         BodyEvents.damaged(this, source, previousHealth);
     }
 
+    /**
+     * Settles the body before vanilla rolls its loot.
+     *
+     * <p>This line has no early death hook: {@code die} marks the entity dead and then drops loot through here.
+     * Settling first keeps the body's own inventory and equipment from being dropped twice, because settling
+     * clears the entity's equipment slots before vanilla would read them.</p>
+     */
+    @Override
+    protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {
+        BodyRuntime.current().ifPresent(bodies -> bodies.completeDeath(this));
+        super.dropAllDeathLoot(level, source);
+    }
+
     @Override
     protected void registerGoals() {
         // No goals: movement comes from the body port, not from mob AI.

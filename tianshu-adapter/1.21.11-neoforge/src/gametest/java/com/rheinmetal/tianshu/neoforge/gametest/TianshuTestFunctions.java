@@ -71,6 +71,7 @@ public final class TianshuTestFunctions {
         add(event, bench, "failed_container_writes_restore_both_slots", 100, ItemStoreTransferGameTests::failedContainerWritesRestoreBothSlots);
         add(event, bench, "gaze_returns_the_first_pickable_entity", MOVEMENT, 200, QUERY::gazeReturnsTheFirstPickableEntity);
         add(event, bench, "gaze_lets_a_block_occlude_an_entity_behind_it", MOVEMENT, 200, QUERY::gazeLetsABlockOccludeAnEntityBehindIt);
+        add(event, bench, "gaze_picks_an_entity_containing_the_eye", MOVEMENT, 200, QUERY::gazePicksAnEntityContainingTheEye);
         add(event, bench, "gaze_reports_a_miss_inside_loaded_space", MOVEMENT, 200, QUERY::gazeReportsAMissInsideLoadedSpace);
         add(event, bench, "scan_pages_are_nearest_first_and_read_the_captured_snapshot", PLAZA, 200, QUERY::scanPagesAreNearestFirstAndReadTheCapturedSnapshot);
         add(event, bench, "scan_includes_diagonal_blocks_inside_the_euclidean_radius", PLAZA, 200, QUERY::scanIncludesDiagonalBlocksInsideTheEuclideanRadius);
