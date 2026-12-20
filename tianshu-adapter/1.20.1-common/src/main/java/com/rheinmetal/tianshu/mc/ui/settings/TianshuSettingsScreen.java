@@ -43,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 public final class TianshuSettingsScreen extends Screen {
     private static final Component TITLE = Component.translatable("tianshu.gui.settings.title");
@@ -68,9 +69,11 @@ public final class TianshuSettingsScreen extends Screen {
     private int cachedLayoutWidth = -1;
     private int cachedLayoutHeight = -1;
     private final Map<SettingsScrollRegion, VisibleRegion> visibleRegionCache = new java.util.IdentityHashMap<>();
+    /** Top-level module controls are children for input, but are rendered separately under the panel clip. */
+    private final List<AbstractWidget> panelWidgets = new ArrayList<>();
     private Button saveButton;
     private final List<Runnable> actionStateUpdates = new ArrayList<>();
-    private SelectionPanel<?> selectionPanel;
+    private SettingsSelectionPanel<?> selectionPanel;
     private final SettingsScrollbar.Drag scrollbarDrag = new SettingsScrollbar.Drag();
     private int navigationOffset;
     private boolean rebuildQueued;
@@ -119,6 +122,7 @@ public final class TianshuSettingsScreen extends Screen {
         rebuildQueued = false;
         armedKeyBinding = null;
         clearWidgets();
+        panelWidgets.clear();
         actionStateUpdates.clear();
         // The scroll regions below are new objects; clips cached against the old ones are unreachable.
         visibleRegionCache.clear();
@@ -269,7 +273,10 @@ public final class TianshuSettingsScreen extends Screen {
     }
 
     public void addSettingsWidget(AbstractWidget widget) {
-        addRenderableWidget(widget);
+        panelWidgets.add(widget);
+        // Keep the widget in the child list for the normal Screen input and focus dispatch. Rendering is
+        // handled below so partially visible controls are clipped to the right panel viewport.
+        addWidget(widget);
     }
 
     void addActionButton(Button button, BooleanSupplier enabled) {
@@ -303,13 +310,12 @@ public final class TianshuSettingsScreen extends Screen {
     }
 
     public <T> void openSelectionPanel(UiText title, List<T> values, T selected, Function<T, UiText> labeler, Consumer<T> onSelect) {
-        selectionPanel = new SelectionPanel<>(title, values, selected, labeler, value -> {
+        selectionPanel = new SettingsSelectionPanel<>(title, values, selected, labeler, value -> {
             if (onSelect != null) {
                 onSelect.accept(value);
             }
-            selectionPanel = null;
             rebuildCurrentPage();
-        });
+        }, () -> selectionPanel = null, scrollbarDrag);
     }
 
     public void showActionFailure(RuntimeException exception) {
@@ -372,6 +378,7 @@ public final class TianshuSettingsScreen extends Screen {
         updateActionStates();
         super.render(guiGraphics, contentMouseX, contentMouseY, partialTick);
         SettingsScreenLayout layout = pageLayout();
+        renderPanelWidgets(guiGraphics, contentMouseX, contentMouseY, partialTick, layout);
         renderScrollRegionWidgets(guiGraphics, contentMouseX, contentMouseY, partialTick);
         drawRightPanelDecorationBorders(guiGraphics, layout);
         chrome.drawForeground(guiGraphics, font, width, height, TITLE, LEFT_TITLE, selectedCategory(), statusMessage());
@@ -399,7 +406,7 @@ public final class TianshuSettingsScreen extends Screen {
             armedKeyBinding = null;
         }
         if (selectionPanel != null) {
-            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) selectionPanel.mouseClicked(mouseX, mouseY);
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) selectionPanel.mouseClicked(font, width, height, mouseX, mouseY);
             return true;
         }
         SettingsScreenLayout layout = pageLayout();
@@ -424,7 +431,54 @@ public final class TianshuSettingsScreen extends Screen {
             }
             return true;
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return dispatchPanelAwareClick(mouseX, mouseY, button);
+    }
+
+    private boolean dispatchPanelAwareClick(double mouseX, double mouseY, int button) {
+        if (contentViewportContains(mouseX, mouseY)) {
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
+        return withPanelWidgetsHidden(() -> super.mouseClicked(mouseX, mouseY, button));
+    }
+
+    private boolean contentViewportContains(double mouseX, double mouseY) {
+        SettingsScreenLayout layout = pageLayout();
+        int contentRight = SettingsScrollbar.contentRightBeforeTrack(chrome.scrollbar(layout, rightPanelScroll).right());
+        return mouseX >= layout.rightX() + 1 && mouseX < contentRight
+                && mouseY >= layout.viewportTop() && mouseY < layout.viewportBottom();
+    }
+
+    private void renderPanelWidgets(GuiGraphics graphics, int mouseX, int mouseY, float partialTick,
+                                    SettingsScreenLayout layout) {
+        int clipLeft = layout.rightX() + 1;
+        int clipRight = SettingsScrollbar.contentRightBeforeTrack(
+                chrome.scrollbar(layout, rightPanelScroll).right());
+        if (clipRight <= clipLeft) {
+            return;
+        }
+        graphics.enableScissor(clipLeft, layout.viewportTop(), clipRight, layout.viewportBottom());
+        try {
+            for (AbstractWidget widget : panelWidgets) {
+                widget.render(graphics, mouseX, mouseY, partialTick);
+            }
+        } finally {
+            graphics.disableScissor();
+        }
+    }
+
+    private <T> T withPanelWidgetsHidden(Supplier<T> action) {
+        List<Boolean> states = new ArrayList<>(panelWidgets.size());
+        for (AbstractWidget widget : panelWidgets) {
+            states.add(widget.visible);
+            widget.visible = false;
+        }
+        try {
+            return action.get();
+        } finally {
+            for (int i = 0; i < panelWidgets.size() && i < states.size(); i++) {
+                panelWidgets.get(i).visible = states.get(i);
+            }
+        }
     }
 
     @Override
@@ -492,7 +546,10 @@ public final class TianshuSettingsScreen extends Screen {
     private void clearPointerFocus(int mouseX, int mouseY) {
         if (isDragging()) return;
         for (var child : children()) {
-            if (child instanceof AbstractWidget widget && !(widget instanceof EditBox) && widget.isFocused() && !widget.isMouseOver(mouseX, mouseY)) {
+            boolean outsidePanelViewport = child instanceof AbstractWidget widget
+                    && panelWidgets.contains(widget) && !contentViewportContains(mouseX, mouseY);
+            if (child instanceof AbstractWidget widget && !(widget instanceof EditBox) && widget.isFocused()
+                    && (outsidePanelViewport || !widget.isMouseOver(mouseX, mouseY))) {
                 widget.setFocused(false);
             }
         }
@@ -699,112 +756,6 @@ public final class TianshuSettingsScreen extends Screen {
     private record VisibleRegion(int left, int top, int right, int bottom) {
         private boolean contains(double mouseX, double mouseY) {
             return mouseX >= left && mouseX <= right && mouseY >= top && mouseY <= bottom;
-        }
-    }
-
-    private final class SelectionPanel<T> {
-        private static final int ENTRY_HEIGHT = 18;
-        private static final int PADDING = 6;
-        private static final int MAX_VISIBLE = 10;
-        private static final int WIDTH = 190;
-        private static final int BACKGROUND = 0xF0101010;
-        private static final int BORDER = 0xFF808080;
-        private static final int HOVER_BG = 0x40FFFFFF;
-        private static final int SELECTED_COLOR = 0xFFFFA0;
-        private static final int NORMAL_COLOR = 0xE0E0E0;
-
-        private final UiText title;
-        private final List<T> values;
-        private final T selected;
-        private final Function<T, UiText> labeler;
-        private final Consumer<T> onSelect;
-        private int scrollOffset;
-
-        private SelectionPanel(UiText title, List<T> values, T selected, Function<T, UiText> labeler, Consumer<T> onSelect) {
-            this.title = title == null ? UiText.literal("") : title;
-            this.values = values == null ? List.of() : List.copyOf(values);
-            this.selected = selected;
-            this.labeler = labeler == null ? value -> UiText.literal(String.valueOf(value)) : labeler;
-            this.onSelect = onSelect == null ? value -> {} : onSelect;
-        }
-
-        private void render(GuiGraphics guiGraphics, Font font, int screenWidth, int screenHeight, int mouseX, int mouseY) {
-            int visibleCount = Math.min(MAX_VISIBLE, values.size());
-            int titleHeight = font.lineHeight + PADDING * 2;
-            int height = titleHeight + visibleCount * ENTRY_HEIGHT + PADDING;
-            int x = (screenWidth - WIDTH) / 2;
-            int y = (screenHeight - height) / 2;
-            guiGraphics.pose().pushPose();
-            guiGraphics.pose().translate(0.0F, 0.0F, 400.0F);
-            try {
-                guiGraphics.fill(0, 0, screenWidth, screenHeight, 0x66000000);
-                guiGraphics.fill(x, y, x + WIDTH, y + height, BACKGROUND);
-                guiGraphics.renderOutline(x, y, WIDTH, height, BORDER);
-                guiGraphics.drawCenteredString(font, UiTexts.toComponent(title), screenWidth / 2, y + PADDING, 0xFFFFFF);
-                int entryY = y + titleHeight;
-                clampScroll();
-                SettingsScrollbar bar = scrollbar(x, entryY, visibleCount);
-                guiGraphics.enableScissor(x + 1, entryY, bar.contentRight(), y + height - 1);
-                try {
-                    for (int i = 0; i < visibleCount; i++) {
-                        int idx = i + scrollOffset;
-                        if (idx >= values.size()) {
-                            break;
-                        }
-                        T value = values.get(idx);
-                        Component label = UiTexts.toComponent(labeler.apply(value));
-                        boolean selectedValue = value != null && value.equals(selected);
-                        int rowY = entryY + i * ENTRY_HEIGHT;
-                        boolean hovered = mouseX >= x + 1 && mouseX < bar.contentRight() && mouseY >= rowY && mouseY < rowY + ENTRY_HEIGHT;
-                        if (hovered) {
-                            guiGraphics.fill(x + 1, rowY, x + WIDTH - 1, rowY + ENTRY_HEIGHT, HOVER_BG);
-                        }
-                        guiGraphics.drawString(font, label, x + PADDING + 4, rowY + (ENTRY_HEIGHT - font.lineHeight) / 2, selectedValue ? SELECTED_COLOR : NORMAL_COLOR, false);
-                    }
-                } finally {
-                    guiGraphics.disableScissor();
-                }
-                bar.draw(guiGraphics);
-            } finally {
-                guiGraphics.pose().popPose();
-            }
-        }
-
-        private void mouseClicked(double mouseX, double mouseY) {
-            Font font = Minecraft.getInstance().font;
-            int visibleCount = Math.min(MAX_VISIBLE, values.size());
-            int titleHeight = font.lineHeight + PADDING * 2;
-            int height = titleHeight + visibleCount * ENTRY_HEIGHT + PADDING;
-            int x = (TianshuSettingsScreen.this.width - WIDTH) / 2;
-            int y = (TianshuSettingsScreen.this.height - height) / 2;
-            int entryY = y + titleHeight;
-            SettingsScrollbar bar = scrollbar(x, entryY, visibleCount);
-            if (scrollbarDrag.press(bar, mouseX, mouseY, offset -> scrollOffset = offset)) return;
-            if (mouseX >= x + 1 && mouseX < bar.contentRight() && mouseY >= entryY && mouseY < entryY + visibleCount * ENTRY_HEIGHT) {
-                int idx = (int) ((mouseY - entryY) / ENTRY_HEIGHT) + scrollOffset;
-                if (idx >= 0 && idx < values.size()) {
-                    onSelect.accept(values.get(idx));
-                }
-                return;
-            }
-            if (mouseX < x || mouseX >= x + WIDTH || mouseY < y || mouseY >= y + height) {
-                selectionPanel = null;
-            }
-        }
-
-        private void mouseScrolled(double scrollY) {
-            scrollOffset -= (int) Math.signum(scrollY);
-            clampScroll();
-        }
-
-        private SettingsScrollbar scrollbar(int x, int entryY, int visibleCount) {
-            return new SettingsScrollbar(x + WIDTH - 1, entryY, visibleCount * ENTRY_HEIGHT,
-                    new ScrollState(scrollOffset, values.size(), visibleCount));
-        }
-
-        private void clampScroll() {
-            int maxScroll = Math.max(0, values.size() - MAX_VISIBLE);
-            scrollOffset = Math.max(0, Math.min(scrollOffset, maxScroll));
         }
     }
 }

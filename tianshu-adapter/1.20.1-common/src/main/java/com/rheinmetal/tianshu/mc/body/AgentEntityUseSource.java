@@ -6,6 +6,8 @@ import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.EntityUsePort;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
+import com.rheinmetal.tianshu.mc.tool.ActionReports;
+import com.rheinmetal.tianshu.mc.tool.ToolActors;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
@@ -55,6 +57,8 @@ public final class AgentEntityUseSource implements EntityUsePort {
             return ActionResult.rejected("the target is out of reach");
         }
         int slot = bodies.activeSlot(body.id().toString());
+        ActionReports.Capture before = ActionReports.capture(actor,
+                ToolActors.resolve(body.level().getServer(), actor).orElse(null));
         ActionContext context = ActionContext.hand(actor, bodies, slot).orElse(null);
         if (context == null) {
             return ActionResult.rejected("the agent body is not present");
@@ -69,9 +73,10 @@ public final class AgentEntityUseSource implements EntityUsePort {
             }
         }
         String type = target.getType().toString();
-        return outcome.consumesAction()
-                ? ActionResult.done("used on " + type)
-                : new ActionResult(ActionOutcome.NO_EFFECT, "nothing happened on " + type);
+        ActionOutcome result = outcome.consumesAction() ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT;
+        String detail = outcome.consumesAction() ? "used on " + type : "nothing happened on " + type;
+        return new ActionResult(result, detail, ActionReports.exactAfter(actor,
+                ToolActors.resolve(body.level().getServer(), actor).orElse(null), before, result, detail));
     }
 
     private static UUID uuid(String raw) {

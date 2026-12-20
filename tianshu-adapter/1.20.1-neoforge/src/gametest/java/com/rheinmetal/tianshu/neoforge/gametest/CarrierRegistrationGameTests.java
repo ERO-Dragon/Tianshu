@@ -10,6 +10,9 @@ import com.rheinmetal.tianshu.api.entity.RouteOptions;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntityTarget;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
+import com.rheinmetal.tianshu.api.entity.BodyController;
+import com.rheinmetal.tianshu.api.entity.BodyFailure;
+import com.rheinmetal.tianshu.api.entity.BodyToolException;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.MoveMode;
@@ -34,6 +37,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
@@ -54,6 +58,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder(TianshuGameTests.MOD_ID)
 @PrefixGameTestTemplate(false)
 public final class CarrierRegistrationGameTests {
+    private static final String MOVEMENT = "movement";
 
     @GameTest(template = "plaza")
     public void playerBodyJoinsAndLeavesThePlayerList(GameTestHelper helper) {
@@ -230,7 +235,7 @@ public final class CarrierRegistrationGameTests {
         }
     }
 
-    @GameTest(template = "navigation", timeoutTicks = 600)
+    @GameTest(template = MOVEMENT, timeoutTicks = 600)
     public void aHumanBodyWalksToADestinationThroughTheRoutePort(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -263,7 +268,7 @@ public final class CarrierRegistrationGameTests {
                 .thenSucceed();
     }
 
-    @GameTest(template = "navigation", timeoutTicks = 600)
+    @GameTest(template = MOVEMENT, timeoutTicks = 600)
     public void heldInputMovesAPlayerBody(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -295,7 +300,7 @@ public final class CarrierRegistrationGameTests {
                 })
                 .thenSucceed();
     }
-    @GameTest(template = "navigation", timeoutTicks = 400)
+    @GameTest(template = MOVEMENT, timeoutTicks = 400)
     public void aRouteComesBackAsStraightLines(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -332,7 +337,7 @@ public final class CarrierRegistrationGameTests {
         });
     }
 
-    @GameTest(template = "navigation", timeoutTicks = 400)
+    @GameTest(template = MOVEMENT, timeoutTicks = 400)
     public void aRouteThroughAClosedDoorSaysToOpenIt(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -386,7 +391,7 @@ public final class CarrierRegistrationGameTests {
             }
         });
     }
-    @GameTest(template = "navigation", timeoutTicks = 400)
+    @GameTest(template = MOVEMENT, timeoutTicks = 400)
     public void aBodyPushedAgainstAWallStopsThere(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -488,7 +493,7 @@ public final class CarrierRegistrationGameTests {
         }
         helper.succeed();
     }
-    @GameTest(template = "navigation", timeoutTicks = 400)
+    @GameTest(template = MOVEMENT, timeoutTicks = 400)
     public void aBodyFillsAHoleWithTheBlockItCarries(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -523,25 +528,27 @@ public final class CarrierRegistrationGameTests {
         }
         helper.succeed();
     }
-    @GameTest(template = "navigation", timeoutTicks = 400)
+    @GameTest(template = MOVEMENT, timeoutTicks = 400)
     public void aBodyAgainstAWallReportsItselfBlocked(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
         var statuses = TianshuRuntimePorts
                 .find(com.rheinmetal.tianshu.api.game.ActorStatusPort.class).orElseThrow();
+        // Leave room behind the body for the reverse walk before it reaches the fixture barrier.
+        int wallZ = 6;
         for (int x = 0; x <= 8; x++) {
-            for (int z = 0; z <= 4; z++) {
-                level.setBlockAndUpdate(helper.absolutePos(at(x, 4, z)),
+            for (int z = 0; z <= wallZ; z++) {
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, 4, z)),
                         Blocks.STONE.defaultBlockState());
             }
         }
         for (int x = 0; x <= 8; x++) {
             for (int y = 5; y <= 6; y++) {
-                level.setBlockAndUpdate(helper.absolutePos(at(x, y, 2)),
+                level.setBlockAndUpdate(helper.absolutePos(new BlockPos(x, y, wallZ)),
                         Blocks.STONE.defaultBlockState());
             }
         }
-        var start = Vec3.atCenterOf(helper.absolutePos(at(3, 5, 1)));
+        var start = Vec3.atCenterOf(helper.absolutePos(new BlockPos(3, 5, wallZ - 1)));
         var body = bodies.spawn(TianshuGameTests.MOD_ID, "human",
                 new ActorPosition(level.dimension().location().toString(), start.x, start.y, start.z)).join();
         var forward = new com.rheinmetal.tianshu.api.entity.BodyInput(1.0F, 0.0F, 0.0F, false, false, false);
@@ -580,7 +587,7 @@ public final class CarrierRegistrationGameTests {
                 })
                 .thenSucceed();
     }
-    @GameTest(template = "navigation", timeoutTicks = 400)
+    @GameTest(template = MOVEMENT, timeoutTicks = 400)
     public void heldInputMovesAndLiftsTheBody(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -617,7 +624,7 @@ public final class CarrierRegistrationGameTests {
                 })
                 .thenSucceed();
     }
-    @GameTest(template = "navigation", timeoutTicks = 400)
+    @GameTest(template = MOVEMENT, timeoutTicks = 400)
     public void aDeclaredBodyWalksUpAOneBlockStep(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -651,7 +658,7 @@ public final class CarrierRegistrationGameTests {
             }
         });
     }
-    @GameTest(template = "navigation", timeoutTicks = 400)
+    @GameTest(template = MOVEMENT, timeoutTicks = 400)
     public void aSteeredBodyPlansAndWalksAGivenRoute(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -697,7 +704,7 @@ public final class CarrierRegistrationGameTests {
         }
     }
 
-    @GameTest(template = "navigation", timeoutTicks = 80)
+    @GameTest(template = MOVEMENT, timeoutTicks = 80)
     public void replacingAHumanWalkPreservesTheNewRoute(GameTestHelper helper) {
         var level = helper.getLevel();
         for (int x = 0; x <= 6; x++) {
@@ -723,8 +730,11 @@ public final class CarrierRegistrationGameTests {
                 .thenWaitUntil(() -> helper.assertTrue(first.isDone(), "waiting for the displaced walk"))
                 .thenExecute(() -> {
                     try {
-                        helper.assertTrue(first.join().outcome() == ActionOutcome.REJECTED,
-                                "the displaced walk must report cancellation");
+                        var stopped = first.join();
+                        helper.assertTrue(stopped.outcome() == ActionOutcome.STOPPED,
+                                "expected a stopped walk after replacement, got " + stopped.outcome());
+                        helper.assertTrue(stopped.report() != null && stopped.report().outcome() == stopped.outcome(),
+                                "the displaced walk must return a matching stop receipt");
                         helper.assertTrue(actions.routeProgress().map(p -> replacement.equals(p.route())).orElse(false),
                                 "the displaced walk must preserve its replacement");
                     } finally {
@@ -733,7 +743,7 @@ public final class CarrierRegistrationGameTests {
                 }).thenSucceed();
     }
 
-    @GameTest(template = "navigation", timeoutTicks = 200)
+    @GameTest(template = MOVEMENT, timeoutTicks = 200)
     public void aSteeredBodyPlansARouteOverGroundItCanStandOn(GameTestHelper helper) {
         var level = helper.getLevel();
         var bodies = BodyRuntime.require();
@@ -910,6 +920,38 @@ public final class CarrierRegistrationGameTests {
     }
 
     @GameTest(template = "plaza")
+    public void cancelledBodyRequestsKeepTheRegistryIntact(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var registry = new BodyRegistry(level.getServer(), FakePlayer::new, null);
+        var owner = new BodyController(TianshuGameTests.MOD_ID, null);
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().location().toString(), pos.x, pos.y, pos.z);
+        var cancelled = registry.spawn(owner, "marker", at, () -> true);
+        if (!cancelledByTool(cancelled) || !registry.states().isEmpty()) {
+            helper.fail("a cancelled spawn must leave no record");
+            return;
+        }
+        var body = registry.spawn(owner, "marker", at).join();
+        var release = registry.release(owner, body.id(), () -> true);
+        if (!cancelledByTool(release) || registry.state(body.id()).isEmpty()) {
+            helper.fail("a cancelled release must leave the body in place");
+            return;
+        }
+        registry.release(owner, body.id()).join();
+        helper.succeed();
+    }
+
+    private static boolean cancelledByTool(java.util.concurrent.CompletableFuture<?> result) {
+        try {
+            result.join();
+            return false;
+        } catch (CompletionException failure) {
+            return failure.getCause() instanceof com.rheinmetal.tianshu.api.tool.ToolException toolFailure
+                    && toolFailure.code() == com.rheinmetal.tianshu.api.tool.ToolError.CANCELLED;
+        }
+    }
+
+    @GameTest(template = "plaza")
     public void lateCarrierKeepsItsVanillaState(GameTestHelper helper) {
         var level = helper.getLevel();
         var registry = new BodyRegistry(level.getServer(), FakePlayer::new, null);
@@ -924,6 +966,21 @@ public final class CarrierRegistrationGameTests {
         }
         if (state.loaded() || level.getEntity(id) != null) {
             helper.fail("a missing carrier must remain pending");
+            return;
+        }
+        try {
+            registry.release(TianshuGameTests.MOD_ID, id.toString()).join();
+            helper.fail("releasing an unloaded carrier must report that it is unavailable");
+            return;
+        } catch (CompletionException failure) {
+            if (!(failure.getCause() instanceof BodyToolException refusal)
+                    || refusal.reason() != BodyFailure.BODY_UNLOADED) {
+                throw failure;
+            }
+        }
+        registry.withdrawAll(TianshuGameTests.MOD_ID);
+        if (registry.despawn(id.toString()) || !registry.states().contains(state)) {
+            helper.fail("a refused release must keep the carrier's saved record");
             return;
         }
         WalkerBody original = BodyCarriers.walker().create(level);
@@ -941,6 +998,11 @@ public final class CarrierRegistrationGameTests {
         registry.refreshCarriers(level.getServer());
         if (state.entity() != original || !original.getName().getString().equals(id.toString())) {
             helper.fail("expected the original named carrier");
+            return;
+        }
+        registry.release(TianshuGameTests.MOD_ID, id.toString()).join();
+        if (!original.isRemoved() || registry.states().contains(state)) {
+            helper.fail("retrying release after loading must remove both the carrier and its record");
             return;
         }
         helper.succeed();

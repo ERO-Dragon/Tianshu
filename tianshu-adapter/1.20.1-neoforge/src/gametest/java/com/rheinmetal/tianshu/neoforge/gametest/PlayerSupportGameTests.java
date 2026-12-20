@@ -36,6 +36,7 @@ import com.rheinmetal.tianshu.api.game.EntityInspectResult;
 import com.rheinmetal.tianshu.api.game.ItemInspectPort;
 import com.rheinmetal.tianshu.api.game.ItemInspectRequest;
 import com.rheinmetal.tianshu.api.game.ItemInspectResult;
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.game.BlockInteractRequest;
 import com.rheinmetal.tianshu.api.game.CraftPort;
 import com.rheinmetal.tianshu.api.game.CraftableRecipe;
@@ -106,11 +107,16 @@ public final class PlayerSupportGameTests {
     /** Long enough for a furnace to finish one item (200 ticks) with room for the round trips around it. */
     private static final int MACHINE_TICKS = 600;
 
-    @GameTest(batch = PLAYERS, template = PLAZA, timeoutTicks = 200)
+    // The structure block is at Y=0. The template places the stone floor one block above it.
+    private static BlockPos onPlaza(int x, int z) {
+        return new BlockPos(x, 2, z);
+    }
+
+    @GameTest(template = PLAZA, timeoutTicks = 200)
     public void placingABlockPutsItInTheWorld(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         player.getInventory().add(new ItemStack(Items.DIRT, 8));
-        BlockPos target = at(2, 1, 2);
+        BlockPos target = onPlaza(2, 2);
         BlockPos targetAbsolute = helper.absolutePos(target);
         BlockPlacePort port = port(BlockPlacePort.class, helper);
 
@@ -152,7 +158,7 @@ public final class PlayerSupportGameTests {
     @GameTest(batch = PLAYERS, template = PLAZA, timeoutTicks = 200)
     public void transferringFromAContainerMovesTheStack(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos chest = at(1, 1, 1);
+        BlockPos chest = onPlaza(1, 1);
         helper.setBlock(chest, Blocks.CHEST);
         BaseContainerBlockEntity container = (BaseContainerBlockEntity) helper.getBlockEntity(chest);
         container.setItem(0, new ItemStack(Items.DIAMOND, 5));
@@ -198,7 +204,7 @@ public final class PlayerSupportGameTests {
     @GameTest(batch = PLAYERS, template = PLAZA, timeoutTicks = 200)
     public void craftingAtATableConsumesTheIngredients(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        helper.setBlock(at(1, 1, 1), Blocks.CRAFTING_TABLE);
+        helper.setBlock(onPlaza(1, 1), Blocks.CRAFTING_TABLE);
         player.getInventory().add(new ItemStack(Items.OAK_PLANKS, 4));
         CraftPort port = port(CraftPort.class, helper);
 
@@ -241,7 +247,7 @@ public final class PlayerSupportGameTests {
     @GameTest(batch = PLAYERS, template = PLAZA, timeoutTicks = MACHINE_TICKS)
     public void aFurnaceBurnsFuelIntoOutput(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos furnace = at(1, 1, 1);
+        BlockPos furnace = onPlaza(1, 1);
         helper.setBlock(furnace, Blocks.FURNACE);
         player.getInventory().add(new ItemStack(Items.COAL, 4));
         player.getInventory().add(new ItemStack(Items.RAW_IRON, 2));
@@ -305,7 +311,7 @@ public final class PlayerSupportGameTests {
     @GameTest(batch = PLAYERS, template = PLAZA, timeoutTicks = 200)
     public void interactingWithABlockTogglesIt(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos pos = at(1, 1, 1);
+        BlockPos pos = onPlaza(1, 1);
         // The lever is given its whole state on purpose: setBlock with the default state puts a wall lever in the air,
         // which drops off before the interaction ever runs and would look like a failure of the port.
         helper.setBlock(pos, Blocks.LEVER.defaultBlockState()
@@ -346,22 +352,7 @@ public final class PlayerSupportGameTests {
 
     @GameTest(template = PLAZA, timeoutTicks = 200)
     public void walkerReachesBothEndsOfAFlatPath(GameTestHelper helper) {
-        // A game-test area is only guaranteed to be the structure it was cloned from: blocks another test placed
-        // above its own platform stay where they were, and a body spawned under one is lifted onto it. Clear the
-        // column the walk uses, so the path this test measures is the platform it built and nothing else.
-        for (int x = -1; x <= 3; x++) {
-            for (int z = -1; z <= 3; z++) {
-                for (int y = 1; y <= 8; y++) {
-                    helper.setBlock(at(x, y, z), Blocks.AIR);
-                }
-            }
-        }
-        for (int x = 0; x <= 2; x++) {
-            for (int z = 0; z <= 2; z++) {
-                helper.setBlock(at(x, 0, z), Blocks.STONE);
-            }
-        }
-        BlockPos at = helper.absolutePos(at(0, 1, 1));
+        BlockPos at = helper.absolutePos(onPlaza(0, 1));
         String dimension = helper.getLevel().dimension().location().toString();
         ActorPosition start = new ActorPosition(dimension, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
         ActorPosition end = new ActorPosition(dimension, start.x() + 2, start.y(), start.z());
@@ -397,19 +388,23 @@ public final class PlayerSupportGameTests {
 
     @GameTest(template = PLAZA, timeoutTicks = 300)
     public void aBodyUsesTheItemInItsHand(GameTestHelper helper) {
-        var level = helper.getLevel();
-        var spawn = port(EntitySpawnPort.class, helper);
-        BlockPos at = helper.absolutePos(at(1, 1, 1));
-        EntityActor body = spawn.spawn(TianshuGameTests.MOD_ID, "custom", new ActorPosition(
-                level.dimension().location().toString(), at.getX() + 0.5D, at.getY(), at.getZ() + 0.5D)).join();
-        // The body settles on the local collision surface, which can differ from the template's requested Y.
-        var feet = body.position();
-        var drop = new ItemEntity(level, feet.x(), feet.y() + 0.2D, feet.z(), new ItemStack(Items.SNOWBALL, 4));
-        if (!level.addFreshEntity(drop)) {
-            spawn.release(TianshuGameTests.MOD_ID, body.id()).join();
-            helper.fail("the snowball stack could not enter the level");
+        ServerPlayer player = mockPlayer(helper);
+        EntitySpawnPort spawn = port(EntitySpawnPort.class, helper);
+        BlockPos at = helper.absolutePos(onPlaza(0, 0));
+        EntityActor body;
+        try {
+            body = spawn.spawn(TianshuGameTests.MOD_ID, "custom",
+                            new ActorPosition(helper.getLevel().dimension().location().toString(),
+                                    at.getX() + 0.5D, at.getY(), at.getZ() + 0.5D))
+                    .get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception refused) {
+            helper.fail("the body could not be spawned: " + reasonOf(refused));
             return;
         }
+        // The item has to arrive by the body's own route: drop it in the world, pick it up, put it in the hand. An
+        // inventory written from the outside would prove nothing about the ports.
+        helper.getLevel().addFreshEntity(new ItemEntity(helper.getLevel(),
+                at.getX() + 0.5D, at.getY() + 0.2D, at.getZ() + 0.5D, new ItemStack(Items.SNOWBALL, 4)));
         var actions = EntityActors.actions(ActorRef.body(body.id(), ToolCaller.mod(TianshuGameTests.MOD_ID)));
         var use = actions.pickup(2).thenCompose(picked -> {
             helper.assertTrue(picked.items().stream().anyMatch(item ->
@@ -426,7 +421,7 @@ public final class PlayerSupportGameTests {
                     try {
                         var used = use.join();
                         helper.assertTrue(used.outcome() == ActionOutcome.DONE, "item.use returned " + used);
-                        var thrown = level.getEntitiesOfClass(Snowball.class, new AABB(at).inflate(16.0D));
+                        var thrown = helper.getLevel().getEntitiesOfClass(Snowball.class, new AABB(at).inflate(16.0D));
                         helper.assertTrue(!thrown.isEmpty(), "the body reported a use but no snowball exists in the world");
                     } catch (java.util.concurrent.CompletionException failure) {
                         helper.fail("using the item failed: " + reasonOf(failure));
@@ -440,7 +435,7 @@ public final class PlayerSupportGameTests {
     @GameTest(batch = PLAYERS, template = PLAZA, timeoutTicks = 200)
     public void inspectingABlockReadsWhatItHoldsWithoutOpeningIt(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        BlockPos chest = at(1, 1, 1);
+        BlockPos chest = onPlaza(1, 1);
         helper.setBlock(chest, Blocks.CHEST);
         BaseContainerBlockEntity container = (BaseContainerBlockEntity) helper.getBlockEntity(chest);
         container.setItem(0, new ItemStack(Items.DIAMOND, 5));
@@ -478,7 +473,7 @@ public final class PlayerSupportGameTests {
                         helper.fail("expected two occupied slots, got " + result.items().size() + ": " + result.items());
                         return;
                     }
-                    if (!result.items().stream().anyMatch(entry -> entry.slot() == 0
+                    if (!result.items().stream().anyMatch(entry -> entry.index() == 0
                             && "minecraft:diamond".equals(entry.itemId()) && entry.count() == 5)) {
                         helper.fail("the diamonds in slot 0 were not reported: " + result.items());
                         return;
@@ -599,7 +594,7 @@ public final class PlayerSupportGameTests {
         ServerPlayer player = mockPlayer(helper);
         WorldLocatePort port = port(WorldLocatePort.class, helper);
         ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
-        String here = helper.getLevel().getBiome(helper.absolutePos(at(0, 1, 0))).unwrapKey()
+        String here = helper.getLevel().getBiome(helper.absolutePos(onPlaza(0, 0))).unwrapKey()
                 .map(key -> key.location().toString())
                 .orElse("");
 
@@ -761,7 +756,8 @@ public final class PlayerSupportGameTests {
         pickaxe.setDamageValue(3);
         player.getInventory().setItem(0, pickaxe);
         AtomicReference<ItemInspectResult> itemRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(0)).whenComplete((read, error) -> itemRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(0)))
+                .whenComplete((read, error) -> itemRead.set(read));
         if (itemRead.get() == null || !itemRead.get().read()) {
             helper.fail("the pickaxe could not be inspected: "
                     + (itemRead.get() == null ? "no answer" : itemRead.get().message()));
@@ -784,9 +780,21 @@ public final class PlayerSupportGameTests {
 
         // An empty slot is a refusal with a reason, not a stack with no name.
         AtomicReference<ItemInspectResult> emptyRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(5)).whenComplete((read, error) -> emptyRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(5)))
+                .whenComplete((read, error) -> emptyRead.set(read));
         if (emptyRead.get() == null || emptyRead.get().read() || emptyRead.get().message().isBlank()) {
             helper.fail("an empty slot did not come back as a refusal with a reason");
+            return;
+        }
+
+        // A player's container has 41 slots, but only 36 are carried: reaching the worn ones by number would be the
+        // second way to name a helmet, so the read has to refuse the index and point at the name.
+        AtomicReference<ItemInspectResult> wornRead = new AtomicReference<>();
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(39)))
+                .whenComplete((read, error) -> wornRead.set(read));
+        if (wornRead.get() == null || wornRead.get().read() || !wornRead.get().message().contains("not carried")) {
+            helper.fail("a worn slot was reachable by index: "
+                    + (wornRead.get() == null ? "no answer" : wornRead.get().message()));
             return;
         }
         // Every read here completes inline on this thread (server.execute runs the task when it is already the server
@@ -984,7 +992,7 @@ public final class PlayerSupportGameTests {
         // the level spawn would be refused for the wrong reason. Creative is the other half of that: in creative nothing
         // is consumed, so "did the item actually leave the inventory" would pass without the item ever leaving.
         player.setGameMode(GameType.SURVIVAL);
-        BlockPos stand = helper.absolutePos(at(0, 1, 0));
+        BlockPos stand = helper.absolutePos(onPlaza(0, 0));
         player.moveTo(stand.getX() + 0.5D, stand.getY(), stand.getZ() + 0.5D, 0.0F, 0.0F);
         return player;
     }

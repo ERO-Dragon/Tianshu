@@ -62,6 +62,38 @@ final class SettingsLayerBoundaryTest {
     }
 
     @Test
+    void layerPreservesWheelInputForVerticalSliderGroups() throws Exception {
+        // 1.20.1 has no horizontal wheel delta (the hook gained one in 1.20.2), so the layer forwards the vertical
+        // amount unchanged; what must not regress is that the group sees the wheel before the list does.
+        String host = read(HOST);
+        assertTrue(host.contains("renderer.mouseScrolled(mouseX, mouseY, scrollY)"),
+                "the layer must not consume the wheel before the renderer sees it");
+
+        String renderer = read(RENDERER);
+        String scroll = methodBody(renderer, "boolean mouseScrolled(double mouseX, double mouseY, double scrollY)");
+        assertTrue(scroll.contains("sliderGroup.scrollHorizontally(mouseX, mouseY, scrollY)"),
+                "a horizontal slider group gets first chance to consume the wheel");
+        assertTrue(scroll.indexOf("sliderGroup.scrollHorizontally") < scroll.indexOf("insideList(mouseX, mouseY)"),
+                "the form's vertical scroll must not swallow the group's horizontal scroll");
+    }
+
+    @Test
+    void partiallyVisibleFormControlsAreClippedAndCannotReceiveClicksOutsideTheFormViewport() throws Exception {
+        String renderer = read(RENDERER);
+        String positioning = methodBody(renderer, "private void positionForm");
+        String controlRender = methodBody(renderer, "void renderWidget");
+        String host = read(HOST);
+        String clickDispatch = methodBody(host, "private boolean dispatchWidgetClick");
+
+        assertTrue(positioning.contains("y < listTop + listHeight"));
+        assertTrue(positioning.contains("y + widget.getHeight() > listTop"));
+        assertTrue(controlRender.contains("enableScissor"));
+        assertTrue(controlRender.contains("disableScissor"));
+        assertTrue(clickDispatch.contains("formViewportContains"));
+        assertTrue(clickDispatch.contains("widget.visible = false"));
+    }
+
+    @Test
     void closingRestoresTheReplacedPageOrPopsTheLayerStack() throws Exception {
         String source = read(HOST);
 
