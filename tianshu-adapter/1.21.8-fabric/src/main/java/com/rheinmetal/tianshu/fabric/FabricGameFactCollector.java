@@ -145,7 +145,6 @@ public final class FabricGameFactCollector {
         if (dying instanceof ServerPlayer player) {
             // A body is not a player: its death belongs to the registry, not to the player-death fact.
             if (PlayerBodies.isBody(player)) {
-                BodyRuntime.current().ifPresent(bodies -> bodies.onDeath(player, false));
                 return;
             }
             Map<String, String> values = new HashMap<>();

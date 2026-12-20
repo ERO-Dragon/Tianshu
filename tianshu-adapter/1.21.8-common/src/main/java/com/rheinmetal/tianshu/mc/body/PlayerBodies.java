@@ -271,7 +271,14 @@ public final class PlayerBodies {
                 });
             }
             if (listener != null) {
-                carrier.newSucceededFuture().addListener(listener);
+                // Netty's addListener would log and swallow exceptions from the logout callback.
+                try {
+                    listener.operationComplete(carrier.newSucceededFuture());
+                } catch (RuntimeException failure) {
+                    throw failure;
+                } catch (Exception failure) {
+                    throw new CompletionException(failure);
+                }
             }
         }
     }

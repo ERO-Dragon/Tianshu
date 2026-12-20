@@ -60,6 +60,7 @@ public final class TianshuTestFunctions {
         add(event, bench, "machine_transfers_commit_only_matching_amounts", 100, ItemStoreTransferGameTests::machineTransfersCommitOnlyMatchingAmounts);
         add(event, bench, "gaze_returns_the_first_pickable_entity", MOVEMENT, 200, QUERY::gazeReturnsTheFirstPickableEntity);
         add(event, bench, "gaze_lets_a_block_occlude_an_entity_behind_it", MOVEMENT, 200, QUERY::gazeLetsABlockOccludeAnEntityBehindIt);
+        add(event, bench, "gaze_picks_an_entity_containing_the_eye", MOVEMENT, 200, QUERY::gazePicksAnEntityContainingTheEye);
         add(event, bench, "gaze_reports_a_miss_inside_loaded_space", MOVEMENT, 200, QUERY::gazeReportsAMissInsideLoadedSpace);
         add(event, bench, "scan_pages_are_nearest_first_and_read_the_captured_snapshot", PLAZA, 200, QUERY::scanPagesAreNearestFirstAndReadTheCapturedSnapshot);
         add(event, bench, "scan_includes_diagonal_blocks_inside_the_euclidean_radius", PLAZA, 200, QUERY::scanIncludesDiagonalBlocksInsideTheEuclideanRadius);
@@ -106,7 +107,9 @@ public final class TianshuTestFunctions {
         add(event, bench, "placing_a_block_puts_it_in_the_world", PLAZA, 200, PLAYER::placingABlockPutsItInTheWorld);
         add(event, bench, "transferring_from_a_container_moves_the_stack", PLAZA, 200, PLAYER::transferringFromAContainerMovesTheStack);
         add(event, bench, "crafting_at_a_table_consumes_the_ingredients", PLAZA, 200, PLAYER::craftingAtATableConsumesTheIngredients);
+        add(event, bench, "crafting_without_a_table_respects_the_player_grid", PLAZA, 200, PLAYER::craftingWithoutATableRespectsThePlayerGrid);
         add(event, bench, "a_furnace_burns_fuel_into_output", PLAZA, 600, PLAYER::aFurnaceBurnsFuelIntoOutput);
+        add(event, bench, "specialized_furnaces_accept_only_their_own_recipes", PLAZA, 200, PLAYER::specializedFurnacesAcceptOnlyTheirOwnRecipes);
         add(event, bench, "interacting_with_a_block_toggles_it", PLAZA, 200, PLAYER::interactingWithABlockTogglesIt);
         add(event, bench, "walker_reaches_both_ends_of_a_flat_path", PLAZA, 200, PLAYER::walkerReachesBothEndsOfAFlatPath);
         add(event, bench, "a_body_uses_the_item_in_its_hand", PLAZA, 300, PLAYER::aBodyUsesTheItemInItsHand);

@@ -289,7 +289,13 @@ public final class BodyQuerySource implements EntityQueryPort {
     }
 
     private static Vec3 gazeHitPoint(Entity candidate, Vec3 start, Vec3 end) {
-        return candidate.getBoundingBox().inflate(candidate.getPickRadius()).clip(start, end).orElse(null);
+        var bounds = candidate.getBoundingBox().inflate(candidate.getPickRadius());
+        if (bounds.contains(start)) {
+            // An eye inside the box already sits on the entity: the ray's exit point would report a hit behind the
+            // target and read as a miss. This line has no "pickable from inside" flag, so pickability is the gate.
+            return candidate.isPickable() ? start : null;
+        }
+        return bounds.clip(start, end).orElse(null);
     }
 
     private static GazeHit blockHit(BlockHitResult hit, ServerLevel level, double distance) {
