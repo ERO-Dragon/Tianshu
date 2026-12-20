@@ -289,7 +289,13 @@ public final class BodyQuerySource implements EntityQueryPort {
     }
 
     private static Vec3 gazeHitPoint(Entity candidate, Vec3 start, Vec3 end) {
-        return candidate.getBoundingBox().inflate(candidate.getPickRadius()).clip(start, end).orElse(null);
+        // Standing inside a target is a hit, not a miss: with the eye already inside the box, clipping the segment
+        // against it finds no entry point. A target still decides whether it may be picked from inside.
+        net.minecraft.world.phys.AABB bounds = candidate.getBoundingBox().inflate(candidate.getPickRadius());
+        if (bounds.contains(start)) {
+                return candidate.isPickable() ? start : null;
+        }
+        return bounds.clip(start, end).orElse(null);
     }
 
     private static GazeHit blockHit(BlockHitResult hit, ServerLevel level, double distance) {

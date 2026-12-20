@@ -35,10 +35,10 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Marker;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -368,13 +368,13 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
             bodies.put(marker.id(), marker);
             return view(marker);
         }
-        EntityType<?> type = kind == BodyKind.HUMAN ? EntityType.PLAYER : carrier.type();
-        Vec3 feet = kind == BodyKind.HUMAN ? at : spawnPosition(level, at, type.getDimensions());
         Entity entity;
         Container inventory = null;
         if (kind == BodyKind.HUMAN) {
-            entity = PlayerBodies.spawn(this, level, feet, yaw, pitch);
+            // The login itself settles a body without saved data onto a free spot before it joins the player list.
+            entity = PlayerBodies.spawn(this, level, at, yaw, pitch);
         } else {
+            Vec3 feet = spawnPosition(level, at, carrier.type().getDimensions());
             WalkerBody walker = carrier.type().create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
             if (walker == null) {
                 throw BodyFailure.SPAWN_FAILED.exception();
@@ -1069,7 +1069,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
     }
 
-    /** The level a body belongs to, by its saved dimension; the overworld when the record names none. */
     /** Only a surface intersecting the requested feet can raise the body. A ceiling needs clearance. */
     static Vec3 spawnPosition(ServerLevel level, Vec3 at, EntityDimensions dimensions) {
         var bounds = dimensions.makeBoundingBox(at);
@@ -1087,6 +1086,8 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         }
         return feet;
     }
+
+    /** The level a body belongs to, by its saved dimension; the overworld when the record names none. */
     private ServerLevel levelOf(BodyState state) {
         String dimensionId = state.dimensionId();
         if (dimensionId.isBlank()) {
@@ -1168,14 +1169,28 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     private boolean bringOnline(BodyState state) {
+        if (state.loginInProgress) {
+            throw BodyFailure.BODY_UNLOADED.exception("body login is already in progress");
+        }
         ServerLevel level = levelOf(state);
         if (level == null) {
             return false;
         }
-        ServerPlayer player = PlayerBodies.restore(this, state.id(), level, state.position());
-        state.attach(player);
-        state.setShouldBeOnline(true);
-        return true;
+        // A startup restore is published after login. A recall can be released by a login listener.
+        boolean recalling = bodies.get(state.id()) == state;
+        state.loginInProgress = true;
+        try {
+            ServerPlayer player = PlayerBodies.restore(this, state.id(), level, state.position());
+            if (recalling && bodies.get(state.id()) != state) {
+                PlayerBodies.release(server.getPlayerList(), state.id());
+                throw BodyFailure.BODY_REQUIRED.exception();
+            }
+            state.attach(player);
+            state.setShouldBeOnline(true);
+            return true;
+        } finally {
+            state.loginInProgress = false;
+        }
     }
 
     @Override
@@ -1268,45 +1283,35 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         return Inventories.add(state.inventory(), stack, INVENTORY_SIZE);
     }
 
-    /**
-     * Handles a carrier death: with {@code keepInventory} the body is kept alive at full health; otherwise its
-     * inventory and equipment are dropped at its position and the registry entry is removed.
-     *
-     * <p>Returns true when the body was kept, which tells the loader hook to cancel the death.</p>
-     */
-    public boolean onDeath(Entity entity, boolean keepInventory) {
-        if (entity == null) {
+    /** Called during the loader's cancellable phase. Other listeners may still prevent the death. */
+    public boolean preventDeath(LivingEntity entity) {
+        if (!(entity.level() instanceof ServerLevel level)) {
             return false;
         }
         BodyState state = bodies.get(entity.getUUID());
-        if (state == null || state.entity() != entity) {
+        if (state == null || state.entity() != entity || !level.getGameRules().get(GameRules.KEEP_INVENTORY)) {
             return false;
         }
         itemHolds.interrupt(state.id(), "the body died");
-        if (keepInventory) {
-            if (entity instanceof LivingEntity living) {
-                living.setHealth(living.getMaxHealth());
-                living.clearFire();
-            }
-            return true;
+        entity.setHealth(entity.getMaxHealth());
+        entity.clearFire();
+        return true;
+    }
+
+    /** Settle custom equipment before vanilla drops loot, and player logins after vanilla finishes death. */
+    public void completeDeath(LivingEntity entity) {
+        BodyState state = bodies.get(entity.getUUID());
+        if (state == null || state.entity() != entity || !entity.isDeadOrDying()) {
+            return;
         }
+        itemHolds.interrupt(state.id(), "the body died");
         BodyEvents.died(state);
-        if (entity instanceof ServerPlayer player) {
-            // Vanilla drops player inventory during death. End the login after that handler has run.
-            // Ask the runtime for the live session's scheduler instead of holding one: a scheduler captured on this
-            // registry would outlive the session that owned it and be closed when the next world starts.
-            com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts
-                    .find(com.rheinmetal.tianshu.api.assembly.ServerTickPort.class)
-                    .ifPresent(ticks -> ticks.onNextTick(() -> {
-                        if (player.isDeadOrDying() && state.entity() == player) {
-                            despawn(state.id().toString());
-                        }
-                    }));
-            return false;
+        if (entity instanceof ServerPlayer) {
+            despawn(state);
+        } else {
+            dropAll(state);
+            forget(state.id());
         }
-        dropAll(state);
-        forget(state.id());
-        return false;
     }
 
     private void dropAll(BodyState state) {
@@ -1479,6 +1484,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
          * flag survives the save, so a restart brings the body back while a kick does not.</p>
          */
         private volatile boolean shouldBeOnline = true;
+        private boolean loginInProgress;
         private volatile Entity entity;
         private volatile String dimensionId;
         private volatile Vec3 lastPosition;

@@ -31,6 +31,21 @@ final class SettingsLayerBoundaryTest {
     }
 
     @Test
+    void selectionPanelsOwnThePointerWhileThePageAndLayerStillDraw() throws Exception {
+        String page = read(SharedSources.layerString(
+                "src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java"));
+        String pageRender = methodBody(page, "public void extractRenderState(GuiGraphicsExtractor");
+        int pageBehind = pageRender.indexOf("clearPointerFocus(contentMouseX, contentMouseY)");
+        assertTrue(pageBehind >= 0 && pageRender.indexOf("selectionPanel.render(") > pageBehind,
+                "draw the underlying page without the pointer before drawing the active selection");
+
+        String layerRender = methodBody(read(HOST), "public void extractRenderState(GuiGraphicsExtractor");
+        int controlsBehind = layerRender.indexOf("int contentX = selectionPanel == null ? mouseX : Integer.MIN_VALUE");
+        assertTrue(controlsBehind >= 0 && layerRender.indexOf("selectionPanel.render(") > controlsBehind,
+                "the layer's option picker also owns the pointer");
+    }
+
+    @Test
     void modalLeavesThePanoramaAndSingleBlurToTheParent() throws Exception {
         String host = read(HOST);
         assertFalse(host.contains("super.extractBackground("));

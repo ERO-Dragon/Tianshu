@@ -7,24 +7,18 @@ import com.rheinmetal.tianshu.api.game.RecipeAvailabilityPort;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CraftingRecipe;
-import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeType;
-import net.minecraft.world.item.crafting.ShapedRecipe;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * The 1.21.1 reverse recipe read: every crafting recipe the actor's inventory can pay for.
- *
- * <p>Satisfiability is decided by {@link CraftSource#assignIngredients}, the same routine {@code craft.recipe} uses to
- * consume them. That is the point: a "you can make this" that disagrees with what the crafting tool actually accepts
- * would be worse than no answer, and the only way to keep them in step is to share the routine.</p>
- */
+/** Lists affordable recipes, including those the actor needs to take to a crafting table. */
 public final class CraftAvailableSource implements RecipeAvailabilityPort {
 
     private static final int DEFAULT_LIMIT = 20;
@@ -47,25 +41,34 @@ public final class CraftAvailableSource implements RecipeAvailabilityPort {
         if (holder == null || holder.inventory() == null) {
             return new CraftableRecipeList(List.of(), bounded);
         }
+        Container inventory = holder.inventory();
         List<CraftableRecipe> craftable = new ArrayList<>();
         for (RecipeHolder<?> held : server.getRecipeManager().getRecipes()) {
             if (!(held.value() instanceof CraftingRecipe recipe) || recipe.getType() != RecipeType.CRAFTING) {
                 continue;
             }
-            List<Ingredient> required = requiredIngredients(recipe);
-            if (required.isEmpty() || CraftSource.assignIngredients(holder.inventory(), required) == null) {
+            CraftSource.Grid grid = CraftSource.Grid.of(recipe);
+            if (!grid.supported()) {
                 continue;
             }
-            ItemStack output = RecipeOutputs.assembled(recipe, required);
+            int[] assignment = CraftSource.assignIngredients(inventory, grid.placement().ingredients());
+            if (assignment == null) {
+                continue;
+            }
+            CraftingInput input = grid.input(inventory, assignment);
+            if (!recipe.matches(input, holder.level())) {
+                continue;
+            }
+            ItemStack output = recipe.assemble(input);
             if (output.isEmpty()) {
                 continue;
             }
             Identifier outputId = BuiltInRegistries.ITEM.getKey(output.getItem());
             craftable.add(new CraftableRecipe(
-                    held.id().toString(),
+                        held.id().identifier().toString(),
                     outputId == null ? "" : outputId.toString(),
                     output.getCount(),
-                    needsTable(recipe, required.size())));
+                    grid.needsTable()));
             if (craftable.size() >= bounded) {
                 break;
             }
@@ -73,22 +76,4 @@ public final class CraftAvailableSource implements RecipeAvailabilityPort {
         return new CraftableRecipeList(craftable, bounded);
     }
 
-    /** The placement's ingredients; 1.21.2 already drops the padding of a shaped grid, so there is nothing to skip. */
-    private static List<Ingredient> requiredIngredients(CraftingRecipe recipe) {
-        return recipe.placementInfo().ingredients();
-    }
-
-
-    /**
-     * Whether a player's own 2x2 grid cannot hold this one.
-     *
-     * <p>Shaped recipes are decided by their declared width and height, because a 2x3 recipe cannot be rotated into a
-     * 2x2 grid; shapeless ones by their count, because four slots is what the grid has.</p>
-     */
-    private static boolean needsTable(CraftingRecipe recipe, int requiredSlots) {
-        if (recipe instanceof ShapedRecipe shaped) {
-            return shaped.getWidth() > 2 || shaped.getHeight() > 2;
-        }
-        return requiredSlots > 4;
-    }
 }

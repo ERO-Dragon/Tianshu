@@ -2,7 +2,6 @@ package com.rheinmetal.tianshu.fabric;
 
 import com.rheinmetal.tianshu.mc.event.PlayerFoodConsumption;
 import com.rheinmetal.tianshu.mc.body.PlayerBodies;
-import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import com.rheinmetal.tianshu.mc.network.GameFact;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
 import com.rheinmetal.tianshu.mc.network.GameFactDelivery;
@@ -154,7 +153,6 @@ public final class FabricGameFactCollector {
     private void onDeath(LivingEntity dying, DamageSource source) {
         if (dying instanceof ServerPlayer player) {
             if (PlayerBodies.isBody(player)) {
-                BodyRuntime.current().ifPresent(bodies -> bodies.onDeath(player, false));
                 return;
             }
             Map<String, String> values = new HashMap<>();
