@@ -8,7 +8,6 @@ import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityItemPort;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
-import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.PlayerAuthority;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
 import com.rheinmetal.tianshu.api.game.BlockInspectPort;
@@ -26,21 +25,13 @@ import com.rheinmetal.tianshu.api.game.WorldInfoPort;
 import com.rheinmetal.tianshu.api.tool.ServerAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.ServerBodyAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
-import com.rheinmetal.tianshu.api.tool.ServerToolDispatch;
-import com.rheinmetal.tianshu.api.tool.ToolCaller;
-import com.rheinmetal.tianshu.mc.tool.ToolRequestCaller;
 import com.rheinmetal.tianshu.api.server.ServerActionExecutionPort;
 import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
 import com.rheinmetal.tianshu.neoforge.config.ServerActionConfig;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
-import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
-import com.rheinmetal.tianshu.mc.ServerActionExecution;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
-import net.neoforged.neoforge.common.NeoForge;
-import net.minecraft.world.level.gamerules.GameRules;
 import com.rheinmetal.tianshu.mc.tool.WorldInfoSource;
 import com.rheinmetal.tianshu.mc.tool.ActorStatusSource;
 import com.rheinmetal.tianshu.mc.tool.CraftAvailableSource;
@@ -48,7 +39,6 @@ import com.rheinmetal.tianshu.mc.tool.BlockInspectSource;
 import com.rheinmetal.tianshu.mc.tool.EntityInspectSource;
 import com.rheinmetal.tianshu.mc.tool.ItemInspectSource;
 import com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe;
-import com.rheinmetal.tianshu.mc.host.ServerTicks;
 import com.rheinmetal.tianshu.mc.host.ServerPlayerAuthority;
 import com.rheinmetal.tianshu.mc.tool.BlockInteractSource;
 import com.rheinmetal.tianshu.mc.tool.BlockPlaceSource;
@@ -65,6 +55,7 @@ import com.rheinmetal.tianshu.mc.body.BodyCommands;
 import com.rheinmetal.tianshu.mc.body.ActionPlayerFactory;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
+import com.rheinmetal.tianshu.mc.body.PlayerBodies;
 import com.rheinmetal.tianshu.client.tool.routing.ActionRouter;
 import com.rheinmetal.tianshu.client.tool.routing.CraftRouter;
 import com.rheinmetal.tianshu.client.tool.routing.UseItemRouter;
@@ -82,8 +73,6 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
-
-import java.util.UUID;
 
 /**
  * The server half of the tool channel: announces which server-side tools exist and answers calls.
@@ -111,30 +100,33 @@ public final class ServerToolHandler {
         gameBus.addListener(ServerToolHandler::onPlayerLogin);
         gameBus.addListener(ServerToolHandler::onPlayerLogout);
         gameBus.addListener((ServerStartingEvent event) -> onServerStarting(event, facts));
-        NeoForge.EVENT_BUS.addListener(ServerToolHandler::onLivingDeath);
+        gameBus.addListener(ServerToolHandler::onLivingDeath);
         gameBus.addListener(ServerToolHandler::onServerStopping);
         gameBus.addListener(ServerToolHandler::onServerStarted);
         gameBus.addListener(ServerToolHandler::onRegisterCommands);
         gameBus.addListener(ServerToolHandler::onServerTick);
     }
 
-    /** Installs the server-side tool sources and registers the tools they back. */
     private static void onLivingDeath(LivingDeathEvent event) {
-        // NeoForge posts this event on both sides: a client receives "entity died" packets and simulates the death
-        // itself. The ledger is a server fact and reads game rules from a server level, so a client-side death is
-        // none of its business — casting here crashed the client the first time a mob died in front of it.
-        if (event.getEntity().level().isClientSide()) {
+        var entity = event.getEntity();
+        if (entity.level().isClientSide()) {
             return;
         }
         BodyRuntime.current().ifPresent(bodies -> {
-            boolean keep = ((net.minecraft.server.level.ServerLevel) event.getEntity().level()).getGameRules()
-                    .get(GameRules.KEEP_INVENTORY);
-            if (bodies.onDeath(event.getEntity(), keep)) {
+            if (bodies.preventDeath(entity)) {
                 event.setCanceled(true);
+            } else if (PlayerBodies.isBody(entity)) {
+                // The event is still mutable here. Wait for all listeners and vanilla's player inventory handling.
+                SESSION.onNextTick(() -> {
+                    if (!event.isCanceled()) {
+                        bodies.completeDeath(entity);
+                    }
+                });
             }
         });
     }
 
+    /** Installs the server-side tool sources and registers the tools they back. */
     private static void onServerStarting(ServerStartingEvent event, GameFactCollector facts) {
         SESSION.start(event.getServer(), new com.rheinmetal.tianshu.neoforge.network.NeoForgeCatalogueChannel(), facts::enqueue,
                 registrations -> {
@@ -144,25 +136,24 @@ public final class ServerToolHandler {
                     new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe,
                     new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender(),
-                    player -> net.neoforged.neoforge.event.EventHooks.firePlayerLoadingEvent(
-                            player, player.level().getServer().getPlayerList(), player.getStringUUID()));
+                    new com.rheinmetal.tianshu.neoforge.integration.NeoForgePlayerBodyLogin());
             registrations.port(EntitySpawnPort.class, bodies);
-            registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
             // The operator's ceiling on server-side tools; read live from the config so a reload takes effect.
             registrations.port(ServerAutonomyCeiling.class, ServerActionConfig::autonomyCeiling);
             registrations.port(ServerBodyAutonomyCeiling.class, ServerActionConfig::permitsTier);
             // The cheat-grade tools are server tools: the server owns their implementation and executes them here.
             registrations.port(ServerActionExecutionPort.class,
-                    new ServerActionExecution(event.getServer(), ServerActionConfig::enabled));
+                    new com.rheinmetal.tianshu.mc.ServerActionExecution(event.getServer(), com.rheinmetal.tianshu.neoforge.config.ServerActionConfig::enabled));
             // What this server will actually allow, and from which file: the one line that settles "I edited it and
             // nothing changed".
             com.mojang.logging.LogUtils.getLogger().info("tianshu server config: file={} {}",
-                    serverActionConfigFile(),
+                    net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve("tianshu_ferry-server.toml"),
                     ServerActionConfig.describe());
             // Only after registration: the advertised state belongs to a tool that exists in this registry.
-            com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(ServerActionConfig::enabled);
-            ServerTicks.INSTANCE.onNextTick(() -> bodies.persistence().load(event.getServer(), bodies));
+            com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(
+                    ServerActionConfig::enabled);
+            SESSION.onNextTick(() -> bodies.persistence().load(event.getServer(), bodies));
             registrations.port(LootQueryPort.class, new LootQuerySource(event.getServer()));
             registrations.port(RecipeQueryPort.class, new ServerRecipeQuerySource(event.getServer()));
             registrations.port(BlockInteractPort.class,
@@ -182,7 +173,7 @@ public final class ServerToolHandler {
             registrations.port(RecipeAvailabilityPort.class, new CraftAvailableSource(event.getServer()));
             registrations.port(EntityMotionPort.class, new MotionRouter());
             registrations.port(EntityActionPort.class, new ActionRouter());
-            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(event.getServer())));
+            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(event.getServer(), bodies)));
             registrations.port(EntityItemPort.class, new ItemRouter(new AgentItemSource(event.getServer(), bodies)));
             registrations.port(EntityItemUsePort.class, new UseItemRouter());
             registrations.port(EntityUsePort.class, new EntityUseRouter());
@@ -202,7 +193,6 @@ public final class ServerToolHandler {
             modBus.register(SWITCH_RELOAD);
         }
     }
-
 
     /**
      * Reports declarations that cannot work, once modules have published what they publish.
@@ -228,7 +218,7 @@ public final class ServerToolHandler {
     public static final class SwitchReload {
 
         @net.neoforged.bus.api.SubscribeEvent
-    public void onReload(net.neoforged.fml.event.config.ModConfigEvent.Reloading event) {
+        public void onReload(net.neoforged.fml.event.config.ModConfigEvent.Reloading event) {
             if (event.getConfig().getSpec() != ServerActionConfig.SPEC) {
                 return;
             }
@@ -237,25 +227,6 @@ public final class ServerToolHandler {
                     ServerActionConfig.COMMAND_RUN.get());
             ToolCatalogPushRegistry.refresh();
         }
-    }
-
-    /**
-     * The file the server-side switches actually came from.
-     *
-     * <p>The config uses NeoForge's {@code SYNCED} type for server ownership and client synchronization. That type
-     * would derive a different default file name, so {@code tianshu_ferry-server.toml} is passed at registration —
-     * this project's own name, not one kept for an earlier release. Resolve the path from the registered config so
-     * diagnostics report the actual file location.</p>
-     */
-    private static String serverActionConfigFile() {
-        for (net.neoforged.fml.config.ModConfig config
-                : net.neoforged.fml.config.ModConfigs.getConfigSet(net.neoforged.fml.config.ModConfig.Type.SYNCED)) {
-            if (config.getSpec() == ServerActionConfig.SPEC) {
-                java.nio.file.Path path = config.getFullPath();
-                return path == null ? "(not loaded yet)" : path.toString();
-            }
-        }
-        return "(not registered)";
     }
 
     private static void onServerTick(ServerTickEvent.Post event) {
@@ -292,40 +263,6 @@ public final class ServerToolHandler {
         if (!(context.player() instanceof ServerPlayer player)) {
             return;
         }
-        context.enqueueWork(() -> respond(player, packet));
-    }
-    private static void respond(ServerPlayer player, ToolCallRequestPacket packet) {
-        if (player == null) {
-            return;
-        }
-        MinecraftServer server = player.level().getServer();
-        if (server == null) {
-            return;
-        }
-        UUID playerId = player.getUUID();
-        var connection = player.connection;
-        ToolCaller caller = ToolRequestCaller.of(packet, player);
-        ServerToolDispatch.respond(caller, packet.requestId(), packet.toolId(), packet.argsJson())
-                .whenComplete((reply, failure) -> {
-                    ToolCallResultPacket result;
-                    if (reply != null) {
-                        result = new ToolCallResultPacket(reply.requestId(), reply.ok(),
-                                reply.valueJson(), reply.errorCode(), reply.message());
-                    } else if (failure != null) {
-                        // Answer instead of staying silent: a dropped reply arrives at the client as a timeout,
-                        // which blames the network for a server-side failure.
-                        result = new ToolCallResultPacket(packet.requestId(), false, "",
-                                com.rheinmetal.tianshu.api.tool.ToolError.FAILED.name(),
-                                "the server failed to run the tool");
-                    } else {
-                        return;
-                    }
-                    server.execute(() -> {
-                        ServerPlayer connectedPlayer = server.getPlayerList().getPlayer(playerId);
-                        if (connectedPlayer != null && connectedPlayer.connection == connection) {
-                            PacketDistributor.sendToPlayer(connectedPlayer, result);
-                        }
-                    });
-                });
+        context.enqueueWork(() -> SESSION.respond(player, packet, PacketDistributor::sendToPlayer));
     }
 }

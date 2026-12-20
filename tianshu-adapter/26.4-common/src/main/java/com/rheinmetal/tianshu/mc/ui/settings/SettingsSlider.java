@@ -1,6 +1,9 @@
 package com.rheinmetal.tianshu.mc.ui.settings;
 
+import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerElement;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 
 import java.util.function.Consumer;
@@ -12,6 +15,29 @@ final class SettingsSlider extends AbstractSliderButton {
     private final Consumer<Double> onChange;
     private final boolean showLabel;
     private double actualValue;
+    private SettingsLayerElement.Slider range;
+    private Tooltip warning;
+
+    SettingsSlider(int x, int y, int width, int height, SettingsLayerElement.Slider slider) {
+        this(x, y, width, height, UiTexts.toComponent(slider.label()), slider.currentValue(),
+                slider.min(), slider.max(), slider.setter()::accept);
+        if (slider.hasSafeRange()) {
+            range = slider;
+            if (!slider.warning().isBlank()) {
+                warning = Tooltip.create(UiTexts.toComponent(slider.warning()));
+            }
+            updateMessage();
+        }
+    }
+
+    /** A preset can move several sliders together. Only user input invokes the setter. */
+    void syncValue(double current) {
+        if (actualValue != current) {
+            actualValue = current;
+            value = normalize(current, min, max);
+            updateMessage();
+        }
+    }
 
     SettingsSlider(int x, int y, int width, int height, Component label, double value, double min, double max, Consumer<Double> onChange) {
         this(x, y, width, height, label, value, min, max, onChange, true);
@@ -30,9 +56,12 @@ final class SettingsSlider extends AbstractSliderButton {
 
     @Override
     protected void updateMessage() {
+        if (range != null) {
+            setTooltip(outsideRange() ? warning : null);
+        }
         String valueLabel = String.format("%.2f", actualValue);
         setMessage(showLabel && !label.getString().isBlank()
-                ? Component.literal(label.getString() + ": " + valueLabel)
+                ? Component.translatable("tianshu.gui.settings.option.selected", label, valueLabel)
                 : Component.literal(valueLabel));
     }
 
@@ -42,7 +71,27 @@ final class SettingsSlider extends AbstractSliderButton {
         if (onChange != null) {
             onChange.accept(actualValue);
         }
-        updateMessage();
+    }
+
+    @Override
+    public void extractWidgetRenderState(GuiGraphicsExtractor graphics) {
+        super.extractWidgetRenderState(graphics);
+        if (range == null) {
+            return;
+        }
+        // Match the travel of the eight-pixel vanilla thumb, measured at its centre.
+        int left = getX() + 4;
+        int width = getWidth() - 8;
+        int y = getY() + getHeight() - 3;
+        int start = left + (int) Math.round(width * normalize(range.safeMin(), min, max));
+        int end = left + (int) Math.round(width * normalize(range.safeMax(), min, max));
+        graphics.fill(left, y, left + width, y + 2, outsideRange() ? 0xFFFFC14A : 0xFF60686F);
+        graphics.fill(start, y - 2, start + 1, y + 2, 0xFFFFFFFF);
+        graphics.fill(end, y - 2, end + 1, y + 2, 0xFFFFFFFF);
+    }
+
+    private boolean outsideRange() {
+        return actualValue < range.safeMin() || actualValue > range.safeMax();
     }
 
     private static double normalize(double value, double min, double max) {

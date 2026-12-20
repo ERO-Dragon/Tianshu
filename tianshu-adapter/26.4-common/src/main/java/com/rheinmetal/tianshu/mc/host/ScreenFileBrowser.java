@@ -1,9 +1,9 @@
 package com.rheinmetal.tianshu.mc.host;
 
 import com.rheinmetal.tianshu.mc.ui.FileBrowserScreen;
+import com.rheinmetal.tianshu.mc.ui.settings.SettingsLayerScreen;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.Screen;
 
 import java.nio.file.Path;
 import java.util.Optional;
@@ -47,26 +47,25 @@ final class ScreenFileBrowser implements InGameFilePicker.Browser {
                 // The picker was closed between the question and this frame, so the session that asked is gone.
                 return;
             }
-            Screen previous = minecraft.gui.screen();
             FileBrowserScreen screen = new FileBrowserScreen(
                     title,
                     extension,
                     filterLabel,
                     startDirectory(minecraft),
-                    chosen -> {
-                        Path parent = chosen.getParent();
-                        if (parent != null) {
-                            lastDirectory = parent;
-                        }
-                        minecraft.gui.setScreen(previous);
-                        result.complete(Optional.of(chosen));
-                    },
-                    () -> {
-                        minecraft.gui.setScreen(previous);
-                        result.complete(Optional.empty());
+                    answer -> {
+                        answer.map(Path::getParent).ifPresent(parent -> lastDirectory = parent);
+                        result.complete(answer);
                     });
             openedScreen.set(screen);
-            minecraft.gui.setScreen(screen);
+            if (minecraft.gui.screen() instanceof SettingsLayerScreen layer) {
+                layer.openFileBrowser(screen);
+            } else {
+                screen.openReplacing(null);
+            }
+            if (minecraft.gui.screen() != screen) {
+                // An opening listener cancelled the transition or substituted a different screen.
+                result.complete(Optional.empty());
+            }
         });
         return result;
     }

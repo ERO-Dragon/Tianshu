@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.ContainerTransferPort;
 import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
 import com.rheinmetal.tianshu.api.game.ContainerTransferResult;
@@ -16,10 +17,15 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Transfers items between one block-side slot and one actor slot, as the requesting actor.
  *
+ * <p>Both sides are {@link ItemStore}s. That is what makes a vanilla chest and a modded machine's item handler the same
+ * operation: before the store existed, the block side was read through {@code Container} only, so a machine exposing
+ * nothing but a loader item handler could not be moved into at all — it was refused as "not a container".</p>
+ *
  * <p>Slot numbers are the ones {@code container.inspect} reports, because both sides resolve the block through
  * {@link ItemStores}: two resolutions that disagreed would let a caller move items into a slot it was never shown.</p>
  *
- * <p>The amount moved is what actually fit, and a slot holding a different item is refused rather than overwritten.</p>
+ * <p>The operation checks both stores' accepted counts before committing. A slot holding a different item is refused
+ * rather than overwritten.</p>
  */
 public final class ContainerTransferSource implements ContainerTransferPort {
 
@@ -41,7 +47,13 @@ public final class ContainerTransferSource implements ContainerTransferPort {
 
     @Override
     public CompletableFuture<ContainerTransferResult> transfer(ActorRef actor, ContainerTransferRequest request) {
-        return CompletableFuture.supplyAsync(() -> transferNow(actor, request), server);
+        return CompletableFuture.supplyAsync(() -> {
+            ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+            ActionReports.Capture before = ActionReports.capture(actor, holder);
+            ContainerTransferResult result = transferNow(actor, request);
+            return result.withReport(ActionReports.exactAfter(actor, holder, before,
+                    result.moved() > 0 ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT, result.message()));
+        }, server);
     }
 
     private ContainerTransferResult transferNow(ActorRef actor, ContainerTransferRequest request) {
@@ -66,6 +78,11 @@ public final class ContainerTransferSource implements ContainerTransferPort {
         return move(inventory, block, request);
     }
 
+    /**
+     * The slot checks and the settlement, shared with the game tests that drive one transfer directly.
+     *
+     * <p>Split out so a test can exercise the same code without a player, a level and a reach check.</p>
+     */
     static ContainerTransferResult move(Container inventory, ItemStore block, ContainerTransferRequest request) {
         if (block.size() <= 0) {
             return failure("that block is not a container");
@@ -89,6 +106,8 @@ public final class ContainerTransferSource implements ContainerTransferPort {
         }
         if (request.count() > 0) {
             ItemStack offered = source.copyWithCount(Math.min(request.count(), source.getCount()));
+            // The store owns the settlement: a vanilla container settles by snapshot, a loader handler through its
+            // own transaction, and only that store knows how much it really moved.
             int moved = block.transfer(inventory, request, offered);
             if (moved > 0) {
                 return success(offered, moved);

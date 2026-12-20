@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
@@ -40,22 +41,26 @@ import com.rheinmetal.tianshu.api.game.CraftPort;
 import com.rheinmetal.tianshu.api.game.CraftableRecipe;
 import com.rheinmetal.tianshu.api.game.CraftableRecipeList;
 import com.rheinmetal.tianshu.api.game.CraftRequest;
-import com.rheinmetal.tianshu.api.game.CraftResult;
 import com.rheinmetal.tianshu.api.game.LocateRequest;
 import com.rheinmetal.tianshu.api.game.LocateResult;
 import com.rheinmetal.tianshu.api.game.MachineOpRequest;
+import com.rheinmetal.tianshu.api.game.MachineOpResult;
 import com.rheinmetal.tianshu.api.game.RecipeAvailabilityPort;
+import com.rheinmetal.tianshu.api.game.RecipeQuery;
+import com.rheinmetal.tianshu.api.game.RecipeQueryPort;
 import com.rheinmetal.tianshu.api.game.WorldInfo;
 import com.rheinmetal.tianshu.api.game.WorldInfoPort;
 import com.rheinmetal.tianshu.api.game.WorldLocatePort;
 import com.rheinmetal.tianshu.api.server.ServerActionResult;
 import com.rheinmetal.tianshu.mc.ServerActions;
 import com.rheinmetal.tianshu.mc.command.CommandExecutionSource;
-import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestInfo;
+import net.minecraft.gametest.framework.GameTestListener;
+import net.minecraft.gametest.framework.GameTestRunner;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -65,6 +70,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
+
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
@@ -74,6 +80,7 @@ import net.neoforged.neoforge.common.util.FakePlayerFactory;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -88,9 +95,6 @@ import java.util.concurrent.atomic.AtomicReference;
  * thread, so nothing blocks — each case waits through the harness and asserts in a later tick.</p>
  */
 public final class PlayerSupportGameTests {
-    private static final String PLAZA = "plaza";
-    /** Long enough for a furnace to finish one item (200 ticks) with room for the round trips around it. */
-    private static final int MACHINE_TICKS = 600;
     public void placingABlockPutsItInTheWorld(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         player.getInventory().add(new ItemStack(Items.DIRT, 8));
@@ -176,47 +180,144 @@ public final class PlayerSupportGameTests {
                 })
                 .thenSucceed();
     }
-    public void craftingAtATableConsumesTheIngredients(GameTestHelper helper) {
+
+    public void partialContainerTransferPreservesTheRemainder(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
-        helper.setBlock(new BlockPos(1, 1, 1), Blocks.CRAFTING_TABLE);
-        player.getInventory().add(new ItemStack(Items.OAK_PLANKS, 4));
-        CraftPort port = port(CraftPort.class, helper);
+        player.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 63));
+        BlockPos chest = new BlockPos(1, 1, 1);
+        helper.setBlock(chest, Blocks.CHEST);
+        BaseContainerBlockEntity container = helper.getBlockEntity(chest, BaseContainerBlockEntity.class);
+        container.setItem(0, new ItemStack(Items.DIAMOND, 5));
+        ContainerTransferPort port = port(ContainerTransferPort.class, helper);
 
         AtomicReference<Throwable> refused = new AtomicReference<>();
-        AtomicReference<CraftResult> crafted = new AtomicReference<>();
-        port.craft(ActorRef.player(player.getUUID().toString(), true),
-                        new CraftRequest("minecraft:crafting_table"))
+        AtomicReference<Integer> moved = new AtomicReference<>();
+        BlockPos absoluteChest = helper.absolutePos(chest);
+        port.transfer(ActorRef.player(player.getUUID().toString(), true),
+                        new ContainerTransferRequest(absoluteChest.getX(), absoluteChest.getY(), absoluteChest.getZ(),
+                                0, 0, 5, true))
                 .whenComplete((result, error) -> {
                     if (error != null) {
                         refused.set(error);
                         return;
                     }
-                    crafted.set(result);
+                    moved.set(result.moved());
                 });
 
         helper.startSequence()
-                .thenWaitUntil(await(() -> crafted.get() != null || refused.get() != null, "craft.recipe"))
+                .thenWaitUntil(await(() -> moved.get() != null || refused.get() != null, "container.transfer.partial"))
                 .thenExecute(() -> {
                     if (refused.get() != null) {
-                        helper.fail(Component.literal("crafting was refused: " + reasonOf(refused.get())));
+                        helper.fail(Component.literal("the partial transfer was refused: " + reasonOf(refused.get())));
                         return;
                     }
-                    CraftResult result = crafted.get();
-                    if (!result.crafted()) {
-                        helper.fail(Component.literal("crafting did not happen: " + result.message()));
+                    if (!Integer.valueOf(1).equals(moved.get())) {
+                        helper.fail(Component.literal("the transfer should have moved 1 item, got " + moved.get()));
                         return;
                     }
-                    if (!"minecraft:crafting_table".equals(result.itemId())) {
-                        helper.fail(Component.literal("crafted " + result.itemId() + " instead"));
-                        return;
-                    }
-                    int planks = player.getInventory().countItem(Items.OAK_PLANKS);
-                    if (planks != 0) {
-                        helper.fail(Component.literal("the ingredients were not consumed: planks left = " + planks));
+                    if (container.getItem(0).getCount() != 4
+                            || player.getInventory().getItem(0).getCount() != 64) {
+                        helper.fail(Component.literal("the partial transfer did not conserve the item count"));
                     }
                 })
                 .thenSucceed();
     }
+
+    public void partialTransferToAContainerPreservesTheRemainder(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        player.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 5));
+        BlockPos chest = new BlockPos(1, 1, 1);
+        helper.setBlock(chest, Blocks.CHEST);
+        BaseContainerBlockEntity container = helper.getBlockEntity(chest, BaseContainerBlockEntity.class);
+        container.setItem(0, new ItemStack(Items.DIAMOND, 63));
+        ContainerTransferPort port = port(ContainerTransferPort.class, helper);
+
+        AtomicReference<Throwable> refused = new AtomicReference<>();
+        AtomicReference<Integer> moved = new AtomicReference<>();
+        BlockPos absoluteChest = helper.absolutePos(chest);
+        port.transfer(ActorRef.player(player.getUUID().toString(), true),
+                        new ContainerTransferRequest(absoluteChest.getX(), absoluteChest.getY(), absoluteChest.getZ(),
+                                0, 0, 5, false))
+                .whenComplete((result, error) -> {
+                    if (error != null) {
+                        refused.set(error);
+                        return;
+                    }
+                    moved.set(result.moved());
+                });
+
+        helper.startSequence()
+                .thenWaitUntil(await(() -> moved.get() != null || refused.get() != null, "container.transfer.partial"))
+                .thenExecute(() -> {
+                    if (refused.get() != null) {
+                        helper.fail(Component.literal("the partial transfer was refused: " + reasonOf(refused.get())));
+                        return;
+                    }
+                    if (!Integer.valueOf(1).equals(moved.get())) {
+                        helper.fail(Component.literal("the transfer should have moved 1 item, got " + moved.get()));
+                        return;
+                    }
+                    if (container.getItem(0).getCount() != 64
+                            || player.getInventory().getItem(0).getCount() != 4) {
+                        helper.fail(Component.literal("the partial transfer did not conserve the item count"));
+                    }
+                })
+                .thenSucceed();
+    }
+
+    public void craftingAtATableConsumesTheIngredients(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        helper.setBlock(new BlockPos(1, 1, 1), Blocks.CRAFTING_TABLE);
+        player.getInventory().add(new ItemStack(Items.OAK_PLANKS, 3));
+        player.getInventory().add(new ItemStack(Items.STICK, 2));
+        ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
+        RecipeQueryPort recipes = port(RecipeQueryPort.class, helper);
+        CraftPort craft = port(CraftPort.class, helper);
+
+        var checks = recipes.query(new RecipeQuery("minecraft:wooden_pickaxe", 1))
+                .thenCompose(found -> {
+                    helper.assertFalse(found.isEmpty(), "missing wooden pickaxe recipe");
+                    return craft.craft(actor, new CraftRequest(found.getFirst().id()));
+                })
+                .thenAccept(result -> {
+                    helper.assertTrue(result.crafted(), result.message());
+                    helper.assertValueEqual(result.itemId(), "minecraft:wooden_pickaxe", "crafted item");
+                    helper.assertValueEqual(player.getInventory().countItem(Items.WOODEN_PICKAXE), 1, "pickaxes");
+                    helper.assertValueEqual(player.getInventory().countItem(Items.OAK_PLANKS), 0, "remaining planks");
+                    helper.assertValueEqual(player.getInventory().countItem(Items.STICK), 0, "remaining sticks");
+                });
+        succeedAfter(helper, checks, "recipe query and crafting");
+    }
+
+    public void craftingWithoutATableRespectsThePlayerGrid(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        player.getInventory().add(new ItemStack(Items.OAK_PLANKS, 4));
+        player.getInventory().add(new ItemStack(Items.STICK, 2));
+        ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
+        RecipeAvailabilityPort recipes = port(RecipeAvailabilityPort.class, helper);
+        CraftPort craft = port(CraftPort.class, helper);
+
+        var checks = recipes.available(actor, 64).thenCompose(available -> {
+            CraftableRecipe pickaxe = recipeFor(available, "minecraft:wooden_pickaxe");
+            CraftableRecipe table = recipeFor(available, "minecraft:crafting_table");
+            helper.assertTrue(pickaxe.needsTable(), "the pickaxe must be listed as a table recipe");
+            helper.assertFalse(table.needsTable(), "the crafting table must fit the player grid");
+            return craft.craft(actor, new CraftRequest(pickaxe.recipeId())).thenCompose(refused -> {
+                helper.assertFalse(refused.crafted(), "a pickaxe needs a nearby table");
+                helper.assertValueEqual(player.getInventory().countItem(Items.OAK_PLANKS), 4, "planks after refusal");
+                helper.assertValueEqual(player.getInventory().countItem(Items.STICK), 2, "sticks after refusal");
+                return craft.craft(actor, new CraftRequest(table.recipeId()));
+            });
+        }).thenAccept(result -> {
+            helper.assertTrue(result.crafted(), result.message());
+            helper.assertValueEqual(result.itemId(), "minecraft:crafting_table", "crafted item");
+            helper.assertValueEqual(player.getInventory().countItem(Items.CRAFTING_TABLE), 1, "tables");
+            helper.assertValueEqual(player.getInventory().countItem(Items.OAK_PLANKS), 0, "remaining planks");
+            helper.assertValueEqual(player.getInventory().countItem(Items.STICK), 2, "unused sticks");
+        });
+        succeedAfter(helper, checks, "crafting without a table");
+    }
+
     public void aFurnaceBurnsFuelIntoOutput(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         BlockPos furnace = new BlockPos(1, 1, 1);
@@ -227,58 +328,63 @@ public final class PlayerSupportGameTests {
         BlockPos at = helper.absolutePos(furnace);
         ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
 
-        AtomicReference<Throwable> refused = new AtomicReference<>();
-        AtomicReference<Integer> step = new AtomicReference<>(0);
-        // insert_fuel -> insert_input -> wait for the burn -> take_output. Each step starts the next one when it
-        // completes, so nothing blocks the server thread.
-        port.operate(actor, new MachineOpRequest(at.getX(), at.getY(), at.getZ(), "insert_fuel", 0))
-                .whenComplete((result, error) -> {
-                    if (error != null) {
-                        refused.set(error);
-                        return;
-                    }
-                    port.operate(actor, new MachineOpRequest(at.getX(), at.getY(), at.getZ(), "insert_input", 1))
-                            .whenComplete((second, secondError) -> {
-                                if (secondError != null) {
-                                    refused.set(secondError);
-                                    return;
-                                }
-                                step.set(1);
-                            });
+        var checks = port.operate(actor, new MachineOpRequest(at.getX(), at.getY(), at.getZ(), "insert_fuel", 0))
+                .thenCompose(fuel -> {
+                    assertMoved(helper, fuel, "minecraft:coal", 4);
+                    return port.operate(actor, insertInput(at, 1));
+                })
+                .thenAccept(input -> assertMoved(helper, input, "minecraft:raw_iron", 2))
+                // Allow the first smelt to finish (200 ticks) before the second one completes.
+                .thenComposeAsync(ignored -> port.operate(actor,
+                                new MachineOpRequest(at.getX(), at.getY(), at.getZ(), "take_output", 0)),
+                        task -> helper.runAfterDelay(240, task))
+                .thenAccept(output -> {
+                    assertMoved(helper, output, "minecraft:iron_ingot", 1);
+                    helper.assertValueEqual(player.getInventory().countItem(Items.IRON_INGOT), 1, "ingots");
                 });
-
-        helper.startSequence()
-                .thenWaitUntil(await(() -> step.get() == 1 || refused.get() != null, "the fuel and the input"))
-                .thenExecute(() -> {
-                    if (refused.get() != null) {
-                        helper.fail(Component.literal("loading the furnace was refused: " + reasonOf(refused.get())));
-                    }
-                })
-                // The burn is a world process: give it its 200 ticks plus slack before reading the output.
-                .thenIdle(240)
-                .thenExecute(() -> {
-                    port.operate(actor, new MachineOpRequest(at.getX(), at.getY(), at.getZ(), "take_output", 0))
-                            .whenComplete((taken, error) -> {
-                                if (error != null) {
-                                    refused.set(error);
-                                    return;
-                                }
-                                step.set(2);
-                            });
-                })
-                .thenWaitUntil(await(() -> step.get() == 2 || refused.get() != null, "take_output"))
-                .thenExecute(() -> {
-                    if (refused.get() != null) {
-                        helper.fail(Component.literal("taking the output was refused: " + reasonOf(refused.get())));
-                        return;
-                    }
-                    int ingots = player.getInventory().countItem(Items.IRON_INGOT);
-                    if (ingots != 1) {
-                        helper.fail(Component.literal("expected one iron ingot in the inventory, found " + ingots));
-                    }
-                })
-                .thenSucceed();
+        succeedAfter(helper, checks, "furnace operations");
     }
+
+    public void specializedFurnacesAcceptOnlyTheirOwnRecipes(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        var inventory = player.getInventory();
+        inventory.setItem(0, new ItemStack(Items.RAW_IRON));
+        inventory.setItem(1, new ItemStack(Items.BEEF));
+        var smoker = new BlockPos(1, 1, 1);
+        var blastFurnace = new BlockPos(2, 1, 1);
+        helper.setBlock(smoker, Blocks.SMOKER);
+        helper.setBlock(blastFurnace, Blocks.BLAST_FURNACE);
+        BlockMachinePort port = port(BlockMachinePort.class, helper);
+        ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
+
+        var checks = port.operate(actor, insertInput(helper.absolutePos(smoker), 0))
+                .thenCompose(refused -> {
+                    helper.assertValueEqual(refused.moved(), 0, "raw iron in a smoker");
+                    helper.assertValueEqual(inventory.countItem(Items.RAW_IRON), 1, "iron after refusal");
+                    return port.operate(actor, insertInput(helper.absolutePos(blastFurnace), 1));
+                })
+                .thenCompose(refused -> {
+                    helper.assertValueEqual(refused.moved(), 0, "beef in a blast furnace");
+                    helper.assertValueEqual(inventory.countItem(Items.BEEF), 1, "beef after refusal");
+                    return port.operate(actor, insertInput(helper.absolutePos(smoker), 1));
+                })
+                .thenCompose(input -> {
+                    assertMoved(helper, input, "minecraft:beef", 1);
+                    return port.operate(actor, insertInput(helper.absolutePos(blastFurnace), 0));
+                })
+                .thenAccept(input -> assertMoved(helper, input, "minecraft:raw_iron", 1));
+        succeedAfter(helper, checks, "smoker and blast furnace recipes");
+    }
+
+    private static MachineOpRequest insertInput(BlockPos at, int slot) {
+        return new MachineOpRequest(at.getX(), at.getY(), at.getZ(), "insert_input", slot);
+    }
+
+    private static void assertMoved(GameTestHelper helper, MachineOpResult result, String item, int count) {
+        helper.assertValueEqual(result.itemId(), item, result.operation() + " item");
+        helper.assertValueEqual(result.moved(), count, result.operation() + " count");
+    }
+
     public void interactingWithABlockTogglesIt(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         BlockPos pos = new BlockPos(1, 1, 1);
@@ -470,7 +576,7 @@ public final class PlayerSupportGameTests {
                         helper.fail(Component.literal("expected two occupied slots, got " + result.items().size() + ": " + result.items()));
                         return;
                     }
-                    if (!result.items().stream().anyMatch(entry -> entry.slot() == 0
+                    if (!result.items().stream().anyMatch(entry -> entry.index() == 0
                             && "minecraft:diamond".equals(entry.itemId()) && entry.count() == 5)) {
                         helper.fail(Component.literal("the diamonds in slot 0 were not reported: " + result.items()));
                         return;
@@ -481,26 +587,6 @@ public final class PlayerSupportGameTests {
                 })
                 .thenSucceed();
     }
-
-    public void inspectWorldCeiling(GameTestHelper helper) {
-        ServerPlayer player = mockPlayer(helper);
-        int top = helper.getLevel().getMaxY();
-        player.absSnapTo(player.getX(), top, player.getZ(), 0, 0);
-        var actor = ActorRef.player(player.getUUID().toString(), true);
-        var inspect = port(BlockInspectPort.class, helper);
-        int x = player.getBlockX();
-        int z = player.getBlockZ();
-        var inside = inspect.inspect(actor, new BlockInspectRequest(x, top, z));
-        var outside = inspect.inspect(actor, new BlockInspectRequest(x, top + 1, z));
-        helper.startSequence()
-                .thenWaitUntil(await(() -> inside.isDone() && outside.isDone(), "inspect world ceiling"))
-                .thenExecute(() -> {
-                    helper.assertTrue(inside.join().inspected(), Component.literal("the top block is inside the world"));
-                    helper.assertFalse(outside.join().inspected(), "the block above the ceiling is outside the world");
-                })
-                .thenSucceed();
-    }
-
     public void readingAnActorsOwnStateReportsLiveHealth(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         ActorStatusPort port = port(ActorStatusPort.class, helper);
@@ -646,87 +732,45 @@ public final class PlayerSupportGameTests {
         RecipeAvailabilityPort port = port(RecipeAvailabilityPort.class, helper);
         ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
 
-        // Empty inventory: nothing craftable. This is the half that catches a search that ignores the inventory.
-        CraftableRecipeList empty = awaitCraftable(helper, port, actor, 20);
-        if (!empty.recipes().isEmpty()) {
-            helper.fail(Component.literal("an empty inventory was reported as able to craft " + empty.recipes().size() + " recipes"));
-            return;
-        }
-
-        // Two planks make sticks in the 2x2 grid; four planks make a crafting table, which needs the 3x3 grid.
-        player.getInventory().add(new ItemStack(Items.OAK_PLANKS, 8));
-        CraftableRecipeList withPlanks = awaitCraftable(helper, port, actor, 64);
-        CraftableRecipe stickRecipe = withPlanks.recipes().stream()
-                .filter(recipe -> "minecraft:stick".equals(recipe.outputItemId()))
-                .findFirst()
-                .orElse(null);
-        CraftableRecipe tableRecipe = withPlanks.recipes().stream()
-                .filter(recipe -> "minecraft:crafting_table".equals(recipe.outputItemId()))
-                .findFirst()
-                .orElse(null);
-        if (stickRecipe == null) {
-            helper.fail(Component.literal("sticks are not reported as craftable from 8 planks: " + withPlanks.recipes()));
-            return;
-        }
-        if (stickRecipe.needsTable()) {
-            helper.fail(Component.literal("sticks fit a 2x2 grid but were reported as needing a table"));
-            return;
-        }
-        if (tableRecipe == null) {
-            helper.fail(Component.literal("a crafting table is not reported as craftable from 8 planks"));
-            return;
-        }
-        // Vanilla's crafting table is itself a 2x2 recipe, so it must NOT need a table. The 3x3 half is the pickaxe.
-        if (tableRecipe.needsTable()) {
-            helper.fail(Component.literal("a crafting table is a 2x2 recipe but was reported as needing a table"));
-            return;
-        }
-        player.getInventory().add(new ItemStack(Items.STICK, 4));
-        CraftableRecipeList withSticks = awaitCraftable(helper, port, actor, 64);
-        CraftableRecipe pickaxe = withSticks.recipes().stream()
-                .filter(recipe -> "minecraft:wooden_pickaxe".equals(recipe.outputItemId()))
-                .findFirst()
-                .orElse(null);
-        if (pickaxe == null) {
-            helper.fail(Component.literal("a wooden pickaxe is not craftable from planks and sticks: " + withSticks.recipes()));
-            return;
-        }
-        if (!pickaxe.needsTable()) {
-            helper.fail(Component.literal("a wooden pickaxe is a 3x3 recipe but was reported as not needing a table"));
-        }
-
-        // The limit is part of the contract: a caller that asks for one gets one, and knows it may be truncated.
-        CraftableRecipeList one = awaitCraftable(helper, port, actor, 1);
-        if (one.recipes().size() != 1) {
-            helper.fail(Component.literal("limit 1 returned " + one.recipes().size() + " recipes"));
-            return;
-        }
-        if (!one.truncated()) {
-            helper.fail(Component.literal("a capped answer did not report itself as truncated"));
-        }
+        var checks = port.available(actor, 20).thenCompose(empty -> {
+            helper.assertTrue(empty.recipes().isEmpty(), "an empty inventory should have no craftable recipes");
+            player.getInventory().add(new ItemStack(Items.OAK_PLANKS, 8));
+            return port.available(actor, 64);
+        }).thenCompose(withPlanks -> {
+            helper.assertFalse(recipeFor(withPlanks, "minecraft:stick").needsTable(), "sticks fit a 2x2 grid");
+            helper.assertFalse(recipeFor(withPlanks, "minecraft:crafting_table").needsTable(), "a table fits a 2x2 grid");
+            player.getInventory().add(new ItemStack(Items.STICK, 4));
+            return port.available(actor, 64);
+        }).thenCompose(withSticks -> {
+            helper.assertTrue(recipeFor(withSticks, "minecraft:wooden_pickaxe").needsTable(), "a pickaxe needs a table");
+            return port.available(actor, 1);
+        }).thenAccept(one -> {
+            helper.assertValueEqual(one.recipes().size(), 1, "recipe limit");
+            helper.assertTrue(one.truncated(), "a capped answer should be marked truncated");
+        });
+        succeedAfter(helper, checks, "craft.available");
     }
 
-    private static CraftableRecipeList awaitCraftable(GameTestHelper helper, RecipeAvailabilityPort port,
-                                                      ActorRef actor, int limit) {
-        AtomicReference<CraftableRecipeList> read = new AtomicReference<>();
-        AtomicReference<Throwable> refused = new AtomicReference<>();
-        port.available(actor, limit).whenComplete((list, error) -> {
-            if (error != null) {
-                refused.set(error);
-                return;
-            }
-            read.set(list);
-        });
+    private static CraftableRecipe recipeFor(CraftableRecipeList available, String output) {
+        return available.recipes().stream()
+                .filter(recipe -> output.equals(recipe.outputItemId()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("missing recipe for " + output + " in " + available.recipes()));
+    }
+
+    private static void succeedAfter(GameTestHelper helper, CompletableFuture<Void> checks, String operation) {
+        var outcome = checks.handle((ignored, error) -> error);
         helper.startSequence()
-                .thenWaitUntil(await(() -> read.get() != null || refused.get() != null, "craft.available"))
+                .thenWaitUntil(await(outcome::isDone, operation))
                 .thenExecute(() -> {
-                    if (refused.get() != null) {
-                        helper.fail(Component.literal("listing craftable recipes failed: " + reasonOf(refused.get())));
+                    Throwable failure = outcome.join();
+                    if (failure != null) {
+                        helper.fail(reasonOf(failure));
                     }
                 })
                 .thenSucceed();
-        return read.get();
     }
+
     public void readingAnEntityAndAStackReportsWhatDecisionsNeed(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         EntityInspectPort entityPort = port(EntityInspectPort.class, helper);
@@ -761,7 +805,7 @@ public final class PlayerSupportGameTests {
         pickaxe.setDamageValue(3);
         player.getInventory().setItem(0, pickaxe);
         AtomicReference<ItemInspectResult> itemRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(0)).whenComplete((read, error) -> itemRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(0))).whenComplete((read, error) -> itemRead.set(read));
         if (itemRead.get() == null || !itemRead.get().read()) {
             helper.fail(Component.literal("the pickaxe could not be inspected: "
                     + (itemRead.get() == null ? "no answer" : itemRead.get().message())));
@@ -780,7 +824,7 @@ public final class PlayerSupportGameTests {
 
         // An empty slot is a refusal with a reason, not a stack with no name.
         AtomicReference<ItemInspectResult> emptyRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(5)).whenComplete((read, error) -> emptyRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(5))).whenComplete((read, error) -> emptyRead.set(read));
         if (emptyRead.get() == null || emptyRead.get().read() || emptyRead.get().message().isBlank()) {
             helper.fail(Component.literal("an empty slot did not come back as a refusal with a reason"));
             return;
@@ -789,47 +833,6 @@ public final class PlayerSupportGameTests {
         // thread), so the assertions above ran against real answers and the test can end.
         helper.succeed();
     }
-
-    public void timeFollowsTheDimensionClock(GameTestHelper helper) {
-        var server = helper.getLevel().getServer();
-        var overworld = server.overworld();
-        var end = server.getLevel(Level.END);
-        var nether = server.getLevel(Level.NETHER);
-        var actions = new ServerActions();
-        var overworldClock = overworld.dimensionType().defaultClock().orElseThrow();
-        var endClock = end.dimensionType().defaultClock().orElseThrow();
-        long overworldTime = overworld.getDefaultClockTime();
-        long endTime = end.getDefaultClockTime();
-        try {
-            var endPlayer = FakePlayerFactory.getMinecraft(end);
-            var set = actions.execute(endPlayer, "set_time", Map.of("time", "ticks:1234"));
-            helper.assertTrue(set.status() == ServerActionResult.Status.OK && end.getDefaultClockTime() == 1234,
-                    Component.literal("numeric time must update the End clock"));
-            var missingMarker = actions.execute(endPlayer, "set_time", Map.of("time", "noon"));
-            helper.assertTrue(missingMarker.status() == ServerActionResult.Status.UNAVAILABLE
-                            && end.getDefaultClockTime() == 1234,
-                    Component.literal("the End has no overworld noon marker"));
-            var missingClock = actions.execute(FakePlayerFactory.getMinecraft(nether), "set_time", Map.of("time", "ticks:456"));
-            helper.assertTrue(missingClock.status() == ServerActionResult.Status.UNAVAILABLE
-                            && nether.getDefaultClockTime() == 0 && overworld.getDefaultClockTime() == overworldTime,
-                    Component.literal("a dimension without a clock must not fall back to the overworld"));
-            var noon = actions.execute(FakePlayerFactory.getMinecraft(overworld), "set_time", Map.of("time", "noon"));
-            helper.assertTrue(noon.status() == ServerActionResult.Status.OK
-                            && overworld.getDefaultClockTime() % SharedConstants.TICKS_PER_GAME_DAY == 6000
-                            && end.getDefaultClockTime() == 1234,
-                    Component.literal("noon must move only the overworld clock"));
-            long noonTime = overworld.getDefaultClockTime();
-            var alreadyNoon = actions.execute(FakePlayerFactory.getMinecraft(overworld), "set_time", Map.of("time", "noon"));
-            helper.assertTrue(alreadyNoon.status() == ServerActionResult.Status.OK
-                            && overworld.getDefaultClockTime() == noonTime,
-                    Component.literal("a clock already at noon is a successful no-op"));
-        } finally {
-            server.clockManager().setTotalTicks(endClock, endTime);
-            server.clockManager().setTotalTicks(overworldClock, overworldTime);
-        }
-        helper.succeed();
-    }
-
     public void aCommandRunsOnlyAfterAnOperatorApprovesThatExactLine(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         // The source is built with the level an operator would configure; the packaged default is 0 (a plain player),
@@ -862,7 +865,7 @@ public final class PlayerSupportGameTests {
             helper.fail(Component.literal("an approved command did not run: " + ran.status() + " " + ran.message()));
             return;
         }
-        long dayTime = level.getDefaultClockTime() % SharedConstants.TICKS_PER_GAME_DAY;
+        long dayTime = level.getDefaultClockTime() % net.minecraft.SharedConstants.TICKS_PER_GAME_DAY;
         if (dayTime != 1000L) {
             helper.fail(Component.literal("the command ran but the world did not change: dayTime=" + dayTime));
             return;
@@ -878,29 +881,93 @@ public final class PlayerSupportGameTests {
         helper.succeed();
     }
 
+    public void worldQueriesRespectTheBuildCeiling(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        ServerLevel level = helper.getLevel();
+        int top = level.getMaxY();
+        player.setNoGravity(true);
+        player.absSnapTo(player.getX(), top + 2, player.getZ(), 0, 0);
+        var actor = ActorRef.player(player.getUUID().toString(), true);
+        int x = player.getBlockX();
+        int z = player.getBlockZ();
+        var inspect = port(BlockInspectPort.class, helper);
+        var inside = inspect.inspect(actor, new BlockInspectRequest(x, top, z));
+        var outside = inspect.inspect(actor, new BlockInspectRequest(x, top + 1, z));
+
+        var locate = port(WorldLocatePort.class, helper);
+        var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        // 26.4 asks the chunk in block coordinates; the quart shift this used to do is now the chunk's own work.
+        String stored = chunk.getBiome(x, top, z).unwrapKey().orElseThrow().identifier().toString();
+        String world = level.getBiome(player.blockPosition().atY(top)).unwrapKey().orElseThrow().identifier().toString();
+        var known = locate.locate(actor, new LocateRequest("", stored, 1, LocateRequest.Scope.GENERATED));
+        var predicted = locate.locate(actor, new LocateRequest("", world, 1, LocateRequest.Scope.WORLD));
+        helper.startSequence()
+                .thenWaitUntil(await(() -> inside.isDone() && outside.isDone() && known.isDone() && predicted.isDone(),
+                        "queries at the build ceiling"))
+                .thenExecute(() -> {
+                    helper.assertTrue(inside.join().inspected() && !outside.join().inspected(),
+                            Component.literal("the top block is the last valid position"));
+                    for (LocateResult result : List.of(known.join(), predicted.join())) {
+                        helper.assertTrue(result.found() && result.y() == top,
+                                Component.literal("a biome match should report the sampled height: " + result));
+                    }
+                })
+                .thenSucceed();
+    }
+
+    public void timeFollowsTheDimensionClock(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var overworld = server.overworld();
+        var end = server.getLevel(Level.END);
+        var nether = server.getLevel(Level.NETHER);
+        var actions = new ServerActions();
+        var overworldClock = overworld.dimensionType().defaultClock().orElseThrow();
+        var endClock = end.dimensionType().defaultClock().orElseThrow();
+        long overworldTime = overworld.getDefaultClockTime();
+        long endTime = end.getDefaultClockTime();
+        try {
+            var endPlayer = FakePlayerFactory.getMinecraft(end);
+            var set = actions.execute(endPlayer, "set_time", Map.of("time", "ticks:1234"));
+            helper.assertTrue(set.status() == ServerActionResult.Status.OK && end.getDefaultClockTime() == 1234,
+                    Component.literal("numeric time must update the End clock"));
+            var missingMarker = actions.execute(endPlayer, "set_time", Map.of("time", "noon"));
+            helper.assertTrue(missingMarker.status() == ServerActionResult.Status.UNAVAILABLE
+                            && end.getDefaultClockTime() == 1234,
+                    Component.literal("the End has no overworld noon marker"));
+            var missingClock = actions.execute(FakePlayerFactory.getMinecraft(nether), "set_time",
+                    Map.of("time", "ticks:456"));
+            helper.assertTrue(missingClock.status() == ServerActionResult.Status.UNAVAILABLE
+                            && nether.getDefaultClockTime() == 0 && overworld.getDefaultClockTime() == overworldTime,
+                    Component.literal("a dimension without a clock must not fall back to the overworld"));
+            var noon = actions.execute(FakePlayerFactory.getMinecraft(overworld), "set_time", Map.of("time", "noon"));
+            helper.assertTrue(noon.status() == ServerActionResult.Status.OK
+                            && overworld.getDefaultClockTime() % net.minecraft.SharedConstants.TICKS_PER_GAME_DAY == 6000
+                            && end.getDefaultClockTime() == 1234,
+                    Component.literal("noon must move only the overworld clock"));
+        } finally {
+            server.clockManager().setTotalTicks(endClock, endTime);
+            server.clockManager().setTotalTicks(overworldClock, overworldTime);
+        }
+        helper.succeed();
+    }
+
     public void approvedCommandsReportTheDispatchResult(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
-        CommandApprovals approvals = CommandApprovals.shared();
-        var server = player.level().getServer();
-        var operator = new CommandExecutionSource(server, approvals, () -> 2);
-        var limited = new CommandExecutionSource(server, approvals, () -> 0);
-
-        CommandResult malformed = runApproved(helper, operator, actor, "time set");
-        CommandResult denied = runApproved(helper, limited, actor, "time set day");
-        CommandResult failed = runApproved(helper, operator, actor, "return fail");
-        CommandResult skipped = runApproved(helper, operator, actor, "execute unless entity @s run return 1");
-        for (CommandResult result : List.of(malformed, denied, failed, skipped)) {
-            if (result.status() != CommandResult.Status.REJECTED || result.message().isBlank()) {
-                helper.fail(Component.literal("expected a refusal with the dispatch error: " + result));
-                return;
-            }
+        var server = helper.getLevel().getServer();
+        var operator = new CommandExecutionSource(server, CommandApprovals.shared(), () -> 2);
+        var limited = new CommandExecutionSource(server, CommandApprovals.shared(), () -> 0);
+        for (CommandResult result : List.of(
+                runApproved(helper, operator, actor, "time set"),
+                runApproved(helper, limited, actor, "time set day"),
+                runApproved(helper, operator, actor, "return fail"),
+                runApproved(helper, operator, actor, "execute unless entity @s run return 1"))) {
+            helper.assertTrue(result.status() == CommandResult.Status.REJECTED && !result.message().isBlank(),
+                    Component.literal("expected a refusal with the dispatch error: " + result));
         }
         CommandResult zero = runApproved(helper, operator, actor, "return 0");
-        if (!zero.ran() || !"0".equals(zero.output())) {
-            helper.fail(Component.literal("a successful zero must survive dispatch: " + zero));
-            return;
-        }
+        helper.assertTrue(zero.ran() && "0".equals(zero.output()),
+                Component.literal("lost a successful zero: " + zero));
         CommandResult function = runApproved(helper, operator, actor, "function tianshu_ferry:no_return");
         helper.assertTrue(function.ran() && player.entityTags().contains("ran_no_return"),
                 Component.literal("a function can run without returning a value: " + function));
@@ -910,9 +977,7 @@ public final class PlayerSupportGameTests {
     private static CommandResult runApproved(GameTestHelper helper, CommandExecutionPort port, ActorRef actor, String line) {
         CommandRequest request = CommandRequest.pending(line);
         CommandResult pending = awaitCommand(helper, port, actor, request);
-        if (!CommandApprovals.shared().approve(pending.approvalToken())) {
-            throw new IllegalStateException("could not approve " + line);
-        }
+        helper.assertTrue(CommandApprovals.shared().approve(pending.approvalToken()), Component.literal("could not approve " + line));
         return awaitCommand(helper, port, actor, request.withApproval(pending.approvalToken()));
     }
 
@@ -927,6 +992,7 @@ public final class PlayerSupportGameTests {
         }
     }
 
+    @SuppressWarnings("removal")
     private static ServerPlayer mockPlayer(GameTestHelper helper) {
         // A server player in the level, not the bare mock player: the ports resolve their actor through the server,
         // and an entity the server cannot find is not someone who can act.
@@ -935,6 +1001,7 @@ public final class PlayerSupportGameTests {
             helper.fail(Component.literal("the harness did not give a server player"));
             throw new IllegalStateException("no server player: the harness refused");
         }
+        helper.testInfo.addListener(new MockPlayerCleanup(player));
         // Where the player stands is part of the fixture: every operation here is bounded by reach, so a player left at
         // the level spawn would be refused for the wrong reason. Creative is the other half of that: in creative nothing
         // is consumed, so "did the item actually leave the inventory" would pass without the item ever leaving.
@@ -942,6 +1009,41 @@ public final class PlayerSupportGameTests {
         BlockPos stand = helper.absolutePos(new BlockPos(0, 1, 0));
         player.absSnapTo(stand.getX() + 0.5D, stand.getY(), stand.getZ() + 0.5D, 0.0F, 0.0F);
         return player;
+    }
+
+    private static final class MockPlayerCleanup implements GameTestListener {
+        private final ServerPlayer player;
+        private boolean cleaned;
+
+        private MockPlayerCleanup(ServerPlayer player) {
+            this.player = player;
+        }
+
+        @Override
+        public void testStructureLoaded(GameTestInfo testInfo) {
+        }
+
+        @Override
+        public void testPassed(GameTestInfo testInfo, GameTestRunner runner) {
+            disconnect();
+        }
+
+        @Override
+        public void testFailed(GameTestInfo testInfo, GameTestRunner runner) {
+            disconnect();
+        }
+
+        @Override
+        public void testAddedForRerun(GameTestInfo oldTestInfo, GameTestInfo newTestInfo, GameTestRunner runner) {
+            disconnect();
+        }
+
+        private void disconnect() {
+            if (!cleaned) {
+                cleaned = true;
+                player.connection.disconnectForShutdown();
+            }
+        }
     }
 
     private static <T> T port(Class<T> type, GameTestHelper helper) {

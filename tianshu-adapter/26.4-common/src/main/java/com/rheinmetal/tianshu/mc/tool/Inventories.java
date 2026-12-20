@@ -9,6 +9,17 @@ public final class Inventories {
     private Inventories() {
     }
 
+    /** Preserve the original transfer failure and keep undoing the remaining changes if one cleanup fails. */
+    static void undo(Throwable failure, Runnable cleanup) {
+        try {
+            cleanup.run();
+        } catch (RuntimeException | Error problem) {
+            if (problem != failure) {
+                failure.addSuppressed(problem);
+            }
+        }
+    }
+
     /**
      * How many of {@code stack} would fit, without touching the inventory.
      *
@@ -61,7 +72,32 @@ public final class Inventories {
             inventory.setItem(slot, placed);
             remaining -= placed.getCount();
         }
-        inventory.setChanged();
+        if (remaining < stack.getCount()) {
+            inventory.setChanged();
+        }
         return stack.getCount() - remaining;
+    }
+
+    /** Snapshot the slots a transaction may touch, so a refused delivery can restore its starting state. */
+    public static ItemStack[] snapshot(Container inventory, int size) {
+        int slots = Math.min(Math.max(size, 0), inventory.getContainerSize());
+        ItemStack[] snapshot = new ItemStack[slots];
+        for (int slot = 0; slot < slots; slot++) {
+            snapshot[slot] = inventory.getItem(slot).copy();
+        }
+        return snapshot;
+    }
+
+    /** Restore a transaction snapshot without replacing the failure that caused the rollback. */
+    public static void restore(Container inventory, ItemStack[] snapshot, Throwable failure) {
+        int slots = Math.min(snapshot.length, inventory.getContainerSize());
+        for (int slot = 0; slot < slots; slot++) {
+            if (ItemStack.matches(inventory.getItem(slot), snapshot[slot])) {
+                continue;
+            }
+            int index = slot;
+            undo(failure, () -> inventory.setItem(index, snapshot[index].copy()));
+        }
+        undo(failure, inventory::setChanged);
     }
 }

@@ -1,6 +1,8 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
@@ -18,6 +20,22 @@ public class WalkerBody extends PathfinderMob {
 
     public WalkerBody(EntityType<? extends WalkerBody> type, Level level) {
         super(type, level);
+    }
+
+    @Override
+    protected void actuallyHurt(ServerLevel level, DamageSource source, float amount) {
+        float previousHealth = getHealth();
+        super.actuallyHurt(level, source, amount);
+        BodyEvents.damaged(this, source, previousHealth);
+    }
+
+    @Override
+    protected void handleKillingBlow() {
+        super.handleKillingBlow();
+        // Totems and death cancellation have resolved. Vanilla has yet to roll mob equipment drops.
+        if (level() instanceof ServerLevel) {
+            BodyRuntime.current().ifPresent(bodies -> bodies.completeDeath(this));
+        }
     }
 
     @Override

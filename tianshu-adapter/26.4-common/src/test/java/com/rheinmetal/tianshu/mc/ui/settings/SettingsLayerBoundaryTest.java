@@ -11,7 +11,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The settings page owns its background on both loaders. The modal owns the dim, panel and controls. */
+/** The settings page owns its background on both loaders. The layer owns the dim, panel and controls. */
 final class SettingsLayerBoundaryTest {
     private static final String HOST = SharedSources.layerString("src/main/java/com/rheinmetal/tianshu/mc/ui/settings/SettingsLayerScreen.java");
     private static final String RENDERER =
@@ -21,11 +21,10 @@ final class SettingsLayerBoundaryTest {
     void replacementScreenDrawsTheWholeParentOnlyInTheBackgroundPhase() throws Exception {
         String host = read(HOST);
         String background = methodBody(host, "public void extractBackground(GuiGraphicsExtractor");
-        // 26.4 removed the coordinate arguments: the parent is drawn with no mouse instead, which is the same
-        // statement — its controls are not under the pointer while the modal is open.
-        assertTrue(background.contains("extractWithoutMouse(")
-                        && background.contains("parent.extractRenderStateWithTooltipAndSubtitles(graphics)"),
-                "the parent draws its background and controls with pointer focus on the modal");
+        assertTrue(background.contains("graphics.extractWithoutMouse("),
+                "the parent is extracted without the pointer, so its controls stay unfocused behind the layer");
+        assertTrue(background.contains("parent.extractRenderStateWithTooltipAndSubtitles(graphics)"),
+                "the parent draws its background and controls in the background phase");
         assertTrue(methodBody(host, "protected void init()").contains("parent.resize(width, height)"),
                 "the parent follows window resizes while the modal is active");
         assertFalse(methodBody(host, "public void extractRenderState(GuiGraphicsExtractor").contains("parent.extractRenderState"),
@@ -33,13 +32,18 @@ final class SettingsLayerBoundaryTest {
     }
 
     @Test
-    void selectionPanelOwnsThePointerWhileThePageStillDraws() throws Exception {
-        String source = read(SharedSources.layerString(
+    void selectionPanelsOwnThePointerWhileThePageAndLayerStillDraw() throws Exception {
+        String page = read(SharedSources.layerString(
                 "src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java"));
-        String render = methodBody(source, "public void extractRenderState(GuiGraphicsExtractor");
-        int page = render.indexOf("extractWithoutMouse(() -> extractPage(");
-        assertTrue(page >= 0 && render.indexOf("selectionPanel.render(") > page,
+        String pageRender = methodBody(page, "public void extractRenderState(GuiGraphicsExtractor");
+        int pageBehind = pageRender.indexOf("extractWithoutMouse(() -> extractPage(");
+        assertTrue(pageBehind >= 0 && pageRender.indexOf("selectionPanel.render(") > pageBehind,
                 "draw the underlying page without the pointer before drawing the active selection");
+
+        String layerRender = methodBody(read(HOST), "public void extractRenderState(GuiGraphicsExtractor");
+        int controlsBehind = layerRender.indexOf("graphics.extractWithoutMouse(controls)");
+        assertTrue(controlsBehind >= 0 && layerRender.indexOf("selectionPanel.render(") > controlsBehind,
+                "the layer's option picker also owns the pointer");
     }
 
     @Test
@@ -84,12 +88,40 @@ final class SettingsLayerBoundaryTest {
     }
 
     @Test
-    void rejectedOpenReleasesTheLayer() throws Exception {
-        String open = methodBody(read(HOST), "public static void open(SettingsLayerModel");
-        assertTrue(methodBody(open, "if (!(client.gui.screen() instanceof TianshuSettingsScreen").contains("layer.onClosed().run()"),
-                "the settings page might already have closed");
-        assertTrue(methodBody(open, "if (client.gui.screen() != modal)").contains("modal.finishLayer()"),
-                "a cancelled screen transition has no removal callback");
+    void closingALayerRestoresThePageBelow() throws Exception {
+        String restore = methodBody(methodBody(read(HOST), "public void onClose()"),
+                "if (minecraft.gui.screen() == this)");
+        assertTrue(restore.contains("super.onClose()"),
+                "a stacked layer pops back to the page instead of replacing it");
+        assertTrue(restore.contains("if (pushLayer == null)") && restore.contains("minecraft.gui.setScreen(parent)"),
+                "a loader without a screen stack draws the page underneath and restores it on close");
+    }
+
+    @Test
+    void browsingFilesSuspendsTheLayerUntilTheBrowserReturnsOrIsDisplaced() throws Exception {
+        String host = read(HOST);
+        String open = methodBody(host, "public void openFileBrowser(");
+        assertTrue(methodBody(open, "if (pushLayer != null)").contains("browser.openOnStack(pushLayer)"),
+                "setScreen would clear the entire NeoForge stack");
+        int suspend = open.indexOf("openingChild = true");
+        int replace = open.indexOf("browser.openReplacing(this::finishLayer)");
+        assertTrue(suspend >= 0 && suspend < replace && replace < open.indexOf("openingChild = false"),
+                "the replacement browser owns the close hook during the transition");
+        assertTrue(methodBody(methodBody(host, "public void removed()"), "if (!openingChild)").contains("finishLayer()"),
+                "opening a file browser must keep the form and its import controller alive");
+
+        String browser = read(SharedSources.layerString(
+                "src/main/java/com/rheinmetal/tianshu/mc/ui/FileBrowserScreen.java"));
+        String finish = methodBody(browser, "private void finish(");
+        assertTrue(methodBody(finish, "if (stacked)").contains("super.onClose()"));
+        int restore = finish.indexOf("minecraft.gui.setScreen(previous)");
+        assertTrue(restore >= 0 && restore < finish.indexOf("onResult.accept(answer)"),
+                "return to the original form before delivering a choice or cancellation");
+        String removed = methodBody(browser, "public void removed()");
+        assertTrue(methodBody(removed, "if (!finished)").contains("abandon()")
+                        && methodBody(browser, "private void abandon()").contains("onAbandoned.run()"),
+                "a third screen displacing the browser must release a suspended form");
+        assertFalse(removed.contains("setScreen("), "an external transition owns its destination");
     }
 
     @Test

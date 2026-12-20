@@ -1,6 +1,7 @@
 package com.rheinmetal.tianshu.fabric;
 
 import com.rheinmetal.tianshu.mc.event.PlayerFoodConsumption;
+import com.rheinmetal.tianshu.mc.body.PlayerBodies;
 import com.rheinmetal.tianshu.mc.network.GameFact;
 import com.rheinmetal.tianshu.mc.network.GameFactBatchPacket;
 import com.rheinmetal.tianshu.mc.network.GameFactDelivery;
@@ -151,6 +152,9 @@ public final class FabricGameFactCollector {
     /** Two facts, one event: the player's own death, and a kill the player made. */
     private void onDeath(LivingEntity dying, DamageSource source) {
         if (dying instanceof ServerPlayer player) {
+            if (PlayerBodies.isBody(player)) {
+                return;
+            }
             Map<String, String> values = new HashMap<>();
             values.put(WorldEventTypes.VALUE_DEATH_MESSAGE, player.getCombatTracker().getDeathMessage().getString());
             values.put(WorldEventTypes.VALUE_DIMENSION, dimensionId(player.level()));
@@ -224,6 +228,10 @@ public final class FabricGameFactCollector {
 
     /** Inventory growth is sampled every fourth tick. The first sample establishes the baseline. */
     private void publishPickups(ServerPlayer player, PlayerSample sample) {
+        if (PlayerBodies.isBody(player)) {
+            sample.inventory = null;
+            return;
+        }
         Map<String, Integer> current = new HashMap<>();
         for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
             ItemStack stack = player.getInventory().getItem(slot);

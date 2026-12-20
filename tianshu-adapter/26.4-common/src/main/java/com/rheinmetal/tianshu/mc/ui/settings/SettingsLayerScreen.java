@@ -1,73 +1,161 @@
 package com.rheinmetal.tianshu.mc.ui.settings;
 
-import com.rheinmetal.tianshu.mc.ui.UiMouse;
-
+import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerElement;
 import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 
-import net.minecraft.client.Minecraft;
+import com.mojang.blaze3d.platform.InputConstants;
+import com.rheinmetal.tianshu.mc.ui.FileBrowserScreen;
+import com.rheinmetal.tianshu.mc.ui.UiMouse;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.network.chat.Component;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
-/** A modal screen that draws and restores the same settings page, including its unsaved drafts. */
+/**
+ * The window that shows one {@link SettingsLayerModel} over the settings page.
+ *
+ * <p>It is pushed onto NeoForge's GUI layer stack, which keeps the page below alive: that page is never
+ * removed, keeps its widgets and its unsaved state, and is drawn by the stack itself. This screen
+ * therefore draws only what belongs on top of it —a dim layer and the panel —and never the page again.
+ * That is not a style choice: the stack renders the page first and this screen second, so drawing the
+ * page here would paint its text above the panel.
+ *
+ * <p>Leaving is one path: {@link #onClose()} runs the layer's close hook, pops this layer off the stack
+ * and asks the page underneath to rebuild, so a confirmed change becomes visible immediately. {@code Esc},
+ * a closing button and the window being replaced all end here, and the close hook runs exactly once.
+ */
 public final class SettingsLayerScreen extends Screen {
+    /** The page is on screen below; this only darkens it so the panel reads as the active surface. */
     private static final int DIM_COLOR = 0xA0101418;
 
-    private final TianshuSettingsScreen parent;
+    private final Screen parent;
     private final SettingsLayerModel layer;
     private VanillaSettingsLayerRenderer renderer;
+    private SettingsSelectionPanel<String> selectionPanel;
+    private final Consumer<Screen> pushLayer;
+    private boolean openingChild;
     private boolean closed;
 
-    private SettingsLayerScreen(TianshuSettingsScreen parent, SettingsLayerModel layer) {
-        super(UiTexts.toComponent(layer.title()));
-        this.parent = parent;
-        this.layer = layer;
+    /** A replacement screen paints its parent and restores it on close. */
+    public SettingsLayerScreen(Screen parent, SettingsLayerModel layer) {
+        this(parent, layer, null);
     }
 
-    public static void open(SettingsLayerModel layer) {
-        Objects.requireNonNull(layer, "layer");
-        Minecraft client = Minecraft.getInstance();
-        client.execute(() -> {
-            if (!(client.gui.screen() instanceof TianshuSettingsScreen parent)) {
-                layer.onClosed().run();
-                return;
-            }
-            SettingsLayerScreen modal = new SettingsLayerScreen(parent, layer);
-            client.gui.setScreen(modal);
-            // A screen-opening listener can cancel or redirect the transition before removed() can run.
-            if (client.gui.screen() != modal) {
-                modal.finishLayer();
-            }
-        });
+    /** A loader with a screen stack must push child screens on that same stack. */
+    public SettingsLayerScreen(Screen parent, SettingsLayerModel layer, Consumer<Screen> pushLayer) {
+        super(titleOf(layer));
+        this.parent = parent;
+        this.layer = Objects.requireNonNull(layer, "layer");
+        this.pushLayer = pushLayer;
+    }
+
+    public void openFileBrowser(FileBrowserScreen browser) {
+        if (pushLayer != null) {
+            browser.openOnStack(pushLayer);
+            return;
+        }
+        // setScreen calls removed() synchronously. The browser now owns the close hook until it returns.
+        openingChild = true;
+        try {
+            browser.openReplacing(this::finishLayer);
+        } finally {
+            openingChild = false;
+        }
+    }
+
+    /** Lets the renderer hand its controls to this screen. */
+    public void addLayerWidget(AbstractWidget widget) {
+        // A form control is drawn by this screen inside the form viewport's scissor, so it is a plain child; every
+        // other control is drawn by the screen's own render pass.
+        if (renderer != null && renderer.isFormWidget(widget)) {
+            addWidget(widget);
+        } else {
+            addRenderableWidget(widget);
+        }
     }
 
     @Override
     protected void init() {
-        if (parent.width != width || parent.height != height) {
+        if (pushLayer == null && (parent.width != width || parent.height != height)) {
             parent.resize(width, height);
         }
-        renderer = new VanillaSettingsLayerRenderer(this::addRenderableWidget, this::onClose);
+        setDragging(false);
+        selectionPanel = null;
+        renderer = new VanillaSettingsLayerRenderer(this::addLayerWidget, this::onClose, this::openSelectionPanel);
         renderer.build(layer, font, width, height);
         if (renderer.initialFocus() != null) {
             setInitialFocus(renderer.initialFocus());
         }
     }
 
-    /** The parent owns the panorama, blur and page decorations. Its controls stay outside pointer focus. */
+    /**
+     * The page below owns the panorama, blur and menu background. On a loader whose GUI stack keeps the page alive,
+     * the stack draws it; on one that replaces the current screen, nothing else would, so this phase draws it. 26.1
+     * records blur as a deferred render state, so leaving it entirely to the parent is safe: the layer adds no second
+     * blur request.
+     */
     @Override
     public void extractBackground(GuiGraphicsExtractor graphics) {
-        // 26.4 has no coordinates to pass: the parent reads the mouse from the extractor, so "the pointer is somewhere
-        // else" is now said by drawing it without a mouse at all.
-        graphics.extractWithoutMouse(() -> parent.extractRenderStateWithTooltipAndSubtitles(graphics));
+        if (pushLayer == null) {
+            // No layer stack here: the page this screen replaced is not drawn by anyone else. 26.4 has no coordinates
+            // to pass — the extractor owns the mouse — so "the pointer is somewhere else" is said by drawing the page
+            // with no mouse at all, which keeps its controls from lighting up. Drawing the page first and the panel
+            // after it is what puts the panel on top: there is no depth buffer to lean on.
+            graphics.extractWithoutMouse(() -> parent.extractRenderStateWithTooltipAndSubtitles(graphics));
+        }
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics) {
-        renderer.refresh(layer);
+        if (renderer.refresh()) {
+            rebuildWidgets();
+        }
+        if (getFocused() instanceof AbstractWidget widget && !widget.isVisible()) {
+            setFocused(null);
+            setDragging(false);
+        }
+        // With a layer stack, the page below is already drawn at a lower depth; drawing it again here would
+        // put its text above this panel, so this screen starts with the dim and the panel.
         graphics.fill(0, 0, width, height, DIM_COLOR);
-        renderer.render(graphics, font, layer);
-        super.extractRenderState(graphics);
+        boolean panelOpen = selectionPanel != null;
+        // While the selection panel is up it owns the pointer: the controls behind it must not read the mouse.
+        Runnable controls = () -> {
+            renderer.render(graphics, font, layer);
+            for (GuiEventListener child : children()) {
+                if (renderer.isFormWidget(child)) {
+                    renderer.extractWidgetState(graphics, child);
+                }
+            }
+            super.extractRenderState(graphics);
+        };
+        if (panelOpen) {
+            graphics.extractWithoutMouse(controls);
+        } else {
+            controls.run();
+        }
+        if (panelOpen) {
+            selectionPanel.render(graphics, font, width, height, graphics.mouseX(), graphics.mouseY());
+        }
+    }
+
+    private void openSelectionPanel(SettingsLayerElement.Select select) {
+        List<String> options = select.availableOptions();
+        if (!options.isEmpty()) {
+            selectionPanel = new SettingsSelectionPanel<>(select.label(), options, select.currentValue(),
+                    select.labeler(), selected -> {
+                        if (select.availableOptions().contains(selected)) {
+                            select.setter().accept(selected);
+                        }
+                    }, () -> selectionPanel = null, renderer.scrollbarDrag);
+        }
     }
 
     @Override
@@ -75,10 +163,16 @@ public final class SettingsLayerScreen extends Screen {
         double mouseX = event.x();
         double mouseY = event.y();
         int button = event.button();
+        if (selectionPanel != null) {
+            if (UiMouse.isLeft(button)) {
+                selectionPanel.mouseClicked(font, width, height, mouseX, mouseY);
+            }
+            return true;
+        }
         if (renderer.mouseClicked(mouseX, mouseY, button)) {
             return true;
         }
-        if (super.mouseClicked(event, doubleClick)) {
+        if (dispatchWidgetClick(event, doubleClick, mouseX, mouseY)) {
             return true;
         }
         if (UiMouse.isLeft(button) && !renderer.contains(mouseX, mouseY)) {
@@ -87,9 +181,36 @@ public final class SettingsLayerScreen extends Screen {
         return true;
     }
 
+    private boolean dispatchWidgetClick(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick,
+                                        double mouseX, double mouseY) {
+        if (renderer.formViewportContains(mouseX, mouseY)) {
+            return super.mouseClicked(event, doubleClick);
+        }
+        List<AbstractWidget> formWidgets = new ArrayList<>();
+        List<Boolean> visibility = new ArrayList<>();
+        for (GuiEventListener child : children()) {
+            if (child instanceof AbstractWidget widget && renderer.isFormWidget(widget)) {
+                formWidgets.add(widget);
+                visibility.add(widget.isVisible());
+                widget.setVisible(false);
+            }
+        }
+        try {
+            return super.mouseClicked(event, doubleClick);
+        } finally {
+            for (int index = 0; index < formWidgets.size(); index++) {
+                formWidgets.get(index).setVisible(visibility.get(index));
+            }
+        }
+    }
+
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (renderer.mouseScrolled(mouseX, mouseY, scrollY)) {
+        if (selectionPanel != null) {
+            selectionPanel.mouseScrolled(font, width, height, scrollY);
+            return true;
+        }
+        if (renderer.mouseScrolled(mouseX, mouseY, scrollX, scrollY)) {
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -97,22 +218,53 @@ public final class SettingsLayerScreen extends Screen {
 
     @Override
     public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double dragX, double dragY) {
-        return renderer.scrollbarDrag.drag(event.y(), event.button()) || super.mouseDragged(event, dragX, dragY);
+        double mouseY = event.y();
+        int button = event.button();
+        return renderer.scrollbarDrag.drag(mouseY, button) || selectionPanel != null
+                || super.mouseDragged(event, dragX, dragY);
     }
 
     @Override
     public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {
-        return renderer.scrollbarDrag.release(event.button()) || super.mouseReleased(event);
+        int button = event.button();
+        if (renderer.scrollbarDrag.release(button) || selectionPanel != null) {
+            setDragging(false);
+            return true;
+        }
+        return super.mouseReleased(event);
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (selectionPanel != null) {
+            if (event.key() == InputConstants.KEY_ESCAPE) {
+                selectionPanel = null;
+            }
+            return true;
+        }
+        return super.keyPressed(event);
+    }
+
+    @Override
+    public boolean charTyped(CharacterEvent event) {
+        return selectionPanel != null || super.charTyped(event);
     }
 
     @Override
     public void onClose() {
+        if (closed) return;
         try {
             finishLayer();
         } finally {
-            // Respect a new screen selected by the close hook. A cancelled return can be retried.
             if (minecraft.gui.screen() == this) {
-                minecraft.gui.setScreen(parent);
+                if (pushLayer == null) {
+                    minecraft.gui.setScreen(parent);
+                } else {
+                    super.onClose();
+                    if (parent instanceof TianshuSettingsScreen settingsScreen) {
+                        settingsScreen.requestRebuildCurrentPage();
+                    }
+                }
             }
         }
     }
@@ -120,7 +272,9 @@ public final class SettingsLayerScreen extends Screen {
     @Override
     public void removed() {
         try {
-            finishLayer();
+            if (!openingChild) {
+                finishLayer();
+            }
         } finally {
             super.removed();
         }
@@ -133,5 +287,9 @@ public final class SettingsLayerScreen extends Screen {
         }
         closed = true;
         layer.onClosed().run();
+    }
+
+    private static Component titleOf(SettingsLayerModel layer) {
+        return UiTexts.toComponent(Objects.requireNonNull(layer, "layer").title());
     }
 }

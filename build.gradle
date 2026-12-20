@@ -11,6 +11,17 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
+// Modules included from sibling worktrees otherwise write to their own shared `build/` directories. Keep those
+// outputs under this checkout so simultaneous adapter worktrees cannot replace one another's compiled classes.
+subprojects {
+    def projectPath = project.projectDir.toPath().toAbsolutePath().normalize()
+    def workspacePath = rootProject.projectDir.toPath().toAbsolutePath().normalize()
+    if (!projectPath.startsWith(workspacePath)) {
+        def isolatedPath = project.path.replace(':', '_')
+        layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("linked-projects/${isolatedPath}"))
+    }
+}
+
 // ---------------------------------------------------------------- boundary gates
 // These rules span modules, so they live at the root instead of inside one of them.
 //

@@ -6,7 +6,9 @@ import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.mc.host.PlayerLoginCache;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.chat.Component;
@@ -19,18 +21,23 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 
@@ -42,11 +49,13 @@ import java.util.concurrent.CompletionException;
  * file, can be driven for minutes and survives a restart. Both exist because a body needs a player for two unrelated
  * reasons: to call an API that insists on one, and to actually be someone.</p>
  *
- * <p>The local connection acknowledges teleports and discards outbound data. No client drives this player.</p>
+ * <p>Nobody is behind the socket: the connection drops every packet instead of buffering them for a client that will
+ * never arrive. Everything the player does is driven server-side.</p>
  */
 public final class PlayerBodies {
 
     private static final String NAME_PREFIX = "t_";
+    private static final int LOGIN_CHUNK_RADIUS = 0;
     private static final java.util.regex.Pattern AGENT_NAME =
             java.util.regex.Pattern.compile(NAME_PREFIX + "[0-9a-f]{12}");
 
@@ -82,33 +91,37 @@ public final class PlayerBodies {
     }
 
     /** A human body joins the player list with a silent connection and has no client. */
-    public static boolean isBody(net.minecraft.world.entity.Entity entity) {
+    public static boolean isBody(Entity entity) {
         return entity instanceof BodyPlayer;
     }
 
     static ServerPlayer spawn(BodyRegistry bodies, ServerLevel level, Vec3 at, float yaw, float pitch) {
-        return join(bodies, profile(UUID.randomUUID()), level, at, new Vec2(yaw, pitch), Optional.empty());
+        return login(bodies, profile(UUID.randomUUID()), level, at, new Vec2(yaw, pitch), Optional.empty());
     }
 
-    /** A returning player owns its inventory and pose. Read both from the same playerdata snapshot. */
+    /** A returning body restores its player data and saved position from the same snapshot. */
     static ServerPlayer restore(BodyRegistry bodies, UUID id, ServerLevel level, Vec3 at) {
         MinecraftServer server = bodies.server();
+        if (!server.isSameThread()) {
+            throw new IllegalStateException("a body must join on the server thread");
+        }
         GameProfile profile = profile(id);
-        var problems = new ProblemReporter.Collector();
+        ProblemReporter.Collector problems = new ProblemReporter.Collector();
         try {
-            var tag = server.getPlayerList().loadPlayerData(new NameAndId(profile))
+            CompoundTag tag = server.getPlayerList().loadPlayerData(new NameAndId(profile))
                     .orElseThrow(() -> BodyFailure.SPAWN_FAILED.exception("body.playerdata.missing id=" + id));
-            ValueInput input = TagValueInput.create(problems, server.registryAccess(), tag);
-            if (input.read(Entity.TAG_UUID, UUIDUtil.CODEC).filter(id::equals).isEmpty()) {
+            ValueInput data = TagValueInput.create(problems, server.registryAccess(), tag);
+            if (data.read(Entity.TAG_UUID, UUIDUtil.CODEC).filter(id::equals).isEmpty()) {
                 throw BodyFailure.SPAWN_FAILED.exception("body.playerdata.uuid_mismatch id=" + id);
             }
-            var saved = input.read(ServerPlayer.SavedPosition.MAP_CODEC).orElse(ServerPlayer.SavedPosition.EMPTY);
+            ServerPlayer.SavedPosition saved = data.read(ServerPlayer.SavedPosition.MAP_CODEC)
+                    .orElse(ServerPlayer.SavedPosition.EMPTY);
             ServerLevel destination = server.getLevel(saved.dimension().orElse(level.dimension()));
             if (destination == null) {
                 throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
             }
-            return join(bodies, profile, destination, saved.position().orElse(at),
-                    saved.rotation().orElse(Vec2.ZERO), Optional.of(input));
+            return login(bodies, profile, destination, saved.position().orElse(at),
+                    saved.rotation().orElse(Vec2.ZERO), Optional.of(data));
         } finally {
             if (problems.hasAnyProblems()) {
                 LogSink.SYSTEM.warn("body.playerdata.read id=" + id + " " + problems.getReport());
@@ -116,12 +129,16 @@ public final class PlayerBodies {
         }
     }
 
-    private static ServerPlayer join(BodyRegistry bodies, GameProfile profile, ServerLevel level, Vec3 at,
-                                     Vec2 rotation, Optional<ValueInput> saved) {
+    private static ServerPlayer login(BodyRegistry bodies, GameProfile profile, ServerLevel level, Vec3 position,
+                                      Vec2 rotation, Optional<ValueInput> playerData) {
         MinecraftServer server = bodies.server();
         if (!server.isSameThread()) {
             throw new IllegalStateException("a body must join on the server thread");
         }
+        prepareSpawnChunks(server, level, position);
+        // Check new bodies against loaded blocks before any player or login cache is created.
+        Vec3 at = playerData.isPresent() ? position
+                : BodyRegistry.spawnPosition(level, position, EntityTypes.PLAYER.getDimensions());
         var players = server.getPlayerList();
         UUID id = profile.id();
         if (players.getPlayer(id) != null || players.getPlayerByName(profile.name()) != null) {
@@ -130,47 +147,66 @@ public final class PlayerBodies {
         var connection = new SilentConnection(server);
         BodyPlayer player = null;
         try {
-            player = new BodyPlayer(bodies, level, profile);
-            if (saved.isPresent()) {
-                player.load(saved.get());
-            }
-            bodies.onPlayerLoading(player);
+            BodyPlayer joining = new BodyPlayer(bodies, level, profile);
+            player = joining;
+            playerData.ifPresent(joining::load);
+            bodies.playerBodyLogin().afterPlayerDataLoaded(joining, players, playerData);
             // Login listeners and chunk tracking must see the final position from the start.
-            player.snapTo(at, rotation.x, rotation.y);
-            players.placeNewPlayer(connection, player, CommonListenerCookie.createInitial(profile, false));
-            if (players.getPlayer(id) != player || player.isRemoved() || player.level().getEntity(id) != player) {
+            joining.snapTo(at, rotation.x, rotation.y);
+            players.placeNewPlayer(connection, joining, CommonListenerCookie.createInitial(profile, false));
+            if (players.getPlayer(id) != joining || joining.isRemoved() || joining.level().getEntity(id) != joining) {
                 throw BodyFailure.SPAWN_FAILED.exception();
             }
-            if (saved.isPresent()) {
-                player.loadAndSpawnEnderPearls(saved.get());
-                player.loadAndSpawnParentVehicle(saved.get());
+            if (needsPlacement(joining, level, at)
+                    && !joining.teleportTo(level, at.x, at.y, at.z, Set.of(), rotation.x, rotation.y, true)) {
+                throw BodyFailure.SPAWN_FAILED.exception();
             }
-            // The silent client acknowledges loading through the same public handler on both loaders.
-            player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
-            return player;
+            playerData.ifPresent(data -> {
+                joining.loadAndSpawnEnderPearls(data);
+                joining.loadAndSpawnParentVehicle(data);
+            });
+            joining.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+            return joining;
         } catch (RuntimeException | Error failure) {
             try {
-                rollbackLogin(players, id, player, connection);
+                if (player != null && players.getPlayer(id) == player) {
+                    release(players, id);
+                } else {
+                    ((PlayerLoginCache) players).tianshu$discardUnregisteredPlayer(id);
+                }
             } catch (RuntimeException | Error cleanup) {
-                failure.addSuppressed(cleanup);
+                if (failure != cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            } finally {
+                try {
+                    connection.carrier.finishAndReleaseAll();
+                } catch (RuntimeException | Error cleanup) {
+                    if (failure != cleanup) {
+                        failure.addSuppressed(cleanup);
+                    }
+                }
             }
             throw failure;
         }
     }
 
-    private static void rollbackLogin(PlayerList players, UUID id, BodyPlayer player, SilentConnection connection) {
-        if (player != null && players.getPlayer(id) == player) {
-            release(players, id);
-            return;
-        }
-        try {
-            ((PlayerLoginCache) players).tianshu$discardUnregisteredPlayer(id);
-        } finally {
-            connection.carrier.finishAndReleaseAll();
-        }
+    private static void prepareSpawnChunks(MinecraftServer server, ServerLevel level, Vec3 position) {
+        ChunkPos center = ChunkPos.containing(BlockPos.containing(position));
+        // A body has no client to receive the surrounding login view. Its own chunk must be ready before placement,
+        // while the player list can bring any further tracking chunks in through the normal server tick flow.
+        var loaded = level.getChunkSource().addTicketAndLoadWithRadius(TicketType.PLAYER_SPAWN, center, LOGIN_CHUNK_RADIUS);
+        server.managedBlock(loaded::isDone);
+        loaded.join();
+        level.waitForEntities(center, LOGIN_CHUNK_RADIUS);
     }
 
-    /** A logout hook can fail after the body detaches but before vanilla removes the player. */
+    /** True when the body did not end up where the caller asked it to stand. */
+    private static boolean needsPlacement(ServerPlayer player, ServerLevel level, Vec3 at) {
+        return player.level() != level || player.position().distanceToSqr(at) > 1.0E-4;
+    }
+
+    /** Close the connection through the same listener that handles a kick and saves the player. */
     static void release(PlayerList players, UUID id) {
         if (!(players.getPlayer(id) instanceof BodyPlayer player)) {
             return;
@@ -188,6 +224,13 @@ public final class PlayerBodies {
         BodyPlayer(BodyRegistry bodies, ServerLevel level, GameProfile profile) {
             super(bodies.server(), level, profile, ClientInformation.createDefault());
             this.bodies = bodies;
+        }
+
+        @Override
+        protected void actuallyHurt(ServerLevel level, DamageSource source, float amount) {
+            float previousHealth = getHealth();
+            super.actuallyHurt(level, source, amount);
+            BodyEvents.damaged(this, source, previousHealth);
         }
 
         @Override
@@ -236,8 +279,7 @@ public final class PlayerBodies {
                 acknowledgeAfterSend(game, position);
             }
             if (listener != null) {
-                // Complete the local write directly. Netty's addListener logs and consumes listener exceptions,
-                // which would turn a failed logout into a successful release.
+                // Netty's addListener would log and swallow exceptions from the logout callback.
                 try {
                     listener.operationComplete(carrier.newSucceededFuture());
                 } catch (RuntimeException failure) {
@@ -287,7 +329,7 @@ public final class PlayerBodies {
                     || server.getPlayerList().getPlayer(body.getUUID()) != body) {
                 // The body left between the packet and its answer — a recalled or kicked one is released within the
                 // same tick. Acknowledging then walks the chunk bookkeeping of a player that is no longer in any
-                // level, which is exactly where the distance manager assumes every player it is handed was
+                // level, which is exactly where the distance manager assumes every player it was handed was
                 // registered. Nothing is waiting for the answer any more, so it is dropped.
                 return;
             }

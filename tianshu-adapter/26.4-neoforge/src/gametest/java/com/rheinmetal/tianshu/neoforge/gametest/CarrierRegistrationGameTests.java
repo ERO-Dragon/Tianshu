@@ -5,9 +5,12 @@ import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.rheinmetal.tianshu.api.entity.BlockFace;
+import com.rheinmetal.tianshu.api.entity.BodyController;
+import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.api.entity.BodyInput;
 import com.rheinmetal.tianshu.api.entity.BodyRoute;
 import com.rheinmetal.tianshu.api.entity.BodyRoutePort;
+import com.rheinmetal.tianshu.api.entity.BodyToolException;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.entity.EquipRequest;
@@ -20,6 +23,8 @@ import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
+import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.api.tool.ToolSide;
 import com.rheinmetal.tianshu.client.tool.BodyInteractTool;
 import com.rheinmetal.tianshu.mc.body.ActionContext;
@@ -29,6 +34,7 @@ import com.rheinmetal.tianshu.mc.body.BodyPathfinder;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import com.rheinmetal.tianshu.mc.body.PlayerBodies;
+import com.rheinmetal.tianshu.mc.body.PlayerPayloadSender;
 import com.rheinmetal.tianshu.mc.body.WalkerBody;
 import com.rheinmetal.tianshu.mc.tool.ServerCatalogueChannel;
 import net.minecraft.core.BlockPos;
@@ -57,6 +63,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -81,6 +88,10 @@ public final class CarrierRegistrationGameTests {
             if (!(player instanceof ServerPlayer)
                     || player.level() != level || level.getEntity(id) != player) {
                 helper.fail(Component.literal("a player body must be in the player list and in the level exactly once"));
+                return;
+            }
+            if (level.getServer().services().nameToIdCache().get(id).isPresent()) {
+                helper.fail(Component.literal("a synthetic human must not be retained in the username profile cache"));
                 return;
             }
             if (player.position().distanceToSqr(pos) > 1.0E-6D || !player.connection.hasClientLoaded()) {
@@ -113,6 +124,55 @@ public final class CarrierRegistrationGameTests {
             return;
         }
         helper.succeed();
+    }
+
+    public void verifyHumanSpawnClearance(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        var feet = new BlockPos(1, 1, 1);
+        helper.setBlock(feet.above(), Blocks.STONE);
+        var pos = Vec3.atBottomCenterOf(helper.absolutePos(feet));
+        var at = new ActorPosition(level.dimension().identifier().toString(), pos.x, pos.y, pos.z);
+        try {
+            var body = bodies.spawn(TianshuGameTests.MOD_ID, "human", at).join();
+            bodies.despawn(body.id());
+            helper.fail(Component.literal("a human spawned under a ceiling with only one block of clearance"));
+        } catch (CompletionException failure) {
+            helper.assertTrue(failure.getCause() instanceof BodyToolException error
+                            && error.reason() == BodyFailure.SPAWN_FAILED,
+                    Component.literal("expected a blocked spawn, got " + failure.getCause()));
+        }
+        helper.succeed();
+    }
+
+    public void cancelledBodyRequestsKeepTheRegistryIntact(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var registry = new BodyRegistry(level.getServer(), FakePlayer::new, null);
+        var owner = new BodyController(TianshuGameTests.MOD_ID, null);
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().identifier().toString(), pos.x, pos.y, pos.z);
+        var cancelled = registry.spawn(owner, "marker", at, () -> true);
+        if (!cancelledByTool(cancelled) || !registry.states().isEmpty()) {
+            helper.fail(Component.literal("a cancelled spawn must leave no record"));
+            return;
+        }
+        var body = registry.spawn(owner, "marker", at).join();
+        var release = registry.release(owner, body.id(), () -> true);
+        if (!cancelledByTool(release) || registry.state(body.id()).isEmpty()) {
+            helper.fail(Component.literal("a cancelled release must leave the body in place"));
+            return;
+        }
+        registry.release(owner, body.id()).join();
+        helper.succeed();
+    }
+
+    private static boolean cancelledByTool(CompletableFuture<?> result) {
+        try {
+            result.join();
+            return false;
+        } catch (CompletionException failure) {
+            return failure.getCause() instanceof ToolException tool && tool.code() == ToolError.CANCELLED;
+        }
     }
 
     public void cancelledPlayerBodyJoinLeavesNoLogin(GameTestHelper helper) {
@@ -225,6 +285,42 @@ public final class CarrierRegistrationGameTests {
             }
         } finally {
             bodies.release(TianshuGameTests.MOD_ID, body.id()).join();
+        }
+        helper.succeed();
+    }
+
+    public void recallingAPlayerBodyRejectsReentryAndHonorsRelease(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var players = level.getServer().getPlayerList();
+        var owner = TianshuGameTests.MOD_ID;
+        var registry = new AtomicReference<BodyRegistry>();
+        var nested = new AtomicReference<CompletableFuture<?>>();
+        var bodies = new BodyRegistry(level.getServer(), FakePlayer::new, null, PlayerPayloadSender.NONE,
+                (player, list, saved) -> {
+                    if (saved.isPresent()) {
+                        String id = player.getStringUUID();
+                        nested.set(registry.get().recall(owner, id));
+                        registry.get().release(owner, id).join();
+                    }
+                });
+        registry.set(bodies);
+        var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var at = new ActorPosition(level.dimension().identifier().toString(), pos.x, pos.y, pos.z);
+        var id = bodies.spawn(owner, "human", at).join().id();
+        UUID uuid = UUID.fromString(id);
+        try {
+            players.getPlayer(uuid).connection.disconnect(Component.empty());
+            var recall = bodies.recall(owner, id);
+            helper.assertTrue(recall.isCompletedExceptionally() && nested.get() != null
+                    && nested.get().isCompletedExceptionally(), "a released login cannot complete either recall");
+            helper.assertTrue(players.getPlayer(uuid) == null && level.getEntity(uuid) == null
+                    && bodies.state(id).isEmpty(), "a release during recall must leave no login or body");
+        } finally {
+            bodies.despawn(id);
+            var orphan = players.getPlayer(uuid);
+            if (orphan != null) {
+                orphan.connection.disconnect(Component.empty());
+            }
         }
         helper.succeed();
     }
@@ -906,7 +1002,9 @@ public final class CarrierRegistrationGameTests {
                 .thenWaitUntil(() -> helper.assertTrue(first.isDone(), Component.literal("waiting for the displaced walk")))
                 .thenExecute(() -> {
                     try {
-                        helper.assertTrue(first.join().outcome() == ActionOutcome.REJECTED, Component.literal("the displaced walk must report cancellation"));
+                        var displaced = first.join();
+                        helper.assertTrue(displaced.outcome() == ActionOutcome.STOPPED,
+                                Component.literal("the displaced walk must report cancellation, got " + displaced));
                         helper.assertTrue(actions.routeProgress().map(p -> replacement.equals(p.route())).orElse(false), Component.literal("the displaced walk must preserve its replacement"));
                     } finally {
                         bodies.release(caller.id(), body.id()).join();
