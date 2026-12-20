@@ -90,10 +90,14 @@ public final class FabricServerToolHandler {
     }
 
     public static void register(FabricGameFactCollector facts) {
-        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> BodyRuntime.current()
-                .map(bodies -> !bodies.onDeath(entity,
-                        ((net.minecraft.server.level.ServerLevel) entity.level()).getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY)))
-                .orElse(true));
+        // Only keepInventory cancels a body death here; every other death is settled after vanilla finishes it.
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
+                BodyRuntime.current().map(bodies -> !bodies.preventDeath(entity)).orElse(true));
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (entity.level() instanceof net.minecraft.server.level.ServerLevel) {
+                BodyRuntime.current().ifPresent(bodies -> SESSION.onNextTick(() -> bodies.completeDeath(entity)));
+            }
+        });
         // Declarations that cannot work are reported once modules have published; an empty audit logs nothing.
         ServerLifecycleEvents.SERVER_STARTED.register(server -> com.rheinmetal.tianshu.api.capability.CapabilityDiagnostics
                 .report(problem -> org.slf4j.LoggerFactory.getLogger("tianshu").warn("tianshu: {}", problem)));

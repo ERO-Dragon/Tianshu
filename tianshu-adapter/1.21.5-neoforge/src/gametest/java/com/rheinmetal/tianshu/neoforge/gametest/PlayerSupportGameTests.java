@@ -290,6 +290,155 @@ public final class PlayerSupportGameTests {
                 .thenSucceed();
     }
 
+    public void craftingWithoutATableRespectsThePlayerGrid(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        player.getInventory().add(new ItemStack(Items.OAK_PLANKS, 4));
+        player.getInventory().add(new ItemStack(Items.STICK, 2));
+        ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
+        RecipeAvailabilityPort recipes = port(RecipeAvailabilityPort.class, helper);
+        CraftPort craft = port(CraftPort.class, helper);
+
+        AtomicReference<Throwable> refused = new AtomicReference<>();
+        AtomicReference<CraftResult> crafted = new AtomicReference<>();
+        recipes.available(actor, 64).thenCompose(available -> {
+            CraftableRecipe pickaxe = available.recipes().stream()
+                    .filter(recipe -> "minecraft:wooden_pickaxe".equals(recipe.outputItemId()))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("no wooden pickaxe in " + available.recipes()));
+            CraftableRecipe table = available.recipes().stream()
+                    .filter(recipe -> "minecraft:crafting_table".equals(recipe.outputItemId()))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("no crafting table in " + available.recipes()));
+            if (!pickaxe.needsTable()) {
+                throw new AssertionError("the pickaxe must be listed as a table recipe");
+            }
+            if (table.needsTable()) {
+                throw new AssertionError("the crafting table must fit the player grid");
+            }
+            return craft.craft(actor, new CraftRequest(pickaxe.recipeId())).thenCompose(refusal -> {
+                if (refusal.crafted()) {
+                    throw new AssertionError("a pickaxe needs a nearby table");
+                }
+                if (player.getInventory().countItem(Items.OAK_PLANKS) != 4) {
+                    throw new AssertionError("planks after refusal");
+                }
+                if (player.getInventory().countItem(Items.STICK) != 2) {
+                    throw new AssertionError("sticks after refusal");
+                }
+                return craft.craft(actor, new CraftRequest(table.recipeId()));
+            });
+        }).whenComplete((result, error) -> {
+            if (error != null) {
+                refused.set(error);
+                return;
+            }
+            crafted.set(result);
+        });
+
+        helper.startSequence()
+                .thenWaitUntil(await(() -> crafted.get() != null || refused.get() != null, "craft.grid"))
+                .thenExecute(() -> {
+                    if (refused.get() != null) {
+                        helper.fail(Component.literal("crafting without a table was refused: " + reasonOf(refused.get())));
+                        return;
+                    }
+                    CraftResult result = crafted.get();
+                    if (!result.crafted()) {
+                        helper.fail(Component.literal("crafting did not happen: " + result.message()));
+                        return;
+                    }
+                    if (!"minecraft:crafting_table".equals(result.itemId())) {
+                        helper.fail(Component.literal("crafted " + result.itemId() + " instead"));
+                        return;
+                    }
+                    if (player.getInventory().countItem(Items.CRAFTING_TABLE) != 1) {
+                        helper.fail(Component.literal("expected exactly one table"));
+                        return;
+                    }
+                    if (player.getInventory().countItem(Items.OAK_PLANKS) != 0) {
+                        helper.fail(Component.literal("the planks were not consumed"));
+                    }
+                })
+                .thenSucceed();
+    }
+
+    public void specializedFurnacesAcceptOnlyTheirOwnRecipes(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        var inventory = player.getInventory();
+        inventory.setItem(0, new ItemStack(Items.RAW_IRON));
+        inventory.setItem(1, new ItemStack(Items.BEEF));
+        var smoker = onPlaza(1, 1);
+        var blastFurnace = onPlaza(2, 1);
+        helper.setBlock(smoker, Blocks.SMOKER);
+        helper.setBlock(blastFurnace, Blocks.BLAST_FURNACE);
+        BlockMachinePort port = port(BlockMachinePort.class, helper);
+        ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
+        BlockPos smokerAt = helper.absolutePos(smoker);
+        BlockPos blastAt = helper.absolutePos(blastFurnace);
+
+        AtomicReference<Throwable> refused = new AtomicReference<>();
+        AtomicReference<Integer> step = new AtomicReference<>(0);
+        port.operate(actor, new MachineOpRequest(smokerAt.getX(), smokerAt.getY(), smokerAt.getZ(), "insert_input", 0))
+                .whenComplete((smokerRefusal, smokerError) -> {
+                    if (smokerError != null) {
+                        refused.set(smokerError);
+                        return;
+                    }
+                    if (smokerRefusal.moved() != 0 || inventory.countItem(Items.RAW_IRON) != 1) {
+                        refused.set(new AssertionError("raw iron must not smelt in a smoker"));
+                        return;
+                    }
+                    port.operate(actor, new MachineOpRequest(blastAt.getX(), blastAt.getY(), blastAt.getZ(),
+                                    "insert_input", 1))
+                            .whenComplete((blastRefusal, blastError) -> {
+                                if (blastError != null) {
+                                    refused.set(blastError);
+                                    return;
+                                }
+                                if (blastRefusal.moved() != 0 || inventory.countItem(Items.BEEF) != 1) {
+                                    refused.set(new AssertionError("beef must not cook in a blast furnace"));
+                                    return;
+                                }
+                                port.operate(actor, new MachineOpRequest(smokerAt.getX(), smokerAt.getY(),
+                                                smokerAt.getZ(), "insert_input", 1))
+                                        .whenComplete((smoked, smokedError) -> {
+                                            if (smokedError != null) {
+                                                refused.set(smokedError);
+                                                return;
+                                            }
+                                            if (smoked.moved() != 1 || !"minecraft:beef".equals(smoked.itemId())) {
+                                                refused.set(new AssertionError("beef should move into the smoker"));
+                                                return;
+                                            }
+                                            port.operate(actor, new MachineOpRequest(blastAt.getX(), blastAt.getY(),
+                                                            blastAt.getZ(), "insert_input", 0))
+                                                    .whenComplete((blasted, blastedError) -> {
+                                                        if (blastedError != null) {
+                                                            refused.set(blastedError);
+                                                            return;
+                                                        }
+                                                        if (blasted.moved() != 1
+                                                                || !"minecraft:raw_iron".equals(blasted.itemId())) {
+                                                            refused.set(new AssertionError(
+                                                                    "raw iron should move into the blast furnace"));
+                                                            return;
+                                                        }
+                                                        step.set(1);
+                                                    });
+                                        });
+                            });
+                });
+
+        helper.startSequence()
+                .thenWaitUntil(await(() -> step.get() == 1 || refused.get() != null, "furnace recipes"))
+                .thenExecute(() -> {
+                    if (refused.get() != null) {
+                        helper.fail(Component.literal("furnace type filtering failed: " + reasonOf(refused.get())));
+                    }
+                })
+                .thenSucceed();
+    }
+
     public void interactingWithABlockTogglesIt(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         BlockPos pos = onPlaza(1, 1);

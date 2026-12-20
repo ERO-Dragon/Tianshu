@@ -118,10 +118,11 @@ public final class ServerToolHandler {
             return;
         }
         BodyRuntime.current().ifPresent(bodies -> {
-            boolean keep = ((net.minecraft.server.level.ServerLevel) event.getEntity().level()).getGameRules()
-                    .getBoolean(GameRules.RULE_KEEPINVENTORY);
-            if (bodies.onDeath(event.getEntity(), keep)) {
+            if (bodies.preventDeath(event.getEntity())) {
                 event.setCanceled(true);
+            } else {
+                // The death is committed; settle the body before vanilla drops its loot and finishes the logout.
+                bodies.completeDeath(event.getEntity());
             }
         });
     }

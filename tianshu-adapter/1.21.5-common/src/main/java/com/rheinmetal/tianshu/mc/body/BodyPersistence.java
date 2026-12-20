@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -40,7 +41,6 @@ public final class BodyPersistence {
     private static final String FILE = "tianshu_bodies.nbt";
     private static final int VERSION = 4;
     private static final int SAVE_INTERVAL_TICKS = 6000;
-    private static final int MAIN_SLOTS = 36;
 
     private int ticks;
     /** Set when the file could not be read: until a read succeeds, this process must not overwrite it. */
@@ -111,7 +111,7 @@ public final class BodyPersistence {
             // A player body keeps its items in playerdata; a copy here would be a second source that silently wins
             // or loses depending on which side ran last.
             if (state.inventory() != null && state.kind() != BodyKind.HUMAN) {
-                for (int slot = 0; slot < MAIN_SLOTS; slot++) {
+                for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
                     ItemStack stack = state.inventory().getItem(slot);
                     if (stack.isEmpty()) {
                         continue;
@@ -213,16 +213,28 @@ public final class BodyPersistence {
                 .map(spec -> spec.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.INVENTORY))
                 .orElse(true);
         Container restoredInventory = kind.get() == BodyKind.MARKER || kind.get() == BodyKind.HUMAN
-                || !declaredInventory ? null : new SimpleContainer(MAIN_SLOTS);
+                || !declaredInventory ? null : new SimpleContainer(Inventory.INVENTORY_SIZE);
         ListTag items = Tags.list(tag, "inventory", Tag.TAG_COMPOUND);
         for (int index = 0; index < items.size() && restoredInventory != null; index++) {
             CompoundTag item = Tags.compound(items, index);
-            int slot = Tags.integer(item, "slot");
-            if (slot < 0 || slot >= MAIN_SLOTS || !item.contains("item")) {
-                continue;
+            var slotTag = item.get("slot");
+            if (!(slotTag instanceof net.minecraft.nbt.IntTag slotValue)
+                    || slotValue.value() < 0 || slotValue.value() >= restoredInventory.getContainerSize()
+                    || !restoredInventory.getItem(slotValue.value()).isEmpty()) {
+                throw new IllegalArgumentException("body.load.invalid_inventory_slot");
             }
-            Optional<ItemStack> stack = ItemStack.parse(server.registryAccess(), item.get("item"));
-            stack.ifPresent(value -> restoredInventory.setItem(slot, value));
+            if (!item.contains("item")) {
+                throw new IllegalArgumentException("body.load.missing_inventory_item");
+            }
+            ItemStack stack = ItemStack.parse(server.registryAccess(), item.get("item"))
+                    .orElseThrow(() -> new IllegalArgumentException("body.load.invalid_item"));
+            // The codec would accept an empty stack or a count it quietly clamped; neither is a valid slot.
+            if (stack.isEmpty() || (item.get("item") instanceof CompoundTag compound && compound.contains("count")
+                    && Tags.integer(compound, "count") != stack.getCount())
+                    || stack.getCount() > restoredInventory.getMaxStackSize(stack)) {
+                throw new IllegalArgumentException("body.load.invalid_item_count");
+            }
+            restoredInventory.setItem(slotValue.value(), stack);
         }
         String dimension = tag.contains("dimension")
                 ? Tags.string(tag, "dimension")
@@ -246,6 +258,7 @@ public final class BodyPersistence {
                     .ifPresent(appearance -> bodies.bindAppearance(id.toString(), appearance));
         }
         ListTag equipment = Tags.list(tag, "equipment", Tag.TAG_COMPOUND);
+        var restoredSlots = new java.util.ArrayList<EntitySlot>(equipment.size());
         for (int index = 0; index < equipment.size(); index++) {
             CompoundTag item = Tags.compound(equipment, index);
             EntitySlot slot = null;
@@ -254,13 +267,22 @@ public final class BodyPersistence {
                     slot = candidate;
                 }
             }
-            if (slot == null || !item.contains("item")) {
-                continue;
+            if (slot == null) {
+                throw new IllegalArgumentException("body.load.invalid_equipment_slot");
             }
-            Optional<ItemStack> stack = ItemStack.parse(server.registryAccess(), item.get("item"));
-            if (stack.isPresent()) {
-                bodies.setEquipment(id.toString(), slot, stack.get());
+            if (!item.contains("item")) {
+                throw new IllegalArgumentException("body.load.missing_equipment_item");
             }
+            if (!restoredSlots.add(slot)) {
+                throw new IllegalArgumentException("body.load.duplicate_equipment_slot");
+            }
+            ItemStack equipped = ItemStack.parse(server.registryAccess(), item.get("item"))
+                    .orElseThrow(() -> new IllegalArgumentException("body.load.invalid_item"));
+            if (equipped.isEmpty() || (item.get("item") instanceof CompoundTag compound && compound.contains("count")
+                    && Tags.integer(compound, "count") != equipped.getCount())) {
+                throw new IllegalArgumentException("body.load.invalid_item_count");
+            }
+            bodies.setEquipment(id.toString(), slot, equipped);
         }
         BodyRegistry.BodyState restored = bodies.state(id.toString()).orElse(null);
         if (restored != null) {
