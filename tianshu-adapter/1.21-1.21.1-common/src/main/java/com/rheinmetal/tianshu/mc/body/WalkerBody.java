@@ -6,6 +6,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 
 /**
@@ -26,6 +27,19 @@ public class WalkerBody extends PathfinderMob {
         float previousHealth = getHealth();
         super.actuallyHurt(source, amount);
         BodyEvents.damaged(this, source, previousHealth);
+    }
+
+    /**
+     * Settles the body before vanilla rolls its loot.
+     *
+     * <p>This line has no earlier death hook: {@code die} marks the entity dead and then drops loot through here.
+     * Settling first keeps the body's own inventory and equipment from being dropped twice, because settling clears
+     * the entity's equipment slots before vanilla would read them.</p>
+     */
+    @Override
+    protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {
+        BodyRuntime.current().ifPresent(bodies -> bodies.completeDeath(this));
+        super.dropAllDeathLoot(level, source);
     }
 
     @Override
