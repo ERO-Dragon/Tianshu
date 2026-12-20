@@ -120,7 +120,7 @@ public final class WorldLocateSource implements WorldLocatePort, AutoCloseable {
                 var key = ResourceKey.create(Registries.BIOME, id);
                 if (server.registryAccess().lookupOrThrow(Registries.BIOME).containsKey(key)) {
                     ServerLevel level = actor.level();
-                    BlockPos sample = from.atY(Mth.clamp(from.getY(), level.getMinY(), level.getMaxY() - 1));
+                    BlockPos sample = from.atY(Mth.clamp(from.getY(), level.getMinY(), level.getMaxY()));
                     return request.scope() == LocateRequest.Scope.GENERATED
                             ? GeneratedChunkSearch.biome(level, sample, key, request.radiusBlocks())
                             : biomeSearch(level, sample, key, request.radiusBlocks());

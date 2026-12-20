@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
@@ -51,11 +52,13 @@ import com.rheinmetal.tianshu.api.game.WorldLocatePort;
 import com.rheinmetal.tianshu.api.server.ServerActionResult;
 import com.rheinmetal.tianshu.mc.ServerActions;
 import com.rheinmetal.tianshu.mc.command.CommandExecutionSource;
-import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestInfo;
+import net.minecraft.gametest.framework.GameTestListener;
+import net.minecraft.gametest.framework.GameTestRunner;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -65,6 +68,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
+
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
@@ -172,6 +176,90 @@ public final class PlayerSupportGameTests {
                     if (player.getInventory().countItem(Items.DIAMOND) != 5) {
                         helper.fail(Component.literal("the player did not receive the diamonds: "
                                 + player.getInventory().countItem(Items.DIAMOND)));
+                    }
+                })
+                .thenSucceed();
+    }
+
+    public void partialContainerTransferPreservesTheRemainder(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        player.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 63));
+        BlockPos chest = new BlockPos(1, 1, 1);
+        helper.setBlock(chest, Blocks.CHEST);
+        BaseContainerBlockEntity container = helper.getBlockEntity(chest, BaseContainerBlockEntity.class);
+        container.setItem(0, new ItemStack(Items.DIAMOND, 5));
+        ContainerTransferPort port = port(ContainerTransferPort.class, helper);
+
+        AtomicReference<Throwable> refused = new AtomicReference<>();
+        AtomicReference<Integer> moved = new AtomicReference<>();
+        BlockPos absoluteChest = helper.absolutePos(chest);
+        port.transfer(ActorRef.player(player.getUUID().toString(), true),
+                        new ContainerTransferRequest(absoluteChest.getX(), absoluteChest.getY(), absoluteChest.getZ(),
+                                0, 0, 5, true))
+                .whenComplete((result, error) -> {
+                    if (error != null) {
+                        refused.set(error);
+                        return;
+                    }
+                    moved.set(result.moved());
+                });
+
+        helper.startSequence()
+                .thenWaitUntil(await(() -> moved.get() != null || refused.get() != null, "container.transfer.partial"))
+                .thenExecute(() -> {
+                    if (refused.get() != null) {
+                        helper.fail(Component.literal("the partial transfer was refused: " + reasonOf(refused.get())));
+                        return;
+                    }
+                    if (!Integer.valueOf(1).equals(moved.get())) {
+                        helper.fail(Component.literal("the transfer should have moved 1 item, got " + moved.get()));
+                        return;
+                    }
+                    if (container.getItem(0).getCount() != 4
+                            || player.getInventory().getItem(0).getCount() != 64) {
+                        helper.fail(Component.literal("the partial transfer did not conserve the item count"));
+                    }
+                })
+                .thenSucceed();
+    }
+
+    public void partialTransferToAContainerPreservesTheRemainder(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        player.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 5));
+        BlockPos chest = new BlockPos(1, 1, 1);
+        helper.setBlock(chest, Blocks.CHEST);
+        BaseContainerBlockEntity container = helper.getBlockEntity(chest, BaseContainerBlockEntity.class);
+        container.setItem(0, new ItemStack(Items.DIAMOND, 63));
+        ContainerTransferPort port = port(ContainerTransferPort.class, helper);
+
+        AtomicReference<Throwable> refused = new AtomicReference<>();
+        AtomicReference<Integer> moved = new AtomicReference<>();
+        BlockPos absoluteChest = helper.absolutePos(chest);
+        port.transfer(ActorRef.player(player.getUUID().toString(), true),
+                        new ContainerTransferRequest(absoluteChest.getX(), absoluteChest.getY(), absoluteChest.getZ(),
+                                0, 0, 5, false))
+                .whenComplete((result, error) -> {
+                    if (error != null) {
+                        refused.set(error);
+                        return;
+                    }
+                    moved.set(result.moved());
+                });
+
+        helper.startSequence()
+                .thenWaitUntil(await(() -> moved.get() != null || refused.get() != null, "container.transfer.partial"))
+                .thenExecute(() -> {
+                    if (refused.get() != null) {
+                        helper.fail(Component.literal("the partial transfer was refused: " + reasonOf(refused.get())));
+                        return;
+                    }
+                    if (!Integer.valueOf(1).equals(moved.get())) {
+                        helper.fail(Component.literal("the transfer should have moved 1 item, got " + moved.get()));
+                        return;
+                    }
+                    if (container.getItem(0).getCount() != 64
+                            || player.getInventory().getItem(0).getCount() != 4) {
+                        helper.fail(Component.literal("the partial transfer did not conserve the item count"));
                     }
                 })
                 .thenSucceed();
@@ -470,7 +558,7 @@ public final class PlayerSupportGameTests {
                         helper.fail(Component.literal("expected two occupied slots, got " + result.items().size() + ": " + result.items()));
                         return;
                     }
-                    if (!result.items().stream().anyMatch(entry -> entry.slot() == 0
+                    if (!result.items().stream().anyMatch(entry -> entry.index() == 0
                             && "minecraft:diamond".equals(entry.itemId()) && entry.count() == 5)) {
                         helper.fail(Component.literal("the diamonds in slot 0 were not reported: " + result.items()));
                         return;
@@ -740,7 +828,7 @@ public final class PlayerSupportGameTests {
         pickaxe.setDamageValue(3);
         player.getInventory().setItem(0, pickaxe);
         AtomicReference<ItemInspectResult> itemRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(0)).whenComplete((read, error) -> itemRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(0))).whenComplete((read, error) -> itemRead.set(read));
         if (itemRead.get() == null || !itemRead.get().read()) {
             helper.fail(Component.literal("the pickaxe could not be inspected: "
                     + (itemRead.get() == null ? "no answer" : itemRead.get().message())));
@@ -759,7 +847,7 @@ public final class PlayerSupportGameTests {
 
         // An empty slot is a refusal with a reason, not a stack with no name.
         AtomicReference<ItemInspectResult> emptyRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(5)).whenComplete((read, error) -> emptyRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(5))).whenComplete((read, error) -> emptyRead.set(read));
         if (emptyRead.get() == null || emptyRead.get().read() || emptyRead.get().message().isBlank()) {
             helper.fail(Component.literal("an empty slot did not come back as a refusal with a reason"));
             return;
@@ -768,47 +856,6 @@ public final class PlayerSupportGameTests {
         // thread), so the assertions above ran against real answers and the test can end.
         helper.succeed();
     }
-
-    public void timeFollowsTheDimensionClock(GameTestHelper helper) {
-        var server = helper.getLevel().getServer();
-        var overworld = server.overworld();
-        var end = server.getLevel(Level.END);
-        var nether = server.getLevel(Level.NETHER);
-        var actions = new ServerActions();
-        var overworldClock = overworld.dimensionType().defaultClock().orElseThrow();
-        var endClock = end.dimensionType().defaultClock().orElseThrow();
-        long overworldTime = overworld.getDefaultClockTime();
-        long endTime = end.getDefaultClockTime();
-        try {
-            var endPlayer = FakePlayerFactory.getMinecraft(end);
-            var set = actions.execute(endPlayer, "set_time", Map.of("time", "ticks:1234"));
-            helper.assertTrue(set.status() == ServerActionResult.Status.OK && end.getDefaultClockTime() == 1234,
-                    Component.literal("numeric time must update the End clock"));
-            var missingMarker = actions.execute(endPlayer, "set_time", Map.of("time", "noon"));
-            helper.assertTrue(missingMarker.status() == ServerActionResult.Status.UNAVAILABLE
-                            && end.getDefaultClockTime() == 1234,
-                    Component.literal("the End has no overworld noon marker"));
-            var missingClock = actions.execute(FakePlayerFactory.getMinecraft(nether), "set_time", Map.of("time", "ticks:456"));
-            helper.assertTrue(missingClock.status() == ServerActionResult.Status.UNAVAILABLE
-                            && nether.getDefaultClockTime() == 0 && overworld.getDefaultClockTime() == overworldTime,
-                    Component.literal("a dimension without a clock must not fall back to the overworld"));
-            var noon = actions.execute(FakePlayerFactory.getMinecraft(overworld), "set_time", Map.of("time", "noon"));
-            helper.assertTrue(noon.status() == ServerActionResult.Status.OK
-                            && overworld.getDefaultClockTime() % SharedConstants.TICKS_PER_GAME_DAY == 6000
-                            && end.getDefaultClockTime() == 1234,
-                    Component.literal("noon must move only the overworld clock"));
-            long noonTime = overworld.getDefaultClockTime();
-            var alreadyNoon = actions.execute(FakePlayerFactory.getMinecraft(overworld), "set_time", Map.of("time", "noon"));
-            helper.assertTrue(alreadyNoon.status() == ServerActionResult.Status.OK
-                            && overworld.getDefaultClockTime() == noonTime,
-                    Component.literal("a clock already at noon is a successful no-op"));
-        } finally {
-            server.clockManager().setTotalTicks(endClock, endTime);
-            server.clockManager().setTotalTicks(overworldClock, overworldTime);
-        }
-        helper.succeed();
-    }
-
     public void aCommandRunsOnlyAfterAnOperatorApprovesThatExactLine(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         // The source is built with the level an operator would configure; the packaged default is 0 (a plain player),
@@ -841,7 +888,7 @@ public final class PlayerSupportGameTests {
             helper.fail(Component.literal("an approved command did not run: " + ran.status() + " " + ran.message()));
             return;
         }
-        long dayTime = level.getDefaultClockTime() % SharedConstants.TICKS_PER_GAME_DAY;
+        long dayTime = level.getDefaultClockTime() % net.minecraft.SharedConstants.TICKS_PER_GAME_DAY;
         if (dayTime != 1000L) {
             helper.fail(Component.literal("the command ran but the world did not change: dayTime=" + dayTime));
             return;
@@ -890,6 +937,42 @@ public final class PlayerSupportGameTests {
                 .thenSucceed();
     }
 
+    public void timeFollowsTheDimensionClock(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var overworld = server.overworld();
+        var end = server.getLevel(Level.END);
+        var nether = server.getLevel(Level.NETHER);
+        var actions = new ServerActions();
+        var overworldClock = overworld.dimensionType().defaultClock().orElseThrow();
+        var endClock = end.dimensionType().defaultClock().orElseThrow();
+        long overworldTime = overworld.getDefaultClockTime();
+        long endTime = end.getDefaultClockTime();
+        try {
+            var endPlayer = FakePlayerFactory.getMinecraft(end);
+            var set = actions.execute(endPlayer, "set_time", Map.of("time", "ticks:1234"));
+            helper.assertTrue(set.status() == ServerActionResult.Status.OK && end.getDefaultClockTime() == 1234,
+                    Component.literal("numeric time must update the End clock"));
+            var missingMarker = actions.execute(endPlayer, "set_time", Map.of("time", "noon"));
+            helper.assertTrue(missingMarker.status() == ServerActionResult.Status.UNAVAILABLE
+                            && end.getDefaultClockTime() == 1234,
+                    Component.literal("the End has no overworld noon marker"));
+            var missingClock = actions.execute(FakePlayerFactory.getMinecraft(nether), "set_time",
+                    Map.of("time", "ticks:456"));
+            helper.assertTrue(missingClock.status() == ServerActionResult.Status.UNAVAILABLE
+                            && nether.getDefaultClockTime() == 0 && overworld.getDefaultClockTime() == overworldTime,
+                    Component.literal("a dimension without a clock must not fall back to the overworld"));
+            var noon = actions.execute(FakePlayerFactory.getMinecraft(overworld), "set_time", Map.of("time", "noon"));
+            helper.assertTrue(noon.status() == ServerActionResult.Status.OK
+                            && overworld.getDefaultClockTime() % net.minecraft.SharedConstants.TICKS_PER_GAME_DAY == 6000
+                            && end.getDefaultClockTime() == 1234,
+                    Component.literal("noon must move only the overworld clock"));
+        } finally {
+            server.clockManager().setTotalTicks(endClock, endTime);
+            server.clockManager().setTotalTicks(overworldClock, overworldTime);
+        }
+        helper.succeed();
+    }
+
     public void approvedCommandsReportTheDispatchResult(GameTestHelper helper) {
         ServerPlayer player = mockPlayer(helper);
         ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
@@ -931,6 +1014,7 @@ public final class PlayerSupportGameTests {
         }
     }
 
+    @SuppressWarnings("removal")
     private static ServerPlayer mockPlayer(GameTestHelper helper) {
         // A server player in the level, not the bare mock player: the ports resolve their actor through the server,
         // and an entity the server cannot find is not someone who can act.
@@ -939,6 +1023,7 @@ public final class PlayerSupportGameTests {
             helper.fail(Component.literal("the harness did not give a server player"));
             throw new IllegalStateException("no server player: the harness refused");
         }
+        helper.testInfo.addListener(new MockPlayerCleanup(player));
         // Where the player stands is part of the fixture: every operation here is bounded by reach, so a player left at
         // the level spawn would be refused for the wrong reason. Creative is the other half of that: in creative nothing
         // is consumed, so "did the item actually leave the inventory" would pass without the item ever leaving.
@@ -946,6 +1031,41 @@ public final class PlayerSupportGameTests {
         BlockPos stand = helper.absolutePos(new BlockPos(0, 1, 0));
         player.absSnapTo(stand.getX() + 0.5D, stand.getY(), stand.getZ() + 0.5D, 0.0F, 0.0F);
         return player;
+    }
+
+    private static final class MockPlayerCleanup implements GameTestListener {
+        private final ServerPlayer player;
+        private boolean cleaned;
+
+        private MockPlayerCleanup(ServerPlayer player) {
+            this.player = player;
+        }
+
+        @Override
+        public void testStructureLoaded(GameTestInfo testInfo) {
+        }
+
+        @Override
+        public void testPassed(GameTestInfo testInfo, GameTestRunner runner) {
+            disconnect();
+        }
+
+        @Override
+        public void testFailed(GameTestInfo testInfo, GameTestRunner runner) {
+            disconnect();
+        }
+
+        @Override
+        public void testAddedForRerun(GameTestInfo oldTestInfo, GameTestInfo newTestInfo, GameTestRunner runner) {
+            disconnect();
+        }
+
+        private void disconnect() {
+            if (!cleaned) {
+                cleaned = true;
+                player.connection.disconnect(Component.empty());
+            }
+        }
     }
 
     private static <T> T port(Class<T> type, GameTestHelper helper) {

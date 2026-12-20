@@ -32,8 +32,54 @@ public interface ItemStore {
         }
 
         @Override
-        public int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered) {
+        public boolean canPlace(int slot, ItemStack stack) {
+            return false;
+        }
+
+        @Override
+        public int slotLimit(int slot, ItemStack stack) {
             return 0;
+        }
+
+        @Override
+        public Mutation beginMutation() {
+            return new Mutation() {
+                @Override
+                public ItemStack stackIn(int slot) {
+                    return ItemStack.EMPTY;
+                }
+
+                @Override
+                public int slotLimit(int slot, ItemStack stack) {
+                    return 0;
+                }
+
+                @Override
+                public int insert(int slot, ItemStack stack) {
+                    return 0;
+                }
+
+                @Override
+                public int extract(int slot, int amount) {
+                    return 0;
+                }
+
+                @Override
+                public void prepareCommit() {
+                }
+
+                @Override
+                public void commit() {
+                }
+
+                @Override
+                public void complete() {
+                }
+
+                @Override
+                public void close() {
+                }
+            };
         }
     };
 
@@ -42,10 +88,62 @@ public interface ItemStore {
     /** The stack in a slot; {@link ItemStack#EMPTY} for an empty slot or an index outside the store. */
     ItemStack stackIn(int slot);
 
+    /** Whether this store would accept the item here at all. */
+    boolean canPlace(int slot, ItemStack stack);
+
+    /** The most of this stack that fits in the slot as it is now. */
+    int slotLimit(int slot, ItemStack stack);
+
+    /** Opens a rollback-capable mutation for a multi-store transfer. */
+    Mutation beginMutation();
+
     /**
-     * Moves up to the offered count between the two validated slots. The block store owns the whole
-     * operation so it can enlist the actor inventory in the same transaction. Returns the count
+     * Moves up to the offered count between the two validated slots. The store owns the whole operation so it can
+     * enlist the actor inventory in the same transaction and settle on the count that really moved. Returns the count
      * committed on both sides, or zero when the transfer was refused.
+     *
+     * <p>Settlement belongs here because only the store knows what its slot really did: a vanilla container can clamp
+     * a write, and a loader handler can hand over fewer than the requested amount. The default implementation drives
+     * the mutation API in {@link ItemStoreTransfer}; a store with a native transaction overrides this so its own
+     * routine owns the commit.</p>
      */
-    int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered);
+    default int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered) {
+        ContainerStore actor = new ContainerStore(inventory);
+        return request.toPlayer()
+                ? ItemStoreTransfer.move(this, request.containerSlot(), actor, request.playerSlot(), offered)
+                : ItemStoreTransfer.move(actor, request.playerSlot(), this, request.containerSlot(), offered);
+    }
+
+    /**
+     * One participant in a transfer spanning two stores.
+     *
+     * <p>The coordinator first prepares every participant, then commits each native transaction, and only then
+     * completes them. Current transfers pair the player's vanilla inventory with one resolved block store, so at most
+     * one participant has an independently committed native transaction. Supporting multiple native participants
+     * requires a shared transaction strategy before expanding this contract. Closing before commit restores local
+     * mutations or aborts the native transaction.</p>
+     */
+    interface Mutation extends AutoCloseable {
+        ItemStack stackIn(int slot);
+
+        int slotLimit(int slot, ItemStack stack);
+
+        /** Puts as much of {@code stack} into the slot as fits and reports the actual amount. */
+        int insert(int slot, ItemStack stack);
+
+        /** Removes up to {@code amount} from the slot and reports the actual amount. */
+        int extract(int slot, int amount);
+
+        /** Performs fallible preparation and notifications before any native transaction is committed. */
+        void prepareCommit();
+
+        /** Commits a store-native transaction, if it has one. */
+        void commit();
+
+        /** Seals this mutation after every participant has committed. Must not perform fallible work. */
+        void complete();
+
+        @Override
+        void close();
+    }
 }

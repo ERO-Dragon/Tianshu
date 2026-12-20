@@ -30,7 +30,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 
 /**
  * Resolves feature declarations and compiles each HUD pipeline in the background.
@@ -63,9 +66,8 @@ public final class HudShaderPrograms {
     /** Orders generations, so a compile that lands after a reload cannot replace a newer one. */
     private static final AtomicLong SEQUENCE = new AtomicLong();
 
-    /** One resource generation's shader source, held until the last compile that uses it has finished. */
-    private static ShaderSource shaders;
-    private static int shadersInFlight;
+    /** Active shader-source generation. Retired generations stay alive through their outstanding leases. */
+    private static final ShaderSources SHADERS = new ShaderSources();
 
     /** One declared uniform: the name a feature writes and the std140 type that name occupies in the block. */
     public record Slot(String name, Kind kind) {
@@ -279,30 +281,40 @@ public final class HudShaderPrograms {
     }
 
     private static void compile(Program program) {
-        ShaderSource source = acquireShaders();
-        if (source == null) {
+        ShaderSources.Generation generation = acquireShaders();
+        if (generation == null) {
             program.fail("no shader source: the client has no resource manager yet");
             return;
         }
+        ShaderSource source = generation.source();
         CompletableFuture<CompiledRenderPipeline.Pending> pending;
         try {
             pending = RenderSystem.getDevice().compilePipeline(program.pipeline(), source, Util.backgroundExecutor());
         } catch (RuntimeException rejected) {
-            releaseShaders();
+            releaseShaders(generation);
             program.fail(rejected.getClass().getSimpleName()
                     + (rejected.getMessage() == null ? "" : ": " + rejected.getMessage()));
             return;
         }
         // finishCompile() is a render-thread call — it is where the backend actually creates the program object — so
         // the answer hops back here instead of being finished on the worker that compiled it.
-        pending.thenApplyAsync(CompiledRenderPipeline.Pending::finishCompile, Minecraft.getInstance())
-                .whenComplete((compiled, error) -> {
+        var clientExecutor = Minecraft.getInstance();
+        settleOnClientThread(
+                pending.thenApplyAsync(CompiledRenderPipeline.Pending::finishCompile, clientExecutor),
+                clientExecutor,
+                (compiled, error) -> {
                     try {
                         settle(program, compiled, error, source);
                     } finally {
-                        releaseShaders();
+                        releaseShaders(generation);
                     }
                 });
+    }
+
+    /** Keeps both successful and exceptional compile settlement on the client thread. */
+    static <T> void settleOnClientThread(CompletableFuture<T> completion, Executor clientExecutor,
+                                         BiConsumer<? super T, ? super Throwable> settlement) {
+        completion.whenCompleteAsync(settlement, clientExecutor);
     }
 
     private static void settle(Program program, CompiledRenderPipeline compiled, Throwable error, ShaderSource source) {
@@ -339,33 +351,100 @@ public final class HudShaderPrograms {
      * thread — builds come from the HUD draw, settles from the client-thread continuation — but the shader source
      * itself is consulted from the compile workers, which is why it is only handed out while it is open.</p>
      */
-    private static ShaderSource acquireShaders() {
-        if (shaders == null) {
-            Minecraft minecraft = Minecraft.getInstance();
-            if (minecraft == null || minecraft.getResourceManager() == null) {
-                return null;
-            }
-            shaders = ResourceShaderSource.of(minecraft.getResourceManager());
-        }
-        shadersInFlight++;
-        return shaders;
+    private static ShaderSources.Generation acquireShaders() {
+        return SHADERS.acquire(HudShaderPrograms::newShaderSource);
     }
 
-    private static void releaseShaders() {
-        shadersInFlight--;
-        closeShadersIfDone();
+    private static ShaderSource newShaderSource() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.getResourceManager() == null) {
+            return null;
+        }
+        return ResourceShaderSource.of(minecraft.getResourceManager());
+    }
+
+    private static void releaseShaders(ShaderSources.Generation generation) {
+        SHADERS.release(generation);
     }
 
     private static void retireShaders() {
-        closeShadersIfDone();
+        SHADERS.retire();
     }
 
-    private static void closeShadersIfDone() {
-        if (shadersInFlight > 0 || shaders == null) {
-            return;
+    /** Owns the current resource source and keeps retired sources alive only for compiles already using them. */
+    static final class ShaderSources {
+        private Generation current;
+
+        Generation acquire(Supplier<ShaderSource> sourceFactory) {
+            if (current == null) {
+                ShaderSource source = sourceFactory.get();
+                if (source == null) {
+                    return null;
+                }
+                current = new Generation(source);
+            }
+            current.retain();
+            return current;
         }
-        shaders.close();
-        shaders = null;
+
+        void release(Generation generation) {
+            if (generation.release()) {
+                if (current == generation) {
+                    current = null;
+                }
+                generation.close();
+            }
+        }
+
+        void retire() {
+            Generation retired = current;
+            current = null;
+            if (retired != null) {
+                retired.closeIfUnused();
+            }
+        }
+
+        static final class Generation {
+            private final ShaderSource source;
+            private int users;
+            private boolean closed;
+
+            private Generation(ShaderSource source) {
+                this.source = source;
+            }
+
+            ShaderSource source() {
+                return source;
+            }
+
+            private void retain() {
+                if (closed) {
+                    throw new IllegalStateException("Cannot retain a closed shader source generation");
+                }
+                users++;
+            }
+
+            private boolean release() {
+                if (users == 0) {
+                    throw new IllegalStateException("Shader source generation has no outstanding compile");
+                }
+                users--;
+                return users == 0;
+            }
+
+            private void closeIfUnused() {
+                if (users == 0) {
+                    close();
+                }
+            }
+
+            private void close() {
+                if (!closed) {
+                    closed = true;
+                    source.close();
+                }
+            }
+        }
     }
 
     private static RenderPipeline pipeline(String declaration, Declaration spec) {

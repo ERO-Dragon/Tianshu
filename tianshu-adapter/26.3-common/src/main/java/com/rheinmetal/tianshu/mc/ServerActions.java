@@ -1,7 +1,20 @@
 package com.rheinmetal.tianshu.mc;
 
 import com.rheinmetal.tianshu.api.server.ServerActionResult;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
+import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.game.ActionAttribution;
+import com.rheinmetal.tianshu.api.game.ActionReport;
+import com.rheinmetal.tianshu.api.game.ActionSubject;
+import com.rheinmetal.tianshu.api.game.BlockChange;
+import com.rheinmetal.tianshu.api.game.DroppedItem;
+import com.rheinmetal.tianshu.api.tool.ToolException;
+import com.rheinmetal.tianshu.mc.tool.ActionReports;
+import com.rheinmetal.tianshu.mc.tool.Inventories;
+import com.rheinmetal.tianshu.mc.tool.ToolActor;
+import com.rheinmetal.tianshu.mc.tool.ToolActors;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -14,6 +27,8 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.WeakHashMap;
@@ -26,25 +41,48 @@ public final class ServerActions {
 
     public ServerActionResult execute(ServerPlayer player, String kind, Map<String, String> params) {
         return switch (kind) {
-            case "give_item" -> giveItem(player, params);
-            case "teleport" -> teleport(player, params);
-            case "set_time" -> setTime(player, params);
-            case "set_weather" -> setWeather(player, params);
-            case "spawn_entity" -> spawnEntity(player, params);
-            case "broadcast" -> broadcast(player, params);
-            case "gamemode" -> setGameMode(player, params);
-            case "effect" -> applyEffect(player, params);
-            case "xp" -> giveExperience(player, params);
             case "setblock" -> setBlock(player, params);
-            case "kill" -> killEntity(player, params);
-            case "enchant" -> enchantMainHand(player, params);
-            case "difficulty" -> setDifficulty(player, params);
-            case "gamerule" -> setGameRule(player, params);
-            default -> ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown action: " + kind);
+            case "spawn_entity" -> observed(ActionSubject.ENTITY, spawnEntity(player, params));
+            case "kill" -> observed(ActionSubject.ENTITY, killEntity(player, params));
+            case "set_time" -> observed(ActionSubject.WORLD, setTime(player, params));
+            case "set_weather" -> observed(ActionSubject.WORLD, setWeather(player, params));
+            case "broadcast" -> observed(ActionSubject.WORLD, broadcast(player, params));
+            case "difficulty" -> observed(ActionSubject.WORLD, setDifficulty(player, params));
+            case "gamerule" -> observed(ActionSubject.WORLD, setGameRule(player, params));
+            default -> playerAction(player, kind, params);
         };
     }
 
-    private static ServerActionResult giveItem(ServerPlayer player, Map<String, String> params) {
+    private static ServerActionResult observed(ActionSubject subject, ServerActionResult result) {
+        return result.status() == ServerActionResult.Status.OK
+                ? result.withReport(ActionReport.of(subject, ActionOutcome.DONE, result.message()))
+                : result;
+    }
+
+    private static ServerActionResult playerAction(ServerPlayer player, String kind, Map<String, String> params) {
+        ActorRef actor = ActorRef.player(player.getUUID().toString(), true);
+        ToolActor holder = ToolActors.forPlayer(player);
+        ActionReports.Capture before = ActionReports.capture(actor, holder);
+        List<DroppedItem> drops = new ArrayList<>();
+        ServerActionResult result = switch (kind) {
+            case "give_item" -> giveItem(player, holder, params, drops);
+            case "teleport" -> teleport(player, params);
+            case "gamemode" -> setGameMode(player, params);
+            case "effect" -> applyEffect(player, params);
+            case "xp" -> giveExperience(player, params);
+            case "enchant" -> enchantMainHand(player, params);
+            default -> ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown action: " + kind);
+        };
+        if (result.status() != ServerActionResult.Status.OK && result.status() != ServerActionResult.Status.FAILED) {
+            return result;
+        }
+        ActionOutcome outcome = result.status() == ServerActionResult.Status.OK ? ActionOutcome.DONE : ActionOutcome.FAILED;
+        return result.withReport(ActionReports.of(ActionSubject.PLAYER, outcome, result.message(), before,
+                ActionReports.capture(actor, holder), drops, List.of()).exact());
+    }
+
+    private static ServerActionResult giveItem(ServerPlayer player, ToolActor holder, Map<String, String> params,
+                                               List<DroppedItem> drops) {
         Identifier id = Identifier.tryParse(params.getOrDefault("item", ""));
         if (id == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "invalid item id");
@@ -58,9 +96,19 @@ public final class ServerActions {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "count must be 1..64");
         }
         ItemStack stack = new ItemStack(item, count);
-        player.getInventory().add(stack);
-        if (!stack.isEmpty()) {
-            player.spawnAtLocation(player.level(), stack);
+        var inventory = player.getInventory();
+        ItemStack[] before = Inventories.snapshot(inventory, inventory.getContainerSize());
+        try {
+            inventory.add(stack);
+            if (!stack.isEmpty()) {
+                drops.add(holder.drop(stack).item());
+            }
+        } catch (RuntimeException | Error failure) {
+            Inventories.restore(inventory, before, failure);
+            if (failure instanceof ToolException refused) {
+                return ServerActionResult.of(ServerActionResult.Status.FAILED, refused.wireMessage());
+            }
+            throw failure;
         }
         return ServerActionResult.ok("gave " + count + " " + id);
     }
@@ -91,6 +139,9 @@ public final class ServerActions {
         if (marker == null && ticks == null) {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "time must be day/noon/night/midnight/ticks:<n>");
         }
+        // The day time lives in a per-dimension world clock, and the named times are markers in that clock. 26.3
+        // splits the old boolean result into "moved", "already there" and "no such marker": only the last one is the
+        // failure this message has always described, while NOT_MOVED means the clock was already at the marker.
         ServerLevel level = player.level();
         var clock = level.dimensionType().defaultClock().orElse(null);
         if (clock == null) {
@@ -100,8 +151,6 @@ public final class ServerActions {
         if (ticks != null) {
             clocks.setTotalTicks(clock, ticks);
         } else if (clocks.moveToTimeMarker(clock, marker) == ServerClockManager.MoveResult.NO_TIME_MARKER_FOUND) {
-            // 26.3 splits the old boolean into "moved", "already there" and "no such marker"; only the last one is
-            // the failure this message has always described, and NOT_MOVED means the clock was already at the marker.
             return ServerActionResult.of(ServerActionResult.Status.UNAVAILABLE, "commands.time.no_time_marker_found");
         }
         return ServerActionResult.ok("time set to " + clocks.getInstance(clock).totalTicks());
@@ -109,11 +158,11 @@ public final class ServerActions {
 
     private static ServerActionResult setWeather(ServerPlayer player, Map<String, String> params) {
         String weather = params.getOrDefault("weather", "");
-        var server = player.level().getServer();
+        ServerLevel level = player.level();
         switch (weather) {
-            case "clear" -> server.setWeatherParameters(12_000, 0, false, false);
-            case "rain" -> server.setWeatherParameters(0, 12_000, true, false);
-            case "thunder" -> server.setWeatherParameters(0, 12_000, true, true);
+            case "clear" -> level.getServer().setWeatherParameters(12_000, 0, false, false);
+            case "rain" -> level.getServer().setWeatherParameters(0, 12_000, true, false);
+            case "thunder" -> level.getServer().setWeatherParameters(0, 12_000, true, true);
             default -> {
                 return ServerActionResult.of(ServerActionResult.Status.INVALID, "weather must be clear/rain/thunder");
             }
@@ -231,15 +280,26 @@ public final class ServerActions {
             return ServerActionResult.of(ServerActionResult.Status.INVALID, "unknown block id");
         }
         ServerLevel level = player.level();
-        var pos = new net.minecraft.core.BlockPos(x, y, z);
-        if (!level.isLoaded(pos)) {
+        BlockPos pos = new BlockPos(x, y, z);
+        if (!level.isInWorldBounds(pos)) {
+            return ServerActionResult.of(ServerActionResult.Status.INVALID, "invalid block coordinates");
+        }
+        if (!level.hasChunkAt(pos)) {
             return ServerActionResult.of(ServerActionResult.Status.FAILED, "that chunk is not loaded");
         }
         var state = block.get().defaultBlockState();
-        if (!level.setBlock(pos, state, 3) && !level.getBlockState(pos).equals(state)) {
-            return ServerActionResult.of(ServerActionResult.Status.FAILED, "could not place block");
-        }
-        return ServerActionResult.ok("placed " + key + " at " + x + " " + y + " " + z);
+        var before = level.getBlockState(pos);
+        boolean placed = level.setBlock(pos, state, 3);
+        var after = level.getBlockState(pos);
+        boolean success = placed || after.equals(state);
+        BlockChange change = new BlockChange(x, y, z, ActionReports.stateOf(before), ActionReports.stateOf(after));
+        ServerActionResult result = success
+                ? ServerActionResult.ok("placed " + key + " at " + x + " " + y + " " + z)
+                : ServerActionResult.of(ServerActionResult.Status.FAILED, "could not place block");
+        return result.withReport(new ActionReport(ActionSubject.BLOCK,
+                success ? ActionOutcome.DONE : ActionOutcome.FAILED, ActionAttribution.EXACT,
+                result.message(), null, List.of(), List.of(), List.of(),
+                List.of(change), null));
     }
 
     private static ServerActionResult killEntity(ServerPlayer player, Map<String, String> params) {
@@ -310,12 +370,8 @@ public final class ServerActions {
         if (player.level().getServer() == null) {
             return ServerActionResult.of(ServerActionResult.Status.FAILED, "server is not available");
         }
-        // 1.21.11 keeps the rules on the level, not on the server, and hands each change to the server that owns it.
+        var rules = player.level().getGameRules();
         var server = player.level().getServer();
-        if (!(player.level() instanceof ServerLevel level)) {
-            return ServerActionResult.of(ServerActionResult.Status.FAILED, "no server level for this player");
-        }
-        var rules = level.getGameRules();
         switch (rule) {
             case "doDaylightCycle" -> rules.set(net.minecraft.world.level.gamerules.GameRules.ADVANCE_TIME, value, server);
             case "doMobSpawning" -> rules.set(net.minecraft.world.level.gamerules.GameRules.SPAWN_MOBS, value, server);

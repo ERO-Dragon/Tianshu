@@ -2,15 +2,19 @@ package com.rheinmetal.tianshu.mc.body;
 
 import com.rheinmetal.tianshu.api.ModIdentity;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
+import com.rheinmetal.tianshu.mc.host.PlayerBodyLogin;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.util.FakePlayer;
 
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -20,12 +24,19 @@ public final class BodyPersistenceGameTests {
         var level = helper.getLevel();
         var server = level.getServer();
         var failedLogin = new AtomicReference<ServerPlayer>();
-        var registry = new BodyRegistry(server, FakePlayer::new, null, PlayerPayloadSender.NONE, player -> {
-            if (player.getInventory().getItem(0).is(Items.APPLE) && failedLogin.compareAndSet(null, player)) {
-                player.getInventory().clearContent();
-                throw new IllegalStateException("simulated failure while loading player data");
-            }
-        });
+        var registry = new BodyRegistry(server, FakePlayer::new, null, PlayerPayloadSender.NONE,
+                new PlayerBodyLogin() {
+                    @Override
+                    public void afterPlayerDataLoaded(ServerPlayer player, PlayerList players,
+                                                      Optional<ValueInput> playerData) {
+                        if (player.getInventory().getItem(0).is(Items.APPLE)
+                                && failedLogin.compareAndSet(null, player)) {
+                            player.getInventory().clearContent();
+                            throw new IllegalStateException("simulated failure while loading player data");
+                        }
+                    }
+
+                });
         var pos = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
         var at = new ActorPosition(level.dimension().identifier().toString(), pos.x, pos.y, pos.z);
         String id = registry.spawn(ModIdentity.MOD_ID, "human", at).join().id();
@@ -46,6 +57,61 @@ public final class BodyPersistenceGameTests {
                     Component.literal("a retry must recover the saved items with fresh player caches"));
         } finally {
             registry.despawn(id);
+        }
+        helper.succeed();
+    }
+
+    public static void failedOnlineRestoreKeepsBodyRecoverable(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        var failedLogin = new AtomicReference<ServerPlayer>();
+        var original = new BodyRegistry(server, FakePlayer::new, null);
+        var restored = new BodyRegistry(server, FakePlayer::new, null, PlayerPayloadSender.NONE,
+                new PlayerBodyLogin() {
+                    @Override
+                    public void afterPlayerDataLoaded(ServerPlayer player, PlayerList players,
+                                                      Optional<ValueInput> playerData) {
+                        if (player.getInventory().getItem(0).is(Items.APPLE)
+                                && failedLogin.compareAndSet(null, player)) {
+                            player.getInventory().clearContent();
+                            throw new IllegalStateException("simulated failure while restoring player data");
+                        }
+                    }
+                });
+        Vec3 at = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        var target = new ActorPosition(level.dimension().identifier().toString(), at.x, at.y, at.z);
+        String id = original.spawn(ModIdentity.MOD_ID, "human", target).join().id();
+        String markerId = original.spawn(ModIdentity.MOD_ID, "marker", target).join().id();
+        UUID uuid = UUID.fromString(id);
+        try {
+            original.give(id, new ItemStack(Items.APPLE, 3));
+            var snapshot = BodyPersistence.snapshot(server, original);
+            original.despawn(id);
+
+            if (!BodyPersistence.restoreSnapshot(server, restored, snapshot)) {
+                helper.fail(Component.literal("one failed online body must not fail the whole registry restore"));
+                return;
+            }
+            restored.tickForTests();
+            var offline = restored.state(id).orElseThrow();
+            if (failedLogin.get() == null || offline.loaded() || offline.shouldBeOnline()
+                    || restored.state(markerId).isEmpty()
+                    || server.getPlayerList().getPlayer(uuid) != null) {
+                helper.fail(Component.literal("one failed online restore must preserve retry and restore other bodies"));
+                return;
+            }
+
+            restored.recall(ModIdentity.MOD_ID, id).join();
+            var player = server.getPlayerList().getPlayer(uuid);
+            if (player == null || player.getInventory().getItem(0).getCount() != 3) {
+                helper.fail(Component.literal("recall must retry and recover the saved player data"));
+                return;
+            }
+        } finally {
+            original.despawn(id);
+            restored.despawn(id);
+            original.despawn(markerId);
+            restored.despawn(markerId);
         }
         helper.succeed();
     }

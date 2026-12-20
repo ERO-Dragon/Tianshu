@@ -64,6 +64,8 @@ public final class TianshuTestFunctions {
         add(event, bench, "a_kicked_player_body_stays_offline_until_recalled", 100, CARRIER::aKickedPlayerBodyStaysOfflineUntilRecalled);
         add(event, bench, "human_online_state_survives_reload", 100, BodyPersistenceGameTests::humanOnlineStateSurvivesReload);
         add(event, bench, "failed_recall_can_retry_from_saved_data", 100, BodyPersistenceGameTests::failedRecallCanRetryFromSavedData);
+        add(event, bench, "failed_online_restore_keeps_body_recoverable", 100,
+                BodyPersistenceGameTests::failedOnlineRestoreKeepsBodyRecoverable);
         add(event, bench, "a_dead_human_leaves_the_player_list", 100, CARRIER::aDeadHumanLeavesThePlayerList);
         add(event, bench, "a_human_body_walks_to_a_destination_through_the_route_port", 600, CARRIER::aHumanBodyWalksToADestinationThroughTheRoutePort);
         add(event, bench, "held_input_moves_a_player_body", 600, CARRIER::heldInputMovesAPlayerBody);
@@ -86,6 +88,7 @@ public final class TianshuTestFunctions {
         add(event, bench, "transferring_from_a_container_moves_the_stack", 200, PLAYER::transferringFromAContainerMovesTheStack);
         add(event, bench, "partial_transfers_preserve_both_slots", 100, ItemStoreTransferGameTests::partialTransfersPreserveBothSlots);
         add(event, bench, "failed_container_writes_restore_both_slots", 100, ItemStoreTransferGameTests::failedContainerWritesRestoreBothSlots);
+        add(event, bench, "vanilla_containers_control_extraction", 100, ItemStoreTransferGameTests::vanillaContainersControlExtraction);
         add(event, bench, "machine_transfers_commit_only_matching_amounts", 100, ItemStoreTransferGameTests::machineTransfersCommitOnlyMatchingAmounts);
         add(event, bench, "time_follows_the_dimension_clock", 100, PLAYER::timeFollowsTheDimensionClock);
         add(event, bench, "crafting_at_a_table_consumes_the_ingredients", 200, PLAYER::craftingAtATableConsumesTheIngredients);

@@ -2,12 +2,17 @@ package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.EntityActors;
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.game.DroppedItem;
+import com.rheinmetal.tianshu.api.tool.ToolError;
+import com.rheinmetal.tianshu.api.tool.ToolException;
 import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.Permissions;
+import net.minecraft.util.Prediction;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.LivingEntity;
@@ -23,12 +28,17 @@ public final class ToolActors {
     private ToolActors() {
     }
 
+    public static ToolActor forPlayer(ServerPlayer player) {
+        return new PlayerActor(player);
+    }
+
     public static Optional<ToolActor> resolve(MinecraftServer server, ActorRef actor) {
         return switch (actor.kind()) {
-            case PLAYER -> Optional.ofNullable(player(server, actor.id())).map(PlayerActor::new);
+            case PLAYER -> Optional.ofNullable(player(server, actor.id())).map(ToolActors::forPlayer);
             case BODY -> {
                 EntityActors.checkAccess(actor.caller(), actor.id()).ifPresent(error -> { throw error; });
-                yield body(actor.id()).map(BodyActor::new);
+                yield BodyRuntime.current().flatMap(registry -> registry.state(actor.id())
+                        .map(state -> new BodyActor(registry, state)));
             }
         };
     }
@@ -44,8 +54,30 @@ public final class ToolActors {
         }
     }
 
-    private static Optional<BodyRegistry.BodyState> body(String bodyId) {
-        return BodyRuntime.current().flatMap(registry -> registry.state(bodyId));
+    static ToolActor.Drop dropAt(ServerLevel level, Vec3 position, ItemStack stack) {
+        ItemEntity entity = new ItemEntity(level, position.x, position.y + 0.5D, position.z, stack);
+        try {
+            if (!level.addFreshEntity(entity)) {
+                throw dropFailure();
+            }
+            return confirmedDrop(level, entity);
+        } catch (RuntimeException | Error failure) {
+            Inventories.undo(failure, entity::discard);
+            throw failure;
+        }
+    }
+
+    private static ToolActor.Drop confirmedDrop(ServerLevel level, ItemEntity entity) {
+        if (entity == null || entity.isRemoved() || level.getEntity(entity.getUUID()) != entity) {
+            throw dropFailure();
+        }
+        ItemStack stack = entity.getItem();
+        String itemId = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+        return new ToolActor.Drop(new DroppedItem(itemId, stack.getCount()), entity::discard);
+    }
+
+    private static ToolException dropFailure() {
+        return new ToolException(ToolError.FAILED, "the dropped item could not be added to the world");
     }
 
     private record PlayerActor(ServerPlayer player) implements ToolActor {
@@ -71,17 +103,31 @@ public final class ToolActors {
         }
 
         @Override
+        public int activeSlot() {
+            return player.getInventory().getSelectedSlot();
+        }
+
+        @Override
         public boolean operator() {
             return player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
         }
 
         @Override
-        public void drop(ItemStack stack) {
-            player.spawnAtLocation(level(), stack);
+        public Drop drop(ItemStack stack) {
+            // A body has no client to predict against, so the drop is server-only: it happens now, not on an echo.
+            ItemEntity dropped = player.drop(stack, false, Prediction.SERVER_ONLY);
+            try {
+                return confirmedDrop(level(), dropped);
+            } catch (RuntimeException | Error failure) {
+                if (dropped != null) {
+                    Inventories.undo(failure, dropped::discard);
+                }
+                throw failure;
+            }
         }
     }
 
-    private record BodyActor(BodyRegistry.BodyState state) implements ToolActor {
+    private record BodyActor(BodyRegistry registry, BodyRegistry.BodyState state) implements ToolActor {
 
         @Override
         public ServerLevel level() {
@@ -104,14 +150,18 @@ public final class ToolActors {
         }
 
         @Override
+        public int activeSlot() {
+            return registry.activeSlot(state.id().toString());
+        }
+
+        @Override
         public boolean operator() {
             return state.operator();
         }
 
         @Override
-        public void drop(ItemStack stack) {
-            Vec3 at = state.position();
-            state.level().addFreshEntity(new ItemEntity(state.level(), at.x, at.y + 0.5, at.z, stack));
+        public Drop drop(ItemStack stack) {
+            return dropAt(level(), position(), stack);
         }
     }
 }

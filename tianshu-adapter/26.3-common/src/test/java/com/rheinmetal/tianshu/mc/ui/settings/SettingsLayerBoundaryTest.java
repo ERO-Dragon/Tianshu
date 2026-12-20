@@ -11,7 +11,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The settings page owns its background on both loaders. The modal owns the dim, panel and controls. */
+/** The settings page owns its background on both loaders. The layer owns the dim, panel and controls. */
 final class SettingsLayerBoundaryTest {
     private static final String HOST = SharedSources.layerString("src/main/java/com/rheinmetal/tianshu/mc/ui/settings/SettingsLayerScreen.java");
     private static final String RENDERER =
@@ -71,12 +71,13 @@ final class SettingsLayerBoundaryTest {
     }
 
     @Test
-    void rejectedOpenReleasesTheLayer() throws Exception {
-        String open = methodBody(read(HOST), "public static void open(SettingsLayerModel");
-        assertTrue(methodBody(open, "if (!(client.gui.screen() instanceof TianshuSettingsScreen").contains("layer.onClosed().run()"),
-                "the settings page might already have closed");
-        assertTrue(methodBody(open, "if (client.gui.screen() != modal)").contains("modal.finishLayer()"),
-                "a cancelled screen transition has no removal callback");
+    void closingALayerRestoresThePageBelow() throws Exception {
+        String restore = methodBody(methodBody(read(HOST), "public void onClose()"),
+                "if (minecraft.gui.screen() == this)");
+        assertTrue(restore.contains("super.onClose()"),
+                "a stacked layer pops back to the page instead of replacing it");
+        assertTrue(restore.contains("if (drawParent)") && restore.contains("minecraft.gui.setScreen(parent)"),
+                "a loader without a screen stack draws the page underneath and restores it on close");
     }
 
     @Test
