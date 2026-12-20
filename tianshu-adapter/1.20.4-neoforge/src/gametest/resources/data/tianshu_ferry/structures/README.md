@@ -1,17 +1,14 @@
 # Game-side test fixtures
 
-`data/tianshu_ferry/structures/plaza.nbt` is the flat 3×3 stone platform every test in
-`src/gametest/java` stands on. It is a binary, gzipped NBT structure template — the only shape
-`StructureTemplateManager` loads from `data/<namespace>/structures/<name>.nbt` (SNBT is not read
-from this path, which is why a readable copy is not kept here).
+Each template places a 3×3 stone platform at GameTest Y=1. Actors stand at Y=2.
+GameTest uses the template size to space concurrent tests and enclose them with barriers.
+Use `plaza` (3×4×3) for interactions, `movement` (17×9×13) for movement courses, and
+`long_route` (41×9×13) for the long detour. Dimensions are X×Y×Z.
 
 The platform is deliberately trivial: a test that needs a chest, a crafting table or a furnace
 places those itself, so the fixture never becomes a hidden part of what a test proves.
 
-Minecraft 1.20.4 reads `size` and each block's `pos` as lists of three integers (`TAG_List` of
-`TAG_Int`). It reads an integer array as an empty list. A zero-sized template can leave GameTest
-waiting for an adjacent chunk when a row or column starts at a chunk boundary.
-
-To change it, write the structure you want in game, save it with a structure block, and copy the
-`.nbt` over this one. A structure block save produces exactly this format, which keeps the fixture
-regenerable by hand rather than by a bespoke generator that has to be maintained.
+To change a fixture, save it in game with a structure block and copy the gzipped `.nbt` here.
+This line reads `data/tianshu_ferry/structures/<name>.nbt` and expects each block's `pos` as an
+integer array (`TAG_Int_Array`); a list of integers decodes to zero coordinates. `size` is a list
+of integers in every version.

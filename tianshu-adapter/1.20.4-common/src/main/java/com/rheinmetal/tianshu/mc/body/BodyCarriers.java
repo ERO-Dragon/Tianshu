@@ -61,13 +61,7 @@ public final class BodyCarriers {
         return kind != BodyKind.CUSTOM || types.containsKey(WALKER.id());
     }
 
-    /**
-     * What a spawn request resolved to: the shape the registry records, plus the type to instantiate.
-     *
-     * <p>{@code type} is non-null exactly when {@code kind} is {@link BodyKind#WALKER} — the other two shapes are
-     * vanilla entities the game already has. Whoever resolves a request once does not have to ask again downstream
-     * whether a type was named.</p>
-     */
+    /** Only {@link BodyKind#CUSTOM} needs a registered entity type and its declaration. */
     public record Carrier(BodyKind kind, EntityType<WalkerBody> type, EntityTypeSpec spec) {
     }
 
@@ -76,9 +70,7 @@ public final class BodyCarriers {
      *
      * <p>Two kinds of name are accepted, and the difference is the guard:</p>
      * <ul>
-     *   <li>a built-in shape token ({@code marker}, {@code custom}) — the adapter's own carriers, made
-     *       of vanilla types or of the type the adapter registers for itself, so any module may ask for one;
-     *       {@code walker} is still accepted as the old spelling of {@code custom};</li>
+     *   <li>{@code marker}, {@code human}, or {@code custom} when body types are registered;</li>
      *   <li>a namespaced type id ({@code <module>:<name>}) — and only the module that declared it may spawn it.</li>
      * </ul>
      *

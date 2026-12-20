@@ -61,7 +61,10 @@ final class TianshuSettingsScreenBoundaryTest {
         String mouseScrolled = methodBody(screen, "public boolean mouseScrolled");
 
         assertTrue(mouseClicked.contains("button == GLFW.GLFW_MOUSE_BUTTON_LEFT"));
-        assertTrue(mouseClicked.indexOf("selectionPanel.mouseClicked") < mouseClicked.indexOf("super.mouseClicked"));
+        assertTrue(mouseClicked.indexOf("selectionPanel.mouseClicked") < mouseClicked.indexOf("dispatchPanelAwareClick"));
+        String dispatch = methodBody(screen, "private boolean dispatchPanelAwareClick");
+        assertTrue(dispatch.contains("super.mouseClicked"));
+        assertTrue(dispatch.contains("contentViewportContains"));
         assertTrue(mouseScrolled.contains("if (selectionPanel != null)"));
         assertTrue(mouseScrolled.contains("rightPanelScrollRegions"));
         assertTrue(mouseScrolled.indexOf("rightPanelScrollRegions") < mouseScrolled.indexOf("rightPanelScroll.canScroll()"));
@@ -69,6 +72,19 @@ final class TianshuSettingsScreenBoundaryTest {
         // events per frame, and rebuilding the whole page per notch was the one place the screen dropped frames.
         assertTrue(mouseScrolled.contains("requestRebuildCurrentPage()"));
         assertFalse(mouseScrolled.contains("rebuildCurrentPage();"));
+    }
+
+    @Test
+    void rightPanelWidgetsAreClippedAndOnlyReceiveClicksInsideTheirViewport() throws Exception {
+        // SharedLayerSources already resolves below the layer's src/main/java, so this is the bare package path: the
+        // packet's "../<layer>/src/main/java/..." only makes sense for a test that reads from the project directory.
+        String screen = read("com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java");
+        String render = methodBody(screen, "private void renderPanelWidgets");
+        String hitTesting = methodBody(screen, "private boolean dispatchPanelAwareClick");
+
+        assertTrue(render.contains("enableScissor"));
+        assertTrue(render.contains("disableScissor"));
+        assertTrue(hitTesting.contains("withPanelWidgetsHidden"));
     }
 
     @Test

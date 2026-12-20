@@ -20,6 +20,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.nbt.CompoundTag;
 
@@ -177,6 +178,13 @@ public final class PlayerBodies {
             super(bodies.server(), level, profile, ClientInformation.createDefault());
             this.bodies = bodies;
             this.restoring = restoring;
+        }
+
+        @Override
+        protected void actuallyHurt(DamageSource source, float amount) {
+            float previousHealth = getHealth();
+            super.actuallyHurt(source, amount);
+            BodyEvents.damaged(this, source, previousHealth);
         }
 
         @Override
