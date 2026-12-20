@@ -4,11 +4,10 @@ import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
 import com.rheinmetal.tianshu.mc.tool.ItemStore;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.transfer.RangedResourceHandler;
 import net.neoforged.neoforge.transfer.ResourceHandler;
-import net.neoforged.neoforge.transfer.ResourceHandlerUtil;
 import net.neoforged.neoforge.transfer.item.ItemResource;
 import net.neoforged.neoforge.transfer.item.VanillaContainerWrapper;
+import net.neoforged.neoforge.transfer.transaction.Transaction;
 
 /**
  * A NeoForge {@link ResourceHandler} seen as an {@link ItemStore}.
@@ -42,14 +41,48 @@ public final class NeoForgeItemStore implements ItemStore {
     }
 
     @Override
-    public int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered) {
-        var block = RangedResourceHandler.ofSingleIndex(handler, request.containerSlot());
-        var actor = RangedResourceHandler.ofSingleIndex(VanillaContainerWrapper.of(inventory), request.playerSlot());
-        var source = request.toPlayer() ? block : actor;
-        var target = request.toPlayer() ? actor : block;
+    public int slotLimit(int slot, ItemStack stack) {
+        if (slot < 0 || slot >= size() || stack.isEmpty()) {
+            return 0;
+        }
+        ItemResource resource = ItemResource.of(stack);
+        if (!handler.isValid(slot, resource)) {
+            return 0;
+        }
+        long storedAmount = handler.getAmountAsLong(slot);
+        ItemResource stored = handler.getResource(slot);
+        if (storedAmount > 0 && (stored == null || !stored.equals(resource))) {
+            return 0;
+        }
+        long capacity = handler.getCapacityAsLong(slot, resource);
+        long remaining = Math.max(0L, capacity - storedAmount);
+        return (int) Math.min(remaining, Integer.MAX_VALUE);
+    }
 
-        // A null parent lets NeoForge own one root transaction across both slots. Its move routine
-        // simulates extraction and aborts if the final debit differs from the accepted amount.
-        return ResourceHandlerUtil.move(source, target, ItemResource.of(offered)::equals, offered.getCount(), null);
+    @Override
+    public int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered) {
+        var actor = VanillaContainerWrapper.of(inventory);
+        var source = request.toPlayer() ? handler : actor;
+        var target = request.toPlayer() ? actor : handler;
+        int sourceSlot = request.toPlayer() ? request.containerSlot() : request.playerSlot();
+        int targetSlot = request.toPlayer() ? request.playerSlot() : request.containerSlot();
+        int actorCount = inventory.getItem(request.playerSlot()).getCount();
+        ItemResource resource = ItemResource.of(offered);
+
+        // Both slots participate in the same transaction. A machine can dispense fewer items than requested,
+        // but the recipient must accept the entire debit. A short write aborts both journals.
+        try (Transaction transaction = Transaction.openRoot()) {
+            int taken = source.extract(sourceSlot, resource, offered.getCount(), transaction);
+            if (taken <= 0 || taken > offered.getCount()
+                    || target.insert(targetSlot, resource, taken, transaction) != taken) {
+                return 0;
+            }
+            int expected = request.toPlayer() ? actorCount + taken : actorCount - taken;
+            if (!ItemStack.matches(inventory.getItem(request.playerSlot()), offered.copyWithCount(expected))) {
+                return 0;
+            }
+            transaction.commit();
+            return taken;
+        }
     }
 }

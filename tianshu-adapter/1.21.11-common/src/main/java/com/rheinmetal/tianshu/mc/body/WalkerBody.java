@@ -1,6 +1,8 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
@@ -18,6 +20,16 @@ public class WalkerBody extends PathfinderMob {
 
     public WalkerBody(EntityType<? extends WalkerBody> type, Level level) {
         super(type, level);
+        for (var slot : net.minecraft.world.entity.EquipmentSlot.VALUES) {
+            setDropChance(slot, 0.0F);
+        }
+    }
+
+    @Override
+    protected void actuallyHurt(ServerLevel level, DamageSource source, float amount) {
+        float previousHealth = getHealth();
+        super.actuallyHurt(level, source, amount);
+        BodyEvents.damaged(this, source, previousHealth);
     }
 
     @Override

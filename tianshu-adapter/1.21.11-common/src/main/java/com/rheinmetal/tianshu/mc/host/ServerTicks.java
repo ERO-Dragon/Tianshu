@@ -3,11 +3,15 @@ package com.rheinmetal.tianshu.mc.host;
 import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.SignalFailures;
 
-import java.util.Queue;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
- * The adapter's tick source: one process-wide queue that the loader drains once per server tick.
+ * The adapter's tick source for one server session.
+ *
+ * <p>Owned by that session and closed with it: a closed instance stays closed, so sharing one across sessions
+ * would hand the next world a scheduler that silently drops everything queued on it. A later world gets a new one.</p>
  *
  * <p>Tasks scheduled while the queue is being drained wait for the next tick, so a self-rescheduling task can never
  * spin inside one tick.</p>
@@ -18,15 +22,17 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  */
 public final class ServerTicks implements ServerTickPort {
 
-    public static final ServerTicks INSTANCE = new ServerTicks();
-
     public interface PendingAction extends Runnable {
         void serverStopped();
     }
 
-    private final Queue<Runnable> pending = new ConcurrentLinkedQueue<>();
+    private static final Runnable END_OF_TICK = () -> {};
+    private final ConcurrentLinkedQueue<Runnable> pending = new ConcurrentLinkedQueue<>();
+    private final Object lifecycle = new Object();
+    private boolean closed;
 
-    private ServerTicks() {
+
+    public ServerTicks() {
     }
 
     @Override
@@ -34,17 +40,27 @@ public final class ServerTicks implements ServerTickPort {
         if (task == null) {
             throw new IllegalArgumentException("task is required");
         }
-        pending.add(task);
-        return () -> pending.remove(task);
+        synchronized (lifecycle) {
+            if (!closed) {
+                pending.add(task);
+                return () -> pending.remove(task);
+            }
+        }
+        stopIfPending(task);
+        return () -> { };
     }
 
     /** Called by the loader once per server tick, on the server thread. */
     public void fire() {
-        for (int remaining = pending.size(); remaining > 0; remaining--) {
-            Runnable task = pending.poll();
-            if (task == null) {
-                continue;
+        synchronized (lifecycle) {
+            if (closed || pending.isEmpty()) {
+                return;
             }
+            // A callback may cancel another pending task. Its replacement still belongs to the next tick.
+            pending.add(END_OF_TICK);
+        }
+        Runnable task;
+        while ((task = pending.poll()) != null && task != END_OF_TICK) {
             try {
                 task.run();
             } catch (RuntimeException failure) {
@@ -54,12 +70,30 @@ public final class ServerTicks implements ServerTickPort {
         }
     }
 
-    /** Drops everything queued; used when the server stops so a later server does not inherit stale work. */
-    public void clear() {
-        Runnable task;
-        while ((task = pending.poll()) != null) {
-            if (task instanceof PendingAction action) {
+    /** Closes this session permanently and completes every queued action as stopped. */
+    public void close() {
+        List<Runnable> abandoned = new ArrayList<>();
+        synchronized (lifecycle) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            Runnable task;
+            while ((task = pending.poll()) != null) {
+                if (task != END_OF_TICK) {
+                    abandoned.add(task);
+                }
+            }
+        }
+        abandoned.forEach(ServerTicks::stopIfPending);
+    }
+
+    private static void stopIfPending(Runnable task) {
+        if (task instanceof PendingAction action) {
+            try {
                 action.serverStopped();
+            } catch (RuntimeException failure) {
+                SignalFailures.report("tick", "server", failure);
             }
         }
     }

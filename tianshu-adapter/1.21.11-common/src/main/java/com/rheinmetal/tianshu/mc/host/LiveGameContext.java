@@ -213,7 +213,8 @@ public final class LiveGameContext implements ClientGameContextPort {
     public GameBlockTarget captureBlockTarget() {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null || minecraft.level == null
-                || !(minecraft.hitResult instanceof BlockHitResult hitResult)) {
+                || !(minecraft.hitResult instanceof BlockHitResult hitResult)
+                || hitResult.getType() != HitResult.Type.BLOCK) {
             return GameBlockTarget.EMPTY;
         }
         BlockPos position = hitResult.getBlockPos();

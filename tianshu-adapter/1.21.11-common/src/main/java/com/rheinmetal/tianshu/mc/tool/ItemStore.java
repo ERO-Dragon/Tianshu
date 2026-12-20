@@ -32,6 +32,11 @@ public interface ItemStore {
         }
 
         @Override
+        public int slotLimit(int slot, ItemStack stack) {
+            return 0;
+        }
+
+        @Override
         public int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered) {
             return 0;
         }
@@ -41,6 +46,9 @@ public interface ItemStore {
 
     /** The stack in a slot; {@link ItemStack#EMPTY} for an empty slot or an index outside the store. */
     ItemStack stackIn(int slot);
+
+    /** How many items fit in this slot for a compatible stack, before attempting the write. */
+    int slotLimit(int slot, ItemStack stack);
 
     /**
      * Moves up to the offered count between the two validated slots. The block store owns the whole

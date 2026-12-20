@@ -1,5 +1,6 @@
 package com.rheinmetal.tianshu.neoforge.gametest;
 
+import com.rheinmetal.tianshu.api.game.ItemSlot;
 import com.rheinmetal.tianshu.api.tool.ToolCaller;
 import com.rheinmetal.tianshu.api.assembly.TianshuRuntimePorts;
 import com.rheinmetal.tianshu.api.entity.ActionOutcome;
@@ -55,6 +56,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestInfo;
+import net.minecraft.gametest.framework.GameTestListener;
+import net.minecraft.gametest.framework.GameTestRunner;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -172,6 +176,90 @@ public final class PlayerSupportGameTests {
                     if (player.getInventory().countItem(Items.DIAMOND) != 5) {
                         helper.fail(Component.literal("the player did not receive the diamonds: "
                                 + player.getInventory().countItem(Items.DIAMOND)));
+                    }
+                })
+                .thenSucceed();
+    }
+
+    public void partialContainerTransferPreservesTheRemainder(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        player.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 63));
+        BlockPos chest = new BlockPos(1, 1, 1);
+        helper.setBlock(chest, Blocks.CHEST);
+        BaseContainerBlockEntity container = helper.getBlockEntity(chest, BaseContainerBlockEntity.class);
+        container.setItem(0, new ItemStack(Items.DIAMOND, 5));
+        ContainerTransferPort port = port(ContainerTransferPort.class, helper);
+
+        AtomicReference<Throwable> refused = new AtomicReference<>();
+        AtomicReference<Integer> moved = new AtomicReference<>();
+        BlockPos absoluteChest = helper.absolutePos(chest);
+        port.transfer(ActorRef.player(player.getUUID().toString(), true),
+                        new ContainerTransferRequest(absoluteChest.getX(), absoluteChest.getY(), absoluteChest.getZ(),
+                                0, 0, 5, true))
+                .whenComplete((result, error) -> {
+                    if (error != null) {
+                        refused.set(error);
+                        return;
+                    }
+                    moved.set(result.moved());
+                });
+
+        helper.startSequence()
+                .thenWaitUntil(await(() -> moved.get() != null || refused.get() != null, "container.transfer.partial"))
+                .thenExecute(() -> {
+                    if (refused.get() != null) {
+                        helper.fail(Component.literal("the partial transfer was refused: " + reasonOf(refused.get())));
+                        return;
+                    }
+                    if (!Integer.valueOf(1).equals(moved.get())) {
+                        helper.fail(Component.literal("the transfer should have moved 1 item, got " + moved.get()));
+                        return;
+                    }
+                    if (container.getItem(0).getCount() != 4
+                            || player.getInventory().getItem(0).getCount() != 64) {
+                        helper.fail(Component.literal("the partial transfer did not conserve the item count"));
+                    }
+                })
+                .thenSucceed();
+    }
+
+    public void partialTransferToAContainerPreservesTheRemainder(GameTestHelper helper) {
+        ServerPlayer player = mockPlayer(helper);
+        player.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 5));
+        BlockPos chest = new BlockPos(1, 1, 1);
+        helper.setBlock(chest, Blocks.CHEST);
+        BaseContainerBlockEntity container = helper.getBlockEntity(chest, BaseContainerBlockEntity.class);
+        container.setItem(0, new ItemStack(Items.DIAMOND, 63));
+        ContainerTransferPort port = port(ContainerTransferPort.class, helper);
+
+        AtomicReference<Throwable> refused = new AtomicReference<>();
+        AtomicReference<Integer> moved = new AtomicReference<>();
+        BlockPos absoluteChest = helper.absolutePos(chest);
+        port.transfer(ActorRef.player(player.getUUID().toString(), true),
+                        new ContainerTransferRequest(absoluteChest.getX(), absoluteChest.getY(), absoluteChest.getZ(),
+                                0, 0, 5, false))
+                .whenComplete((result, error) -> {
+                    if (error != null) {
+                        refused.set(error);
+                        return;
+                    }
+                    moved.set(result.moved());
+                });
+
+        helper.startSequence()
+                .thenWaitUntil(await(() -> moved.get() != null || refused.get() != null, "container.transfer.partial"))
+                .thenExecute(() -> {
+                    if (refused.get() != null) {
+                        helper.fail(Component.literal("the partial transfer was refused: " + reasonOf(refused.get())));
+                        return;
+                    }
+                    if (!Integer.valueOf(1).equals(moved.get())) {
+                        helper.fail(Component.literal("the transfer should have moved 1 item, got " + moved.get()));
+                        return;
+                    }
+                    if (container.getItem(0).getCount() != 64
+                            || player.getInventory().getItem(0).getCount() != 4) {
+                        helper.fail(Component.literal("the partial transfer did not conserve the item count"));
                     }
                 })
                 .thenSucceed();
@@ -470,7 +558,7 @@ public final class PlayerSupportGameTests {
                         helper.fail(Component.literal("expected two occupied slots, got " + result.items().size() + ": " + result.items()));
                         return;
                     }
-                    if (!result.items().stream().anyMatch(entry -> entry.slot() == 0
+                    if (!result.items().stream().anyMatch(entry -> entry.index() == 0
                             && "minecraft:diamond".equals(entry.itemId()) && entry.count() == 5)) {
                         helper.fail(Component.literal("the diamonds in slot 0 were not reported: " + result.items()));
                         return;
@@ -740,7 +828,7 @@ public final class PlayerSupportGameTests {
         pickaxe.setDamageValue(3);
         player.getInventory().setItem(0, pickaxe);
         AtomicReference<ItemInspectResult> itemRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(0)).whenComplete((read, error) -> itemRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(0))).whenComplete((read, error) -> itemRead.set(read));
         if (itemRead.get() == null || !itemRead.get().read()) {
             helper.fail(Component.literal("the pickaxe could not be inspected: "
                     + (itemRead.get() == null ? "no answer" : itemRead.get().message())));
@@ -759,7 +847,7 @@ public final class PlayerSupportGameTests {
 
         // An empty slot is a refusal with a reason, not a stack with no name.
         AtomicReference<ItemInspectResult> emptyRead = new AtomicReference<>();
-        itemPort.inspect(actor, new ItemInspectRequest(5)).whenComplete((read, error) -> emptyRead.set(read));
+        itemPort.inspect(actor, new ItemInspectRequest(ItemSlot.of(5))).whenComplete((read, error) -> emptyRead.set(read));
         if (emptyRead.get() == null || emptyRead.get().read() || emptyRead.get().message().isBlank()) {
             helper.fail(Component.literal("an empty slot did not come back as a refusal with a reason"));
             return;
@@ -906,6 +994,7 @@ public final class PlayerSupportGameTests {
         }
     }
 
+    @SuppressWarnings("removal")
     private static ServerPlayer mockPlayer(GameTestHelper helper) {
         // A server player in the level, not the bare mock player: the ports resolve their actor through the server,
         // and an entity the server cannot find is not someone who can act.
@@ -914,6 +1003,7 @@ public final class PlayerSupportGameTests {
             helper.fail(Component.literal("the harness did not give a server player"));
             throw new IllegalStateException("no server player: the harness refused");
         }
+        helper.testInfo.addListener(new MockPlayerCleanup(player));
         // Where the player stands is part of the fixture: every operation here is bounded by reach, so a player left at
         // the level spawn would be refused for the wrong reason. Creative is the other half of that: in creative nothing
         // is consumed, so "did the item actually leave the inventory" would pass without the item ever leaving.
@@ -921,6 +1011,41 @@ public final class PlayerSupportGameTests {
         BlockPos stand = helper.absolutePos(new BlockPos(0, 1, 0));
         player.absSnapTo(stand.getX() + 0.5D, stand.getY(), stand.getZ() + 0.5D, 0.0F, 0.0F);
         return player;
+    }
+
+    private static final class MockPlayerCleanup implements GameTestListener {
+        private final ServerPlayer player;
+        private boolean cleaned;
+
+        private MockPlayerCleanup(ServerPlayer player) {
+            this.player = player;
+        }
+
+        @Override
+        public void testStructureLoaded(GameTestInfo testInfo) {
+        }
+
+        @Override
+        public void testPassed(GameTestInfo testInfo, GameTestRunner runner) {
+            disconnect();
+        }
+
+        @Override
+        public void testFailed(GameTestInfo testInfo, GameTestRunner runner) {
+            disconnect();
+        }
+
+        @Override
+        public void testAddedForRerun(GameTestInfo oldTestInfo, GameTestInfo newTestInfo, GameTestRunner runner) {
+            disconnect();
+        }
+
+        private void disconnect() {
+            if (!cleaned) {
+                cleaned = true;
+                player.connection.disconnect(Component.empty());
+            }
+        }
     }
 
     private static <T> T port(Class<T> type, GameTestHelper helper) {

@@ -1,6 +1,8 @@
 package com.rheinmetal.tianshu.mc.tool;
 
+import com.rheinmetal.tianshu.api.game.DroppedItem;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
@@ -27,13 +29,22 @@ class CraftSettlementTest {
     private static final class Actor implements ToolActor {
         final SimpleContainer bag = new SimpleContainer(36);
         final List<ItemStack> dropped = new ArrayList<>();
+        int dropLimit = Integer.MAX_VALUE;
         public Container inventory() { return bag; }
+        public int activeSlot() { return -1; }
         public Vec3 position() { return Vec3.ZERO; }
         public boolean operator() { return false; }
         public ServerLevel level() { return null; }
         // This double exists for the inventory arithmetic only, so it is never asked for the living entity behind it.
         public LivingEntity living() { return null; }
-        public void drop(ItemStack stack) { dropped.add(stack); }
+        public Drop drop(ItemStack stack) {
+            if (dropped.size() >= dropLimit) {
+                throw new IllegalStateException("drop refused");
+            }
+            dropped.add(stack);
+            String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            return new Drop(new DroppedItem(id, stack.getCount()), () -> dropped.remove(stack));
+        }
     }
 
     @Test
@@ -50,12 +61,29 @@ class CraftSettlementTest {
         for (int i = 0; i < 36; i++) actor.bag.setItem(i, new ItemStack(Items.STONE, 64));
         actor.bag.setItem(0, new ItemStack(Items.OAK_LOG, 2));
         actor.bag.setItem(1, new ItemStack(Items.OAK_PLANKS, 62));
-        CraftSource.settle(actor, new int[]{0}, new ItemStack(Items.OAK_PLANKS, 4), List.of());
+        List<DroppedItem> drops = CraftSource.settle(actor, new int[]{0}, new ItemStack(Items.OAK_PLANKS, 4), List.of());
+        assertEquals(List.of(new DroppedItem("minecraft:oak_planks", 2)), drops);
         assertEquals(64, actor.bag.getItem(1).getCount());
         assertEquals(1, actor.bag.getItem(0).getCount());
         assertEquals(1, actor.dropped.size());
         assertTrue(actor.dropped.getFirst().is(Items.OAK_PLANKS));
         assertEquals(2, actor.dropped.getFirst().getCount());
+    }
+
+    @Test
+    void aRefusedRemainderRevertsInputsStoredOutputAndEarlierDrops() {
+        Actor actor = new Actor();
+        for (int slot = 0; slot < 36; slot++) {
+            actor.bag.setItem(slot, new ItemStack(Items.STONE, 64));
+        }
+        actor.bag.setItem(0, new ItemStack(Items.OAK_LOG, 2));
+        actor.bag.setItem(1, new ItemStack(Items.OAK_PLANKS, 62));
+        actor.dropLimit = 1;
+        assertThrows(IllegalStateException.class, () -> CraftSource.settle(actor, new int[]{0},
+                new ItemStack(Items.OAK_PLANKS, 4), List.of(new ItemStack(Items.BUCKET))));
+        assertEquals(2, actor.bag.countItem(Items.OAK_LOG));
+        assertEquals(62, actor.bag.countItem(Items.OAK_PLANKS));
+        assertTrue(actor.dropped.isEmpty());
     }
 
     @Test

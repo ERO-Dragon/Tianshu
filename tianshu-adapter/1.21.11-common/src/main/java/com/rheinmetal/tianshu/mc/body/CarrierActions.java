@@ -7,8 +7,10 @@ import com.rheinmetal.tianshu.api.entity.EntityAppearancePort;
 import com.rheinmetal.tianshu.api.entity.EntityInputPort;
 import com.rheinmetal.tianshu.api.entity.EntityItemPort;
 import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
+import com.rheinmetal.tianshu.api.entity.EntityItemHoldPort;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
 import com.rheinmetal.tianshu.api.entity.EntityQueryPort;
+import com.rheinmetal.tianshu.api.entity.EntityReachPort;
 import com.rheinmetal.tianshu.api.game.ActorStatus;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
 import com.rheinmetal.tianshu.api.game.BlockInteractPort;
@@ -16,6 +18,7 @@ import com.rheinmetal.tianshu.api.game.BlockMachinePort;
 import com.rheinmetal.tianshu.api.game.BlockPlacePort;
 import com.rheinmetal.tianshu.api.game.ContainerTransferPort;
 import com.rheinmetal.tianshu.api.game.CraftPort;
+import com.rheinmetal.tianshu.api.game.ItemInspectPort;
 import com.rheinmetal.tianshu.mc.tool.ActorStatusSource;
 import com.rheinmetal.tianshu.mc.tool.AgentItemSource;
 import com.rheinmetal.tianshu.mc.tool.AgentItemUseSource;
@@ -23,8 +26,10 @@ import com.rheinmetal.tianshu.mc.tool.BlockInteractSource;
 import com.rheinmetal.tianshu.mc.tool.BlockMachineSource;
 import com.rheinmetal.tianshu.mc.tool.BlockPlaceSource;
 import com.rheinmetal.tianshu.mc.tool.BodyQuerySource;
+import com.rheinmetal.tianshu.mc.tool.EntityReachSource;
 import com.rheinmetal.tianshu.mc.tool.ContainerTransferSource;
 import com.rheinmetal.tianshu.mc.tool.CraftSource;
+import com.rheinmetal.tianshu.mc.tool.ItemInspectSource;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.LivingEntity;
 
@@ -46,13 +51,16 @@ public final class CarrierActions implements EntityActions {
     private final EntityActionPort action;
     private final EntityItemPort items;
     private final EntityQueryPort query;
+    private final EntityReachPort reach;
     private final BlockPlacePort placement;
     private final BlockInteractPort interaction;
     private final CraftPort craft;
     private final ContainerTransferPort transfer;
     private final BlockMachinePort machine;
     private final EntityItemUsePort itemUse;
+    private final EntityItemHoldPort itemHold;
     private final EntityUsePort entityUse;
+    private final ItemInspectPort itemInspect;
 
     public CarrierActions(MinecraftServer server, BodyRegistry bodies,
                           com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
@@ -66,14 +74,19 @@ public final class CarrierActions implements EntityActions {
         this.appearance = new BodyAppearanceSource(bodies);
         this.action = new AgentActionSource(server, bodies);
         this.items = new AgentItemSource(server, bodies);
-        this.query = new BodyQuerySource(server);
+        this.query = new BodyQuerySource(server, bodies);
+        this.reach = new EntityReachSource(server, bodies);
         this.placement = new BlockPlaceSource(server, bodies);
         this.interaction = new BlockInteractSource(server, bodies);
         this.craft = new CraftSource(server);
         this.transfer = new ContainerTransferSource(server, probe);
         this.machine = new BlockMachineSource(server);
         this.itemUse = new AgentItemUseSource(server, bodies);
+        this.itemHold = bodies.itemHolds();
         this.entityUse = new AgentEntityUseSource(bodies);
+        // One item read for every carrier kind: the platform's own reader is what a created body answers with, and a
+        // module that keeps its items elsewhere answers with its own port instead.
+        this.itemInspect = new ItemInspectSource(server);
     }
 
     @Override
@@ -107,6 +120,16 @@ public final class CarrierActions implements EntityActions {
     }
 
     @Override
+    public Optional<EntityReachPort> reach() {
+        return Optional.of(reach);
+    }
+
+    @Override
+    public Optional<ItemInspectPort> itemInspect() {
+        return Optional.of(itemInspect);
+    }
+
+    @Override
     public Optional<BlockPlacePort> placement() {
         return Optional.of(placement);
     }
@@ -134,6 +157,11 @@ public final class CarrierActions implements EntityActions {
     @Override
     public Optional<EntityItemUsePort> itemUse() {
         return Optional.of(itemUse);
+    }
+
+    @Override
+    public Optional<EntityItemHoldPort> itemHold() {
+        return Optional.of(itemHold);
     }
 
     @Override

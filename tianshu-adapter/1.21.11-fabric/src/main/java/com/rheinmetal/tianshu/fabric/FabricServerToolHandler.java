@@ -15,7 +15,6 @@ import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityItemPort;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
-import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.PlayerAuthority;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
 import com.rheinmetal.tianshu.api.game.BlockInspectPort;
@@ -34,12 +33,10 @@ import com.rheinmetal.tianshu.api.tool.ServerAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.ServerBodyAutonomyCeiling;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.server.ServerActionExecutionPort;
-import com.rheinmetal.tianshu.mc.ServerActionExecution;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCallResultPacket;
 import com.rheinmetal.tianshu.mc.network.ToolCatalogPacket;
 
-import com.rheinmetal.tianshu.mc.host.ServerTicks;
 import com.rheinmetal.tianshu.mc.host.ServerPlayerAuthority;
 import com.rheinmetal.tianshu.mc.tool.BlockInteractSource;
 import com.rheinmetal.tianshu.mc.tool.BlockPlaceSource;
@@ -92,10 +89,18 @@ public final class FabricServerToolHandler {
     }
 
     public static void register(FabricGameFactCollector facts) {
-        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> BodyRuntime.current()
-                .map(bodies -> !bodies.onDeath(entity,
-                        ((net.minecraft.server.level.ServerLevel) entity.level()).getGameRules().get(GameRules.KEEP_INVENTORY)))
-                .orElse(true));
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
+            if (!(entity.level() instanceof net.minecraft.server.level.ServerLevel level)
+                    || !level.getGameRules().get(GameRules.KEEP_INVENTORY)) {
+                return true;
+            }
+            return BodyRuntime.current().map(bodies -> !bodies.onDeath(entity, true)).orElse(true);
+        });
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (entity.level() instanceof net.minecraft.server.level.ServerLevel) {
+                BodyRuntime.current().ifPresent(bodies -> bodies.onDeath(entity, false));
+            }
+        });
         // Declarations that cannot work are reported once modules have published; an empty audit logs nothing.
         ServerLifecycleEvents.SERVER_STARTED.register(server -> com.rheinmetal.tianshu.api.capability.CapabilityDiagnostics
                 .report(problem -> org.slf4j.LoggerFactory.getLogger("tianshu").warn("tianshu: {}", problem)));
@@ -104,18 +109,17 @@ public final class FabricServerToolHandler {
             // One probe for the whole session: the block side of inspect and transfer must resolve the same store.
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe = new FabricBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(server, actionPlayers, blockProbe,
-                    new com.rheinmetal.tianshu.fabric.FabricPayloadSender(), player -> {});
+                    new com.rheinmetal.tianshu.fabric.FabricPayloadSender(),
+                    com.rheinmetal.tianshu.mc.host.PlayerBodyLogin.NONE);
             registrations.port(EntitySpawnPort.class, bodies);
-            registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(server));
-            ServerTicks.INSTANCE.onNextTick(() -> bodies.persistence().load(server, bodies));
+            SESSION.onNextTick(() -> bodies.persistence().load(server, bodies));
             FabricToolConfig.load(net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir());
             // The operator's ceiling on server-side tools, read from the same server config as the action switches.
             registrations.port(ServerAutonomyCeiling.class, FabricServerActionConfig::autonomyCeiling);
             registrations.port(ServerBodyAutonomyCeiling.class, FabricServerActionConfig::permitsTier);
             // The cheat-grade tools are server tools: the server owns their implementation and executes them here.
-            registrations.port(ServerActionExecutionPort.class,
-                    new ServerActionExecution(server, FabricServerActionConfig::enabled));
+            registrations.port(ServerActionExecutionPort.class, new com.rheinmetal.tianshu.mc.ServerActionExecution(server, com.rheinmetal.tianshu.fabric.FabricServerActionConfig::enabled));
             // A tool's advertised state follows its own action switch, or the client keeps offering a dead tool.
             com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(FabricServerActionConfig::enabled);
             registrations.port(LootQueryPort.class, new LootQuerySource(server));
@@ -136,7 +140,7 @@ public final class FabricServerToolHandler {
             registrations.port(RecipeAvailabilityPort.class, new CraftAvailableSource(server));
             registrations.port(EntityMotionPort.class, new MotionRouter());
             registrations.port(EntityActionPort.class, new ActionRouter());
-            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(server)));
+            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(server, bodies)));
             registrations.port(EntityItemPort.class, new ItemRouter(new AgentItemSource(server, bodies)));
             registrations.port(EntityItemUsePort.class, new UseItemRouter());
             registrations.port(EntityUsePort.class, new EntityUseRouter());
@@ -153,7 +157,7 @@ public final class FabricServerToolHandler {
                 context.server().execute(() -> SESSION.respond(context.player(), packet, FabricServerToolHandler::send)));
         // Fabric fires JOIN before the player is in PlayerList. Resolve the live player after login completes.
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
-                ServerTicks.INSTANCE.onNextTick(() -> SESSION.syncCatalogue(handler.getPlayer())));
+                SESSION.onNextTick(() -> SESSION.syncCatalogue(handler.getPlayer())));
         S2CPlayChannelEvents.REGISTER.register((handler, sender, server, channels) -> {
             if (channels.contains(ToolCatalogPacket.TYPE.id())) {
                 SESSION.syncCatalogue(handler.getPlayer());

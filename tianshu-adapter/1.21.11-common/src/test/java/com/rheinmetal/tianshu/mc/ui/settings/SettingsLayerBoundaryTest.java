@@ -48,7 +48,7 @@ final class SettingsLayerBoundaryTest {
         int refresh = render.indexOf("renderer.refresh(");
         int dim = render.indexOf("graphics.fill(");
         int content = render.indexOf("renderer.render(");
-        int controls = render.indexOf("super.render(");
+        int controls = render.indexOf("renderer.renderWidget(");
 
         assertTrue(refresh >= 0, "the description is re-read before drawing");
         assertTrue(dim >= 0, "the page below is dimmed");
@@ -57,6 +57,28 @@ final class SettingsLayerBoundaryTest {
         assertTrue(dim < content, "the dim goes under the panel, not over it");
         assertTrue(content < controls, "controls are drawn last, above the panel content");
         assertTrue(refresh < dim, "state is read before anything is drawn from it");
+    }
+
+    @Test
+    void formClippingAppliesToWidgetInputAndHover() throws Exception {
+        String host = read(HOST);
+        String renderer = read(RENDERER);
+        String group = read(SharedSources.layerString(
+                "src/main/java/com/rheinmetal/tianshu/mc/ui/settings/SettingsVerticalSliderGroup.java"));
+
+        String hitTest = methodBody(host, "getChildAt(double");
+        assertTrue(hitTest.contains("renderer.acceptsPointer(child, mouseX, mouseY)"));
+        assertTrue(methodBody(renderer, "boolean acceptsPointer(").contains("formViewport.containsPoint("));
+        assertTrue(methodBody(renderer, "void renderWidget(").contains("graphics.enableScissor(formViewport.left()"));
+
+        String wheel = methodBody(host, "public boolean mouseScrolled(");
+        int widget = wheel.indexOf("super.mouseScrolled(");
+        int form = wheel.indexOf("renderer.mouseScrolled(");
+        assertTrue(widget >= 0 && widget < form, "the visible widget gets the wheel before the enclosing form");
+        assertFalse(methodBody(renderer, "boolean mouseScrolled(").contains("sliderGroup"),
+                "a second slider dispatch would bypass the screen's hit test");
+        assertTrue(methodBody(group, "private void updateTooltip(").contains("isHovered()"),
+                "vanilla computes hover using the active scissor");
     }
 
     @Test

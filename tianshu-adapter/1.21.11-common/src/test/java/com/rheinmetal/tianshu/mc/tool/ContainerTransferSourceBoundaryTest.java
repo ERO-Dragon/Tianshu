@@ -8,7 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -22,10 +21,11 @@ class ContainerTransferSourceBoundaryTest {
     @Test
     void transferMovesByTheRequestedSlotThroughTheResolvedStore() throws Exception {
         String transfer = read(SOURCES + "ContainerTransferSource.java");
-        assertTrue(transfer.contains("inventory.getItem(request.playerSlot())"));
-        assertTrue(transfer.contains("block.stackIn(request.containerSlot())"));
-        assertTrue(transfer.contains("block.transfer(inventory, request, offered)"));
-        assertFalse(transfer.contains("Inventories.add"));
+        assertTrue(transfer.contains("ItemStoreTransfer.move("));
+        String operation = read(SOURCES + "ItemStoreTransfer.java");
+        assertTrue(operation.contains("inventory.getItem(request.playerSlot())"));
+        assertTrue(operation.contains("block.stackIn(request.containerSlot())"));
+        assertTrue(operation.contains("block.transfer(inventory, request, offered)"));
         // The block side is resolved through the shared resolution, which is what makes its slot numbers the ones
         // container.inspect reports — two different resolutions would let a caller fill a slot it never saw.
         assertTrue(transfer.contains("ItemStores.of(holder.level(), pos, probe)"));
@@ -33,11 +33,13 @@ class ContainerTransferSourceBoundaryTest {
 
     @Test
     void theStoreHonorsSlotCapacityBeforeAnythingIsWritten() throws Exception {
-        String transfer = read(SOURCES + "ContainerTransferSource.java");
         String container = read(SOURCES + "ContainerStore.java");
-        assertTrue(transfer.contains("isSameItemSameComponents(target, source)"), "a slot holding another item takes nothing");
+        String operation = read(SOURCES + "ItemStoreTransfer.java");
+        assertTrue(operation.contains("isSameItemSameComponents(target, source)"), "a slot holding another item takes nothing");
         assertTrue(container.contains("container.getMaxStackSize(stack)"), "capacity comes from the container");
-        assertTrue(container.contains("container.canPlaceItem(index, stack)"), "the container's own rule decides");
+        assertTrue(container.contains("container.canPlaceItem(slot, stack)"), "the container's own rule decides");
+        assertTrue(container.contains("source.container.canTakeItem("));
+        assertTrue(container.contains("source.container.removeItem("));
     }
 
     @Test

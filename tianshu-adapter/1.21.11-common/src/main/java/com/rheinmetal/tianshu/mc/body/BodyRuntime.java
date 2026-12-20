@@ -1,11 +1,10 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import com.rheinmetal.tianshu.api.entity.EntityActors;
+import com.rheinmetal.tianshu.mc.host.PlayerBodyLogin;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
 
 import java.util.Optional;
-import java.util.function.Consumer;
 
 /**
  * Owns the single body registry of the running server and keeps the platform registry in step with it.
@@ -23,14 +22,18 @@ public final class BodyRuntime {
 
     public static synchronized BodyRegistry start(MinecraftServer server, ActionPlayerFactory actionPlayers,
                                                   com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
-                                                  PlayerPayloadSender payloads, Consumer<ServerPlayer> playerLoading) {
+                                                  PlayerPayloadSender payloads,
+                                                  PlayerBodyLogin playerBodyLogin) {
         stop();
-        registry = new BodyRegistry(server, actionPlayers, probe, payloads, playerLoading);
+        registry = new BodyRegistry(server, actionPlayers, probe, payloads, playerBodyLogin);
         unregister = EntityActors.register(registry);
         return registry;
     }
 
     public static synchronized void stop() {
+        if (registry != null) {
+            registry.itemHolds().close();
+        }
         if (unregister != null) {
             unregister.run();
         }

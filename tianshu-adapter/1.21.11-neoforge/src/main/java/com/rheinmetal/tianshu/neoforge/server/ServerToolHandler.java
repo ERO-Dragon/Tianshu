@@ -8,7 +8,6 @@ import com.rheinmetal.tianshu.api.entity.EntityItemUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityUsePort;
 import com.rheinmetal.tianshu.api.entity.EntityItemPort;
 import com.rheinmetal.tianshu.api.entity.EntityMotionPort;
-import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import com.rheinmetal.tianshu.api.assembly.PlayerAuthority;
 import com.rheinmetal.tianshu.api.game.ActorStatusPort;
 import com.rheinmetal.tianshu.api.game.BlockInspectPort;
@@ -31,7 +30,6 @@ import com.rheinmetal.tianshu.api.tool.ToolCatalogPushRegistry;
 import com.rheinmetal.tianshu.neoforge.config.ServerActionConfig;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
-import com.rheinmetal.tianshu.mc.ServerActionExecution;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
@@ -43,7 +41,6 @@ import com.rheinmetal.tianshu.mc.tool.BlockInspectSource;
 import com.rheinmetal.tianshu.mc.tool.EntityInspectSource;
 import com.rheinmetal.tianshu.mc.tool.ItemInspectSource;
 import com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe;
-import com.rheinmetal.tianshu.mc.host.ServerTicks;
 import com.rheinmetal.tianshu.mc.host.ServerPlayerAuthority;
 import com.rheinmetal.tianshu.mc.tool.BlockInteractSource;
 import com.rheinmetal.tianshu.mc.tool.BlockPlaceSource;
@@ -137,25 +134,25 @@ public final class ServerToolHandler {
                     new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe,
                     new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender(),
-                    player -> net.neoforged.neoforge.event.EventHooks.firePlayerLoadingEvent(
-                            player, player.level().getServer().getPlayerList(), player.getStringUUID()));
+                    (player, players, playerData) -> net.neoforged.neoforge.event.EventHooks.firePlayerLoadingEvent(
+                            player, players, player.getStringUUID()));
             registrations.port(EntitySpawnPort.class, bodies);
-            registrations.port(ServerTickPort.class, ServerTicks.INSTANCE);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
             // The operator's ceiling on server-side tools; read live from the config so a reload takes effect.
             registrations.port(ServerAutonomyCeiling.class, ServerActionConfig::autonomyCeiling);
             registrations.port(ServerBodyAutonomyCeiling.class, ServerActionConfig::permitsTier);
             // The cheat-grade tools are server tools: the server owns their implementation and executes them here.
             registrations.port(ServerActionExecutionPort.class,
-                    new ServerActionExecution(event.getServer(), ServerActionConfig::enabled));
+                    new com.rheinmetal.tianshu.mc.ServerActionExecution(event.getServer(), com.rheinmetal.tianshu.neoforge.config.ServerActionConfig::enabled));
             // What this server will actually allow, and from which file: the one line that settles "I edited it and
             // nothing changed".
             com.mojang.logging.LogUtils.getLogger().info("tianshu server config: file={} {}",
                     net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve("tianshu_ferry-server.toml"),
                     ServerActionConfig.describe());
             // Only after registration: the advertised state belongs to a tool that exists in this registry.
-            com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(ServerActionConfig::enabled);
-            ServerTicks.INSTANCE.onNextTick(() -> bodies.persistence().load(event.getServer(), bodies));
+            com.rheinmetal.tianshu.client.tool.ServerActionTools.applySwitches(
+                    ServerActionConfig::enabled);
+            SESSION.onNextTick(() -> bodies.persistence().load(event.getServer(), bodies));
             registrations.port(LootQueryPort.class, new LootQuerySource(event.getServer()));
             registrations.port(RecipeQueryPort.class, new ServerRecipeQuerySource(event.getServer()));
             registrations.port(BlockInteractPort.class,
@@ -175,7 +172,7 @@ public final class ServerToolHandler {
             registrations.port(RecipeAvailabilityPort.class, new CraftAvailableSource(event.getServer()));
             registrations.port(EntityMotionPort.class, new MotionRouter());
             registrations.port(EntityActionPort.class, new ActionRouter());
-            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(event.getServer())));
+            registrations.port(EntityQueryPort.class, new QueryRouter(new BodyQuerySource(event.getServer(), bodies)));
             registrations.port(EntityItemPort.class, new ItemRouter(new AgentItemSource(event.getServer(), bodies)));
             registrations.port(EntityItemUsePort.class, new UseItemRouter());
             registrations.port(EntityUsePort.class, new EntityUseRouter());

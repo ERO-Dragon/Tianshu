@@ -1,13 +1,13 @@
 package com.rheinmetal.tianshu.mc.tool;
 
 import com.rheinmetal.tianshu.api.entity.ActorRef;
+import com.rheinmetal.tianshu.api.entity.ActionOutcome;
 import com.rheinmetal.tianshu.api.game.ContainerTransferPort;
 import com.rheinmetal.tianshu.api.game.ContainerTransferRequest;
 import com.rheinmetal.tianshu.api.game.ContainerTransferResult;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.Container;
-import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
@@ -19,7 +19,8 @@ import java.util.concurrent.CompletableFuture;
  * <p>Slot numbers are the ones {@code container.inspect} reports, because both sides resolve the block through
  * {@link ItemStores}: two resolutions that disagreed would let a caller move items into a slot it was never shown.</p>
  *
- * <p>The amount moved is what actually fit, and a slot holding a different item is refused rather than overwritten.</p>
+ * <p>The operation checks both stores' accepted counts before committing. A slot holding a different item is refused
+ * rather than overwritten.</p>
  */
 public final class ContainerTransferSource implements ContainerTransferPort {
 
@@ -41,11 +42,16 @@ public final class ContainerTransferSource implements ContainerTransferPort {
 
     @Override
     public CompletableFuture<ContainerTransferResult> transfer(ActorRef actor, ContainerTransferRequest request) {
-        return CompletableFuture.supplyAsync(() -> transferNow(actor, request), server);
+        return CompletableFuture.supplyAsync(() -> {
+            ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+            ActionReports.Capture before = ActionReports.capture(actor, holder);
+            ContainerTransferResult result = transferNow(actor, holder, request);
+            return result.withReport(ActionReports.exactAfter(actor, holder, before,
+                    result.moved() > 0 ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT, result.message()));
+        }, server);
     }
 
-    private ContainerTransferResult transferNow(ActorRef actor, ContainerTransferRequest request) {
-        ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+    private ContainerTransferResult transferNow(ActorRef actor, ToolActor holder, ContainerTransferRequest request) {
         if (holder == null) {
             return failure(actor.kind() == ActorRef.Kind.BODY
                     ? "the agent body is not present"
@@ -66,35 +72,38 @@ public final class ContainerTransferSource implements ContainerTransferPort {
         return move(inventory, block, request);
     }
 
+    /**
+     * The slot checks and the settlement, shared with the game tests that drive one transfer directly.
+     *
+     * <p>Split out so a test can exercise the same code without a player, a level and a reach check.</p>
+     */
     static ContainerTransferResult move(Container inventory, ItemStore block, ContainerTransferRequest request) {
         if (block.size() <= 0) {
             return failure("that block is not a container");
         }
         if (request.containerSlot() < 0 || request.containerSlot() >= block.size()
-                || request.playerSlot() < 0 || request.playerSlot() >= Inventory.INVENTORY_SIZE
+                || request.playerSlot() < 0 || request.playerSlot() >= InventorySnapshots.MAIN_SLOTS
                 || request.playerSlot() >= inventory.getContainerSize()) {
             return failure("that slot does not exist");
         }
-        ItemStack actorStack = inventory.getItem(request.playerSlot());
-        ItemStack blockStack = block.stackIn(request.containerSlot());
-        ItemStack source = request.toPlayer() ? blockStack : actorStack;
-        ItemStack target = request.toPlayer() ? actorStack : blockStack;
-        if (source.isEmpty()) {
-            return failure(request.toPlayer() ? "the container slot is empty" : "the actor slot is empty");
+        ItemStoreTransfer.Outcome outcome = ItemStoreTransfer.move(inventory, block, request);
+        if (outcome.succeeded()) {
+            return success(outcome.stack(), outcome.moved());
         }
-        if (!target.isEmpty() && !ItemStack.isSameItemSameComponents(target, source)) {
-            return failure(request.toPlayer()
+        return failure(failureMessage(outcome.refusal(), request.toPlayer()));
+    }
+
+    private static String failureMessage(ItemStoreTransfer.Refusal refusal, boolean toPlayer) {
+        return switch (refusal) {
+            case EMPTY_SOURCE -> toPlayer ? "the container slot is empty" : "the actor slot is empty";
+            case DIFFERENT_ITEM -> toPlayer
                     ? "the actor slot cannot accept that item"
-                    : "the container slot holds a different item");
-        }
-        if (request.count() > 0) {
-            ItemStack offered = source.copyWithCount(Math.min(request.count(), source.getCount()));
-            int moved = block.transfer(inventory, request, offered);
-            if (moved > 0) {
-                return success(offered, moved);
-            }
-        }
-        return failure("a storage operation refused the transfer");
+                    : "the container slot holds a different item";
+            case TARGET_REJECTED -> toPlayer
+                    ? "the actor slot cannot accept that item"
+                    : "the container slot is full";
+            case STORE_REJECTED -> "a storage operation refused the transfer";
+        };
     }
 
     private static double distanceSquared(Vec3 from, BlockPos pos) {

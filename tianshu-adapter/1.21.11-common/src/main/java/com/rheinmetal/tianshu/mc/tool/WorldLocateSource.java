@@ -7,6 +7,7 @@ import com.rheinmetal.tianshu.api.game.WorldLocatePort;
 import com.rheinmetal.tianshu.api.tool.CancellationSignal;
 import com.rheinmetal.tianshu.api.tool.ToolError;
 import com.rheinmetal.tianshu.api.tool.ToolException;
+import com.rheinmetal.tianshu.mc.host.WorldBounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.Registries;
@@ -14,7 +15,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.Mth;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 
@@ -120,7 +120,7 @@ public final class WorldLocateSource implements WorldLocatePort, AutoCloseable {
                 var key = ResourceKey.create(Registries.BIOME, id);
                 if (server.registryAccess().lookupOrThrow(Registries.BIOME).containsKey(key)) {
                     ServerLevel level = actor.level();
-                    BlockPos sample = from.atY(Mth.clamp(from.getY(), level.getMinY(), level.getMaxY() - 1));
+                    BlockPos sample = from.atY(WorldBounds.clampSampleY(level, from.getY()));
                     return request.scope() == LocateRequest.Scope.GENERATED
                             ? GeneratedChunkSearch.biome(level, sample, key, request.radiusBlocks())
                             : biomeSearch(level, sample, key, request.radiusBlocks());

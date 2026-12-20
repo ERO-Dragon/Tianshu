@@ -29,6 +29,18 @@ public final class ContainerStore implements ItemStore {
     }
 
     @Override
+    public int slotLimit(int slot, ItemStack stack) {
+        if (slot < 0 || slot >= size() || !container.canPlaceItem(slot, stack)) {
+            return 0;
+        }
+        ItemStack existing = container.getItem(slot);
+        if (!existing.isEmpty() && !ItemStack.isSameItemSameComponents(existing, stack)) {
+            return 0;
+        }
+        return Math.max(0, container.getMaxStackSize(stack) - existing.getCount());
+    }
+
+    @Override
     public int transfer(Container inventory, ContainerTransferRequest request, ItemStack offered) {
         if (container == inventory && request.containerSlot() == request.playerSlot()) {
             return 0;
@@ -37,7 +49,7 @@ public final class ContainerStore implements ItemStore {
              Slot actor = new Slot(inventory, request.playerSlot())) {
             Slot source = request.toPlayer() ? block : actor;
             Slot target = request.toPlayer() ? actor : block;
-            int amount = Math.min(offered.getCount(), target.spaceFor(offered));
+            int amount = offered.getCount();
             if (amount <= 0 || !source.container.canTakeItem(target.container, source.index, source.before.copy())) {
                 return 0;
             }
@@ -74,13 +86,6 @@ public final class ContainerStore implements ItemStore {
             this.container = container;
             this.index = index;
             this.before = container.getItem(index).copy();
-        }
-
-        int spaceFor(ItemStack stack) {
-            if (!container.canPlaceItem(index, stack)) {
-                return 0;
-            }
-            return container.getMaxStackSize(stack) - before.getCount();
         }
 
         boolean matches(ItemStack expected) {

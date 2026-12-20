@@ -1,13 +1,21 @@
 package com.rheinmetal.tianshu.mc.ui.settings;
 
+import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerElement;
 import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
 
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * A modal panel over the settings page. NeoForge draws the page through its layer stack.
@@ -20,6 +28,7 @@ public final class SettingsLayerScreen extends Screen {
     private final Screen parent;
     private final SettingsLayerModel layer;
     private VanillaSettingsLayerRenderer renderer;
+    private SettingsSelectionPanel<String> selectionPanel;
     private final boolean drawParent;
     private boolean closed;
 
@@ -50,7 +59,9 @@ public final class SettingsLayerScreen extends Screen {
         if (drawParent && (parent.width != width || parent.height != height)) {
             parent.resize(width, height);
         }
-        renderer = new VanillaSettingsLayerRenderer(this::addLayerWidget, this::onClose);
+        setDragging(false);
+        selectionPanel = null;
+        renderer = new VanillaSettingsLayerRenderer(this::addLayerWidget, this::onClose, this::openSelectionPanel);
         renderer.build(layer, font, width, height);
         if (renderer.initialFocus() != null) {
             setInitialFocus(renderer.initialFocus());
@@ -67,17 +78,48 @@ public final class SettingsLayerScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        renderer.refresh(layer);
+        if (renderer.refresh()) {
+            rebuildWidgets();
+        }
+        if (getFocused() instanceof AbstractWidget widget && !widget.visible) {
+            setFocused(null);
+            setDragging(false);
+        }
         graphics.fill(0, 0, width, height, DIM_COLOR);
-        renderer.render(graphics, font, layer, mouseX, mouseY);
-        super.render(graphics, mouseX, mouseY, partialTick);
+        int contentX = selectionPanel == null ? mouseX : Integer.MIN_VALUE;
+        int contentY = selectionPanel == null ? mouseY : Integer.MIN_VALUE;
+        renderer.render(graphics, font, layer, contentX, contentY);
+        for (GuiEventListener child : children()) {
+            renderer.renderWidget(graphics, child, contentX, contentY, partialTick);
+        }
+        if (selectionPanel != null) {
+            selectionPanel.render(graphics, font, width, height, mouseX, mouseY);
+        }
+    }
+
+    private void openSelectionPanel(SettingsLayerElement.Select select) {
+        List<String> options = select.availableOptions();
+        if (!options.isEmpty()) {
+            selectionPanel = new SettingsSelectionPanel<>(select.label(), options, select.currentValue(),
+                    select.labeler(), selected -> {
+                        if (select.availableOptions().contains(selected)) {
+                            select.setter().accept(selected);
+                        }
+                    }, () -> selectionPanel = null, renderer.scrollbarDrag);
+        }
     }
 
     @Override
-    public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mouseX = event.x();
         double mouseY = event.y();
         int button = event.button();
+        if (selectionPanel != null) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                selectionPanel.mouseClicked(font, width, height, mouseX, mouseY);
+            }
+            return true;
+        }
         if (renderer.mouseClicked(mouseX, mouseY, button)) {
             return true;
         }
@@ -90,22 +132,59 @@ public final class SettingsLayerScreen extends Screen {
         return true;
     }
 
+    /** Vanilla routes both clicks and wheel events through this hit test, including over fixed controls. */
+    @Override
+    public Optional<GuiEventListener> getChildAt(double mouseX, double mouseY) {
+        if (selectionPanel != null) {
+            return Optional.empty();
+        }
+        for (GuiEventListener child : children()) {
+            if (child.isMouseOver(mouseX, mouseY) && renderer.acceptsPointer(child, mouseX, mouseY)) {
+                return Optional.of(child);
+            }
+        }
+        return Optional.empty();
+    }
+
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (renderer.mouseScrolled(mouseX, mouseY, scrollY)) {
+        if (selectionPanel != null) {
+            selectionPanel.mouseScrolled(scrollY);
             return true;
         }
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
+                || renderer.mouseScrolled(mouseX, mouseY, scrollY);
     }
 
     @Override
-    public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double dragX, double dragY) {
-        return renderer.scrollbarDrag.drag(event.y(), event.button()) || super.mouseDragged(event, dragX, dragY);
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        return renderer.scrollbarDrag.drag(event.y(), event.button()) || selectionPanel != null
+                || super.mouseDragged(event, dragX, dragY);
     }
 
     @Override
-    public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {
-        return renderer.scrollbarDrag.release(event.button()) || super.mouseReleased(event);
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (renderer.scrollbarDrag.release(event.button()) || selectionPanel != null) {
+            setDragging(false);
+            return true;
+        }
+        return super.mouseReleased(event);
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (selectionPanel != null) {
+            if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
+                selectionPanel = null;
+            }
+            return true;
+        }
+        return super.keyPressed(event);
+    }
+
+    @Override
+    public boolean charTyped(CharacterEvent event) {
+        return selectionPanel != null || super.charTyped(event);
     }
 
     @Override
