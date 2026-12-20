@@ -78,6 +78,21 @@ final class SettingsLayerBoundaryTest {
      * screen is the only one that can blur. Getting the pair backwards is a crash either way — no blur, or two.</p>
      */
     @Test
+    void selectionPanelsOwnThePointerWhileThePageAndLayerStillDraw() throws Exception {
+        String page = read(SharedSources.layerString(
+                "src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java"));
+        String pageRender = methodBody(page, "public void render(GuiGraphics");
+        int pageBehind = pageRender.indexOf("clearPointerFocus(contentMouseX, contentMouseY)");
+        assertTrue(pageBehind >= 0 && pageRender.indexOf("selectionPanel.render(") > pageBehind,
+                "draw the underlying page without the pointer before drawing the active selection");
+
+        String layerRender = methodBody(read(HOST), "public void render(GuiGraphics");
+        int controlsBehind = layerRender.indexOf("int contentX = selectionPanel == null ? mouseX : Integer.MIN_VALUE");
+        assertTrue(controlsBehind >= 0 && layerRender.indexOf("selectionPanel.render(") > controlsBehind,
+                "the layer's option picker also owns the pointer");
+    }
+
+    @Test
     void exactlyOneOfTheTwoScreensBlurs() throws Exception {
         String host = read(HOST);
         assertTrue(host.contains("protected void renderBlurredBackground(GuiGraphics graphics)"),

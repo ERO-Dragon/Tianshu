@@ -15,7 +15,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
+import net.minecraft.world.level.block.entity.BlastFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.SmokerBlockEntity;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.concurrent.CompletableFuture;
@@ -108,13 +110,18 @@ public final class BlockMachineSource implements BlockMachinePort {
         if (!((net.minecraft.server.level.ServerLevel) furnace.getLevel()).fuelValues().isFuel(source)) {
             return failure(machine, request, "that item is not a fuel");
         }
+        if (!furnace.canPlaceItem(SLOT_FUEL, source)) {
+            return failure(machine, request, "that item cannot go in the fuel slot");
+        }
         int moved = moveIntoSlot(furnace, SLOT_FUEL, source, source.getCount());
         if (moved <= 0) {
             return failure(machine, request, "the fuel slot is full");
         }
+        // A fully drained stack identifies itself as air.
+        String item = itemId(source);
         source.shrink(moved);
         inventory.setChanged();
-        return new MachineOpResult(machine, request.operation(), itemId(source), moved, "inserted");
+        return new MachineOpResult(machine, request.operation(), item, moved, "inserted");
     }
 
     private MachineOpResult insertInput(Container inventory, ServerLevel level, AbstractFurnaceBlockEntity furnace,
@@ -123,19 +130,30 @@ public final class BlockMachineSource implements BlockMachinePort {
         if (source.isEmpty()) {
             return failure(machine, request, "the actor slot is empty");
         }
-        boolean smeltable = level.getServer().getRecipeManager()
-                .getRecipeFor(RecipeType.SMELTING, new SingleRecipeInput(source), level)
-                .isPresent();
-        if (!smeltable) {
-            return failure(machine, request, "that item has no smelting recipe");
+        if (!hasRecipe(level, furnace, source)) {
+            return failure(machine, request, "that item has no smelting recipe for this furnace");
+        }
+        if (!furnace.canPlaceItem(SLOT_INPUT, source)) {
+            return failure(machine, request, "that item cannot go in the input slot");
         }
         int moved = moveIntoSlot(furnace, SLOT_INPUT, source, source.getCount());
         if (moved <= 0) {
             return failure(machine, request, "the input slot is full");
         }
+        // A fully drained stack identifies itself as air.
+        String item = itemId(source);
         source.shrink(moved);
         inventory.setChanged();
-        return new MachineOpResult(machine, request.operation(), itemId(source), moved, "inserted");
+        return new MachineOpResult(machine, request.operation(), item, moved, "inserted");
+    }
+
+    private static boolean hasRecipe(ServerLevel level, AbstractFurnaceBlockEntity furnace, ItemStack source) {
+        RecipeType<? extends net.minecraft.world.item.crafting.AbstractCookingRecipe> type = switch (furnace) {
+            case BlastFurnaceBlockEntity ignored -> RecipeType.BLASTING;
+            case SmokerBlockEntity ignored -> RecipeType.SMOKING;
+            default -> RecipeType.SMELTING;
+        };
+        return level.getServer().getRecipeManager().getRecipeFor(type, new SingleRecipeInput(source), level).isPresent();
     }
 
     private MachineOpResult takeOutput(Container inventory, AbstractFurnaceBlockEntity furnace, String machine,
@@ -144,14 +162,16 @@ public final class BlockMachineSource implements BlockMachinePort {
         if (result.isEmpty()) {
             return failure(machine, request, "there is nothing to take");
         }
-        int moved = addToMainInventory(inventory, result, result.getCount());
+        int moved = Inventories.add(inventory, result, InventorySnapshots.MAIN_SLOTS);
         if (moved <= 0) {
             return failure(machine, request, "the actor's inventory is full");
         }
+        // A fully drained stack identifies itself as air.
+        String item = itemId(result);
         result.shrink(moved);
         furnace.setChanged();
         inventory.setChanged();
-        return new MachineOpResult(machine, request.operation(), itemId(result), moved, "taken");
+        return new MachineOpResult(machine, request.operation(), item, moved, "taken");
     }
 
     private static int moveIntoSlot(AbstractFurnaceBlockEntity furnace, int slot, ItemStack source, int wanted) {

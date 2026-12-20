@@ -144,7 +144,6 @@ public final class FabricGameFactCollector {
     private void onDeath(LivingEntity dying, DamageSource source) {
         if (dying instanceof ServerPlayer player) {
             if (PlayerBodies.isBody(player)) {
-                BodyRuntime.current().ifPresent(bodies -> bodies.onDeath(player, false));
                 return;
             }
             Map<String, String> values = new HashMap<>();

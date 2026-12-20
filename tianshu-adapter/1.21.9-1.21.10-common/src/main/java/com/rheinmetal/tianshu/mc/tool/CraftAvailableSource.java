@@ -62,7 +62,7 @@ public final class CraftAvailableSource implements RecipeAvailabilityPort {
             }
             ResourceLocation outputId = BuiltInRegistries.ITEM.getKey(output.getItem());
             craftable.add(new CraftableRecipe(
-                    held.id().toString(),
+                        held.id().location().toString(),
                     outputId == null ? "" : outputId.toString(),
                     output.getCount(),
                     needsTable(recipe, required.size())));

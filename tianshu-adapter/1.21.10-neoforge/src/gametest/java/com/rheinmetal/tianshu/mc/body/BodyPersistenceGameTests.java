@@ -20,7 +20,9 @@ public final class BodyPersistenceGameTests {
         var first = new BodyRegistry(server, FakePlayer::new, null);
         var afterRestart = new BodyRegistry(server, FakePlayer::new, null);
         var afterKick = new BodyRegistry(server, FakePlayer::new, null);
-        Vec3 at = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 1)));
+        // The strict spawn clearance needs the feet above the pad, not under it: plaza's pad sits four blocks above
+        // this fixture's origin, so the body is requested one block over the surface and falls the last half block.
+        Vec3 at = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 5, 1)));
         var target = new ActorPosition(level.dimension().location().toString(), at.x, at.y, at.z);
         String id = first.spawn(ModIdentity.MOD_ID, "human", target).join().id();
         UUID uuid = UUID.fromString(id);

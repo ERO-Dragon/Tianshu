@@ -11,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
+import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
@@ -32,6 +33,7 @@ import net.minecraft.util.thread.ReentrantBlockableEventLoop;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.phys.Vec2;
@@ -151,8 +153,11 @@ public final class PlayerBodies {
         if (players.getPlayer(id) != null || players.getPlayerByName(profile.name()) != null) {
             throw BodyFailure.SPAWN_FAILED.exception("profile already in use: " + profile.name());
         }
+        // A carrying body is placed where it was asked to stand; a returning one keeps the saved position. Only the
+        // fresh placement needs the collision pass, and it must run before the login view is prepared.
+        at = playerData.isPresent() ? at : BodyRegistry.spawnPosition(level, at, EntityType.PLAYER.getDimensions());
         prepareSpawnChunks(server, level, at);
-        var connection = new SilentConnection();
+        var connection = new SilentConnection(server);
         BodyPlayer player = null;
         try {
             BodyPlayer joining = new BodyPlayer(bodies, level, profile);
@@ -282,11 +287,33 @@ public final class PlayerBodies {
     private static final class SilentConnection extends Connection {
 
         private final EmbeddedChannel carrier;
+        private final MinecraftServer server;
 
-        SilentConnection() {
+        SilentConnection(MinecraftServer server) {
             super(PacketFlow.SERVERBOUND);
+            this.server = server;
             carrier = new EmbeddedChannel(this);
             carrier.closeFuture().addListener(ignored -> carrier.releaseOutbound());
+        }
+
+        /**
+         * Moves a disconnect onto the server thread and never handles the same channel twice.
+         *
+         * <p>A kick can be raised from any thread; vanilla's path closes the channel and finishes the logout on the
+         * server's own queue. Reordering here keeps that ordering, and a channel that is already closed (a repeated
+         * kick, or this connection's own inactive callback) has nothing left to finish.</p>
+         */
+        @Override
+        public void disconnect(DisconnectionDetails details) {
+            if (!server.isSameThread()) {
+                if (!server.isStopped()) {
+                    server.execute(() -> disconnect(details));
+                }
+                return;
+            }
+            if (isConnected()) {
+                super.disconnect(details);
+            }
         }
 
         @Override
@@ -296,7 +323,14 @@ public final class PlayerBodies {
                 game.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(position.id()));
             }
             if (listener != null) {
-                carrier.newSucceededFuture().addListener(listener);
+                // Netty's addListener would log and swallow exceptions from the logout callback.
+                try {
+                    listener.operationComplete(carrier.newSucceededFuture());
+                } catch (RuntimeException failure) {
+                    throw failure;
+                } catch (Exception failure) {
+                    throw new CompletionException(failure);
+                }
             }
         }
     }

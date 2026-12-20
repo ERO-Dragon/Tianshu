@@ -33,6 +33,7 @@ import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.entity.Marker;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityDimensions;
@@ -1158,14 +1159,29 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     private boolean bringOnline(BodyState state) {
-        ServerLevel level = levelOf(state);
-        if (level == null) {
-            return false;
+        if (state.loginInProgress) {
+            throw BodyFailure.BODY_UNLOADED.exception("body login is already in progress");
         }
-        ServerPlayer player = PlayerBodies.restore(this, state.id(), level, state.position());
-        state.attach(player);
-        state.setShouldBeOnline(true);
-        return true;
+        state.loginInProgress = true;
+        try {
+            ServerLevel level = levelOf(state);
+            if (level == null) {
+                return false;
+            }
+            boolean recalling = bodies.get(state.id()) == state;
+            ServerPlayer player = PlayerBodies.restore(this, state.id(), level, state.position());
+            if (recalling && bodies.get(state.id()) != state) {
+                // The record left the registry while it was logging in (a recall or kick). A player attached after
+                // that point has no owner, so the login is released instead of being published.
+                PlayerBodies.release(server.getPlayerList(), state.id());
+                throw BodyFailure.BODY_REQUIRED.exception();
+            }
+            state.attach(player);
+            state.setShouldBeOnline(true);
+            return true;
+        } finally {
+            state.loginInProgress = false;
+        }
     }
 
     @Override
@@ -1258,28 +1274,31 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         return Inventories.add(state.inventory(), stack, INVENTORY_SIZE);
     }
 
-    /**
-     * Handles a carrier death: with {@code keepInventory} the body is kept alive at full health; otherwise its
-     * inventory and equipment are dropped at its position and the registry entry is removed.
-     *
-     * <p>Returns true when the body was kept, which tells the loader hook to cancel the death.</p>
-     */
-    public boolean onDeath(Entity entity, boolean keepInventory) {
-        if (entity == null) {
+    /** Called during the loader's cancellable phase. Other listeners may still prevent the death. */
+    public boolean preventDeath(LivingEntity entity) {
+        if (!(entity.level() instanceof ServerLevel level)) {
             return false;
         }
         BodyState state = bodies.get(entity.getUUID());
-        if (state == null || state.entity() != entity) {
+        if (state == null || state.entity() != entity
+                || !level.getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY)) {
             return false;
         }
         itemHolds.interrupt(state.id(), "the body died");
-        if (keepInventory) {
-            if (entity instanceof LivingEntity living) {
-                living.setHealth(living.getMaxHealth());
-                living.clearFire();
-            }
-            return true;
+        entity.setHealth(entity.getMaxHealth());
+        entity.clearFire();
+        return true;
+    }
+
+    /** Settle custom equipment before vanilla drops loot, and player logins after vanilla finishes death. */
+    public void completeDeath(LivingEntity entity) {
+        BodyState state = bodies.get(entity.getUUID());
+        // The loader's death event fires before {@code dead} is set, so a lethal health value also counts as committed.
+        if (state == null || state.entity() != entity
+                || !(entity.isDeadOrDying() || entity.getHealth() <= 0.0F)) {
+            return;
         }
+        itemHolds.interrupt(state.id(), "the body died");
         BodyEvents.died(state);
         if (entity instanceof ServerPlayer player) {
             // Vanilla drops player inventory during death. End the login after that handler has run.
@@ -1292,11 +1311,10 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
                             despawn(state.id().toString());
                         }
                     }));
-            return false;
+            return;
         }
         dropAll(state);
         forget(state.id());
-        return false;
     }
 
     private void dropAll(BodyState state) {
@@ -1470,6 +1488,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
          */
         private volatile boolean shouldBeOnline = true;
         private volatile Entity entity;
+        private boolean loginInProgress;
         private volatile String dimensionId;
         private volatile Vec3 lastPosition;
 
