@@ -44,7 +44,7 @@ public final class ServerRecipeQuerySource implements RecipeQueryPort {
             if (produced == null) {
                 continue;
             }
-            found.add(new RecipeInfo(holder.id().toString(), typeId(recipe), inputs(recipe), produced.toString()));
+            found.add(new RecipeInfo(holder.id().location().toString(), typeId(recipe), inputs(recipe), produced.toString()));
             if (found.size() >= query.limit()) {
                 break;
             }
@@ -88,4 +88,3 @@ public final class ServerRecipeQuerySource implements RecipeQueryPort {
         return null;
     }
 }
-

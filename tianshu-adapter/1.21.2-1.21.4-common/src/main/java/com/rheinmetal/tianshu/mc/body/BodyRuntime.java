@@ -1,7 +1,6 @@
 package com.rheinmetal.tianshu.mc.body;
 
 import com.rheinmetal.tianshu.api.entity.EntityActors;
-import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import net.minecraft.server.MinecraftServer;
 
 import java.util.Optional;
@@ -22,9 +21,9 @@ public final class BodyRuntime {
 
     public static synchronized BodyRegistry start(MinecraftServer server, ActionPlayerFactory actionPlayers,
                                                   com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
-                                                  PlayerPayloadSender payloads, ServerTickPort ticks) {
+                                                  PlayerPayloadSender payloads) {
         stop();
-        registry = new BodyRegistry(server, actionPlayers, probe, payloads, ticks);
+        registry = new BodyRegistry(server, actionPlayers, probe, payloads);
         unregister = EntityActors.register(registry);
         return registry;
     }

@@ -284,7 +284,9 @@ public final class BodyQuerySource implements EntityQueryPort {
     }
 
     private static Vec3 gazeHitPoint(Entity candidate, Vec3 start, Vec3 end) {
-        return candidate.getBoundingBox().inflate(candidate.getPickRadius()).clip(start, end).orElse(null);
+        var bounds = candidate.getBoundingBox().inflate(candidate.getPickRadius());
+        // A ray starting inside a pickable entity already hits it at distance zero.
+        return bounds.contains(start) ? start : bounds.clip(start, end).orElse(null);
     }
 
     private static GazeHit blockHit(BlockHitResult hit, ServerLevel level, double distance) {

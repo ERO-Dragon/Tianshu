@@ -6,19 +6,23 @@ import com.rheinmetal.tianshu.api.game.CraftPort;
 import com.rheinmetal.tianshu.api.game.CraftRequest;
 import com.rheinmetal.tianshu.api.game.CraftResult;
 import com.rheinmetal.tianshu.api.game.DroppedItem;
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingInput;
-import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.crafting.PlacementInfo;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.ArrayList;
@@ -26,13 +30,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * The 1.21.1 crafting: consumes one item per ingredient and hands the result to the actor.
- *
- * <p>Rules kept deliberately explicit: only crafting-table recipes are accepted, the actor must stand near a
- * crafting table, and the whole call is all-or-nothing — if one ingredient is missing, nothing is consumed. A
- * player and an agent body follow the same rules; only the inventory behind them differs.</p>
- */
+/** Crafts one recipe using the actor's own grid or a nearby table and settles the result and leftovers together. */
 public final class CraftSource implements CraftPort {
 
     private static final int CRAFTING_TABLE_RADIUS = 4;
@@ -78,7 +76,7 @@ public final class CraftSource implements CraftPort {
         if (id == null) {
             return failure("that is not a recipe id");
         }
-        Optional<RecipeHolder<?>> found = level.getServer().getRecipeManager().byKey(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.RECIPE, id));
+        Optional<RecipeHolder<?>> found = level.getServer().getRecipeManager().byKey(ResourceKey.create(Registries.RECIPE, id));
         if (found.isEmpty()) {
             return failure("no such recipe");
         }
@@ -86,25 +84,19 @@ public final class CraftSource implements CraftPort {
         if (!(recipe instanceof CraftingRecipe crafting)) {
             return failure("only crafting-table recipes are supported");
         }
-        if (!craftingTableNearby(BlockPos.containing(holder.position()), level)) {
-            return failure("a crafting table is required nearby");
-        }
-        int width = crafting instanceof ShapedRecipe shaped ? shaped.getWidth() : 3;
-        int height = crafting instanceof ShapedRecipe shaped ? shaped.getHeight() : 3;
-        List<Ingredient> ingredients = crafting.placementInfo().ingredients();
-        if (width > 3 || height > 3 || ingredients.size() > width * height) {
+        Grid grid = Grid.of(crafting);
+        if (!grid.supported()) {
             return failure("only crafting-table recipes are supported");
         }
+        if (grid.needsTable() && !craftingTableNearby(BlockPos.containing(holder.position()), level)) {
+            return failure("a crafting table is required nearby");
+        }
+        List<Ingredient> ingredients = grid.placement().ingredients();
         int[] assignment = assignIngredients(inventory, ingredients);
         if (assignment == null) {
             return failure("the actor is missing ingredients");
         }
-        List<ItemStack> grid = new ArrayList<>(width * height);
-        for (int i = 0; i < width * height; i++) {
-            int slot = i < assignment.length ? assignment[i] : -1;
-            grid.add(slot < 0 ? ItemStack.EMPTY : inventory.getItem(slot).copyWithCount(1));
-        }
-        CraftingInput input = CraftingInput.of(width, height, grid);
+        CraftingInput input = grid.input(inventory, assignment);
         if (!crafting.matches(input, level)) {
             return failure("the actor is missing ingredients");
         }
@@ -115,6 +107,41 @@ public final class CraftSource implements CraftPort {
         drops.addAll(settle(holder, assignment, crafted, crafting.getRemainingItems(input)));
         return new CraftResult(BuiltInRegistries.ITEM.getKey(crafted.getItem()).toString(), crafted.getCount(),
                 true, "crafted");
+    }
+
+    /** Availability and execution must preserve the same gaps and use the actual stacks selected for the recipe. */
+    record Grid(int width, int height, PlacementInfo placement) {
+        private static final int PLAYER_SIDE = 2;
+        private static final int TABLE_SIDE = 3;
+
+        static Grid of(CraftingRecipe recipe) {
+            PlacementInfo placement = recipe.placementInfo();
+            if (recipe instanceof ShapedRecipe shaped) {
+                return new Grid(shaped.getWidth(), shaped.getHeight(), placement);
+            }
+            int side = placement.ingredients().size() <= PLAYER_SIDE * PLAYER_SIDE ? PLAYER_SIDE : TABLE_SIDE;
+            return new Grid(side, side, placement);
+        }
+
+        boolean supported() {
+            return width <= TABLE_SIDE && height <= TABLE_SIDE && !placement.ingredients().isEmpty()
+                    && placement.slotsToIngredientIndex().size() <= width * height;
+        }
+
+        boolean needsTable() {
+            return width > PLAYER_SIDE || height > PLAYER_SIDE;
+        }
+
+        CraftingInput input(Container inventory, int[] assignment) {
+            List<ItemStack> stacks = new ArrayList<>(width * height);
+            IntList cells = placement.slotsToIngredientIndex();
+            for (int cell = 0; cell < width * height; cell++) {
+                int ingredient = cell < cells.size() ? cells.getInt(cell) : PlacementInfo.EMPTY_SLOT;
+                stacks.add(ingredient == PlacementInfo.EMPTY_SLOT ? ItemStack.EMPTY
+                        : inventory.getItem(assignment[ingredient]).copyWithCount(1));
+            }
+            return CraftingInput.of(width, height, stacks);
+        }
     }
 
     /** A recipe settles as one change, including the containers returned by its ingredients. */

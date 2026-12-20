@@ -32,8 +32,6 @@ import net.neoforged.neoforge.common.util.FakePlayer;
 import com.rheinmetal.tianshu.mc.network.ToolCallRequestPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
-import net.neoforged.neoforge.common.NeoForge;
-import net.minecraft.world.level.GameRules;
 import com.rheinmetal.tianshu.mc.tool.WorldInfoSource;
 import com.rheinmetal.tianshu.mc.tool.ActorStatusSource;
 import com.rheinmetal.tianshu.mc.tool.CraftAvailableSource;
@@ -102,30 +100,33 @@ public final class ServerToolHandler {
         gameBus.addListener(ServerToolHandler::onPlayerLogin);
         gameBus.addListener(ServerToolHandler::onPlayerLogout);
         gameBus.addListener((ServerStartingEvent event) -> onServerStarting(event, facts));
-        NeoForge.EVENT_BUS.addListener(ServerToolHandler::onLivingDeath);
+        gameBus.addListener(ServerToolHandler::onLivingDeath);
         gameBus.addListener(ServerToolHandler::onServerStopping);
         gameBus.addListener(ServerToolHandler::onServerStarted);
         gameBus.addListener(ServerToolHandler::onRegisterCommands);
         gameBus.addListener(ServerToolHandler::onServerTick);
     }
 
-    /** Installs the server-side tool sources and registers the tools they back. */
     private static void onLivingDeath(LivingDeathEvent event) {
-        // NeoForge posts this event on both sides: a client receives "entity died" packets and simulates the death
-        // itself. The ledger is a server fact and reads game rules from a server level, so a client-side death is
-        // none of its business — casting here crashed the client the first time a mob died in front of it.
-        if (event.getEntity().level().isClientSide()) {
+        var entity = event.getEntity();
+        if (entity.level().isClientSide()) {
             return;
         }
         BodyRuntime.current().ifPresent(bodies -> {
-            boolean keep = ((net.minecraft.server.level.ServerLevel) event.getEntity().level()).getGameRules()
-                    .getBoolean(GameRules.RULE_KEEPINVENTORY);
-            if (bodies.onDeath(event.getEntity(), keep)) {
+            if (bodies.preventDeath(entity)) {
                 event.setCanceled(true);
+            } else if (bodies.tracks(entity)) {
+                // Wait for later cancellation listeners and vanilla's death handling before settling the body.
+                SESSION.onNextTick(() -> {
+                    if (!event.isCanceled()) {
+                        bodies.completeDeath(entity);
+                    }
+                });
             }
         });
     }
 
+    /** Installs the server-side tool sources and registers the tools they back. */
     private static void onServerStarting(ServerStartingEvent event, GameFactCollector facts) {
         SESSION.start(event.getServer(), new com.rheinmetal.tianshu.neoforge.network.NeoForgeCatalogueChannel(), facts::enqueue,
                 registrations -> {
@@ -134,7 +135,7 @@ public final class ServerToolHandler {
             com.rheinmetal.tianshu.mc.tool.BlockStorageProbe blockProbe =
                     new com.rheinmetal.tianshu.neoforge.integration.NeoForgeBlockStorageProbe();
             BodyRegistry bodies = BodyRuntime.start(event.getServer(), actionPlayers, blockProbe,
-                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender(), SESSION.tickPort());
+                    new com.rheinmetal.tianshu.neoforge.network.NeoForgePayloadSender());
             registrations.port(EntitySpawnPort.class, bodies);
             registrations.port(PlayerAuthority.class, new ServerPlayerAuthority(event.getServer()));
             // The operator's ceiling on server-side tools; read live from the config so a reload takes effect.

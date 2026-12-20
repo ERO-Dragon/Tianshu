@@ -1,18 +1,18 @@
 # Game-side test fixtures
 
-`data/tianshu_ferry/structure/plaza.nbt` is the board every test in `src/gametest/java` stands on:
+`data/tianshu_ferry/structure/plaza.nbt` is the default board for `src/gametest/java`:
 a 3×3 stone slab at the bottom of a 22×8×22 box. It is a binary, gzipped NBT structure template —
 the only shape `StructureTemplateManager` loads from `data/<namespace>/structure/<name>.nbt` (SNBT is
 not read from this path, which is why a readable copy is not kept here).
 
-The platform is deliberately trivial: a test that needs a chest, a crafting table or a furnace
-places those itself, so the fixture never becomes a hidden part of what a test proves.
+The movement and long-route fixtures use the same platform in 17×9×13 and 41×9×13 boxes.
+Tests place their own chests, crafting tables and furnaces.
 
 ## The size is not cosmetic
 
 `GameTestServer` lays the instances out with `new StructureGridSpawner(pos, 8, false)`, and that
 spawner advances each instance by **`sizeX + 5` blocks along x and `sizeZ + 6` along z**. All tests
-of a module run in one batch, side by side, in the same world.
+in a batch run side by side in the same world.
 
 So the box has to be at least as large as the workspace a test builds. It was 3×3×3, which put the
 next instance 8 blocks away while the tests here build floors and walls up to 12 blocks out from
@@ -31,3 +31,7 @@ one — a structure block save produces exactly this format, which keeps the fix
 hand rather than by a bespoke generator that has to be maintained. The size can also be changed
 without touching the contents: the NBT root only needs `size`, `palette`, `blocks` and `entities`
 (`DataVersion` 3955 for this line).
+
+Encode `size` and every `blocks[].pos` as a list of three integers (`TAG_List<TAG_Int>`).
+Minecraft 1.21.4 reads an integer array as an empty list here. With a zero-sized template,
+the runner can wait forever for a neighboring chunk outside the area it forced at setup.

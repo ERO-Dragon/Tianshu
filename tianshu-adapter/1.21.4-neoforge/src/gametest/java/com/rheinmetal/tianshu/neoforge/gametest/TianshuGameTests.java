@@ -4,6 +4,13 @@ import com.rheinmetal.tianshu.api.tool.TianshuTools;
 import com.rheinmetal.tianshu.api.tool.ToolId;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestRegistry;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.gametest.framework.TestFunction;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -19,6 +26,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * directory — a developer's world, configs or leftover jars must not decide what a test sees.</p>
  */
 @GameTestHolder(TianshuGameTests.MOD_ID)
+@EventBusSubscriber(modid = TianshuGameTests.MOD_ID)
 // The holder already names the namespace; the default prefixing would qualify the template with the class name and
 // produce an id that is not a resource location.
 @PrefixGameTestTemplate(false)
@@ -28,6 +36,28 @@ public final class TianshuGameTests {
     private static final String PLAZA = "plaza";
     /** The one tool whose registration is a fact about the server session, not about any module being installed. */
     private static final ToolId SERVER_TOOL = ToolId.parse("minecraft:server.xp");
+
+    /** A zero-sized template can stall chunk readiness before a test's timeout starts. */
+    @SubscribeEvent
+    public static void validateTemplates(ServerStartedEvent event) {
+        if (!(event.getServer() instanceof GameTestServer server)) {
+            return;
+        }
+        var templates = server.overworld().getStructureManager();
+        GameTestRegistry.getAllTestFunctions().stream()
+                .map(TestFunction::structureName)
+                .distinct()
+                .map(ResourceLocation::parse)
+                .filter(id -> MOD_ID.equals(id.getNamespace()))
+                .forEach(id -> {
+                    var template = templates.get(id)
+                            .orElseThrow(() -> new IllegalStateException("Missing GameTest template " + id));
+                    var size = template.getSize();
+                    if (size.getX() <= 0 || size.getY() <= 0 || size.getZ() <= 0) {
+                        throw new IllegalStateException("Invalid GameTest template " + id + " size " + size);
+                    }
+                });
+    }
 
     /**
      * The harness can run at all: a server world exists, the session installed its tool channel, and a server tool is

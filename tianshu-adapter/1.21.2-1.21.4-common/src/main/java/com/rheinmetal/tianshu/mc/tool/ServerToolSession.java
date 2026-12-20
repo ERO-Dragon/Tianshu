@@ -164,14 +164,6 @@ public final class ServerToolSession {
         }
     }
 
-    /** The scheduler owned by this server session. */
-    public ServerTickPort tickPort() {
-        if (ticks == null) {
-            throw new IllegalStateException("server tick port needs a running server session");
-        }
-        return ticks;
-    }
-
     /** Schedules loader-owned delayed work on this session, if one is active. */
     public Runnable onNextTick(Runnable task) {
         ServerTicks current = ticks;

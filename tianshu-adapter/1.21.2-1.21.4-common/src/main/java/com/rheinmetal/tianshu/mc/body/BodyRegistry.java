@@ -5,7 +5,6 @@ import com.rheinmetal.tianshu.api.entity.ActorRef;
 import com.mojang.authlib.GameProfile;
 import com.rheinmetal.tianshu.api.entity.BodyFailure;
 import com.rheinmetal.tianshu.api.entity.BodyController;
-import com.rheinmetal.tianshu.api.assembly.ServerTickPort;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
@@ -38,6 +37,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -60,7 +60,7 @@ import java.util.UUID;
  */
 public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
-    private static final int INVENTORY_SIZE = 36;
+    private static final int INVENTORY_SIZE = Inventory.INVENTORY_SIZE;
 
     private final Map<UUID, BodyState> bodies = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<UUID, Integer> activeSlots = new LinkedHashMap<>();
@@ -104,7 +104,6 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     private final MinecraftServer server;
     private final ActionPlayerFactory actionPlayers;
     private final PlayerPayloadSender payloads;
-    private final ServerTickPort ticks;
     private final EntityActions actions;
     private final HumanItemHolds itemHolds = new HumanItemHolds(this);
     private final BodyPersistence persistence = new BodyPersistence();
@@ -119,7 +118,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
 
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe) {
-        this(server, actionPlayers, probe, PlayerPayloadSender.NONE, task -> () -> { });
+        this(server, actionPlayers, probe, PlayerPayloadSender.NONE);
     }
 
     /** The server this registry belongs to; a carrier-less body resolves its level through this. */
@@ -130,17 +129,10 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
                         com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
                         PlayerPayloadSender payloads) {
-        this(server, actionPlayers, probe, payloads, task -> () -> { });
-    }
-
-    public BodyRegistry(MinecraftServer server, ActionPlayerFactory actionPlayers,
-                        com.rheinmetal.tianshu.mc.tool.BlockStorageProbe probe,
-                        PlayerPayloadSender payloads, ServerTickPort ticks) {
         this.server = server;
         this.actionPlayers = actionPlayers;
         this.actions = new CarrierActions(server, this, probe);
         this.payloads = payloads == null ? PlayerPayloadSender.NONE : payloads;
-        this.ticks = java.util.Objects.requireNonNull(ticks, "ticks");
     }
 
     /** The body's active main slot, or -1 when nothing is equipped. */
@@ -1155,14 +1147,29 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
     }
 
     private boolean bringOnline(BodyState state) {
-        ServerLevel level = levelOf(state);
-        if (level == null) {
-            return false;
+        if (state.loginInProgress) {
+            throw BodyFailure.BODY_UNLOADED.exception("body login is already in progress");
         }
-        ServerPlayer player = PlayerBodies.restore(this, state.id(), level, state.position());
-        state.attach(player);
-        state.setShouldBeOnline(true);
-        return true;
+        state.loginInProgress = true;
+        try {
+            ServerLevel level = levelOf(state);
+            if (level == null) {
+                return false;
+            }
+            boolean recalling = bodies.get(state.id()) == state;
+            ServerPlayer player = PlayerBodies.restore(this, state.id(), level, state.position());
+            if (recalling && bodies.get(state.id()) != state) {
+                // The record left the registry while it was logging in (a recall or kick). A player attached after
+                // that point has no owner, so the login is released instead of being published.
+                PlayerBodies.release(server.getPlayerList(), state.id());
+                throw BodyFailure.BODY_REQUIRED.exception();
+            }
+            state.attach(player);
+            state.setShouldBeOnline(true);
+            return true;
+        } finally {
+            state.loginInProgress = false;
+        }
     }
 
     @Override
@@ -1255,41 +1262,36 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         return Inventories.add(state.inventory(), stack, INVENTORY_SIZE);
     }
 
-    /**
-     * Handles a carrier death: with {@code keepInventory} the body is kept alive at full health; otherwise its
-     * inventory and equipment are dropped at its position and the registry entry is removed.
-     *
-     * <p>Returns true when the body was kept, which tells the loader hook to cancel the death.</p>
-     */
-    public boolean onDeath(Entity entity, boolean keepInventory) {
-        if (entity == null) {
+    /** During the cancellable phase, restore a protected body and ask the loader to cancel its death. */
+    public boolean preventDeath(LivingEntity entity) {
+        if (!(entity.level() instanceof ServerLevel level)) {
             return false;
         }
         BodyState state = bodies.get(entity.getUUID());
-        if (state == null || state.entity() != entity) {
+        if (state == null || state.entity() != entity
+                || !level.getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY)) {
             return false;
         }
         itemHolds.interrupt(state.id(), "the body died");
-        if (keepInventory) {
-            if (entity instanceof LivingEntity living) {
-                living.setHealth(living.getMaxHealth());
-                living.clearFire();
-            }
-            return true;
+        entity.setHealth(entity.getMaxHealth());
+        entity.clearFire();
+        return true;
+    }
+
+    /** Settle custom equipment before vanilla drops loot, and player logins after vanilla finishes death. */
+    public void completeDeath(LivingEntity entity) {
+        BodyState state = bodies.get(entity.getUUID());
+        if (state == null || state.entity() != entity || !entity.isDeadOrDying()) {
+            return;
         }
+        itemHolds.interrupt(state.id(), "the body died");
         BodyEvents.died(state);
-        if (entity instanceof ServerPlayer player) {
-            // Vanilla drops player inventory during death. End the login after that handler has run.
-            ticks.onNextTick(() -> {
-                if (player.isDeadOrDying() && state.entity() == player) {
-                    despawn(state.id().toString());
-                }
-            });
-            return false;
+        if (entity instanceof ServerPlayer) {
+            despawn(state);
+            return;
         }
         dropAll(state);
         forget(state.id());
-        return false;
     }
 
     private void dropAll(BodyState state) {
@@ -1382,6 +1384,13 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
         return Optional.of(state);
     }
 
+    /** Whether this exact live carrier is still registered as a body. */
+    public boolean tracks(Entity entity) {
+        return entity != null && state(entity.getStringUUID())
+                .map(state -> state.entity() == entity)
+                .orElse(false);
+    }
+
     private static UUID parse(String bodyId) {
         if (bodyId == null || bodyId.isBlank()) {
             return null;
@@ -1464,6 +1473,7 @@ public final class BodyRegistry implements EntityProvider, EntitySpawnPort {
          */
         private volatile boolean shouldBeOnline = true;
         private volatile Entity entity;
+        private boolean loginInProgress;
         private volatile String dimensionId;
         private volatile Vec3 lastPosition;
 
