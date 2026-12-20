@@ -45,6 +45,15 @@ public final class BodyPersistenceGameTests {
         helper.assertTrue(original.bindAppearance(id.toString(), TEST_APPEARANCE),
                 "a custom body must accept an appearance before persistence");
         CompoundTag snapshot = BodyPersistence.snapshot(server, original);
+        inventory.getItem(0).setCount(inventory.getItem(0).getMaxStackSize() + 1);
+        try {
+            BodyPersistence.snapshot(server, original);
+            helper.fail("an oversized stack must not be written as a valid snapshot");
+        } catch (IllegalArgumentException expected) {
+            helper.assertTrue("body.save.invalid_item_count".equals(expected.getMessage()), "unexpected rejection");
+        } finally {
+            inventory.getItem(0).setCount(3);
+        }
 
         var malformed = snapshot.copy();
         var strings = new ListTag();

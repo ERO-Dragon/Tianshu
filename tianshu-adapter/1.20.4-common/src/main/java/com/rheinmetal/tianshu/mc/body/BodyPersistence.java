@@ -242,7 +242,7 @@ public final class BodyPersistence {
             }
             ItemStack stack = decodeItem(entry);
             // SimpleContainer.setItem would silently clamp this stack.
-            if (stack.getCount() > stack.getMaxStackSize()) {
+            if (stack.getCount() > inventory.getMaxStackSize()) {
                 throw new IllegalArgumentException("body.load.invalid_item_count");
             }
             inventory.setItem(slot.getAsInt(), stack);
@@ -336,7 +336,7 @@ public final class BodyPersistence {
                 }
                 CompoundTag item = new CompoundTag();
                 item.putString("slot", slot.name());
-                item.put("item", writtenStack(stack));
+                item.put("item", writtenStack(stack, Byte.MAX_VALUE));
                 equipment.add(item);
             }
             tag.put("equipment", equipment);
@@ -349,7 +349,7 @@ public final class BodyPersistence {
                     }
                     CompoundTag item = new CompoundTag();
                     item.putInt("slot", slot);
-                    item.put("item", writtenStack(stack));
+                    item.put("item", writtenStack(stack, state.inventory().getMaxStackSize()));
                     inventory.add(item);
                 }
             }
@@ -363,7 +363,12 @@ public final class BodyPersistence {
      * Writes one stack into a fresh compound. Before 1.20.5 a stack is plain NBT with no component layer and no
      * version stamp, so the whole operation is "save into a new tag".
      */
-    private static CompoundTag writtenStack(ItemStack stack) {
+    /** Refuse a snapshot that the legacy Count byte or the destination slot cannot restore. */
+    private static CompoundTag writtenStack(ItemStack stack, int slotLimit) {
+        int count = stack.getCount();
+        if (count < 1 || count > Math.min(slotLimit, Byte.MAX_VALUE) || count > stack.getMaxStackSize()) {
+            throw new IllegalArgumentException("body.save.invalid_item_count");
+        }
         CompoundTag saved = new CompoundTag();
         stack.save(saved);
         return saved;
