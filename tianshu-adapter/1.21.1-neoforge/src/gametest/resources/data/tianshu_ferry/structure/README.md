@@ -1,13 +1,39 @@
 # Game-side test fixtures
 
-Each template places a 3×3 stone platform at GameTest Y=1. Actors stand at Y=2.
-GameTest uses the template size to space concurrent tests and enclose them with barriers.
-Use `plaza` (3×4×3) for interactions, `movement` (17×9×13) for movement courses, and
-`long_route` (41×9×13) for the long detour. Dimensions are X×Y×Z.
+`data/tianshu_ferry/structure/plaza.nbt` is the default board for `src/gametest/java`:
+a 3×3 stone platform at the bottom of a 22×8×22 box. It is a binary, gzipped NBT structure template —
+the only shape `StructureTemplateManager` loads from `data/<namespace>/structure/<name>.nbt` (SNBT is
+not read from this path, which is why a readable copy is not kept here).
 
-The platform is deliberately trivial: a test that needs a chest, a crafting table or a furnace
-places those itself, so the fixture never becomes a hidden part of what a test proves.
+The movement and long-route fixtures use the same platform in 17×9×13 and 41×9×13 boxes.
+Actors stand at Y=2. Tests place their own chests, crafting tables and furnaces, so the fixture never
+becomes a hidden part of what a test proves.
 
-To change a fixture, save it in game with a structure block and copy the gzipped `.nbt` here.
-Minecraft 1.21.1 reads `size` and block `pos` as lists of integers (TAG_List of TAG_Int).
-An integer array (TAG_Int_Array) decodes to zero dimensions or coordinates.
+## The size is not cosmetic
+
+`GameTestServer` lays the instances out with `new StructureGridSpawner(pos, 8, false)`, and that
+spawner advances each instance by **`sizeX + 5` blocks along x and `sizeZ + 6` along z**. All tests
+in a batch run side by side in the same world.
+
+So the box has to be at least as large as the workspace a test builds. This fixture used to be
+3×4×3: the next instance sat 8 blocks away while the carrier tests here build floors and walls up
+to 12 blocks out from their own corner. The workspaces overlapped — a wall raised by the test next
+door could land in the middle of somebody's floor, and route/placement assertions could fail
+depending on what ran next door. At 22×8×22 the instance corners are 27 / 28 blocks apart and every
+workspace is its own.
+
+If you shrink this fixture, keep that rule: **the box must cover the largest area any test writes
+into, plus the 5 / 6 block advances**, otherwise tests start failing each other's assertions
+depending on what ran next door.
+
+## Regenerating
+
+Write the structure you want in game, save it with a structure block, and copy the `.nbt` over this
+one — a structure block save produces exactly this format, which keeps the fixture regenerable by
+hand rather than by a bespoke generator that has to be maintained. The size can also be changed
+without touching the contents: the NBT root only needs `size`, `palette`, `blocks` and `entities`
+(`DataVersion` 3955 for this line).
+
+Encode `size` and every `blocks[].pos` as a list of three integers (`TAG_List<TAG_Int>`), never as an
+integer array: an array is read back as an empty list on the lines this adapter shares, which gives
+the template zero dimensions and makes the runner wait for chunks the setup never forced.
