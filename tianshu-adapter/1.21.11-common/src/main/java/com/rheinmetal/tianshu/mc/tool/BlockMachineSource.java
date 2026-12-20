@@ -37,7 +37,6 @@ public final class BlockMachineSource implements BlockMachinePort {
     private static final int SLOT_INPUT = 0;
     private static final int SLOT_FUEL = 1;
     private static final int SLOT_RESULT = 2;
-    private static final int MAIN_INVENTORY_SIZE = 36;
 
     private final MinecraftServer server;
 
@@ -113,7 +112,7 @@ public final class BlockMachineSource implements BlockMachinePort {
         if (!furnace.canPlaceItem(SLOT_FUEL, source)) {
             return failure(machine, request, "that item cannot go in the fuel slot");
         }
-        int moved = moveIntoSlot(furnace, SLOT_FUEL, source, source.getCount());
+        int moved = moveIntoSlot(furnace, SLOT_FUEL, source);
         if (moved <= 0) {
             return failure(machine, request, "the fuel slot is full");
         }
@@ -136,7 +135,7 @@ public final class BlockMachineSource implements BlockMachinePort {
         if (!furnace.canPlaceItem(SLOT_INPUT, source)) {
             return failure(machine, request, "that item cannot go in the input slot");
         }
-        int moved = moveIntoSlot(furnace, SLOT_INPUT, source, source.getCount());
+        int moved = moveIntoSlot(furnace, SLOT_INPUT, source);
         if (moved <= 0) {
             return failure(machine, request, "the input slot is full");
         }
@@ -174,13 +173,13 @@ public final class BlockMachineSource implements BlockMachinePort {
         return new MachineOpResult(machine, request.operation(), item, moved, "taken");
     }
 
-    private static int moveIntoSlot(AbstractFurnaceBlockEntity furnace, int slot, ItemStack source, int wanted) {
+    private static int moveIntoSlot(AbstractFurnaceBlockEntity furnace, int slot, ItemStack source) {
         ItemStack target = furnace.getItem(slot);
         if (!target.isEmpty() && !ItemStack.isSameItemSameComponents(target, source)) {
             return 0;
         }
-        int room = target.isEmpty() ? source.getMaxStackSize() : source.getMaxStackSize() - target.getCount();
-        int moved = Math.min(wanted, room);
+        int room = furnace.getMaxStackSize(source) - target.getCount();
+        int moved = Math.min(source.getCount(), room);
         if (moved <= 0) {
             return 0;
         }
@@ -193,32 +192,6 @@ public final class BlockMachineSource implements BlockMachinePort {
         }
         furnace.setChanged();
         return moved;
-    }
-
-    private static int addToMainInventory(Container inventory, ItemStack source, int wanted) {
-        int remaining = wanted;
-        for (int slot = 0; slot < MAIN_INVENTORY_SIZE && remaining > 0; slot++) {
-            ItemStack stack = inventory.getItem(slot);
-            if (stack.isEmpty() || !ItemStack.isSameItemSameComponents(stack, source)) {
-                continue;
-            }
-            int room = Math.min(stack.getMaxStackSize() - stack.getCount(), remaining);
-            if (room > 0) {
-                stack.grow(room);
-                remaining -= room;
-            }
-        }
-        for (int slot = 0; slot < MAIN_INVENTORY_SIZE && remaining > 0; slot++) {
-            if (!inventory.getItem(slot).isEmpty()) {
-                continue;
-            }
-            int placed = Math.min(source.getMaxStackSize(), remaining);
-            ItemStack copy = source.copy();
-            copy.setCount(placed);
-            inventory.setItem(slot, copy);
-            remaining -= placed;
-        }
-        return wanted - remaining;
     }
 
     private static double distanceSquared(Vec3 from, BlockPos pos) {
