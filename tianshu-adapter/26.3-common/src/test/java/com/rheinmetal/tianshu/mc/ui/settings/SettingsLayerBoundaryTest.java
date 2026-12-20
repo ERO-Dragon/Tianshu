@@ -81,6 +81,48 @@ final class SettingsLayerBoundaryTest {
     }
 
     @Test
+    void selectionPanelsOwnThePointerWhileThePageAndLayerStillDraw() throws Exception {
+        String page = read(SharedSources.layerString(
+                "src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java"));
+        String pageRender = methodBody(page, "public void extractRenderState(GuiGraphicsExtractor");
+        int pageBehind = pageRender.indexOf("clearPointerFocus(contentMouseX, contentMouseY)");
+        assertTrue(pageBehind >= 0 && pageRender.indexOf("selectionPanel.render(") > pageBehind,
+                "draw the underlying page without the pointer before drawing the active selection");
+
+        String layerRender = methodBody(read(HOST), "public void extractRenderState(GuiGraphicsExtractor");
+        int controlsBehind = layerRender.indexOf("int contentX = selectionPanel == null ? mouseX : Integer.MIN_VALUE");
+        assertTrue(controlsBehind >= 0 && layerRender.indexOf("selectionPanel.render(") > controlsBehind,
+                "the layer's option picker also owns the pointer");
+    }
+
+    @Test
+    void browsingFilesSuspendsTheLayerUntilTheBrowserReturnsOrIsDisplaced() throws Exception {
+        String host = read(HOST);
+        String open = methodBody(host, "public void openFileBrowser(");
+        assertTrue(methodBody(open, "if (pushLayer != null)").contains("browser.openOnStack(pushLayer)"),
+                "a loader stack must own the browser too");
+        int suspend = open.indexOf("openingChild = true");
+        int replace = open.indexOf("browser.openReplacing(this::finishLayer)");
+        assertTrue(suspend >= 0 && suspend < replace && replace < open.indexOf("openingChild = false"),
+                "the replacement browser owns the close hook during the transition");
+        assertTrue(methodBody(methodBody(host, "public void removed()"), "if (!openingChild)").contains("finishLayer()"),
+                "opening a file browser must keep the form alive");
+
+        String browser = read(SharedSources.layerString(
+                "src/main/java/com/rheinmetal/tianshu/mc/ui/FileBrowserScreen.java"));
+        String finish = methodBody(browser, "private void finish(");
+        assertTrue(methodBody(finish, "if (stacked)").contains("super.onClose()"));
+        int restore = finish.indexOf("minecraft.gui.setScreen(previous)");
+        assertTrue(restore >= 0 && restore < finish.indexOf("onResult.accept(answer)"),
+                "return to the original form before delivering a choice or cancellation");
+        String removed = methodBody(browser, "public void removed()");
+        assertTrue(methodBody(removed, "if (!finished)").contains("abandon()")
+                        && methodBody(browser, "private void abandon()").contains("onAbandoned.run()"),
+                "a third screen displacing the browser must release a suspended form");
+        assertFalse(removed.contains("setScreen("), "an external transition owns its destination");
+    }
+
+    @Test
     void closeHookRunsExactlyOnce() throws Exception {
         String finish = methodBody(read(HOST), "private void finishLayer()");
 

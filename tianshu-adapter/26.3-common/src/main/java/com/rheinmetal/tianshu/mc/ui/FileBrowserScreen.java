@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -48,8 +49,11 @@ public final class FileBrowserScreen extends Screen {
     private final Component loadingLabel;
     private final Component emptyLabel;
     private final Component unreadableLabel;
-    private final Consumer<Path> onChoose;
-    private final Runnable onCancel;
+    private final Consumer<Optional<Path>> onResult;
+    private Screen previous;
+    private Runnable onAbandoned;
+    private boolean stacked;
+    private boolean finished;
 
     private Path directory;
     private List<Row> rows = List.of();
@@ -67,11 +71,10 @@ public final class FileBrowserScreen extends Screen {
      * @param extension   the extension to show, without the dot and already lower-cased
      * @param filterLabel the caller's name for that kind of file, already translated
      * @param directory   where the list opens
-     * @param onChoose    receives the absolute path of the chosen file, exactly once
-     * @param onCancel    runs when the player leaves without choosing, exactly once
+     * @param onResult    receives the chosen path or an empty selection after the browser closes
      */
     public FileBrowserScreen(String title, String extension, String filterLabel, Path directory,
-                             Consumer<Path> onChoose, Runnable onCancel) {
+                             Consumer<Optional<Path>> onResult) {
         super(Component.literal(title));
         this.extension = extension;
         this.filterHint = Component.literal(filterLabel + " (*." + extension + ")");
@@ -79,8 +82,32 @@ public final class FileBrowserScreen extends Screen {
         this.emptyLabel = Component.translatable("tianshu.gui.file_picker.empty");
         this.unreadableLabel = Component.translatable("tianshu.gui.file_picker.unreadable");
         this.directory = directory;
-        this.onChoose = onChoose;
-        this.onCancel = onCancel;
+        this.onResult = onResult;
+    }
+
+    /** A suspended parent needs its close hook if a different screen displaces this browser. */
+    public void openReplacing(Runnable onAbandoned) {
+        this.previous = minecraft.gui.screen();
+        this.onAbandoned = onAbandoned;
+        minecraft.gui.setScreen(this);
+        if (!finished && minecraft.gui.screen() != this && minecraft.gui.screen() != previous) {
+            abandon();
+        }
+    }
+
+    public void openOnStack(Consumer<Screen> pushLayer) {
+        stacked = true;
+        pushLayer.accept(this);
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        if (stacked) {
+            // The bottom page has already requested the frame's panorama and blur.
+            extractMenuBackground(graphics);
+        } else {
+            super.extractBackground(graphics, mouseX, mouseY, partialTick);
+        }
     }
 
     @Override
@@ -102,7 +129,7 @@ public final class FileBrowserScreen extends Screen {
                 .build();
         addRenderableWidget(chooseButton);
 
-        addRenderableWidget(Button.builder(Component.translatable("tianshu.gui.file_picker.cancel"), button -> cancel())
+        addRenderableWidget(Button.builder(Component.translatable("tianshu.gui.file_picker.cancel"), button -> onClose())
                 .pos(MARGIN, height - BUTTON_HEIGHT - 8)
                 .size(BUTTON_WIDTH, BUTTON_HEIGHT)
                 .build());
@@ -221,17 +248,60 @@ public final class FileBrowserScreen extends Screen {
     }
 
     private void choose() {
-        Path chosen = selection;
-        if (chosen == null) {
-            return;
+        if (selection != null) {
+            finish(Optional.of(selection));
         }
-        cancelListing();
-        onChoose.accept(chosen);
     }
 
-    private void cancel() {
+    @Override
+    public void onClose() {
+        finish(Optional.empty());
+    }
+
+    private void finish(Optional<Path> answer) {
+        if (finished || minecraft.gui.screen() != this) {
+            return;
+        }
+        // Both popScreenLayer and setScreen synchronously call removed() before returning.
+        finished = true;
+        if (stacked) {
+            super.onClose();
+        } else {
+            minecraft.gui.setScreen(previous);
+            if (minecraft.gui.screen() == this) {
+                // A cancelled transition leaves a live browser. The player can try closing it again.
+                finished = false;
+                return;
+            }
+            if (previous != null && minecraft.gui.screen() != previous) {
+                abandon();
+                return;
+            }
+        }
+        onResult.accept(answer);
+    }
+
+    @Override
+    public void removed() {
         cancelListing();
-        onCancel.run();
+        try {
+            if (!finished) {
+                abandon();
+            }
+        } finally {
+            super.removed();
+        }
+    }
+
+    private void abandon() {
+        finished = true;
+        try {
+            if (onAbandoned != null) {
+                onAbandoned.run();
+            }
+        } finally {
+            onResult.accept(Optional.empty());
+        }
     }
 
     private void cancelListing() {
@@ -351,11 +421,6 @@ public final class FileBrowserScreen extends Screen {
             return true;
         }
         return super.keyPressed(event);
-    }
-
-    @Override
-    public void onClose() {
-        cancel();
     }
 
     @Override

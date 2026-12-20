@@ -5,6 +5,7 @@ import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.rheinmetal.tianshu.mc.ui.FileBrowserScreen;
 import com.rheinmetal.tianshu.mc.ui.UiMouse;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -18,6 +19,7 @@ import net.minecraft.network.chat.Component;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * The window that shows one {@link SettingsLayerModel} over the settings page.
@@ -40,12 +42,20 @@ public final class SettingsLayerScreen extends Screen {
     private final SettingsLayerModel layer;
     private VanillaSettingsLayerRenderer renderer;
     private SettingsSelectionPanel<String> selectionPanel;
+    /** Pushes a child screen on the loader's own stack; null when this screen replaces the page instead. */
+    private final Consumer<Screen> pushLayer;
     private final boolean drawParent;
+    private boolean openingChild;
     private boolean closed;
 
     /** The layer-stack form: the page below is drawn by the stack, so this screen does not paint it. */
     public SettingsLayerScreen(Screen parent, SettingsLayerModel layer) {
-        this(parent, layer, false);
+        this(parent, layer, (Consumer<Screen>) null, false);
+    }
+
+    /** The layer-stack form with the loader's push callback, so a child screen joins the same stack. */
+    public SettingsLayerScreen(Screen parent, SettingsLayerModel layer, Consumer<Screen> pushLayer) {
+        this(parent, layer, pushLayer, pushLayer == null);
     }
 
     /**
@@ -54,10 +64,31 @@ public final class SettingsLayerScreen extends Screen {
      *                   nothing else would paint it.
      */
     public SettingsLayerScreen(Screen parent, SettingsLayerModel layer, boolean drawParent) {
+        this(parent, layer, (Consumer<Screen>) null, drawParent);
+    }
+
+    private SettingsLayerScreen(Screen parent, SettingsLayerModel layer, Consumer<Screen> pushLayer, boolean drawParent) {
         super(titleOf(layer));
         this.parent = parent;
         this.layer = Objects.requireNonNull(layer, "layer");
+        this.pushLayer = pushLayer;
         this.drawParent = drawParent;
+    }
+
+    /** Opens the game's file browser without losing the layer's close hook to the transition. */
+    public void openFileBrowser(FileBrowserScreen browser) {
+        if (pushLayer != null) {
+            // The loader's screen stack must own the browser too: setScreen would clear the whole stack.
+            browser.openOnStack(pushLayer);
+            return;
+        }
+        // setScreen calls removed() synchronously. The browser now owns the close hook until it returns.
+        openingChild = true;
+        try {
+            browser.openReplacing(this::finishLayer);
+        } finally {
+            openingChild = false;
+        }
     }
 
     /** Lets the renderer hand its controls to this screen. */
@@ -254,7 +285,9 @@ public final class SettingsLayerScreen extends Screen {
     @Override
     public void removed() {
         try {
-            finishLayer();
+            if (!openingChild) {
+                finishLayer();
+            }
         } finally {
             super.removed();
         }

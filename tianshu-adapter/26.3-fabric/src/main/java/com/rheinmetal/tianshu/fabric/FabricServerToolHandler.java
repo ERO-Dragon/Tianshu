@@ -64,7 +64,6 @@ import com.rheinmetal.tianshu.mc.body.BodyRegistry;
 import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import com.rheinmetal.tianshu.mc.body.PlayerBodies;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.minecraft.world.level.gamerules.GameRules;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -90,16 +89,13 @@ public final class FabricServerToolHandler {
     }
 
     public static void register(FabricGameFactCollector facts) {
-        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> BodyRuntime.current()
-                .map(bodies -> {
-                    boolean keepInventory = ((net.minecraft.server.level.ServerLevel) entity.level()).getGameRules()
-                            .get(GameRules.KEEP_INVENTORY);
-                    if (entity instanceof ServerPlayer player && PlayerBodies.isBody(player) && !keepInventory) {
-                        return true;
-                    }
-                    return !bodies.onDeath(entity, keepInventory);
-                })
-                .orElse(true));
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
+                BodyRuntime.current().map(bodies -> !bodies.preventDeath(entity)).orElse(true));
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (PlayerBodies.isBody(entity)) {
+                SESSION.onNextTick(() -> BodyRuntime.current().ifPresent(bodies -> bodies.completeDeath(entity)));
+            }
+        });
         // Declarations that cannot work are reported once modules have published; an empty audit logs nothing.
         ServerLifecycleEvents.SERVER_STARTED.register(server -> com.rheinmetal.tianshu.api.capability.CapabilityDiagnostics
                 .report(problem -> org.slf4j.LoggerFactory.getLogger("tianshu").warn("tianshu: {}", problem)));

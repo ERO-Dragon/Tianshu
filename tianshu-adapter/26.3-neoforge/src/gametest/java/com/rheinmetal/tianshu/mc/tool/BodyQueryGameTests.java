@@ -16,7 +16,6 @@ import com.rheinmetal.tianshu.mc.body.BodyRuntime;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -43,6 +42,28 @@ public final class BodyQueryGameTests {
                         helper.assertTrue(gaze.capturedAtMillis() > 0L, Component.literal(String.valueOf("gaze results should record when the view ray was sampled")));
                         helper.assertTrue(gaze.target().kind() == GazeTargetKind.ENTITY, Component.literal(String.valueOf("expected an entity target, got " + gaze.target())));
                         helper.assertTrue(gaze.target().targetId().equals(zombie.getStringUUID()), Component.literal(String.valueOf("expected the zombie UUID, got " + gaze.target())));
+                    } finally {
+                        body.release();
+                    }
+                })
+                .thenSucceed();
+    }
+
+    public void gazePicksAnEntityContainingTheEye(GameTestHelper helper) {
+        TestBody body = bodyAt(helper, new BlockPos(1, 2, 1));
+        var zombie = helper.spawn(EntityTypes.ZOMBIE, 1, 3, 1);
+        Vec3 eye = body.registry().state(body.id()).orElseThrow().entity().getEyePosition();
+        zombie.setPos(eye.x, eye.y - 0.5D, eye.z);
+        CompletableFuture<GazeResult> result = body.query().gaze(body.actor(), new GazeRequest(8.0D));
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(result.isDone(), Component.literal("waiting for gaze")))
+                .thenExecute(() -> {
+                    try {
+                        GazeResult gaze = result.join();
+                        helper.assertTrue(gaze.hit() && gaze.target().kind() == GazeTargetKind.ENTITY
+                                        && zombie.getStringUUID().equals(gaze.target().targetId()),
+                                Component.literal("expected the zombie containing the eye, got " + gaze.target()));
+                        helper.assertValueEqual(gaze.target().distance(), 0.0D, "distance from inside the target");
                     } finally {
                         body.release();
                     }
@@ -279,6 +300,7 @@ public final class BodyQueryGameTests {
             throw new IllegalStateException("the spawned body has no live carrier");
         }
         entity.setYRot(0.0F);
+        entity.setYHeadRot(0.0F);
         entity.setXRot(0.0F);
         ActorRef actor = ActorRef.body(created.id(), ToolCaller.mod(MODULE_ID));
         return new TestBody(bodies, created.id(), actor, new BodyQuerySource(level.getServer(), bodies));

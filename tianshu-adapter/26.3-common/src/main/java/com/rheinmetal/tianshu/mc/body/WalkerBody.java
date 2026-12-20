@@ -30,6 +30,15 @@ public class WalkerBody extends PathfinderMob {
     }
 
     @Override
+    protected void handleKillingBlow() {
+        super.handleKillingBlow();
+        // Totems and death cancellation have resolved. Vanilla has yet to roll mob equipment drops.
+        if (level() instanceof ServerLevel) {
+            BodyRuntime.current().ifPresent(bodies -> bodies.completeDeath(this));
+        }
+    }
+
+    @Override
     protected void registerGoals() {
         // No goals: movement comes from the body port, not from mob AI.
     }

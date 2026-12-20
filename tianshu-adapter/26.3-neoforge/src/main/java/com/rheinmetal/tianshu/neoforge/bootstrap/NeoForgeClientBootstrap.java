@@ -341,7 +341,8 @@ public final class NeoForgeClientBootstrap {
         // The open may be requested off the client thread; the layer owns a close hook, so it has to run on it.
         minecraft.execute(() -> {
             if (minecraft.gui.screen() instanceof TianshuSettingsScreen settingsScreen) {
-                minecraft.gui.pushScreenLayer(new SettingsLayerScreen(settingsScreen, layer));
+                minecraft.gui.pushScreenLayer(new SettingsLayerScreen(settingsScreen, layer,
+                        screen -> minecraft.gui.pushScreenLayer(screen)));
             } else {
                 layer.onClosed().run();
             }

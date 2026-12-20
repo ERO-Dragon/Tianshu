@@ -6,6 +6,7 @@ import com.rheinmetal.tianshu.api.game.BlockMachinePort;
 import com.rheinmetal.tianshu.api.game.MachineOpRequest;
 import com.rheinmetal.tianshu.api.game.MachineOpResult;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -15,16 +16,18 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
+import net.minecraft.world.level.block.entity.BlastFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.SmokerBlockEntity;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.concurrent.CompletableFuture;
 
 /**
- * The 1.21.1 machine operation, limited to the furnace family.
+ * Machine operations for the furnace family.
  *
  * <p>Each operation only touches the slot it names and only after checking that the item belongs there: fuel must
- * be fuel, input must have a smelting recipe, and the result slot must have something to take. Any other block
+ * be fuel, input must have a recipe for that furnace, and the result slot must have something to take. Any other block
  * entity is refused with a reason.</p>
  *
  * <p>A player and an agent body follow the same rules; only the 36-slot store behind {@code playerSlot} differs.</p>
@@ -35,7 +38,6 @@ public final class BlockMachineSource implements BlockMachinePort {
     private static final int SLOT_INPUT = 0;
     private static final int SLOT_FUEL = 1;
     private static final int SLOT_RESULT = 2;
-    private static final int MAIN_INVENTORY_SIZE = 36;
 
     private final MinecraftServer server;
 
@@ -54,14 +56,13 @@ public final class BlockMachineSource implements BlockMachinePort {
         return CompletableFuture.supplyAsync(() -> {
             ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
             ActionReports.Capture before = ActionReports.capture(actor, holder);
-            MachineOpResult result = operateNow(actor, request);
+            MachineOpResult result = operateNow(actor, holder, request);
             return result.withReport(ActionReports.exactAfter(actor, holder, before,
                     result.moved() > 0 ? ActionOutcome.DONE : ActionOutcome.NO_EFFECT, result.message()));
         }, server);
     }
 
-    private MachineOpResult operateNow(ActorRef actor, MachineOpRequest request) {
-        ToolActor holder = ToolActors.resolve(server, actor).orElse(null);
+    private static MachineOpResult operateNow(ActorRef actor, ToolActor holder, MachineOpRequest request) {
         if (holder == null) {
             return failure("", request, actor.kind() == ActorRef.Kind.BODY
                     ? "the agent body is not present"
@@ -86,8 +87,8 @@ public final class BlockMachineSource implements BlockMachinePort {
             return failure(machine, request, "only furnace-family machines are supported");
         }
         MachineOpResult outcome = switch (request.operation()) {
-            case "insert_fuel" -> insertFuel(inventory, furnace, machine, request);
-            case "insert_input" -> insertInput(inventory, level, furnace, machine, request);
+            case "insert_fuel" -> insert(inventory, level, furnace, SLOT_FUEL, machine, request);
+            case "insert_input" -> insert(inventory, level, furnace, SLOT_INPUT, machine, request);
             case "take_output" -> takeOutput(inventory, furnace, machine, request);
             default -> failure(machine, request, "unknown operation");
         };
@@ -99,108 +100,74 @@ public final class BlockMachineSource implements BlockMachinePort {
         return outcome;
     }
 
-    private MachineOpResult insertFuel(Container inventory, AbstractFurnaceBlockEntity furnace, String machine,
-                                       MachineOpRequest request) {
+    private static MachineOpResult insert(Container inventory, ServerLevel level, AbstractFurnaceBlockEntity furnace,
+                                          int slot, String machine, MachineOpRequest request) {
         ItemStack source = inventory.getItem(request.playerSlot());
         if (source.isEmpty()) {
             return failure(machine, request, "the actor slot is empty");
         }
-        // 26.3 turned "is this a fuel" into a data component instead of a per-level fuel registry: an item burns
-        // iff it carries CookingFuel, which is what the vanilla furnace menu checks too.
-        if (!source.has(net.minecraft.core.component.DataComponents.COOKING_FUEL)) {
+        if (slot == SLOT_FUEL && !source.has(DataComponents.COOKING_FUEL)) {
             return failure(machine, request, "that item is not a fuel");
         }
-        int moved = moveIntoSlot(furnace, SLOT_FUEL, source, source.getCount());
-        if (moved <= 0) {
-            return failure(machine, request, "the fuel slot is full");
-        }
-        source.shrink(moved);
-        inventory.setChanged();
-        return new MachineOpResult(machine, request.operation(), itemId(source), moved, "inserted");
-    }
-
-    private MachineOpResult insertInput(Container inventory, ServerLevel level, AbstractFurnaceBlockEntity furnace,
-                                        String machine, MachineOpRequest request) {
-        ItemStack source = inventory.getItem(request.playerSlot());
-        if (source.isEmpty()) {
-            return failure(machine, request, "the actor slot is empty");
-        }
-        boolean smeltable = level.getServer().getRecipeManager()
-                .getRecipeFor(RecipeType.SMELTING, new SingleRecipeInput(source), level)
-                .isPresent();
-        if (!smeltable) {
+        if (slot == SLOT_INPUT && !hasRecipe(level, furnace, source)) {
             return failure(machine, request, "that item has no smelting recipe");
         }
-        int moved = moveIntoSlot(furnace, SLOT_INPUT, source, source.getCount());
+        int moved = moveIntoSlot(furnace, slot, source);
         if (moved <= 0) {
-            return failure(machine, request, "the input slot is full");
+            return failure(machine, request, slot == SLOT_FUEL ? "the fuel slot is full" : "the input slot is full");
         }
-        source.shrink(moved);
-        inventory.setChanged();
-        return new MachineOpResult(machine, request.operation(), itemId(source), moved, "inserted");
+        return finishMove(inventory, source, moved, machine, request, "inserted");
     }
 
-    private MachineOpResult takeOutput(Container inventory, AbstractFurnaceBlockEntity furnace, String machine,
-                                       MachineOpRequest request) {
+    private static boolean hasRecipe(ServerLevel level, AbstractFurnaceBlockEntity furnace, ItemStack source) {
+        var type = switch (furnace) {
+            case BlastFurnaceBlockEntity ignored -> RecipeType.BLASTING;
+            case SmokerBlockEntity ignored -> RecipeType.SMOKING;
+            default -> RecipeType.SMELTING;
+        };
+        return level.getServer().getRecipeManager().getRecipeFor(type, new SingleRecipeInput(source), level).isPresent();
+    }
+
+    private static MachineOpResult takeOutput(Container inventory, AbstractFurnaceBlockEntity furnace, String machine,
+                                             MachineOpRequest request) {
         ItemStack result = furnace.getItem(SLOT_RESULT);
         if (result.isEmpty()) {
             return failure(machine, request, "there is nothing to take");
         }
-        int moved = addToMainInventory(inventory, result, result.getCount());
+        int moved = Inventories.add(inventory, result, InventorySnapshots.MAIN_SLOTS);
         if (moved <= 0) {
             return failure(machine, request, "the actor's inventory is full");
         }
-        result.shrink(moved);
-        furnace.setChanged();
-        inventory.setChanged();
-        return new MachineOpResult(machine, request.operation(), itemId(result), moved, "taken");
+        return finishMove(furnace, result, moved, machine, request, "taken");
     }
 
-    private static int moveIntoSlot(AbstractFurnaceBlockEntity furnace, int slot, ItemStack source, int wanted) {
+    private static MachineOpResult finishMove(Container from, ItemStack source, int moved, String machine,
+                                             MachineOpRequest request, String message) {
+        // A fully drained stack identifies itself as air.
+        String item = itemId(source);
+        source.shrink(moved);
+        from.setChanged();
+        return new MachineOpResult(machine, request.operation(), item, moved, message);
+    }
+
+    private static int moveIntoSlot(AbstractFurnaceBlockEntity furnace, int slot, ItemStack source) {
         ItemStack target = furnace.getItem(slot);
-        if (!target.isEmpty() && !ItemStack.isSameItemSameComponents(target, source)) {
+        if (!furnace.canPlaceItem(slot, source)
+                || (!target.isEmpty() && !ItemStack.isSameItemSameComponents(target, source))) {
             return 0;
         }
-        int room = target.isEmpty() ? source.getMaxStackSize() : source.getMaxStackSize() - target.getCount();
-        int moved = Math.min(wanted, room);
+        int room = furnace.getMaxStackSize(source) - target.getCount();
+        int moved = Math.min(source.getCount(), room);
         if (moved <= 0) {
             return 0;
         }
         if (target.isEmpty()) {
-            ItemStack placed = source.copy();
-            placed.setCount(moved);
-            furnace.setItem(slot, placed);
+            furnace.setItem(slot, source.copyWithCount(moved));
         } else {
             target.grow(moved);
         }
         furnace.setChanged();
         return moved;
-    }
-
-    private static int addToMainInventory(Container inventory, ItemStack source, int wanted) {
-        int remaining = wanted;
-        for (int slot = 0; slot < MAIN_INVENTORY_SIZE && remaining > 0; slot++) {
-            ItemStack stack = inventory.getItem(slot);
-            if (stack.isEmpty() || !ItemStack.isSameItemSameComponents(stack, source)) {
-                continue;
-            }
-            int room = Math.min(stack.getMaxStackSize() - stack.getCount(), remaining);
-            if (room > 0) {
-                stack.grow(room);
-                remaining -= room;
-            }
-        }
-        for (int slot = 0; slot < MAIN_INVENTORY_SIZE && remaining > 0; slot++) {
-            if (!inventory.getItem(slot).isEmpty()) {
-                continue;
-            }
-            int placed = Math.min(source.getMaxStackSize(), remaining);
-            ItemStack copy = source.copy();
-            copy.setCount(placed);
-            inventory.setItem(slot, copy);
-            remaining -= placed;
-        }
-        return wanted - remaining;
     }
 
     private static double distanceSquared(Vec3 from, BlockPos pos) {

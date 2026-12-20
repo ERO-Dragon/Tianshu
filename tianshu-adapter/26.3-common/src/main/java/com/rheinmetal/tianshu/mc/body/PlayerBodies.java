@@ -11,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
+import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
@@ -30,6 +31,7 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.phys.Vec2;
@@ -121,36 +123,30 @@ public final class PlayerBodies {
                 throw BodyFailure.DIMENSION_UNAVAILABLE.exception();
             }
             return login(bodies, profile, destination, saved.position().orElse(at),
-                    saved.rotation().orElse(Vec2.ZERO), Optional.of(data), problems);
+                    saved.rotation().orElse(Vec2.ZERO), Optional.of(data));
         } finally {
-            reportProblems(id, problems);
+            if (!problems.isEmpty()) {
+                LogSink.SYSTEM.warn("body.playerdata.read id=" + id + " " + problems.getReport());
+            }
         }
     }
 
-    private static ServerPlayer login(BodyRegistry bodies, GameProfile profile, ServerLevel level, Vec3 at,
+    private static ServerPlayer login(BodyRegistry bodies, GameProfile profile, ServerLevel level, Vec3 position,
                                       Vec2 rotation, Optional<ValueInput> playerData) {
-        ProblemReporter.Collector problems = new ProblemReporter.Collector();
-        try {
-            return login(bodies, profile, level, at, rotation, playerData, problems);
-        } finally {
-            reportProblems(profile.id(), problems);
-        }
-    }
-
-    private static ServerPlayer login(BodyRegistry bodies, GameProfile profile, ServerLevel level, Vec3 at,
-                                      Vec2 rotation, Optional<ValueInput> playerData,
-                                      ProblemReporter.Collector problems) {
         MinecraftServer server = bodies.server();
         if (!server.isSameThread()) {
             throw new IllegalStateException("a body must join on the server thread");
         }
+        prepareSpawnChunks(server, level, position);
+        // Check new bodies against loaded blocks before any player or login cache is created.
+        Vec3 at = playerData.isPresent() ? position
+                : BodyRegistry.spawnPosition(level, position, EntityTypes.PLAYER.getDimensions());
         var players = server.getPlayerList();
         UUID id = profile.id();
         if (players.getPlayer(id) != null || players.getPlayerByName(profile.name()) != null) {
             throw BodyFailure.SPAWN_FAILED.exception("profile already in use: " + profile.name());
         }
-        prepareSpawnChunks(server, level, at);
-        var connection = new SilentConnection();
+        var connection = new SilentConnection(server);
         BodyPlayer player = null;
         try {
             BodyPlayer joining = new BodyPlayer(bodies, level, profile);
@@ -200,12 +196,6 @@ public final class PlayerBodies {
         }
     }
 
-    private static void reportProblems(UUID id, ProblemReporter.Collector problems) {
-        if (!problems.isEmpty()) {
-            LogSink.SYSTEM.warn("body.playerdata.read id=" + id + " " + problems.getReport());
-        }
-    }
-
     private static void prepareSpawnChunks(MinecraftServer server, ServerLevel level, Vec3 position) {
         ChunkPos center = ChunkPos.containing(BlockPos.containing(position));
         // A body has no client to receive the surrounding login view. Its own chunk must be ready before placement,
@@ -243,15 +233,11 @@ public final class PlayerBodies {
     }
 
     /** Close the connection through the same listener that handles a kick and saves the player. */
-    static void release(ServerPlayer player) {
-        player.connection.disconnect(Component.empty());
-    }
-
     static void release(PlayerList players, UUID id) {
         if (!(players.getPlayer(id) instanceof BodyPlayer player)) {
             return;
         }
-        release(player);
+        player.connection.disconnect(Component.empty());
         if (players.getPlayer(id) == player) {
             throw new IllegalStateException("body player still registered after disconnect: " + id);
         }
@@ -282,12 +268,35 @@ public final class PlayerBodies {
     /** A local write completes immediately. Vanilla disconnects in the send completion listener. */
     private static final class SilentConnection extends Connection {
 
+        private final MinecraftServer server;
         private final EmbeddedChannel carrier;
 
-        SilentConnection() {
+        SilentConnection(MinecraftServer server) {
             super(PacketFlow.SERVERBOUND);
+            this.server = server;
             carrier = new EmbeddedChannel(this);
             carrier.closeFuture().addListener(ignored -> carrier.releaseOutbound());
+        }
+
+        /**
+         * Keeps the close on the server thread, and closes once.
+         *
+         * <p>26.3 removes the player synchronously while the channel closes, so the base implementation is enough on
+         * the server thread. A body's connection can also be closed from a login or reload thread, though, and the
+         * player list is owned by the server thread: that call is handed over instead of being run there. A channel
+         * that is already closed — a second kick, or the channel's own inactive callback — is not closed again.</p>
+         */
+        @Override
+        public void disconnect(DisconnectionDetails details) {
+            if (!server.isSameThread()) {
+                if (!server.isStopped()) {
+                    server.execute(() -> disconnect(details));
+                }
+                return;
+            }
+            if (isConnected()) {
+                super.disconnect(details);
+            }
         }
 
         @Override
@@ -297,7 +306,14 @@ public final class PlayerBodies {
                 acknowledgeAfterSend(game, position);
             }
             if (listener != null) {
-                carrier.newSucceededFuture().addListener(listener);
+                // Netty's addListener would log and swallow exceptions from the logout callback.
+                try {
+                    listener.operationComplete(carrier.newSucceededFuture());
+                } catch (RuntimeException failure) {
+                    throw failure;
+                } catch (Exception failure) {
+                    throw new CompletionException(failure);
+                }
             }
         }
 

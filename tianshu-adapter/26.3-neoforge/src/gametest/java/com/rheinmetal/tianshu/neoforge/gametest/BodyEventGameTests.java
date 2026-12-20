@@ -8,6 +8,7 @@ import com.rheinmetal.tianshu.api.entity.BlockTarget;
 import com.rheinmetal.tianshu.api.entity.BodyController;
 import com.rheinmetal.tianshu.api.entity.EntityAccess;
 import com.rheinmetal.tianshu.api.entity.EntityActors;
+import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.api.game.BlockPlaceRequest;
 import com.rheinmetal.tianshu.api.game.WorldEventSession;
 import com.rheinmetal.tianshu.api.tool.TianshuTools;
@@ -30,10 +31,15 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import static com.rheinmetal.tianshu.protocol.payload.WorldEventTypes.*;
 
@@ -81,6 +87,54 @@ public final class BodyEventGameTests {
             subscriptions.forEach(Runnable::run);
             bodies.despawn(human.id());
             bodies.despawn(custom.id());
+        }
+        helper.succeed();
+    }
+
+    public void onlyCommittedDeathsReleaseBodiesAndDropEquipment(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var bodies = BodyRuntime.require();
+        String id = bodies.spawn(TianshuGameTests.MOD_ID, "custom", position(helper)).join().id();
+        var state = bodies.state(id).orElseThrow();
+        var mob = (LivingEntity) state.entity();
+        var deaths = new ArrayList<WorldEventPayload>();
+        var unsubscribe = WorldEventSession.current(ToolSide.SERVER).subscribe(EVENT_BODY_DEATH, id, deaths::add);
+        var cancelled = new AtomicBoolean();
+        Consumer<LivingDeathEvent> save = event -> {
+            if (event.getEntity() == mob) {
+                event.setCanceled(true);
+                cancelled.set(true);
+                mob.setHealth(1.0F);
+            }
+        };
+        try {
+            mob.setHealth(1.0F);
+            mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.TOTEM_OF_UNDYING));
+            mob.hurtServer(level, mob.damageSources().generic(), 2.0F);
+            helper.assertTrue(mob.isAlive() && mob.getMainHandItem().isEmpty() && deaths.isEmpty()
+                    && bodies.state(id).isPresent(), "totem protection must resolve before death");
+
+            bodies.setEquipment(id, EntitySlot.HEAD, new ItemStack(Items.IRON_HELMET));
+            bodies.applyEquipment(state);
+            NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, save);
+            try {
+                mob.hurtServer(level, mob.damageSources().fellOutOfWorld(), 20.0F);
+            } finally {
+                NeoForge.EVENT_BUS.unregister(save);
+            }
+            helper.assertTrue(cancelled.get() && mob.isAlive() && deaths.isEmpty() && bodies.state(id).isPresent()
+                            && mob.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET),
+                    "a late cancellation must preserve the body and its equipment");
+
+            mob.kill(level);
+            helper.assertTrue(bodies.state(id).isEmpty(), "a dead custom body must leave the registry");
+            expect(deaths, EVENT_BODY_DEATH, id, "", VALUE_ENTITY_UUID, id);
+            int helmets = level.getEntitiesOfClass(ItemEntity.class, mob.getBoundingBox().inflate(4.0D),
+                    drop -> drop.getItem().is(Items.IRON_HELMET)).stream().mapToInt(drop -> drop.getItem().getCount()).sum();
+            helper.assertValueEqual(helmets, 1, "equipment drops");
+        } finally {
+            unsubscribe.run();
+            bodies.despawn(id);
         }
         helper.succeed();
     }

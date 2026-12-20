@@ -2,12 +2,19 @@ package com.rheinmetal.tianshu.mc.body;
 
 import com.rheinmetal.tianshu.api.ModIdentity;
 import com.rheinmetal.tianshu.api.entity.ActorPosition;
+import com.rheinmetal.tianshu.api.entity.EntitySlot;
 import com.rheinmetal.tianshu.mc.host.PlayerBodyLogin;
+import com.rheinmetal.tianshu.mc.storage.Tags;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.storage.ValueInput;
@@ -17,6 +24,7 @@ import net.neoforged.neoforge.common.util.FakePlayer;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /** Exercise the save format with isolated registries, leaving the running world's body file alone. */
 public final class BodyPersistenceGameTests {
@@ -114,6 +122,74 @@ public final class BodyPersistenceGameTests {
             restored.despawn(markerId);
         }
         helper.succeed();
+    }
+
+    public static void malformedCustomItemsBlockSnapshotReplacement(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        var original = new BodyRegistry(server, FakePlayer::new, null);
+        var id = UUID.randomUUID();
+        var inventory = new SimpleContainer(Inventory.INVENTORY_SIZE);
+        inventory.setItem(0, new ItemStack(Items.APPLE, 3));
+        original.restore(new BodyRegistry.BodyState(id, BodyKind.CUSTOM, "", inventory, null, ModIdentity.MOD_ID,
+                false, null, level.dimension().identifier().toString(), Vec3.ZERO), 0);
+        original.setEquipment(id.toString(), EntitySlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        var snapshot = BodyPersistence.snapshot(server, original);
+
+        assertIncomplete(helper, snapshot, "unknown equipment slot", "equipment",
+                list -> Tags.compound(list, 0).putString("slot", "UNKNOWN"));
+        assertIncomplete(helper, snapshot, "missing equipment item", "equipment",
+                list -> Tags.compound(list, 0).remove("item"));
+        assertIncomplete(helper, snapshot, "duplicate equipment slot", "equipment",
+                list -> list.add(Tags.compound(list, 0).copy()));
+        assertIncomplete(helper, snapshot, "missing inventory slot", "inventory",
+                list -> Tags.compound(list, 0).remove("slot"));
+        assertIncomplete(helper, snapshot, "out-of-range inventory slot", "inventory",
+                list -> Tags.compound(list, 0).putInt("slot", inventory.getContainerSize()));
+        assertIncomplete(helper, snapshot, "missing inventory item", "inventory",
+                list -> Tags.compound(list, 0).remove("item"));
+        assertIncomplete(helper, snapshot, "duplicate inventory slot", "inventory",
+                list -> list.add(Tags.compound(list, 0).copy()));
+        assertIncomplete(helper, snapshot, "invalid inventory stack", "inventory",
+                list -> Tags.compound(Tags.compound(list, 0), "item").putInt("count", 0));
+        assertIncomplete(helper, snapshot, "oversized inventory stack", "inventory",
+                list -> Tags.compound(Tags.compound(list, 0), "item")
+                        .putInt("count", inventory.getMaxStackSize(inventory.getItem(0)) + 1));
+
+        var clean = new BodyRegistry(server, FakePlayer::new, null);
+        helper.assertTrue(BodyPersistence.restoreSnapshot(server, clean, snapshot),
+                Component.literal("a clean snapshot must be safe to replace"));
+        helper.succeed();
+    }
+
+    private static void assertIncomplete(GameTestHelper helper, CompoundTag snapshot, String caseName, String field,
+                                         Consumer<ListTag> damage) {
+        var copy = snapshot.copy();
+        var records = Tags.list(copy, "bodies", Tag.TAG_COMPOUND);
+        var good = Tags.compound(records, 0);
+        var bad = good.copy();
+        var badId = UUID.randomUUID();
+        Tags.putUuid(bad, "id", badId);
+        damage.accept(Tags.list(bad, field, Tag.TAG_COMPOUND));
+        records.add(0, bad);
+
+        var server = helper.getLevel().getServer();
+        var restored = new BodyRegistry(server, FakePlayer::new, null);
+        helper.assertFalse(BodyPersistence.restoreSnapshot(server, restored, copy),
+                Component.literal(caseName + " should make the snapshot incomplete"));
+        helper.assertTrue(restored.states().stream().noneMatch(state -> state.id().equals(badId)),
+                Component.literal(caseName + " should reject the malformed record"));
+
+        var goodId = Tags.uuid(good, "id").orElseThrow();
+        var goodState = restored.states().stream()
+                .filter(state -> state.id().equals(goodId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException(caseName + " should preserve the valid record"));
+        var stack = goodState.inventory().getItem(0);
+        helper.assertTrue(stack.is(Items.APPLE) && stack.getCount() == 3,
+                Component.literal(caseName + " should preserve valid inventory"));
+        helper.assertTrue(restored.equipment(goodId.toString(), EntitySlot.HEAD).is(Items.IRON_HELMET),
+                Component.literal(caseName + " should preserve valid equipment"));
     }
 
     public static void humanOnlineStateSurvivesReload(GameTestHelper helper) {
