@@ -58,6 +58,8 @@ public final class TianshuTestFunctions {
         add(event, bench, "partial_transfers_preserve_both_slots", 100, ItemStoreTransferGameTests::partialTransfersPreserveBothSlots);
         add(event, bench, "failed_container_writes_restore_both_slots", 100, ItemStoreTransferGameTests::failedContainerWritesRestoreBothSlots);
         add(event, bench, "machine_transfers_commit_only_matching_amounts", 100, ItemStoreTransferGameTests::machineTransfersCommitOnlyMatchingAmounts);
+        add(event, bench, "furnace_insertion_honors_capacity_and_preserves_the_remainder", 100,
+                ItemStoreTransferGameTests::furnaceInsertionHonorsCapacityAndPreservesTheRemainder);
         add(event, bench, "gaze_returns_the_first_pickable_entity", MOVEMENT, 200, QUERY::gazeReturnsTheFirstPickableEntity);
         add(event, bench, "gaze_lets_a_block_occlude_an_entity_behind_it", MOVEMENT, 200, QUERY::gazeLetsABlockOccludeAnEntityBehindIt);
         add(event, bench, "gaze_picks_an_entity_containing_the_eye", MOVEMENT, 200, QUERY::gazePicksAnEntityContainingTheEye);
