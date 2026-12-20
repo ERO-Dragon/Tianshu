@@ -63,7 +63,9 @@ import com.rheinmetal.tianshu.mc.host.AppearanceDrawHook;
 import com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket;
 import com.rheinmetal.tianshu.mc.ui.hud.HudLayerHost;
 import com.rheinmetal.tianshu.mc.ui.settings.SettingsLayerScreen;
+import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsScreen;
 import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsModule;
+import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -205,7 +207,7 @@ public final class NeoForgeClientBootstrap {
                     clientUiHost,
                     clientTexts,
                     clientFilePicker,
-                    SettingsLayerScreen::open,
+                    NeoForgeClientBootstrap::openSettingsLayer,
                     audioManager instanceof com.rheinmetal.tianshu.client.host.ClientAudioDeviceCatalog catalog ? catalog : null,
                     moduleConfigs,
                     loadQueue,
@@ -326,6 +328,24 @@ public final class NeoForgeClientBootstrap {
                         this::onResourcesReloaded,
                         diagnosticRouter == null ? com.rheinmetal.tianshu.api.LogSink.NOOP : diagnosticRouter
                 ));
+    }
+
+    /**
+     * Shows a settings layer on the GUI layer stack. The stack keeps the settings page below the panel alive, so the
+     * page keeps its widgets and unsaved drafts, and it is drawn once by the stack instead of being replayed by a
+     * second screen. 26.2 exposes the stack on {@code Gui} itself; the old {@code ClientHooks.pushGuiLayer} is gone.
+     */
+    private static void openSettingsLayer(SettingsLayerModel layer) {
+        Objects.requireNonNull(layer, "layer");
+        Minecraft minecraft = Minecraft.getInstance();
+        // The open may be requested off the client thread; the layer owns a close hook, so it has to run on it.
+        minecraft.execute(() -> {
+            if (minecraft.gui.screen() instanceof TianshuSettingsScreen settingsScreen) {
+                minecraft.gui.pushScreenLayer(new SettingsLayerScreen(settingsScreen, layer));
+            } else {
+                layer.onClosed().run();
+            }
+        });
     }
 
     /** A reload changes translations and resources, so everything measured or resolved from them must be dropped. */

@@ -53,7 +53,9 @@ import com.rheinmetal.tianshu.mc.network.AppearanceRequestPacket;
 import com.rheinmetal.tianshu.mc.ui.hud.HudLayerHost;
 import com.rheinmetal.tianshu.mc.ui.hud.HudShaderPrograms;
 import com.rheinmetal.tianshu.mc.ui.settings.SettingsLayerScreen;
+import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsScreen;
 import com.rheinmetal.tianshu.mc.ui.settings.TianshuSettingsModule;
+import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 import com.rheinmetal.tianshu.model.NativeModelLoadQueue;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -186,7 +188,7 @@ public final class FabricClientBootstrap {
                     clientUiHost,
                     clientTexts,
                     clientFilePicker,
-                    SettingsLayerScreen::open,
+                    FabricClientBootstrap::openSettingsLayer,
                     audioManager instanceof com.rheinmetal.tianshu.client.host.ClientAudioDeviceCatalog catalog ? catalog : null,
                     moduleConfigs,
                     loadQueue,
@@ -333,6 +335,23 @@ public final class FabricClientBootstrap {
         ids.add(com.rheinmetal.tianshu.protocol.ProtocolModuleIds.PLATFORM_AUDIO);
         ids.add(com.rheinmetal.tianshu.protocol.ProtocolModuleIds.PLATFORM_ONNX_RUNTIME);
         return ids;
+    }
+
+    /**
+     * Fabric replaces the current screen instead of stacking one, so the layer draws the settings page underneath
+     * itself. The page object stays alive, including its widgets and unsaved drafts, and the layer restores it on
+     * close. The open runs on the client thread because the layer owns a close hook.
+     */
+    private static void openSettingsLayer(SettingsLayerModel layer) {
+        Objects.requireNonNull(layer, "layer");
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(() -> {
+            if (minecraft.gui.screen() instanceof TianshuSettingsScreen settingsScreen) {
+                minecraft.gui.setScreen(new SettingsLayerScreen(settingsScreen, layer, true));
+            } else {
+                layer.onClosed().run();
+            }
+        });
     }
 
     private void clearSessionReferences() {

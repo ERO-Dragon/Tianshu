@@ -26,6 +26,7 @@ public final class ItemComponents {
     /** The max stack size each item the settlement tests touch actually declares. */
     private static final Map<Item, Integer> MAX_STACK_SIZES = Map.of(
             Items.STONE, 64,
+            Items.DIRT, 64,
             Items.OAK_LOG, 64,
             Items.OAK_PLANKS, 64,
             Items.BIRCH_PLANKS, 64,
