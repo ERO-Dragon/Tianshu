@@ -132,6 +132,44 @@ final class SettingsLayerBoundaryTest {
                 "the guard is raised before the hook can run again");
     }
 
+    @Test
+    void replacedPageExtractsDeferredOutlinesBeforeTheOverlayStratum() throws Exception {
+        String host = read(HOST);
+        String background = methodBody(host, "public void extractBackground(GuiGraphicsExtractor");
+        int page = background.indexOf("parent.extractRenderStateWithTooltipAndSubtitles(");
+        int deferred = background.indexOf("graphics.extractDeferredElements(");
+        int stratum = background.indexOf("graphics.nextStratum()");
+
+        assertTrue(page >= 0, "the replaced page is extracted in the background phase");
+        assertTrue(deferred > page, "the page's deferred outlines are resolved after it extracts");
+        assertTrue(stratum > deferred, "the overlay starts in a later stratum than the page's deferred outlines");
+        assertTrue(host.indexOf("graphics.nextStratum()")
+                        < host.indexOf("graphics.fill(0, 0, width, height, DIM_COLOR)"),
+                "the dim, panel and controls share the overlay stratum");
+    }
+
+    @Test
+    void nestedSelectionPanelStartsAfterTheLayerOutlinesAreResolved() throws Exception {
+        String render = methodBody(read(HOST), "public void extractRenderState(GuiGraphicsExtractor");
+
+        int controls = render.indexOf("for (GuiEventListener child : children())");
+        int lastControlDraw = render.indexOf("renderer.extractWidgetState(", controls);
+        int outlineFlush = render.indexOf("graphics.extractDeferredElements(", lastControlDraw);
+        int selectionPanel = render.indexOf("selectionPanel.render(", outlineFlush);
+
+        assertTrue(controls >= 0, "the second-level controls are extracted before the nested panel");
+        assertTrue(lastControlDraw > controls, "the controls loop extracts the second-level widgets");
+        assertTrue(outlineFlush > lastControlDraw,
+                "second-level outlines are resolved after the controls have submitted their drawing");
+        assertTrue(selectionPanel > outlineFlush,
+                "the third-level panel begins only after the second-level outlines are resolved");
+
+        String nestedPanelBlock = methodBody(render, "if (selectionPanel != null)");
+        assertTrue(nestedPanelBlock.indexOf("graphics.extractDeferredElements(")
+                        < nestedPanelBlock.indexOf("selectionPanel.render("),
+                "when open, the nested panel flushes the underlying layer outlines before drawing");
+    }
+
     private static String read(String path) throws Exception {
         return Files.readString(Path.of(path), StandardCharsets.UTF_8);
     }

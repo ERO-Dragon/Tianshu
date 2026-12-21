@@ -130,7 +130,12 @@ public final class SettingsLayerScreen extends Screen {
             // first and the panel after it is what puts the panel on top —there is no depth buffer to lean on.
             parent.extractRenderStateWithTooltipAndSubtitles(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE,
                     partialTick);
+            // The page also queues outlines for the renderer's final deferred pass. Flush those now, or they will
+            // be emitted after this layer's panel by the outer screen extract loop.
+            graphics.extractDeferredElements(mouseX, mouseY, partialTick);
         }
+        // Start the overlay in a later stratum so the page's GUI states cannot be resolved above the dim and panel.
+        graphics.nextStratum();
     }
 
     @Override
@@ -155,6 +160,8 @@ public final class SettingsLayerScreen extends Screen {
         }
         super.extractRenderState(graphics, contentX, contentY, partialTick);
         if (selectionPanel != null) {
+            // Resolve this layer's queued outlines before the nested picker starts its higher stratum.
+            graphics.extractDeferredElements(mouseX, mouseY, partialTick);
             selectionPanel.render(graphics, font, width, height, mouseX, mouseY);
         }
     }
