@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.neoforge.gametest;
 import java.util.function.Consumer;
 
 import com.mojang.serialization.MapCodec;
+import com.rheinmetal.tianshu.mc.body.BodyPersistenceGameTests;
 import com.rheinmetal.tianshu.mc.tool.ItemStoreTransferGameTests;
 import com.rheinmetal.tianshu.mc.tool.RecipeOutputsGameTests;
 import net.minecraft.core.Holder;
@@ -74,6 +75,8 @@ public final class TianshuTestFunctions {
         add(event, bench, "partial_pickup_and_borrowed_tool_break_report_committed_quantities", PLAZA, 100, EVENT::partialPickupAndBorrowedToolBreakReportCommittedQuantities);
         add(event, bench, "stopping_an_active_mine_keeps_the_block_and_its_receipt", PLAZA, 100, EVENT::stoppingAnActiveMineKeepsTheBlockAndItsReceipt);
         add(event, bench, "placing_and_breaking_report_only_committed_blocks", PLAZA, 100, EVENT::placingAndBreakingReportOnlyCommittedBlocks);
+        add(event, bench, "malformed_lists_block_snapshot_replacement", PLAZA, 100,
+                BodyPersistenceGameTests::malformedListsBlockSnapshotReplacement);
         add(event, bench, "player_body_joins_and_leaves_the_player_list", PLAZA, 100, CARRIER::playerBodyJoinsAndLeavesThePlayerList);
         add(event, bench, "a_kicked_player_body_stays_offline_until_recalled", PLAZA, 100, CARRIER::aKickedPlayerBodyStaysOfflineUntilRecalled);
         add(event, bench, "held_input_expires_when_nobody_renews_it", PLAZA, 100, CARRIER::heldInputExpiresWhenNobodyRenewsIt);
