@@ -33,6 +33,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -40,7 +41,9 @@ import net.minecraft.network.chat.Component;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -69,7 +72,10 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
     private SettingsScreenLayout cachedLayout;
     private int cachedLayoutWidth = -1;
     private int cachedLayoutHeight = -1;
-    private final Map<SettingsScrollRegion, VisibleRegion> visibleRegionCache = new java.util.IdentityHashMap<>();
+    private final Map<SettingsScrollRegion, SettingsPanelClip> visibleRegionCache = new java.util.IdentityHashMap<>();
+    /** Top-level module controls are input children rendered under the main panel viewport clip. */
+    private final Set<AbstractWidget> panelWidgets = new LinkedHashSet<>();
+    private SettingsPanelClip panelViewport;
     private Button saveButton;
     private final List<Runnable> actionStateUpdates = new ArrayList<>();
     private SelectionPanel<?> selectionPanel;
@@ -110,6 +116,7 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
     private SettingsScreenLayout pageLayout() {
         if (cachedLayout == null || cachedLayoutWidth != width || cachedLayoutHeight != height) {
             cachedLayout = chrome.layout(width, height);
+            panelViewport = SettingsPanelClip.panel(cachedLayout);
             cachedLayoutWidth = width;
             cachedLayoutHeight = height;
             visibleRegionCache.clear();
@@ -121,6 +128,7 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
         rebuildQueued = false;
         armedKeyBinding = null;
         clearWidgets();
+        panelWidgets.clear();
         actionStateUpdates.clear();
         // The scroll regions below are new objects; clips cached against the old ones are unreachable.
         visibleRegionCache.clear();
@@ -152,9 +160,8 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
         ModuleSettingsRenderer renderer = rendererProvider.createRenderer(context);
         SettingsViewport viewport = new SettingsViewport(layout.viewportTop(), layout.viewportBottom(), rightPanelScroll.offset());
         int contentX = layout.rightX() + 6;
-        int contentRight = SettingsScrollbar.contentRightBeforeTrack(chrome.scrollbar(layout, rightPanelScroll).right());
         SettingsRenderResult result = renderer.render(this, font, contentX, layout.viewportTop() + 4,
-                Math.max(1, contentRight - contentX), viewport, panel.templates());
+                Math.max(1, panelViewport.contentRight() - contentX), viewport, panel.templates());
         rightPanelScroll = rightPanelScroll.withMetrics(result.contentHeight(), viewport.height());
         rightPanelDecorations = result.decorations();
         rightPanelScrollRegions = result.scrollRegions();
@@ -272,7 +279,9 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
 
     @Override
     public void addSettingsWidget(AbstractWidget widget) {
-        addRenderableWidget(widget);
+        panelWidgets.add(widget);
+        // Keep normal screen input dispatch while giving the scrolling panel its own clipped render pass.
+        addWidget(widget);
     }
 
     @Override
@@ -332,10 +341,10 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
             selectionPanel.mouseScrolled(scrollY);
             return true;
         }
-        SettingsScreenLayout layout = pageLayout();
         int delta = -(int) Math.signum(scrollY) * SCROLL_STEP;
         for (SettingsScrollRegion region : rightPanelScrollRegions) {
-            if (visibleRegionContains(layout, region, mouseX, mouseY) && region.canScroll()) {
+            SettingsPanelClip visible = visibleRegion(region);
+            if (visible != null && visible.contains(mouseX, mouseY) && region.canScroll()) {
                 ScrollState current = nestedScrollStates.get(region.id());
                 if (current == null) {
                     current = new ScrollState(0, region.contentHeight(), region.viewportHeight());
@@ -351,7 +360,7 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
                 return true;
             }
         }
-        if (layout.containsRightPanel(mouseX, mouseY) && rightPanelScroll.canScroll()) {
+        if (panelViewport.contains(mouseX, mouseY) && rightPanelScroll.canScroll()) {
             ScrollState next = rightPanelScroll.withOffset(rightPanelScroll.offset() + delta);
             if (next.offset() != rightPanelScroll.offset()) {
                 rightPanelScroll = next;
@@ -367,7 +376,7 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
         super.extractBackground(guiGraphics);
         SettingsScreenLayout layout = pageLayout();
         chrome.drawFrame(guiGraphics, layout);
-        drawRightPanelDecorationBackgrounds(guiGraphics, layout);
+        drawPanelDecorations(guiGraphics, true);
     }
 
     @Override
@@ -385,8 +394,14 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
         updateActionStates();
         super.extractRenderState(guiGraphics);
         SettingsScreenLayout layout = pageLayout();
-        renderScrollRegionWidgets(guiGraphics, layout);
-        drawRightPanelDecorationBorders(guiGraphics, layout);
+        panelViewport.renderWidgets(guiGraphics, panelWidgets);
+        for (SettingsScrollRegion region : rightPanelScrollRegions) {
+            SettingsPanelClip visible = visibleRegion(region);
+            if (visible != null) {
+                visible.renderWidgets(guiGraphics, region.widgets());
+            }
+        }
+        drawPanelDecorations(guiGraphics, false);
         chrome.drawForeground(guiGraphics, font, width, height, TITLE, LEFT_TITLE, selectedCategory(), statusMessage());
         if (registry.categories().isEmpty()) {
             drawEmptyState(guiGraphics, layout);
@@ -421,15 +436,16 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
             requestRebuildCurrentPage();
         })) return true;
         for (SettingsScrollRegion region : rightPanelScrollRegions) {
-            if (!visibleRegionContains(layout, region, mouseX, mouseY)) {
+            SettingsPanelClip visible = visibleRegion(region);
+            if (visible == null || !visible.contains(mouseX, mouseY)) {
                 continue;
             }
-            if (UiMouse.isLeft(button) && region.canScroll() && scrollbarDrag.press(regionScrollbar(region, visibleRegion(layout, region)),
+            if (UiMouse.isLeft(button) && region.canScroll() && scrollbarDrag.press(regionScrollbar(region, visible),
                     mouseX, mouseY, offset -> {
                         nestedScrollStates.computeIfPresent(region.id(), (id, state) -> state.withOffset(offset));
                         requestRebuildCurrentPage();
                     })) return true;
-            if (mouseX >= SettingsScrollbar.contentRightBeforeTrack(visibleRegion(layout, region).right())) return true;
+            if (!visible.containsContent(mouseX, mouseY)) return true;
             for (AbstractWidget widget : region.widgets()) {
                 if (widget.mouseClicked(event, doubleClick)) {
                     return true;
@@ -438,6 +454,20 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
             return true;
         }
         return super.mouseClicked(event, doubleClick);
+    }
+
+    /** Vanilla resolves clicks and scrolls here. A clipped row must never intercept the fixed controls. */
+    @Override
+    public Optional<GuiEventListener> getChildAt(double mouseX, double mouseY) {
+        if (panelWidgets.isEmpty() || panelViewport.containsContent(mouseX, mouseY)) {
+            return super.getChildAt(mouseX, mouseY);
+        }
+        for (GuiEventListener child : children()) {
+            if (!panelWidgets.contains(child) && child.isMouseOver(mouseX, mouseY)) {
+                return Optional.of(child);
+            }
+        }
+        return Optional.empty();
     }
 
     @Override
@@ -512,93 +542,28 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
 
     private void clearPointerFocus(int mouseX, int mouseY) {
         if (isDragging()) return;
+        boolean pointerInPanel = panelViewport.containsContent(mouseX, mouseY);
         for (var child : children()) {
-            if (child instanceof AbstractWidget widget && !(widget instanceof EditBox) && widget.isFocused() && !widget.isMouseOver(mouseX, mouseY)) {
+            if (child instanceof AbstractWidget widget && !(widget instanceof EditBox) && widget.isFocused()
+                    && ((!pointerInPanel && panelWidgets.contains(widget)) || !widget.isMouseOver(mouseX, mouseY))) {
                 widget.setFocused(false);
             }
         }
     }
 
-    private void drawRightPanelDecorationBackgrounds(GuiGraphicsExtractor guiGraphics, SettingsScreenLayout layout) {
-        guiGraphics.enableScissor(layout.rightX() + 1, layout.viewportTop(), layout.rightX() + layout.rightWidth() - 1, layout.viewportBottom());
-        try {
-            for (SettingsDecoration decoration : rightPanelDecorations) {
-                decoration.drawBackground(guiGraphics);
-            }
-        } finally {
-            guiGraphics.disableScissor();
-        }
+    private void drawPanelDecorations(GuiGraphicsExtractor graphics, boolean background) {
+        panelViewport.drawDecorations(graphics, rightPanelDecorations, background);
         for (SettingsScrollRegion region : rightPanelScrollRegions) {
-            drawScrollRegionDecorations(guiGraphics, region, true);
+            SettingsPanelClip visible = visibleRegion(region);
+            if (visible == null) continue;
+            visible.drawDecorations(graphics, region.decorations(), background);
+            if (!background && region.canScroll()) regionScrollbar(region, visible).draw(graphics);
         }
     }
 
-    private void drawRightPanelDecorationBorders(GuiGraphicsExtractor guiGraphics, SettingsScreenLayout layout) {
-        guiGraphics.enableScissor(layout.rightX() + 1, layout.viewportTop(), layout.rightX() + layout.rightWidth() - 1, layout.viewportBottom());
-        try {
-            for (SettingsDecoration decoration : rightPanelDecorations) {
-                decoration.drawBorder(guiGraphics);
-            }
-        } finally {
-            guiGraphics.disableScissor();
-        }
-        for (SettingsScrollRegion region : rightPanelScrollRegions) {
-            drawScrollRegionDecorations(guiGraphics, region, false);
-            drawScrollRegionScrollbar(guiGraphics, region);
-        }
-    }
-
-    private void renderScrollRegionWidgets(GuiGraphicsExtractor guiGraphics, SettingsScreenLayout layout) {
-        for (SettingsScrollRegion region : rightPanelScrollRegions) {
-            VisibleRegion visible = visibleRegion(layout, region);
-            if (visible == null) {
-                continue;
-            }
-            int contentRight = Math.max(visible.left(), SettingsScrollbar.contentRightBeforeTrack(visible.right()));
-            guiGraphics.enableScissor(visible.left(), visible.top(), contentRight, visible.bottom());
-            try {
-                for (AbstractWidget widget : region.widgets()) {
-                    widget.extractRenderState(guiGraphics);
-                }
-            } finally {
-                guiGraphics.disableScissor();
-            }
-        }
-    }
-
-    private void drawScrollRegionDecorations(GuiGraphicsExtractor guiGraphics, SettingsScrollRegion region, boolean background) {
-        SettingsScreenLayout layout = pageLayout();
-        VisibleRegion visible = visibleRegion(layout, region);
-        if (visible == null) {
-            return;
-        }
-        guiGraphics.enableScissor(visible.left(), visible.top(), visible.right(), visible.bottom());
-        try {
-            for (SettingsDecoration decoration : region.decorations()) {
-                if (background) {
-                    decoration.drawBackground(guiGraphics);
-                } else {
-                    decoration.drawBorder(guiGraphics);
-                }
-            }
-        } finally {
-            guiGraphics.disableScissor();
-        }
-    }
-
-    private void drawScrollRegionScrollbar(GuiGraphicsExtractor guiGraphics, SettingsScrollRegion region) {
-        VisibleRegion visible = visibleRegion(pageLayout(), region);
-        if (visible != null && region.canScroll()) regionScrollbar(region, visible).draw(guiGraphics);
-    }
-
-    private SettingsScrollbar regionScrollbar(SettingsScrollRegion region, VisibleRegion visible) {
+    private SettingsScrollbar regionScrollbar(SettingsScrollRegion region, SettingsPanelClip visible) {
         ScrollState scroll = nestedScrollStates.get(region.id());
         return new SettingsScrollbar(visible.right(), visible.top(), visible.bottom() - visible.top(), scroll);
-    }
-
-    private boolean visibleRegionContains(SettingsScreenLayout layout, SettingsScrollRegion region, double mouseX, double mouseY) {
-        VisibleRegion visible = visibleRegion(layout, region);
-        return visible != null && visible.contains(mouseX, mouseY);
     }
 
     /**
@@ -607,23 +572,15 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
      * <p>The same region is clipped three times per frame (background, border, widgets) and used again for hit
      * testing; the cache is keyed to the region instance and dropped whenever the layout or the regions change.</p>
      */
-    private VisibleRegion visibleRegion(SettingsScreenLayout layout, SettingsScrollRegion region) {
-        VisibleRegion cached = visibleRegionCache.get(region);
+    private SettingsPanelClip visibleRegion(SettingsScrollRegion region) {
+        SettingsPanelClip cached = visibleRegionCache.get(region);
         if (cached != null) {
             return cached;
         }
-        int left = Math.max(region.x(), layout.rightX() + 1);
-        int right = Math.min(region.x() + region.width(), layout.rightX() + layout.rightWidth() - 1);
-        int top = Math.max(region.y(), layout.viewportTop());
-        int bottom = Math.min(region.y() + region.height(), layout.viewportBottom());
-        if (right <= left || bottom <= top) {
-            return null;
-        }
-        VisibleRegion computed = new VisibleRegion(left, top, right, bottom);
-        visibleRegionCache.put(region, computed);
+        SettingsPanelClip computed = panelViewport.intersect(region.x(), region.y(), region.width(), region.height());
+        if (computed != null) visibleRegionCache.put(region, computed);
         return computed;
     }
-
     private void pruneNestedScrollStates(List<SettingsScrollRegion> regions) {
         Set<String> activeIds = new HashSet<>();
         for (SettingsScrollRegion region : regions) {
@@ -714,12 +671,6 @@ public final class TianshuSettingsScreen extends Screen implements SettingsRende
     @Override
     public boolean isPauseScreen() {
         return true;
-    }
-
-    private record VisibleRegion(int left, int top, int right, int bottom) {
-        private boolean contains(double mouseX, double mouseY) {
-            return mouseX >= left && mouseX <= right && mouseY >= top && mouseY <= bottom;
-        }
     }
 
     private final class SelectionPanel<T> {

@@ -8,7 +8,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class TianshuSettingsScreenBoundaryTest {
@@ -65,7 +67,7 @@ final class TianshuSettingsScreenBoundaryTest {
         String mouseClicked = methodBody(screen, "public boolean mouseClicked");
         String mouseScrolled = methodBody(screen, "public boolean mouseScrolled");
 
-        // 26.3 has no GLFW on the class path, and its buttons count from one: the handler asks the shared helper
+        // 26.4 has no GLFW on the class path, and its buttons count from one: the handler asks the shared helper
         // instead of spelling out a numbering that changed under it.
         assertTrue(mouseClicked.contains("UiMouse.isLeft(button)"));
         assertTrue(mouseClicked.indexOf("selectionPanel.mouseClicked") < mouseClicked.indexOf("super.mouseClicked"));
@@ -76,6 +78,63 @@ final class TianshuSettingsScreenBoundaryTest {
         // events per frame, and rebuilding the whole page per notch was the one place the screen dropped frames.
         assertTrue(mouseScrolled.contains("requestRebuildCurrentPage()"));
         assertFalse(mouseScrolled.contains("rebuildCurrentPage();"));
+    }
+
+    @Test
+    void outerPanelExcludesHeaderFooterAndScrollbarAtDifferentSizes() {
+        var chrome = new SettingsScreenChrome();
+        for (int width : new int[]{320, 427, 854}) {
+            var layout = chrome.layout(width, 240);
+            var panel = SettingsPanelClip.panel(layout);
+            int x = layout.rightX() + layout.rightWidth() / 2;
+            int top = layout.viewportTop();
+            int bottom = layout.viewportBottom();
+            int track = layout.rightX() + layout.rightWidth() - 1 - SettingsScrollbar.WIDTH;
+
+            assertFalse(panel.containsContent(x, top - 0.5));
+            assertTrue(panel.containsContent(x, top));
+            assertTrue(panel.containsContent(x, bottom - 0.5));
+            assertFalse(panel.containsContent(x, bottom));
+            assertFalse(panel.containsContent(x, layout.actionsY()));
+            assertFalse(panel.containsContent(layout.rightX(), top));
+            assertTrue(panel.containsContent(panel.contentRight() - 0.5, top));
+            assertFalse(panel.containsContent(panel.contentRight(), top));
+            assertTrue(panel.contains(track, top));
+            assertFalse(panel.containsContent(track, top));
+        }
+    }
+
+    @Test
+    void nestedListsAreLimitedToTheOuterContentEvenWhenScrolledPartwayOffscreen() {
+        var outer = new SettingsPanelClip(10, 20, 200, 120);
+        assertEquals(new SettingsPanelClip(10, 20, outer.contentRight(), 60), outer.intersect(0, 0, 220, 60));
+        assertEquals(new SettingsPanelClip(50, 90, 150, 120), outer.intersect(50, 90, 100, 80));
+        assertNull(outer.intersect(10, 0, 100, 20));
+        assertNull(outer.intersect(10, 120, 100, 40));
+        assertNull(outer.intersect(outer.contentRight(), 20, 30, 40));
+    }
+
+    @Test
+    void mainPanelWidgetsUseTheSameClipAsPointerDispatch() throws Exception {
+        String screen = read(SharedSources.layerString("src/main/java/com/rheinmetal/tianshu/mc/ui/settings/TianshuSettingsScreen.java"));
+        String registration = methodBody(screen, "public void addSettingsWidget");
+        // 26.4 splits the page body out of extractRenderState into extractPage.
+        String render = methodBody(screen, "private void extractPage(GuiGraphicsExtractor");
+        String region = read(SharedSources.layerString("src/main/java/com/rheinmetal/tianshu/mc/ui/settings/SettingsPanelClip.java"));
+        String clip = methodBody(region, "void renderWidgets(GuiGraphicsExtractor");
+        String hit = methodBody(screen, "public Optional<GuiEventListener> getChildAt");
+
+        assertTrue(methodBody(screen, "public void rebuildCurrentPage()").contains("panelWidgets.clear()"));
+        assertTrue(registration.contains("panelWidgets.add(widget)"));
+        assertTrue(registration.contains("addWidget(widget)"));
+        assertFalse(registration.contains("addRenderableWidget("));
+        assertTrue(render.contains("panelViewport.renderWidgets(guiGraphics, panelWidgets)"));
+        assertTrue(render.contains("visible.renderWidgets(guiGraphics, region.widgets())"));
+        int start = clip.indexOf("enableScissor(left, top, contentRight(), bottom)");
+        int draw = clip.indexOf("widget.extractRenderState(");
+        assertTrue(start >= 0 && draw > start && clip.indexOf("disableScissor()") > draw);
+        assertTrue(hit.contains("panelViewport.containsContent(mouseX, mouseY)"));
+        assertTrue(hit.contains("!panelWidgets.contains(child)"));
     }
 
     @Test
