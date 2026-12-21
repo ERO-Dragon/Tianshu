@@ -97,9 +97,6 @@ public final class BodyPersistence {
         }
         try {
             CompoundTag root = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
-            if (Tags.integer(root, "version") > VERSION || !Tags.has(root, "bodies", Tag.TAG_LIST)) {
-                throw new IOException("body.load.unsupported_format");
-            }
             loadFailed = !restoreSnapshot(server, bodies, root);
             if (loadFailed) {
                 return;
@@ -121,14 +118,18 @@ public final class BodyPersistence {
 
     /** Restore independent records even when one fails. Only a complete read can replace the previous save. */
     static boolean restoreSnapshot(MinecraftServer server, BodyRegistry bodies, CompoundTag root) {
-        if (!Tags.has(root, "bodies", Tag.TAG_LIST)) {
+        if (Tags.integer(root, "version") > VERSION || !(root.get("bodies") instanceof ListTag saved)) {
+            LOGGER.warn("body.load.unsupported_format");
             return false;
         }
-        ListTag saved = Tags.list(root, "bodies", Tag.TAG_COMPOUND);
         RegistryOps<Tag> ops = itemOps(server);
         boolean complete = true;
         for (int index = 0; index < saved.size(); index++) {
-            CompoundTag record = Tags.compound(saved, index);
+            if (!(saved.get(index) instanceof CompoundTag record)) {
+                LOGGER.warn("body.load.record_failed index=" + index);
+                complete = false;
+                continue;
+            }
             try {
                 restoreOne(server, bodies, record, ops);
             } catch (RuntimeException failure) {
@@ -168,10 +169,10 @@ public final class BodyPersistence {
         Map<EntitySlot, ItemStack> equipment = kind == BodyKind.CUSTOM ? readEquipment(ops, tag) : Map.of();
         EntityAccess access = parseAccess(Tags.string(tag, "access"));
         var players = new LinkedHashSet<UUID>();
-        ListTag trusted = Tags.list(tag, "trusted", Tag.TAG_STRING);
+        ListTag trusted = optionalList(tag, "trusted");
         for (int index = 0; index < trusted.size(); index++) {
             try {
-                players.add(UUID.fromString(Tags.string(trusted, index)));
+                players.add(UUID.fromString(trusted.getString(index).orElseThrow()));
             } catch (IllegalArgumentException notAUuid) {
                 LOGGER.warn("body.load.invalid_trusted_id");
             }
@@ -199,19 +200,13 @@ public final class BodyPersistence {
         bodies.restoreAccess(id, access, players);
     }
 
-    // Older records may omit a list. A present list of the wrong type must never turn into an empty inventory.
-    private static ListTag itemEntries(CompoundTag tag, String key) {
-        if (!tag.contains(key)) {
-            return new ListTag();
-        }
-        if (!Tags.has(tag, key, Tag.TAG_LIST)) {
-            throw new IllegalArgumentException("body.load.invalid_" + key);
-        }
-        return Tags.list(tag, key, Tag.TAG_COMPOUND);
+    // Older records may omit a list. A present but malformed list must block snapshot replacement.
+    private static ListTag optionalList(CompoundTag tag, String key) {
+        return tag.contains(key) ? tag.getList(key).orElseThrow() : new ListTag();
     }
 
     private static Container readInventory(RegistryOps<Tag> ops, CompoundTag tag, String carrier) {
-        ListTag entries = itemEntries(tag, "inventory");
+        ListTag entries = optionalList(tag, "inventory");
         boolean hasInventory = BodyCarriers.spec(carrier)
                 .map(spec -> spec.capabilities().contains(EntityCapability.INVENTORY)).orElse(true);
         if (!hasInventory) {
@@ -222,7 +217,7 @@ public final class BodyPersistence {
         }
         var inventory = new SimpleContainer(Inventory.INVENTORY_SIZE);
         for (int index = 0; index < entries.size(); index++) {
-            CompoundTag entry = Tags.compound(entries, index);
+            CompoundTag entry = entries.getCompound(index).orElseThrow();
             if (!(entry.get("slot") instanceof IntTag)) {
                 throw new IllegalArgumentException("body.load.invalid_inventory_slot");
             }
@@ -241,10 +236,10 @@ public final class BodyPersistence {
     }
 
     private static Map<EntitySlot, ItemStack> readEquipment(RegistryOps<Tag> ops, CompoundTag tag) {
-        ListTag entries = itemEntries(tag, "equipment");
+        ListTag entries = optionalList(tag, "equipment");
         var equipment = new EnumMap<EntitySlot, ItemStack>(EntitySlot.class);
         for (int index = 0; index < entries.size(); index++) {
-            CompoundTag entry = Tags.compound(entries, index);
+            CompoundTag entry = entries.getCompound(index).orElseThrow();
             EntitySlot slot = EntitySlot.valueOf(Tags.string(entry, "slot"));
             if (equipment.putIfAbsent(slot, decodeItem(ops, entry)) != null) {
                 throw new IllegalArgumentException("body.load.duplicate_equipment_slot");

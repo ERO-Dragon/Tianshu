@@ -92,6 +92,8 @@ public final class TianshuTestFunctions {
         add(event, bench, "only_the_declared_body_has_native_movement", 100, CARRIER::onlyTheDeclaredBodyHasNativeMovement);
         add(event, bench, "walker_keeps_its_carrier_during_player_interactions", 100, CARRIER::walkerKeepsItsCarrierDuringPlayerInteractions);
         add(event, bench, "late_carrier_keeps_its_vanilla_state", 100, CARRIER::lateCarrierKeepsItsVanillaState);
+        add(event, bench, "malformed_lists_block_snapshot_replacement", 100,
+                BodyPersistenceGameTests::malformedListsBlockSnapshotReplacement);
         add(event, bench, "player_body_joins_and_leaves_the_player_list", 100, CARRIER::playerBodyJoinsAndLeavesThePlayerList);
         add(event, bench, "human_spawn_requires_clearance", 100, CARRIER::verifyHumanSpawnClearance);
         add(event, bench, "cancelled_body_requests_keep_the_registry_intact", 100, CARRIER::cancelledBodyRequestsKeepTheRegistryIntact);
