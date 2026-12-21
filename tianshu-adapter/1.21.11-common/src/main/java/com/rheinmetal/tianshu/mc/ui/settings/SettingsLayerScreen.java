@@ -73,7 +73,12 @@ public final class SettingsLayerScreen extends Screen {
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         if (drawParent) {
             parent.renderWithTooltipAndSubtitles(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE, partialTick);
+            // The page also queues outlines for the renderer's final deferred pass. Flush those now, or they will
+            // be emitted after this layer's panel by the outer screen render loop.
+            graphics.renderDeferredElements();
         }
+        // Start the overlay in a later stratum so the page's GUI states cannot be resolved above the dim and panel.
+        graphics.nextStratum();
     }
 
     @Override
@@ -93,6 +98,8 @@ public final class SettingsLayerScreen extends Screen {
             renderer.renderWidget(graphics, child, contentX, contentY, partialTick);
         }
         if (selectionPanel != null) {
+            // Resolve this layer's queued outlines before the nested picker starts its higher stratum.
+            graphics.renderDeferredElements();
             selectionPanel.render(graphics, font, width, height, mouseX, mouseY);
         }
     }
