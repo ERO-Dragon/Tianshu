@@ -39,7 +39,6 @@ tasks.register('exportHudPreviewAssets', JavaExec) {
 // `HudSurface`, and the shader programs stay with the platform that draws them.
 def tianshuModVersion = project.version.toString()
 def tianshuMcRange = providers.gradleProperty('minecraft_version_range').get()
-def tianshuLibsRange = providers.gradleProperty('tianshu_foundry_version_range').get()
 def tianshuHostRange = providers.gradleProperty('tianshu_ferry_version_range').get()
 def tianshuHostRangeFabric = providers.gradleProperty('tianshu_ferry_version_range_fabric').get()
 def tianshuModName = providers.gradleProperty('mod_name').get()
@@ -150,7 +149,6 @@ processResources {
     // range keeps shipping after the property changes.
     inputs.property('tianshuModVersion', tianshuModVersion)
     inputs.property('tianshuMcRange', tianshuMcRange)
-    inputs.property('tianshuLibsRange', tianshuLibsRange)
     inputs.property('tianshuModName', tianshuModName)
     inputs.property('tianshuMcRangeFabric', tianshuMcRangeFabric)
     inputs.property('tianshuHostRange', tianshuHostRange)
@@ -160,7 +158,6 @@ processResources {
                 tianshu_host_version_range : tianshuHostRange,
                 mod_version               : tianshuModVersion,
                 minecraft_version_range   : tianshuMcRange,
-                tianshu_foundry_version_range: tianshuLibsRange,
                 mod_name                  : tianshuModName
         )
     }
