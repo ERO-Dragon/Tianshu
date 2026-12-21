@@ -12,8 +12,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 import org.lwjgl.glfw.GLFW;
-import org.lwjgl.opengl.GL11;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -92,8 +90,10 @@ public final class SettingsLayerScreen extends Screen {
             // No layer stack here: the page this screen replaced is not drawn by anyone else.
             parent.render(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE, partialTick);
             graphics.flush();
-            // Keep the page colour but start the modal with its own depth ordering.
-            com.mojang.blaze3d.opengl.GlStateManager._clear(GL11.GL_DEPTH_BUFFER_BIT);
+            // Keep the page colour but reset the game's depth texture. flush() ended the render pass and
+            // unbound its framebuffer, so a raw GL clear here can target framebuffer 0 instead.
+            RenderSystem.getDevice().createCommandEncoder().clearDepthTexture(
+                    minecraft.getMainRenderTarget().getDepthTexture(), 1.0);
         }
         // With a layer stack, the page below is already drawn at a lower depth; drawing it again here would
         // put its text above this panel, so this screen starts with the dim and the panel.

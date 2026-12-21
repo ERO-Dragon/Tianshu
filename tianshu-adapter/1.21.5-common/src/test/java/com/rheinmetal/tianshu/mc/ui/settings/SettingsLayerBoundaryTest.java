@@ -13,32 +13,28 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The layer window owns only what is above the page.
- *
- * <p>NeoForge's GUI layer stack draws the lower layers first and the current screen last, so a layer that
- * rendered the page underneath it would paint that page's text on top of its own panel — the defect this
- * test locks down. The page's dimming and the panel are drawn here; the page itself is not.
+ * Checks how the settings window separates the page, the modal and its controls on both loaders.
  */
 final class SettingsLayerBoundaryTest {
     private static final String HOST = SharedSources.layerString("src/main/java/com/rheinmetal/tianshu/mc/ui/settings/SettingsLayerScreen.java");
     private static final String RENDERER =
             SharedSources.layerString("src/main/java/com/rheinmetal/tianshu/mc/ui/settings/VanillaSettingsLayerRenderer.java");
 
-    /**
-     * The page below is drawn here only when the loader has no layer stack to draw it.
-     */
     @Test
-    void layerDrawsThePageBelowOnlyWhenThereIsNoLayerStack() throws Exception {
-        String host = read(HOST);
-        assertTrue(host.contains("if (drawParent)"), "the decision is a flag, not two render paths");
-        assertTrue(methodBody(host, "public void render(GuiGraphics").contains("parent.render("),
-                "the flag's branch is what draws the page");
-
-        String render = methodBody(host, "public void render(GuiGraphics");
-        assertTrue(render.contains("parent.render(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE"));
-        assertTrue(render.indexOf("graphics.flush()") > render.indexOf("parent.render("));
-        assertTrue(render.indexOf("GL_DEPTH_BUFFER_BIT") > render.indexOf("graphics.flush()"));
-        assertTrue(render.indexOf("GL_DEPTH_BUFFER_BIT") < render.indexOf("graphics.fill("));
+    void onlyTheManuallyDrawnPageResetsDepthOnTheGameTargetBeforeDimming() throws Exception {
+        String render = methodBody(read(HOST), "public void render(GuiGraphics");
+        String parent = methodBody(render, "if (drawParent)");
+        int draw = parent.indexOf("parent.render(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE");
+        int flush = parent.indexOf("graphics.flush()");
+        int clear = parent.indexOf("clearDepthTexture(");
+        assertTrue(draw >= 0 && flush > draw && clear > flush);
+        assertTrue(parent.contains("getMainRenderTarget().getDepthTexture()"),
+                "the previous render pass has already unbound the game framebuffer");
+        assertTrue(render.indexOf("graphics.fill(") > render.indexOf(parent) + parent.length());
+        String stacked = render.replace(parent, "");
+        assertFalse(stacked.contains("parent.render("));
+        assertFalse(stacked.contains("clearDepthTexture("));
+        assertFalse(render.contains("GlStateManager._clear("));
 
         for (String path : List.of(RENDERER)) {
             String source = read(path);
