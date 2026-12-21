@@ -110,7 +110,12 @@ public final class SettingsLayerScreen extends Screen {
             // drawing into ordered render states instead of writing into the frame as it goes, so drawing the page
             // first and the panel after it is what puts the panel on top —there is no depth buffer to lean on.
             parent.render(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE, partialTick);
+            // The page also queues outlines for the renderer's final deferred pass. Flush those now, or they will
+            // be emitted after this layer's panel by the outer screen render loop.
+            graphics.renderDeferredElements();
         }
+        // Start the overlay in a later stratum so the page's GUI states cannot be resolved above the dim and panel.
+        graphics.nextStratum();
         // With a layer stack, the page below is already drawn at a lower depth; drawing it again here would
         // put its text above this panel, so this screen starts with the dim and the panel.
         graphics.fill(0, 0, width, height, DIM_COLOR);
@@ -121,6 +126,8 @@ public final class SettingsLayerScreen extends Screen {
             renderer.renderWidget(graphics, child, contentX, contentY, partialTick);
         }
         if (selectionPanel != null) {
+            // Resolve this layer's queued outlines before the nested picker starts its higher stratum.
+            graphics.renderDeferredElements();
             selectionPanel.render(graphics, font, width, height, mouseX, mouseY);
         }
     }

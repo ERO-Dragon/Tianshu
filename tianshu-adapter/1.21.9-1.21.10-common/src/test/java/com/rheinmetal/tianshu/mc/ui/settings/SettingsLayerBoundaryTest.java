@@ -42,6 +42,14 @@ final class SettingsLayerBoundaryTest {
         assertTrue(render.contains("parent.render(graphics, Integer.MAX_VALUE, Integer.MAX_VALUE"));
         assertTrue(render.indexOf("parent.render(") < render.indexOf("graphics.fill("),
                 "the page is submitted before the dim and the panel, which is what puts them on top of it");
+        assertTrue(render.indexOf("parent.render(") < render.indexOf("graphics.nextStratum()"),
+                "the overlay starts after the replaced page's GUI states");
+        assertTrue(render.indexOf("parent.render(") < render.indexOf("graphics.renderDeferredElements()"),
+                "the replaced page's deferred outlines are resolved before the overlay");
+        assertTrue(render.indexOf("graphics.renderDeferredElements()") < render.indexOf("graphics.nextStratum()"),
+                "the deferred page outlines stay below the overlay stratum");
+        assertTrue(render.indexOf("graphics.nextStratum()") < render.indexOf("graphics.fill("),
+                "the dim, panel and controls share the overlay stratum");
         assertFalse(render.contains("GL_DEPTH_BUFFER_BIT"),
                 "1.21.6 draws the GUI without a depth buffer, so clearing depth between the two draws is dead code");
 
@@ -68,6 +76,28 @@ final class SettingsLayerBoundaryTest {
         assertTrue(dim < content, "the dim goes under the panel, not over it");
         assertTrue(content < controls, "controls are drawn last, above the panel content");
         assertTrue(refresh < dim, "state is read before anything is drawn from it");
+    }
+
+    @Test
+    void nestedSelectionPanelStartsAfterTheLayerOutlinesAreResolved() throws Exception {
+        String render = methodBody(read(HOST), "public void render(GuiGraphics");
+
+        int controls = render.indexOf("for (GuiEventListener child : children())");
+        int lastControlDraw = render.indexOf("renderer.renderWidget(", controls);
+        int outlineFlush = render.indexOf("graphics.renderDeferredElements()", lastControlDraw);
+        int selectionPanel = render.indexOf("selectionPanel.render(", outlineFlush);
+
+        assertTrue(controls >= 0, "the second-level controls are drawn before the nested panel");
+        assertTrue(lastControlDraw > controls, "the controls loop draws the second-level widgets");
+        assertTrue(outlineFlush > lastControlDraw,
+                "second-level outlines are resolved after the controls have submitted their drawing");
+        assertTrue(selectionPanel > outlineFlush,
+                "the third-level panel begins only after the second-level outlines are resolved");
+
+        String nestedPanelBlock = methodBody(render, "if (selectionPanel != null)");
+        assertTrue(nestedPanelBlock.indexOf("graphics.renderDeferredElements()")
+                        < nestedPanelBlock.indexOf("selectionPanel.render("),
+                "when open, the nested panel flushes the underlying layer outlines before drawing");
     }
 
     /**
