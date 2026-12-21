@@ -1,17 +1,19 @@
 package com.rheinmetal.tianshu.mc.body;
 
-import com.rheinmetal.tianshu.mc.storage.Tags;
-
+import com.rheinmetal.tianshu.api.LogSink;
 import com.rheinmetal.tianshu.api.entity.EntityAccess;
+import com.rheinmetal.tianshu.api.entity.EntityCapability;
 import com.rheinmetal.tianshu.api.entity.EntitySlot;
+import com.rheinmetal.tianshu.mc.storage.Tags;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
@@ -22,11 +24,10 @@ import net.minecraft.world.level.storage.LevelResource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumMap;
 import java.util.LinkedHashSet;
-import java.util.Optional;
+import java.util.Map;
 import java.util.UUID;
-
-import com.rheinmetal.tianshu.api.LogSink;
 
 /**
  * Saves the body registry across restarts: kind, owner, active slot and the 36 main slots, keyed by entity id.
@@ -64,6 +65,185 @@ public final class BodyPersistence {
             LOGGER.warn("body.save.unverified_snapshot");
             return;
         }
+        Path path = server.getWorldPath(LevelResource.ROOT).resolve(FILE);
+        Path temporary = path.resolveSibling(FILE + ".tmp");
+        try {
+            CompoundTag root = snapshot(server, bodies);
+            Files.createDirectories(path.getParent());
+            // Write beside the real file, then swap: a crash mid-write must never leave a half file where a good one was.
+            NbtIo.writeCompressed(root, temporary);
+            replaceAtomically(temporary, path);
+        } catch (IOException failure) {
+            LOGGER.warn("body.save.failed", failure);
+        }
+    }
+
+    private static void replaceAtomically(Path temporary, Path target) throws IOException {
+        try {
+            Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException notAtomic) {
+            Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    public void load(MinecraftServer server, BodyRegistry bodies) {
+        Path path = server.getWorldPath(LevelResource.ROOT).resolve(FILE);
+        if (Files.notExists(path)) {
+            loadFailed = false;
+            return;
+        }
+        try {
+            CompoundTag root = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
+            loadFailed = !restoreSnapshot(server, bodies, root);
+            if (loadFailed) {
+                return;
+            }
+            // A record whose carrier is not loaded yet is not a restored body: the chunk may simply not be in memory
+            // at this point, and saying "restored" for it sent a reader looking for a body that only shows up once its
+            // chunk loads. Two numbers, so the line means what it says.
+            var restored = bodies.states();
+            long attached = restored.stream().filter(BodyRegistry.BodyState::loaded).count();
+            LOGGER.info("body.load.complete attached=" + attached
+                    + " waiting=" + (restored.size() - attached) + " total=" + restored.size());
+        } catch (IOException | RuntimeException failure) {
+            // Remembered, not just logged: a save on top of an unreadable file would replace whatever the file still
+            // held with the partial set this process happened to see.
+            loadFailed = true;
+            LOGGER.warn("body.load.failed", failure);
+        }
+    }
+
+    /** Restore independent records even when one fails. Only a complete read can replace the previous save. */
+    static boolean restoreSnapshot(MinecraftServer server, BodyRegistry bodies, CompoundTag root) {
+        if (Tags.integer(root, "version") > VERSION || !(root.get("bodies") instanceof ListTag saved)) {
+            LOGGER.warn("body.load.unsupported_format");
+            return false;
+        }
+        boolean complete = true;
+        for (int index = 0; index < saved.size(); index++) {
+            if (!(saved.get(index) instanceof CompoundTag record)) {
+                LOGGER.warn("body.load.record_failed index=" + index);
+                complete = false;
+                continue;
+            }
+            try {
+                restoreOne(server, bodies, record);
+            } catch (RuntimeException failure) {
+                complete = false;
+                LOGGER.warn("body.load.failed id=" + Tags.uuid(record, "id"), failure);
+            }
+        }
+        return complete;
+    }
+
+    private static void restoreOne(MinecraftServer server, BodyRegistry bodies, CompoundTag tag) {
+        // Pre-alpha player carriers have no corresponding NPC entity in the world save.
+        if (Tags.flag(tag, "playerLike")) {
+            return;
+        }
+        UUID id = Tags.uuid(tag, "id").orElseThrow();
+        BodyKind kind = BodyKind.parse(Tags.string(tag, "kind")).orElseThrow();
+        boolean online = !tag.contains("online") || Tags.flag(tag, "online");
+        Entity entity = switch (kind) {
+            case MARKER, CUSTOM -> find(server, id);
+            case HUMAN -> online ? server.getPlayerList().getPlayer(id) : null;
+        };
+        // Early records stored only the shape. Learn their exact type when the original UUID loads.
+        String carrier = Tags.string(tag, "carrier");
+        if (BodyKind.parse(carrier).isPresent()) {
+            carrier = "";
+        }
+        if (!BodyRegistry.matches(kind, carrier, entity)) {
+            entity = null;
+        }
+        // Decode every saved entry before registering the body or changing its carrier.
+        Container inventory = switch (kind) {
+            case MARKER -> null;
+            case HUMAN -> entity instanceof ServerPlayer player ? player.getInventory() : null;
+            case CUSTOM -> readInventory(server, tag, carrier);
+        };
+        Map<EntitySlot, ItemStack> equipment = readEquipment(server, tag);
+        EntityAccess access = parseAccess(Tags.string(tag, "access"));
+        var players = new LinkedHashSet<UUID>();
+        ListTag trusted = optionalList(tag, "trusted");
+        for (int index = 0; index < trusted.size(); index++) {
+            try {
+                players.add(UUID.fromString(trusted.getString(index).orElseThrow()));
+            } catch (IllegalArgumentException notAUuid) {
+                LOGGER.warn("body.load.invalid_trusted_id");
+            }
+        }
+        var appearance = tag.contains("appearance")
+                ? com.rheinmetal.tianshu.api.entity.AppearanceId.parse(Tags.string(tag, "appearance")).orElse(null)
+                : null;
+        String dimension = tag.contains("dimension")
+                ? Tags.string(tag, "dimension")
+                : (entity == null ? "" : entity.level().dimension().location().toString());
+        net.minecraft.world.phys.Vec3 position = tag.contains("x")
+                ? new net.minecraft.world.phys.Vec3(Tags.decimal(tag, "x"), Tags.decimal(tag, "y"), Tags.decimal(tag, "z"))
+                : (entity == null ? net.minecraft.world.phys.Vec3.ZERO : entity.position());
+        var state = new BodyRegistry.BodyState(id, kind, carrier, inventory, Tags.uuid(tag, "owner").orElse(null),
+                Tags.string(tag, "ownerModule"), Tags.flag(tag, "operator"), entity, dimension, position);
+        state.setShouldBeOnline(online);
+        bodies.restore(state, tag.contains("activeSlot") ? Tags.integer(tag, "activeSlot") : -1);
+        if (appearance != null) {
+            bodies.bindAppearance(id.toString(), appearance);
+        }
+        equipment.forEach((slot, stack) -> bodies.setEquipment(id.toString(), slot, stack));
+        bodies.applyEquipment(state);
+        bodies.restoreAccess(id, access, players);
+    }
+
+    // Older records may omit a list. A present but malformed list must block snapshot replacement.
+    private static ListTag optionalList(CompoundTag tag, String key) {
+        return tag.contains(key) ? tag.getList(key).orElseThrow() : new ListTag();
+    }
+
+    private static Container readInventory(MinecraftServer server, CompoundTag tag, String carrier) {
+        ListTag entries = optionalList(tag, "inventory");
+        boolean hasInventory = BodyCarriers.spec(carrier)
+                .map(spec -> spec.capabilities().contains(EntityCapability.INVENTORY)).orElse(true);
+        if (!hasInventory) {
+            if (!entries.isEmpty()) {
+                throw new IllegalArgumentException("body.load.inventory_unavailable");
+            }
+            return null;
+        }
+        var inventory = new SimpleContainer(Inventory.INVENTORY_SIZE);
+        for (int index = 0; index < entries.size(); index++) {
+            CompoundTag entry = entries.getCompound(index).orElseThrow();
+            if (!(entry.get("slot") instanceof IntTag)) {
+                throw new IllegalArgumentException("body.load.invalid_inventory_slot");
+            }
+            int slot = Tags.integer(entry, "slot");
+            if (slot < 0 || slot >= inventory.getContainerSize() || !inventory.getItem(slot).isEmpty()) {
+                throw new IllegalArgumentException("body.load.invalid_inventory_slot");
+            }
+            ItemStack stack = decodeItem(server, entry);
+            // SimpleContainer.setItem would silently clamp this stack.
+            if (stack.getCount() > inventory.getMaxStackSize(stack)) {
+                throw new IllegalArgumentException("body.load.invalid_item_count");
+            }
+            inventory.setItem(slot, stack);
+        }
+        return inventory;
+    }
+
+    private static Map<EntitySlot, ItemStack> readEquipment(MinecraftServer server, CompoundTag tag) {
+        ListTag entries = optionalList(tag, "equipment");
+        var equipment = new EnumMap<EntitySlot, ItemStack>(EntitySlot.class);
+        for (int index = 0; index < entries.size(); index++) {
+            CompoundTag entry = entries.getCompound(index).orElseThrow();
+            EntitySlot slot = EntitySlot.valueOf(Tags.string(entry, "slot"));
+            if (equipment.putIfAbsent(slot, decodeItem(server, entry)) != null) {
+                throw new IllegalArgumentException("body.load.duplicate_equipment_slot");
+            }
+        }
+        return equipment;
+    }
+
+    static CompoundTag snapshot(MinecraftServer server, BodyRegistry bodies) {
         CompoundTag root = new CompoundTag();
         root.putInt("version", VERSION);
         ListTag saved = new ListTag();
@@ -72,17 +252,15 @@ public final class BodyPersistence {
             Tags.putUuid(tag, "id", state.id());
             tag.putString("kind", state.kind().token());
             tag.putString("carrier", state.carrierToken());
-        if (state.appearance() != null) {
-            // Part of what the body is: an appearance has to come back with it, the way its items do.
-            tag.putString("appearance", state.appearance().toString());
-        }
+            if (state.appearance() != null) {
+                tag.putString("appearance", state.appearance().toString());
+            }
             if (state.owner() != null) {
                 Tags.putUuid(tag, "owner", state.owner());
             }
             tag.putString("ownerModule", state.ownerModule());
             tag.putBoolean("operator", state.operator());
-        // Saved with the body: a restart brings an online body back, a kick leaves it offline.
-        tag.putBoolean("online", state.shouldBeOnline());
+            tag.putBoolean("online", state.shouldBeOnline());
             // Where the body is, not only which entity carries it: an unloaded carrier still has a home.
             tag.putString("dimension", state.dimensionId());
             tag.putDouble("x", state.position().x);
@@ -126,179 +304,22 @@ public final class BodyPersistence {
             saved.add(tag);
         }
         root.put("bodies", saved);
-        Path path = server.getWorldPath(LevelResource.ROOT).resolve(FILE);
-        Path temporary = path.resolveSibling(FILE + ".tmp");
-        try {
-            Files.createDirectories(path.getParent());
-            // Write beside the real file, then swap: a crash mid-write must never leave a half file where a good one was.
-            NbtIo.writeCompressed(root, temporary);
-            replaceAtomically(temporary, path);
-        } catch (IOException failure) {
-            LOGGER.warn("body.save.failed", failure);
-        }
+        return root;
     }
 
-    private static void replaceAtomically(Path temporary, Path target) throws IOException {
-        try {
-            Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-        } catch (java.nio.file.AtomicMoveNotSupportedException notAtomic) {
-            Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    private static ItemStack decodeItem(MinecraftServer server, CompoundTag entry) {
+        if (!(entry.get("item") instanceof CompoundTag item)) {
+            throw new IllegalArgumentException("body.load.invalid_item");
         }
-    }
-
-    public void load(MinecraftServer server, BodyRegistry bodies) {
-        Path path = server.getWorldPath(LevelResource.ROOT).resolve(FILE);
-        if (Files.notExists(path)) {
-            loadFailed = false;
-            return;
+        ItemStack stack = ItemStack.parse(server.registryAccess(), item).orElseThrow();
+        // Only an omitted count may use the codec default. Reject lossy numeric conversions.
+        if (stack.isEmpty()) {
+            throw new IllegalArgumentException("body.load.invalid_item_count");
         }
-        try {
-            CompoundTag root = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
-            if (Tags.integer(root, "version") > VERSION || !Tags.has(root, "bodies", Tag.TAG_LIST)) {
-                throw new IOException("body.load.unsupported_format");
-            }
-            ListTag saved = Tags.list(root, "bodies", Tag.TAG_COMPOUND);
-            boolean complete = true;
-            for (int index = 0; index < saved.size(); index++) {
-                try {
-                    restoreOne(server, bodies, Tags.compound(saved, index));
-                } catch (RuntimeException failure) {
-                    complete = false;
-                    LOGGER.warn("body.load.record_failed index=" + index, failure);
-                }
-            }
-            loadFailed = !complete;
-            // A record whose carrier is not loaded yet is not a restored body: the chunk may simply not be in memory
-            // at this point, and saying "restored" for it sent a reader looking for a body that only shows up once its
-            // chunk loads. Two numbers, so the line means what it says.
-            var restored = bodies.states();
-            long attached = restored.stream().filter(BodyRegistry.BodyState::loaded).count();
-            LOGGER.info("body.load.complete attached=" + attached
-                    + " waiting=" + (restored.size() - attached) + " total=" + restored.size());
-        } catch (IOException | RuntimeException failure) {
-            // Remembered, not just logged: a save on top of an unreadable file would replace whatever the file still
-            // held with the partial set this process happened to see.
-            loadFailed = true;
-            LOGGER.warn("body.load.failed", failure);
+        if (item.contains("count") && Tags.decimal(item, "count") != stack.getCount()) {
+            throw new IllegalArgumentException("body.load.invalid_item_count");
         }
-    }
-
-    private static void restoreOne(MinecraftServer server, BodyRegistry bodies, CompoundTag tag) {
-        // Pre-alpha player carriers have no corresponding NPC entity in the world save.
-        if (!tag.contains("id") || !tag.contains("kind") || Tags.flag(tag, "playerLike")) {
-            return;
-        }
-        UUID id = Tags.uuid(tag, "id").orElseThrow();
-        Optional<BodyKind> kind = BodyKind.parse(Tags.string(tag, "kind"));
-        if (kind.isEmpty()) {
-            return;
-        }
-        boolean online = !tag.contains("online") || Tags.flag(tag, "online");
-        Entity entity = kind.get() == BodyKind.HUMAN
-                ? online ? server.getPlayerList().getPlayer(id) : null
-                : find(server, id);
-        // Early records stored only the shape. Learn their exact type when the original UUID loads.
-        String carrier = Tags.string(tag, "carrier");
-        if (BodyKind.parse(carrier).isPresent()) {
-            carrier = "";
-        }
-        if (!BodyRegistry.matches(kind.get(), carrier, entity)) {
-            entity = null;
-        }
-        // A marker has no inventory and a player body keeps its items in playerdata, so neither gets a container here.
-        // A declared body without the INVENTORY capability has nowhere to put things either, and the same rule has to
-        // hold after a reload or the body would gain a container the world never had.
-        boolean declaredInventory = BodyCarriers.spec(carrier)
-                .map(spec -> spec.capabilities().contains(com.rheinmetal.tianshu.api.entity.EntityCapability.INVENTORY))
-                .orElse(true);
-        Container restoredInventory = kind.get() == BodyKind.MARKER || kind.get() == BodyKind.HUMAN
-                || !declaredInventory ? null : new SimpleContainer(Inventory.INVENTORY_SIZE);
-        ListTag items = Tags.list(tag, "inventory", Tag.TAG_COMPOUND);
-        for (int index = 0; index < items.size() && restoredInventory != null; index++) {
-            CompoundTag item = Tags.compound(items, index);
-            var slotTag = item.get("slot");
-            if (!(slotTag instanceof net.minecraft.nbt.IntTag slotValue)
-                    || slotValue.value() < 0 || slotValue.value() >= restoredInventory.getContainerSize()
-                    || !restoredInventory.getItem(slotValue.value()).isEmpty()) {
-                throw new IllegalArgumentException("body.load.invalid_inventory_slot");
-            }
-            if (!item.contains("item")) {
-                throw new IllegalArgumentException("body.load.missing_inventory_item");
-            }
-            ItemStack stack = ItemStack.parse(server.registryAccess(), item.get("item"))
-                    .orElseThrow(() -> new IllegalArgumentException("body.load.invalid_item"));
-            // The codec would accept an empty stack or a count it quietly clamped; neither is a valid slot.
-            if (stack.isEmpty() || (item.get("item") instanceof CompoundTag compound && compound.contains("count")
-                    && Tags.integer(compound, "count") != stack.getCount())
-                    || stack.getCount() > restoredInventory.getMaxStackSize(stack)) {
-                throw new IllegalArgumentException("body.load.invalid_item_count");
-            }
-            restoredInventory.setItem(slotValue.value(), stack);
-        }
-        String dimension = tag.contains("dimension")
-                ? Tags.string(tag, "dimension")
-                : (entity == null ? "" : entity.level().dimension().location().toString());
-        net.minecraft.world.phys.Vec3 position = tag.contains("x")
-                ? new net.minecraft.world.phys.Vec3(Tags.decimal(tag, "x"), Tags.decimal(tag, "y"), Tags.decimal(tag, "z"))
-                : (entity == null ? net.minecraft.world.phys.Vec3.ZERO : entity.position());
-        // One item source for a player body: the player's own inventory, never a container built from the record.
-        Container inventory = kind.get() == BodyKind.HUMAN
-                && entity instanceof net.minecraft.server.level.ServerPlayer player
-                ? player.getInventory()
-                : restoredInventory;
-        var state = new BodyRegistry.BodyState(id, kind.get(), carrier, inventory, Tags.uuid(tag, "owner").orElse(null),
-                Tags.string(tag, "ownerModule"), Tags.flag(tag, "operator"), entity, dimension, position);
-        if (tag.contains("online") && !Tags.flag(tag, "online")) {
-            state.setShouldBeOnline(false);
-        }
-        bodies.restore(state, tag.contains("activeSlot") ? Tags.integer(tag, "activeSlot") : -1);
-        if (tag.contains("appearance")) {
-            com.rheinmetal.tianshu.api.entity.AppearanceId.parse(Tags.string(tag, "appearance"))
-                    .ifPresent(appearance -> bodies.bindAppearance(id.toString(), appearance));
-        }
-        ListTag equipment = Tags.list(tag, "equipment", Tag.TAG_COMPOUND);
-        var restoredSlots = new java.util.ArrayList<EntitySlot>(equipment.size());
-        for (int index = 0; index < equipment.size(); index++) {
-            CompoundTag item = Tags.compound(equipment, index);
-            EntitySlot slot = null;
-            for (EntitySlot candidate : EntitySlot.values()) {
-                if (candidate.name().equals(Tags.string(item, "slot"))) {
-                    slot = candidate;
-                }
-            }
-            if (slot == null) {
-                throw new IllegalArgumentException("body.load.invalid_equipment_slot");
-            }
-            if (!item.contains("item")) {
-                throw new IllegalArgumentException("body.load.missing_equipment_item");
-            }
-            if (!restoredSlots.add(slot)) {
-                throw new IllegalArgumentException("body.load.duplicate_equipment_slot");
-            }
-            ItemStack equipped = ItemStack.parse(server.registryAccess(), item.get("item"))
-                    .orElseThrow(() -> new IllegalArgumentException("body.load.invalid_item"));
-            if (equipped.isEmpty() || (item.get("item") instanceof CompoundTag compound && compound.contains("count")
-                    && Tags.integer(compound, "count") != equipped.getCount())) {
-                throw new IllegalArgumentException("body.load.invalid_item_count");
-            }
-            bodies.setEquipment(id.toString(), slot, equipped);
-        }
-        BodyRegistry.BodyState restored = bodies.state(id.toString()).orElse(null);
-        if (restored != null) {
-            bodies.applyEquipment(restored);
-        }
-        EntityAccess access = parseAccess(Tags.string(tag, "access"));
-        var players = new LinkedHashSet<UUID>();
-        ListTag trusted = Tags.list(tag, "trusted", Tag.TAG_STRING);
-        for (int index = 0; index < trusted.size(); index++) {
-            try {
-                players.add(UUID.fromString(Tags.string(trusted, index)));
-            } catch (IllegalArgumentException notAUuid) {
-                LOGGER.warn("body.load.invalid_trusted_id");
-            }
-        }
-        bodies.restoreAccess(id, access, players);
+        return stack;
     }
 
     private static EntityAccess parseAccess(String name) {
