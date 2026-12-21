@@ -3,6 +3,7 @@ package com.rheinmetal.tianshu.echo.settings;
 import com.rheinmetal.tianshu.api.LogSink;
 import com.rheinmetal.tianshu.api.assembly.ModuleRuntimeServices;
 import com.rheinmetal.tianshu.client.api.settings.ModuleSettingsContext;
+import com.rheinmetal.tianshu.client.api.settings.layer.SettingsLayerModel;
 import com.rheinmetal.tianshu.client.api.text.UiText;
 import com.rheinmetal.tianshu.client.host.ClientScheduler;
 import com.rheinmetal.tianshu.client.host.ClientTextProvider;
@@ -36,12 +37,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.nio.file.Files;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -228,6 +231,56 @@ class EchoSettingsSaveTest {
     @Test
     void cloudPreviewRefreshesBothButtonsAfterEachPlayback(@TempDir Path dir) throws Exception {
         verifyRepeatPreview(dir, true);
+    }
+
+    @Test
+    void closingTheVoiceLayerAfterItsServiceIsUnregisteredDoesNotThrow(@TempDir Path dir) {
+        var config = new EchoConfig(new PropertyModuleConfigStore(dir.resolve("echo.properties"), LogSink.NOOP),
+                EchoStorage.dataDirectory(dir));
+        config.setTtsEnabled(true);
+        config.setTtsPreviewText("preview");
+        config.setCustomTtsName("ZONOS3-Mini-ONNX-int4");
+        var env = new FakeGameEnvironment();
+        var host = new ClientUiHost() {
+            public void openSettings() {}
+            public void requestSettingsRefresh() {}
+            public void showStatus(UiText message, long durationMillis) {}
+        };
+        var context = new ModuleSettingsContext() {
+            final SettingsCoordinator coordinator = new SettingsCoordinator();
+            public SettingsCoordinator settingsCoordinator() { return coordinator; }
+            public void showStatus(UiText message, long durationMillis) {}
+        };
+        var scheduler = new ClientScheduler() {
+            public void execute(Runnable repaint) { repaint.run(); }
+            public boolean isOnMainThread() { return true; }
+        };
+        try (var executors = new ProtocolExecutorManager(Runnable::run)) {
+            var services = new HashMap<Class<?>, Object>();
+            services.put(TtsModelService.class, new TtsModelService(env, config, executors));
+            services.put(TtsModuleService.class, new TtsModuleService());
+            services.put(TtsVoiceLibraryService.class, new TtsVoiceLibraryService(env, config, executors));
+            var opened = new AtomicReference<SettingsLayerModel>();
+            var registry = new TianshuSettingsRegistry();
+            new EchoSettingsRegistrySource(new Services(services), config, scheduler, host, null,
+                    ClientTextProvider.NOOP, opened::set).contribute(registry, context);
+
+            var panel = new ModuleSettingsPanelModel();
+            registry.categories().getFirst().panelFactory().build(panel, context);
+            var layout = (SettingsTemplateModel.Columns) panel.templates().getLast();
+            var openPanel = layout.columns().stream().flatMap(List::stream)
+                    .filter(SettingsTemplateModel.CompoundGroup.class::isInstance)
+                    .map(SettingsTemplateModel.CompoundGroup.class::cast)
+                    .flatMap(group -> group.actions().stream())
+                    .filter(entry -> "tts.voice.panel".equals(entry.id()))
+                    .findFirst().orElseThrow();
+            assertTrue(openPanel.enabled().getAsBoolean());
+            openPanel.action().run();
+            assertNotNull(opened.get());
+
+            services.remove(TtsVoiceLibraryService.class);
+            assertDoesNotThrow(() -> opened.get().onClosed().run());
+        }
     }
 
     @Test

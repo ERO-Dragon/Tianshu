@@ -407,9 +407,11 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
             TtsModelInfo info = resolveModel(selectedModelName.get());
             if (panel != null || zonosPlan == null || !enabled.get() || layers == null) return;
             preview.stop();
+            // The panel can outlive service registration while a screen is being torn down on shutdown.
+            TtsVoiceLibraryService library = voiceLibraryService();
             var listening = new TtsPreviewController(this::currentTtsModuleService, scheduler, () -> {}, message -> {});
             var editor = new Zonos3VoicePanel(info.name, info.bundledVoiceSample, currentPlan(),
-                    previewText.get(), listening, voiceLibraryService(), config.getVoiceLibraryPath(),
+                    previewText.get(), listening, library, config.getVoiceLibraryPath(),
                     config.getTtsBasePath(), scheduler, filePicker);
             panel = editor;
             try {
@@ -426,7 +428,7 @@ public final class EchoSettingsRegistrySource implements TianshuSettingsRegistry
                 }, () -> {
                     if (panel != editor) return;
                     panel = null;
-                    voiceSamples = voiceLibraryService().voiceSamples();
+                    voiceSamples = library.voiceSamples();
                     refreshSettingsScreen();
                 }));
                 editor.load(modelService().resolveModelDir(info));
