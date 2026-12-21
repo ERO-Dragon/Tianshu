@@ -88,12 +88,24 @@ class TtsTextNormalizerTest {
     }
 
     @Test
-    void ellipsisAndDashesCollapseIntoOnePause() {
+    void ellipsisAndDashesCollapseWithoutChangingTheirPunctuation() {
         String spoken = normalizer.normalize("我想想……再说——好吧");
 
-        assertFalse(spoken.contains("…"), spoken);
-        assertFalse(spoken.contains("—"), spoken);
-        assertTrue(spoken.contains("，"), "长停顿收成一个逗号：" + spoken);
+        assertEquals("我想想…再说—好吧", spoken);
+    }
+
+    @Test
+    void englishContractionsAndCommasPassThroughUnchanged() {
+        String sentence = "Whenever you're ready, let's begin.";
+        TtsTextNormalizer.ScriptCoverage zonos3 =
+                TtsTextNormalizer.ScriptCoverage.fromSupportedScripts(java.util.List.of("HAN", "LATIN"));
+
+        assertEquals(sentence, normalizer.normalizeWithReport(sentence, zonos3).text());
+    }
+
+    @Test
+    void repeatedPauseMarksCollapseToTheOriginalMark() {
+        assertEquals("Wait, then go.好，继续。", normalizer.normalize("Wait,,, then go.好，，继续。"));
     }
 
     @Test

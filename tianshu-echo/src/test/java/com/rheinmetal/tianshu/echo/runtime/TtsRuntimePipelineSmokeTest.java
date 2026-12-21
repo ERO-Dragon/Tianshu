@@ -177,17 +177,19 @@ class TtsRuntimePipelineSmokeTest {
     }
 
     @Test
-    void aModelThatDeclaresEnglishKeepsLatinLetters() throws Exception {
+    void aModelThatDeclaresEnglishKeepsContractionsAndPunctuation() throws Exception {
         PipelineEngine engine = new PipelineEngine();
         engine.actAsModelWithScripts(List.of("HAN", "LATIN"));
         SlowAudioBridge audioBridge = new SlowAudioBridge();
         TtsRuntime runtime = new TtsRuntime(new FakeGameEnvironment(), executorManager, engine, audioBridge, ignored -> {}, ignored -> {});
         prepareRuntime(runtime);
+        String sentence = "Whenever you're ready, let's begin.";
 
-        runtime.submit(request("zh-en-1", "你好 world"), null, null);
+        runtime.submit(request("zh-en-1", sentence), null, null);
 
         assertTrue(engine.awaitInvocations(1), "the request should reach the engine");
-        assertEquals("你好 world", engine.textOf("zh-en-1"), "a model that declares English keeps the letters");
+        assertEquals(sentence, engine.textOf("zh-en-1"),
+                "a model that declares English should receive its contractions and punctuation unchanged");
         runtime.stopAll("test done");
     }
 

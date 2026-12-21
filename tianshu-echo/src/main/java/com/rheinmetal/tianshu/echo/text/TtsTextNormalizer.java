@@ -187,9 +187,10 @@ public final class TtsTextNormalizer {
     // Brackets: the marks go away, their content stays (a space keeps the words apart).
     private static final Pattern BRACKETS = Pattern.compile("[()\\[\\]（）【】]");
 
-    // Dashes and ellipses collapse into one comma: punctuation is a pause, those characters are noise.
+    // Repeated dashes and ellipses collapse to one copy of the mark the caller used.
     private static final Pattern ELLIPSIS = Pattern.compile("…+|\\.{3,}|。{2,}|·{3,}");
     private static final Pattern DASH = Pattern.compile("—+|―+|－{2,}|-{2,}");
+    // A pause run is one boundary, but its punctuation still belongs to the text's writing convention.
     private static final Pattern PAUSE_RUN = Pattern.compile("[，,、；：]+");
     private static final Pattern LEADING_PAUSE = Pattern.compile("^[，,、；：]+");
     private static final Pattern TRAILING_PAUSE = Pattern.compile("[，,、；：\\-—]+$");
@@ -249,8 +250,8 @@ public final class TtsTextNormalizer {
 
         IdentifierRewrite identifiers = rewriteIdentifiers(text);
         text = BRACKETS.matcher(identifiers.text()).replaceAll(" ");
-        text = ELLIPSIS.matcher(text).replaceAll("，");
-        text = DASH.matcher(text).replaceAll("，");
+        text = collapseRepeatedPunctuation(text, ELLIPSIS);
+        text = collapseRepeatedPunctuation(text, DASH);
         text = NUMBER_SEPARATOR.matcher(text).replaceAll(" ");
 
         text = text.replace('\r', ' ').replace('\n', ' ');
@@ -263,7 +264,7 @@ public final class TtsTextNormalizer {
         text = WHITESPACE.matcher(text).replaceAll(" ");
         text = LEADING_PAUSE.matcher(text).replaceAll("");
         text = TRAILING_PAUSE.matcher(text).replaceAll("");
-        text = PAUSE_RUN.matcher(text).replaceAll("，");
+        text = collapseRepeatedPunctuation(text, PAUSE_RUN);
         String trimmed = text.trim();
         if (!trimmed.isEmpty() && trimmed.chars().noneMatch(Character::isLetterOrDigit)) {
             // Punctuation left behind by unsupported text is noise, not a pause. A filtered request with no
@@ -271,6 +272,17 @@ public final class TtsTextNormalizer {
             trimmed = "";
         }
         return new Result(trimmed, identifiers.unresolved(), removed);
+    }
+
+    /** Collapses a punctuation run without translating it to a mark from another writing convention. */
+    private static String collapseRepeatedPunctuation(String text, Pattern pattern) {
+        Matcher matcher = pattern.matcher(text);
+        StringBuilder collapsed = new StringBuilder(text.length());
+        while (matcher.find()) {
+            matcher.appendReplacement(collapsed, Matcher.quoteReplacement(matcher.group().substring(0, 1)));
+        }
+        matcher.appendTail(collapsed);
+        return collapsed.toString();
     }
 
     /**
