@@ -135,7 +135,6 @@
   "tianshu.gui.tts.zonos3.base": "Base voice",
   "tianshu.gui.tts.zonos3.base.audio": "Custom audio",
   "tianshu.gui.tts.zonos3.reference": "Reference audio",
-  "tianshu.gui.tts.zonos3.preset.default": "Model default",
   "tianshu.gui.tts.zonos3.preset.custom": "Custom",
   "tianshu.gui.tts.zonos3.preset.mine": "My preset · %s",
   "tianshu.gui.tts.zonos3.summary.clone": "Original clone · %s",
@@ -199,15 +198,6 @@
   "tianshu.gui.tts.zonos3.axis.calm": "Calm",
   "tianshu.gui.tts.zonos3.axis.scared": "Scared",
   "tianshu.gui.tts.zonos3.axis.confused": "Confused",
-  "tianshu.gui.tts.zonos3.preset.young_boy": "Young Boy",
-  "tianshu.gui.tts.zonos3.preset.teen_boy": "Teen Boy",
-  "tianshu.gui.tts.zonos3.preset.young_man": "Young Man",
-  "tianshu.gui.tts.zonos3.preset.mature_man": "Mature Man",
-  "tianshu.gui.tts.zonos3.preset.elderly_man": "Elderly Man",
-  "tianshu.gui.tts.zonos3.preset.deep_narrator": "Deep Narrator",
-  "tianshu.gui.tts.zonos3.preset.little_girl": "Little Girl",
-  "tianshu.gui.tts.zonos3.preset.teen_girl": "Teen Girl",
-  "tianshu.gui.tts.zonos3.preset.news_anchor": "News Anchor",
-  "tianshu.gui.tts.zonos3.preset.mature_woman": "Mature Woman",
-  "tianshu.gui.tts.zonos3.preset.warm_support": "Warm Support"
+  "tianshu.gui.tts.zonos3.preset.zh_voice": "Chinese female (Meilin)",
+  "tianshu.gui.tts.zonos3.preset.en_voice": "English female (Sakura)"
 }

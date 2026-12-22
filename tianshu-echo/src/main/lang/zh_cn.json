@@ -135,7 +135,6 @@
   "tianshu.gui.tts.zonos3.base": "底音",
   "tianshu.gui.tts.zonos3.base.audio": "自定义音频",
   "tianshu.gui.tts.zonos3.reference": "参考音频",
-  "tianshu.gui.tts.zonos3.preset.default": "模型默认",
   "tianshu.gui.tts.zonos3.preset.custom": "自定义",
   "tianshu.gui.tts.zonos3.preset.mine": "我的预设 · %s",
   "tianshu.gui.tts.zonos3.summary.clone": "原声克隆 · %s",
@@ -199,15 +198,6 @@
   "tianshu.gui.tts.zonos3.axis.calm": "平静",
   "tianshu.gui.tts.zonos3.axis.scared": "恐惧",
   "tianshu.gui.tts.zonos3.axis.confused": "困惑",
-  "tianshu.gui.tts.zonos3.preset.young_boy": "正太音",
-  "tianshu.gui.tts.zonos3.preset.teen_boy": "少年音",
-  "tianshu.gui.tts.zonos3.preset.young_man": "青年音",
-  "tianshu.gui.tts.zonos3.preset.mature_man": "大叔音",
-  "tianshu.gui.tts.zonos3.preset.elderly_man": "老年音",
-  "tianshu.gui.tts.zonos3.preset.deep_narrator": "低沉旁白",
-  "tianshu.gui.tts.zonos3.preset.little_girl": "萝莉音",
-  "tianshu.gui.tts.zonos3.preset.teen_girl": "少女音",
-  "tianshu.gui.tts.zonos3.preset.news_anchor": "专业主持人",
-  "tianshu.gui.tts.zonos3.preset.mature_woman": "知性女声",
-  "tianshu.gui.tts.zonos3.preset.warm_support": "温柔客服"
+  "tianshu.gui.tts.zonos3.preset.zh_voice": "中文女声 · Meilin",
+  "tianshu.gui.tts.zonos3.preset.en_voice": "英文女声 · Sakura"
 }

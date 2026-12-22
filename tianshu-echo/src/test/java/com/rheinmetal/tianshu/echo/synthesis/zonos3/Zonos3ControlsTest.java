@@ -11,12 +11,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,24 +35,32 @@ class Zonos3ControlsTest {
     @Test
     void exposesEveryAxisAndPresetAndClassifiesAxesByWhatTheySteer() throws IOException {
         Zonos3Controls controls = Zonos3Controls.loadForPanel(controlsPath);
-        List<String> presets = controls.presets().stream()
-                .map(Zonos3Controls.Preset::id).toList();
-        assertFalse(presets.isEmpty());
         assertEquals(23, controls.axes().size());
         long identity = controls.axes().stream().filter(Zonos3Controls.Axis::affectsIdentity).count();
         assertEquals(10, identity, "who and texture steer the speaker vector");
         assertEquals(13, controls.axes().size() - identity, "delivery and mood steer the hidden state");
         for (var preset : controls.presets()) {
-            assertFalse(preset.voice().isBlank(), preset.id() + " must name its built-in voice");
+            assertFalse(preset.voice().isBlank() && preset.referenceSample().isBlank(),
+                    preset.id() + " must name its voice source");
             assertEquals(preset.values(), controls.effective(ZonosVoiceMode.TEXT_ONLY, preset.values()));
         }
-        var freshDefault = controls.preset("default");
-        assertNotNull(freshDefault);
-        assertFalse(freshDefault.voice().isBlank());
-        assertTrue(freshDefault.values().isEmpty(), "the model default voice keeps every axis neutral");
-        assertEquals("default", controls.presetForVoice("meilin").id());
-        assertEquals("young_boy", controls.presetForVoice("Haoran").id());
         assertNull(controls.presetForVoice("unknown"));
+    }
+
+    @Test
+    void aPresetUsesExactlyOneIdentitySource() {
+        var voice = new Zonos3Controls.Preset("voice_preset", "Meilin", "", Map.of("age", -1f));
+        assertEquals("Meilin", voice.voice());
+        assertEquals("", voice.referenceSample());
+
+        var audio = new Zonos3Controls.Preset("audio_preset", "", "voice-en-01.wav", Map.of());
+        assertEquals("", audio.voice());
+        assertEquals("voice-en-01.wav", audio.referenceSample());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> new Zonos3Controls.Preset("empty", "", "", Map.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Zonos3Controls.Preset("both", "Meilin", "voice-en-01.wav", Map.of()));
     }
 
     @Test

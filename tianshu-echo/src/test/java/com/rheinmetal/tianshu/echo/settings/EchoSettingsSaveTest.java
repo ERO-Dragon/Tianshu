@@ -221,8 +221,9 @@ class EchoSettingsSaveTest {
             @SuppressWarnings("unchecked")
             List<com.rheinmetal.tianshu.echo.model.TtsModelInfo> models =
                     (List<com.rheinmetal.tianshu.echo.model.TtsModelInfo>) catalog.list().items().get();
-            assertEquals(List.of("PocketTTS-ZH-6L-ONNX", "MOSS-TTS-Nano-100M-ONNX",
-                            "ZONOS3-Mini-ONNX-int4", "vits-melo-tts-zh_en", "PocketTTS-EN-ONNX"),
+            // 推荐分并列时按合成质量、性能、名称依次打破平局：ZONOS3(9/9/9) 领先同为 9 分的两个 PocketTTS。
+            assertEquals(List.of("ZONOS3-Mini-ONNX-int4", "PocketTTS-EN-ONNX", "PocketTTS-ZH-6L-ONNX",
+                            "MOSS-TTS-Nano-100M-ONNX", "vits-melo-tts-zh_en"),
                     models.stream().map(model -> model.name).toList(),
                     "没有排序控件时列表按推荐优先排好，而不是目录文件顺序");
         }

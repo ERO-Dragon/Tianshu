@@ -119,6 +119,54 @@ sourceSets {
         compileClasspath += sourceSets.main.output
         compileClasspath += project(":tianshu-api").sourceSets.main.output
     }
+    tool {
+        java.setSrcDirs([file('../tool/java')])
+        resources.setSrcDirs([file('../tool/resources')])
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+dependencies {
+    toolImplementation project(':tianshu-core')
+    toolImplementation 'com.google.code.gson:gson:2.10.1'
+    toolCompileOnly fileTree(rootProject.file('libs')) { include 'tianshu_foundry-*.jar' }
+    toolRuntimeOnly fileTree(rootProject.file('libs')) { include 'tianshu_foundry-*.jar' }
+    toolRuntimeOnly 'org.slf4j:slf4j-api:2.0.17'
+    toolRuntimeOnly 'it.unimi.dsi:fastutil:8.5.12'
+}
+
+tasks.named('compileToolJava') {
+    dependsOn tasks.named('classes')
+}
+
+tasks.register('runZonos3PresetEditor', JavaExec) {
+    group = 'tools'
+    description = '启动本地 ZONOS3 网页预设编辑器（含实时试听）'
+    dependsOn tasks.named('toolClasses')
+    classpath = sourceSets.tool.runtimeClasspath
+    mainClass = 'com.rheinmetal.tianshu.echo.tool.Zonos3PresetEditorServer'
+    workingDir rootProject.projectDir
+    def modelDir = providers.gradleProperty('zonos3ModelDir')
+            .orElse(rootProject.file('../model-releases/zonos3-mini-onnx-int4').absolutePath).get()
+    def builtin = providers.gradleProperty('zonos3Presets')
+            .orElse(project.file('src/main/resources/com/rheinmetal/tianshu/echo/synthesis/zonos3/controls-presets.json').absolutePath).get()
+    def langZh = providers.gradleProperty('zonos3LangZh')
+            .orElse(project.file('src/main/lang/zh_cn.json').absolutePath).get()
+    def langEn = providers.gradleProperty('zonos3LangEn')
+            .orElse(project.file('src/main/lang/en_us.json').absolutePath).get()
+    def userPresets = providers.gradleProperty('zonos3UserPresets')
+            .orElse(rootProject.file('tianshu-adapter/1.21.1-fabric/run/config/Tianshu/module/echo/zonos3-presets.json').absolutePath).get()
+    def voiceLibrary = providers.gradleProperty('zonos3VoiceLibrary')
+    def port = providers.gradleProperty('zonos3EditorPort').orElse('8765').get()
+    args '--model', modelDir, '--presets', builtin, '--lang-zh', langZh, '--lang-en', langEn,
+            '--user-presets', userPresets, '--port', port
+    if (voiceLibrary.isPresent()) {
+        args '--voice-library', voiceLibrary.get()
+    }
+    if (providers.gradleProperty('zonos3EditorNoOpen').map { it.toBoolean() }.orElse(false).get()) {
+        args '--no-open'
+    }
 }
 
 // Resolved here, at configuration time: the jar closure must not touch the project object.

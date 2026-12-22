@@ -114,6 +114,21 @@ class Zonos3VoiceSettingsTest {
     }
 
     @Test
+    void anAudioBuiltInPresetKeepsItsSelectionButUsesOnlyTheClip() {
+        Zonos3VoiceSettings voice = new Zonos3VoiceSettings(
+                "my_audio_preset", "My audio", "my_audio_preset", "Meilin", "voice-en-01.wav",
+                Map.of("deep", 3.0f));
+        var profile = voice.profile(directory, 1.0f, 0);
+
+        assertEquals("my_audio_preset", voice.preset());
+        assertEquals("", voice.basePreset());
+        assertEquals("", voice.voiceId());
+        assertEquals("voice-en-01.wav", voice.activeSample());
+        assertEquals(ZonosVoiceMode.AUDIO_TEXT, profile.mode());
+        assertEquals(Map.of("deep", 3.0f), profile.controls());
+    }
+
+    @Test
     void sampleNamesCannotEscapeTheVoiceLibrary() {
         Zonos3VoiceSettings voice = new Zonos3VoiceSettings(
                 Zonos3VoiceSettings.CUSTOM, "", "", "", "../outside.wav", Map.of());

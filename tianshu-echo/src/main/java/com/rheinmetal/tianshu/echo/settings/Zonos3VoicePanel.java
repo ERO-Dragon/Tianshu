@@ -192,6 +192,12 @@ final class Zonos3VoicePanel implements AutoCloseable {
             if (voice.isEmpty()) {
                 // Older custom states stored a preset id here; resolve that preset to the voice it was built on.
                 Zonos3Controls.Preset legacy = metadata.controls().preset(basePreset);
+                if (legacy != null && !legacy.referenceSample().isBlank()) {
+                    basePreset = "";
+                    voiceId = "";
+                    referenceSample = legacy.referenceSample();
+                    return;
+                }
                 voice = legacy == null ? "" : knownVoice(legacy.voice());
             }
             if (!voice.isEmpty()) {
@@ -228,7 +234,7 @@ final class Zonos3VoicePanel implements AutoCloseable {
         presetName = "";
         basePreset = choice.id();
         voiceId = knownVoice(choice.voice());
-        referenceSample = "";
+        referenceSample = choice.referenceSample();
         values.clear();
         values.putAll(choice.values());
         advanced = false;

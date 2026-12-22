@@ -82,14 +82,20 @@ public final class Zonos3Controls {
         }
     }
 
-    /** A ready-made voice: the built-in voice it is built on and the controls that shape it. */
-    public record Preset(String id, String voice, Map<String, Float> values) {
+    /** A ready-made voice: exactly one identity source (model voice or reference clip) and its controls. */
+    public record Preset(String id, String voice, String referenceSample, Map<String, Float> values) {
         public Preset {
+            id = id == null ? "" : id.trim();
             voice = voice == null ? "" : voice.trim();
-            if (voice.isEmpty()) {
-                throw new IllegalArgumentException("preset '" + id + "' must name its built-in voice");
+            referenceSample = referenceSample == null ? "" : referenceSample.trim();
+            if (id.isEmpty()) {
+                throw new IllegalArgumentException("preset must name its id");
             }
-            values = Map.copyOf(values);
+            if (voice.isEmpty() == referenceSample.isEmpty()) {
+                throw new IllegalArgumentException("preset '" + id
+                        + "' must name exactly one of a built-in voice or a reference sample");
+            }
+            values = values == null ? Map.of() : Map.copyOf(values);
         }
     }
 
@@ -343,7 +349,8 @@ public final class Zonos3Controls {
                 for (JsonElement element : array(root, "presets")) {
                     JsonObject preset = element.getAsJsonObject();
                     String id = string(preset, "id");
-                    String voice = string(preset, "voice");
+                    String voice = optionalString(preset, "voice");
+                    String referenceSample = optionalString(preset, "referenceSample");
                     Map<String, Float> values = new LinkedHashMap<>();
                     for (var entry : object(preset, "values").entrySet()) {
                         String key = entry.getKey();
@@ -357,7 +364,7 @@ public final class Zonos3Controls {
                     if (!ids.add(id)) {
                         throw new IOException("duplicate voice preset '" + id + "'");
                     }
-                    result.add(new Preset(id, voice, values));
+                    result.add(new Preset(id, voice, referenceSample, values));
                 }
                 return List.copyOf(result);
             }
@@ -389,6 +396,17 @@ public final class Zonos3Controls {
             throw new IOException("missing non-empty string '" + name + "'");
         }
         return value.getAsString();
+    }
+
+    private static String optionalString(JsonObject parent, String name) throws IOException {
+        JsonElement value = parent.get(name);
+        if (value == null || value.isJsonNull()) {
+            return "";
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            throw new IOException("field '" + name + "' must be a string");
+        }
+        return value.getAsString().trim();
     }
 
     private static float[] span(JsonObject parent, String name) throws IOException {

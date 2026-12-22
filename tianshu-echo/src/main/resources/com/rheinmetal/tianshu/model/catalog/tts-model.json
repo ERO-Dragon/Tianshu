@@ -19,6 +19,9 @@
     },
     "defaultVoiceSample": "test_wavs/bria.wav",
     "supportsVoiceClone": true,
+    "synthesisQualityScore": 8,
+    "performanceScore": 10,
+    "recommendationScore": 9,
     "size": 203215714
   },
   {
@@ -32,7 +35,7 @@
     "lexiconFiles": ["lexicon.txt"],
     "ruleFsts": ["date.fst", "new_heteronym.fst", "number.fst", "phone.fst"],
     "synthesisQualityScore": 7,
-    "performanceScore": 8,
+    "performanceScore": 7,
     "recommendationScore": 7,
     "size": 231020664,
     "downloadUri": null
@@ -47,7 +50,7 @@
     "supportedScripts": ["LATIN", "HAN"],
     "modelFiles": [],
     "supportsVoiceClone": true,
-    "synthesisQualityScore": 9,
+    "synthesisQualityScore": 8,
     "performanceScore": 7,
     "recommendationScore": 8,
     "size": 764174738,
@@ -74,9 +77,9 @@
       "tokenizer.model"
     ],
     "supportsVoiceClone": true,
-    "synthesisQualityScore": 9,
-    "performanceScore": 9,
-    "recommendationScore": 10,
+    "synthesisQualityScore": 8,
+    "performanceScore": 10,
+    "recommendationScore": 9,
     "size": 233494513,
     "downloadUri": null
   },
@@ -106,8 +109,8 @@
     ],
     "supportsVoiceClone": true,
     "synthesisQualityScore": 9,
-    "performanceScore": 4,
-    "recommendationScore": 8,
+    "performanceScore": 9,
+    "recommendationScore": 9,
     "size": 1415975960,
     "downloadUri": null
   }
